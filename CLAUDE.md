@@ -1,0 +1,85 @@
+# TaskFlow — 프로젝트 개발 지침 (CLAUDE.md)
+
+개인 Todo 와 팀 프로젝트 관리를 하나의 웹 서비스로 제공하는 통합 업무 관리 플랫폼.
+이 파일은 **상시 지침**만 담는다. 상세 설계는 아래 문서에 있고, 여기서는 참조만 한다.
+
+| 알고 싶은 것 | 문서 |
+|---|---|
+| 교차 결정의 정본 (버전·ID·시간·오류·권한·보관·무결성…) | `docs/development/decision-log.md` ← **먼저 읽는다** |
+| 단계·작업·파일 소유권 | `docs/development/implementation-plan.md` |
+| 지금 어디까지 왔나 / 재개 방법 | `docs/development/current-status.md` |
+| 요구사항·스토리·수용 기준 | `docs/requirements/` |
+| 아키텍처·ADR | `docs/architecture/`, `docs/architecture/decisions/` |
+| ERD·스키마 | `docs/database/` |
+| API 계약 (정본) | `contracts/openapi.yaml` |
+| 테스트 전략 | `docs/development/testing-strategy.md` |
+
+## 1. 기술 스택 (변경 금지 — 바꾸려면 사용자 승인)
+- Frontend: React 19 · TypeScript 6 · Vite 8 · React Router 8 · TanStack Query 5 · React Hook Form + Zod 4 · Mantine 9 · react-i18next · Vitest · React Testing Library · Playwright · ESLint 9
+- Backend: Java 21 (Gradle toolchain) · Spring Boot 4.1 · Gradle 9.7 (wrapper) · Spring Security 7 · Spring Session JDBC · Spring JDBC(`JdbcClient`) · Bean Validation · JUnit 6 · Mockito · Testcontainers 2 · ArchUnit
+- Database: MariaDB 12.3 LTS · Flyway · utf8mb4
+- 정확한 버전은 `decision-log.md` D-002. **존재·호환성을 확인하지 않은 버전을 선언하지 않는다.**
+
+## 2. 아키텍처 원칙
+- **Modular Monolith + Clean Architecture**, REST `/api/v1`, 계약 우선(OpenAPI 3.1). 마이크로서비스로 쪼개지 않는다.
+- 백엔드 모듈(`com.taskflow.<module>`): `shared identity workspace team project workflow customfield task milestone collaboration attachment notification dashboard`.
+- 모듈 안 계층: `domain` → `application` → `infrastructure` / `presentation.rest`.
+  - `domain` 은 순수 Java — Spring·JDBC·Servlet·웹 DTO 에 의존하지 않는다.
+  - `application` 은 `presentation`·`infrastructure` 를 모른다. 포트는 **경계**(영속성·파일·메일·시계·현재 사용자)에만 둔다.
+  - 다른 모듈은 그 모듈의 `application` 공개 API(+`domain` 값 타입)로만 쓴다. 모듈 간 순환 금지.
+  - 이 규칙은 **ArchUnit 테스트**가 강제한다. 위반하면 빌드가 실패해야 한다.
+- 의미 없는 인터페이스·과한 패턴을 만들지 않는다. 구현이 하나이고 경계가 아니면 클래스로 충분하다.
+- Task 는 하나의 정식 모델이다. 리스트·칸반·간트는 같은 Task 를 다르게 보여 줄 뿐이다. 개인 Todo 도 개인 워크스페이스의 Task 다.
+
+## 3. 명령어
+> ⚠️ 아래 명령은 **Phase 1 에서 실제로 정의·검증된 뒤에** "검증됨"으로 바뀐다. 검증되지 않은 명령을 되는 것처럼 안내하지 않는다.
+
+| 목적 | 명령 | 상태 |
+|---|---|---|
+| DB·메일 기동/중지 | `docker compose up -d` / `docker compose down` | 미검증 (Phase 1) |
+| 백엔드 테스트 / 빌드 | `cd apps/api && ./gradlew test` / `./gradlew build` | 미검증 (Phase 1) |
+| 프런트 개발 서버 | `cd apps/web && npm run dev` | 미검증 (Phase 1) |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 미검증 (Phase 1) |
+| E2E | `cd apps/web && npm run e2e` | 미검증 (Phase 5) |
+
+- 전역 `gradle` 을 쓰지 않는다 — 항상 `./gradlew` (래퍼 버전 고정).
+- 로컬 JDK 는 17 이다. Java 21 은 Gradle toolchain 이 내려받는다 — `JAVA_HOME` 을 바꾸지 않는다.
+
+## 4. 코딩 규칙
+- 백엔드: 영속성은 `JdbcClient` + 명시적 SQL. 스키마는 Flyway 만 만든다. ID 는 UUIDv7(앱 생성), 컬럼 타입 MariaDB `UUID`. 시간은 `Instant`(UTC, `DATETIME(6)`), 날짜는 `LocalDate`(`DATE`). `Clock` 주입.
+- 수정 가능한 엔티티는 `version` 으로 낙관적 잠금 — 불일치는 409 `VERSION_CONFLICT`, **절대 조용히 덮어쓰지 않는다.**
+- 오류는 RFC 9457 problem + `code`/`fieldErrors`/`traceId`. 읽을 수 없는 리소스는 404, 읽을 수는 있으나 권한 없는 동작은 403.
+- 프런트: 서버 상태는 TanStack Query, 필터·정렬·페이지는 URL, 로컬 UI 는 React state, 폼은 RHF + Zod. API 타입은 `contracts/openapi.yaml` 에서 **생성**한다(손으로 쓰지 않는다). API 호출은 **상대 경로 `/api/v1`** 만.
+- UI 문자열은 i18n 키로(ko 기본, en 지원). 상태 코드와 번역된 이름을 분리. 색만으로 상태를 구분하지 않는다. 키보드로 핵심 동작이 가능해야 한다.
+- 정규식 일괄 치환은 먼저 몇 곳이 걸리는지 세고 눈으로 확인한 뒤에만.
+
+## 5. 보안 규칙
+- 모든 요청에서 서버가 실제 리소스 권한을 검사한다. UUID 를 안다고 읽히면 안 된다(다른 워크스페이스 ID → 404).
+- 세션 쿠키(HttpOnly, SameSite=Lax, 운영 Secure) + CSRF 토큰(GET/HEAD/OPTIONS 외 전부, 로그인·로그아웃 포함). SameSite 에만 기대지 않는다.
+- 비밀번호는 BCrypt(DelegatingPasswordEncoder). 자체 암호화 금지. 비밀번호·토큰·세션 ID·쿠키·재설정 링크·파일 내용은 **로그에 남기지 않는다.**
+- 파일: 바이트 기반 형식 판별, 크기 제한, 저장 키는 서버 생성(사용자 파일명은 경로에 쓰지 않음), 미리보기는 래스터 이미지만 + `nosniff` + CSP sandbox, 업로드·다운로드 모두 권한 검사.
+- "보안 조치 + 예외"는 트랜잭션 경계를 확인한다(롤백이 조치를 되돌리지 않게).
+- 보안 변경에는 **부정 테스트**가 필수이고, 새 보안 테스트는 가드를 일부러 부숴 실패하는지 확인한다.
+- 비밀은 `.env`(커밋 금지)에만. `.env.example` 에는 예시 값만.
+
+## 6. DB 마이그레이션 규칙
+- 위치: `apps/api/src/main/resources/db/migration/`, 이름 `V<번호>__<설명>.sql`. **커밋된 마이그레이션은 수정하지 않는다** — 고칠 것은 새 버전으로.
+- `utf8mb4` / `utf8mb4_unicode_ci`, InnoDB. 같은 프로젝트 무결성은 **복합 FK** 로 DB 가 강제한다(D-019). 제약 이름 규칙은 D-008.
+- 모든 마이그레이션은 빈 MariaDB(Testcontainers)에 처음부터 적용하는 테스트를 통과해야 한다. H2 금지.
+
+## 7. API 계약 변경 규칙
+- `contracts/openapi.yaml` 이 정본. 변경은 **Queen 승인 → 계약 → 백엔드 → 프런트 → 테스트** 순으로 함께 갱신한다.
+- 구현된 오퍼레이션은 `x-taskflow-status: implemented`, 미구현은 `planned`. 미구현 API 를 완성된 것으로 보고하지 않는다.
+- 백엔드 테스트가 "구현 엔드포인트 ⊆ 계약", "implemented 표시 ⊆ 실제 매핑", "오류 코드 enum 일치"를 강제한다(D-028).
+
+## 8. 완료 기준 (Definition of Done)
+1. 코드·문서가 실제로 존재한다. 2. 요구사항을 만족한다. 3. 관련 테스트를 **실행**했다. 4. 결과를 기록했다(`current-status.md`).
+5. 계약·아키텍처 규칙을 위반하지 않는다(ArchUnit·계약 테스트 통과). 6. 보안·권한 영향을 검토했다. 7. 관련 문서를 갱신했다. 8. 미해결 문제를 보고했다.
+- 실행하지 않은 테스트를 통과라고 하지 않는다. 실행할 수 없으면 이유와 미검증 범위를 적는다.
+
+## 9. 작업 운영 (Queen Orchestrator)
+- Queen(메인 세션)이 계획·배정·검증·통합을 맡는다. 역할별 작업자 정의는 `.claude/agents/*.md`.
+- 병렬 작업은 **파일 소유권이 겹치지 않을 때만**. 공유 계약(OpenAPI·스키마·공통 타입) 변경은 Queen 승인 후 전파.
+- 작업자 보고 형식: 변경 파일 · 실행 명령 · 테스트 결과(실제 출력 요약) · 계약/결정과 다르게 한 것 · 미해결 문제.
+- 세션을 끝내거나 컨텍스트가 부족해지기 전에 `docs/development/current-status.md` 를 갱신한다.
+- 외부 유료 서비스·실제 배포·원격 push·운영 데이터 변경·계정 생성/초대는 하지 않는다(사용자 승인 필요).

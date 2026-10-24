@@ -1,0 +1,42 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Secrets / local env
+.env
+.env.*
+!.env.example
+
+# Node / web
+node_modules/
+apps/web/dist/
+apps/web/coverage/
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/blob-report/
+apps/web/playwright/.cache/
+apps/web/src/api/generated/
+*.tsbuildinfo
+npm-debug.log*
+
+# Java / Gradle
+.gradle/
+apps/api/build/
+apps/api/out/
+apps/api/bin/
+!gradle/wrapper/gradle-wrapper.jar
+hs_err_pid*
+
+# Local runtime data (attachments, logs)
+data/
+apps/api/data/
+logs/
+*.log
+
+# Claude Code local settings
+.claude/settings.local.json
