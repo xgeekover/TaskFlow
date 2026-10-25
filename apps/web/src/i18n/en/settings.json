@@ -1,0 +1,35 @@
+{
+  "profile": {
+    "title": "Profile",
+    "email": "Email",
+    "emailHint": "The email can't be changed.",
+    "displayName": "Display name",
+    "timeZone": "Time zone",
+    "timeZoneHint": "Used to show dates and times and to decide what is overdue or due soon.",
+    "timeZoneNothingFound": "No matching time zone",
+    "saved": "Account settings saved."
+  },
+  "language": {
+    "title": "Language",
+    "label": "Screen language",
+    "hint": "Applies right away and is saved to your account, so other devices use it too when you sign in.",
+    "saving": "Saving…",
+    "saveFailed": "Couldn't save the language to your account. {{reason}}",
+    "conflict": "Your account settings were changed somewhere else first, so the language wasn't saved. The latest settings are loaded; please choose again."
+  },
+  "password": {
+    "title": "Change password",
+    "description": "Changing your password signs you out on every other device except this browser.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm new password",
+    "submit": "Change password",
+    "changed": "Password changed. You have been signed out on all other devices."
+  },
+  "signOut": {
+    "title": "Sign out",
+    "description": "Sign out of this browser.",
+    "submit": "Sign out",
+    "failed": "Couldn't sign out. {{reason}}"
+  }
+}

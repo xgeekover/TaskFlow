@@ -44,12 +44,14 @@ class FieldErrorCodesTest {
             entry("Future", OUT_OF_RANGE), entry("FutureOrPresent", OUT_OF_RANGE),
             entry("Pattern", INVALID_FORMAT), entry("Email", INVALID_FORMAT), entry("URL", INVALID_FORMAT),
             entry("UUID", INVALID_FORMAT), entry("typeMismatch", INVALID_FORMAT),
-            entry("UniqueElements", DUPLICATE));
+            entry("UniqueElements", DUPLICATE),
+            // 이 프로젝트의 제약 (P2-T01)
+            entry("NotBlankText", REQUIRED), entry("EmailAddress", INVALID_FORMAT), entry("TimeZoneId", INVALID_FORMAT));
 
     /** Spring 이 만드는 오류 코드(제약 애너테이션이 아님). */
     private static final Set<String> SPRING_CODES = Set.of("required", "typeMismatch");
-    private static final List<String> CONSTRAINT_PACKAGES =
-            List.of("jakarta.validation.constraints.", "org.hibernate.validator.constraints.");
+    private static final List<String> CONSTRAINT_PACKAGES = List.of("jakarta.validation.constraints.",
+            "org.hibernate.validator.constraints.", "com.taskflow.shared.presentation.rest.validation.");
 
     private static ValidatorFactory factory;
     private static Validator validator;

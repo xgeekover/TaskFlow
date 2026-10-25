@@ -346,6 +346,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `PASSWORD_RESET_REQUESTED` | `requestPasswordReset`(응답은 가입 여부와 무관하게 202) | 가입된 이메일이면 그 사용자, 아니면 NULL | — | D-027, NFR-161 |
 | `PASSWORD_RESET_COMPLETED` | `confirmPasswordReset` 성공(모든 세션 무효화와 같은 트랜잭션) | 비밀번호가 바뀐 사용자 | — | D-012, FR-307 |
 | `WORKSPACE_MEMBER_ADDED` | `addWorkspaceMember` | 추가한 OWNER·ADMIN | `USER`(추가된 사람) | D-027, D-013a |
+| `WORKSPACE_MEMBER_ADD_REJECTED` | `addWorkspaceMember` 가 미가입 이메일로 422 `USER_NOT_REGISTERED` — 별도 트랜잭션으로 기록(예외 롤백과 무관), `details.reason`, **시도한 이메일은 기록하지 않음** | 시도한 OWNER·ADMIN | — | D-013a, D-053 |
 | `WORKSPACE_MEMBER_ROLE_CHANGED` | `updateWorkspaceMember` | 바꾼 사람 | `USER` | D-027 |
 | `WORKSPACE_MEMBER_REMOVED` | `removeWorkspaceMember`(본인 탈퇴 포함) | 제거한 사람(탈퇴면 본인) | `USER` | D-027, FR-008 |
 | `PROJECT_MEMBER_ADDED` | `addProjectMember`, `addProjectMembersFromTeam`(추가된 사람마다 1건) | 추가한 MANAGER | `USER` | D-027 |
@@ -357,7 +358,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ATTACHMENT_DELETED` | `deleteAttachment` | 업로더 또는 MANAGER | `ATTACHMENT` | D-027, FR-228 |
 | `COMMENT_DELETED` | `deleteComment`(이미 삭제된 댓글의 멱등 204 는 기록 안 함) — `details` 에 `taskId`, **본문 없음** | 작성자 또는 MANAGER | `COMMENT` | D-046, D-051 |
 
-`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 19개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음).
+`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 20개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
 
 ### 2.6 `workspaces`
 

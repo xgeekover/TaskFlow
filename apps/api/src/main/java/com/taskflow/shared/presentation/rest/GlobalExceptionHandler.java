@@ -2,6 +2,7 @@ package com.taskflow.shared.presentation.rest;
 
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.shared.domain.RateLimitExceededException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.slf4j.Logger;
@@ -50,7 +51,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .sorted(RequestErrors.FIELD_ORDER)
                 .toList();
         Long currentVersion = ex.currentVersion().isPresent() ? ex.currentVersion().getAsLong() : null;
-        return Problems.response(ex.errorCode(), ex.detail(), fieldErrors, currentVersion, HttpHeaders.EMPTY, request);
+        HttpHeaders headers = new HttpHeaders();
+        if (ex instanceof RateLimitExceededException rateLimited) {
+            // 계약 components.headers.RetryAfter — 다시 시도해도 되는 시점까지 남은 초(1 이상, D-012·D-031)
+            headers.set(HttpHeaders.RETRY_AFTER, Long.toString(rateLimited.retryAfterSeconds()));
+        }
+        return Problems.response(ex.errorCode(), ex.detail(), fieldErrors, currentVersion, headers, request);
     }
 
     @ExceptionHandler(AuthenticationException.class)

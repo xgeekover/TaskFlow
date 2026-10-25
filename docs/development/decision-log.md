@@ -286,6 +286,26 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-054 · Phase 2 게이트(P2-T03·P2-T04·수정 라운드) 결정 · Accepted · 2026-10-25
+- **명도 대비(NFR-085)**: Mantine 라이트 모드의 `--mantine-color-dimmed`(gray.6 #868e96, 흰 바탕 3.32:1)를 **gray.7**(8.18:1)로 재정의(`cssVariablesResolver`), 회색 Alert 안 링크는 indigo.8(5.1:1). E2E axe(serious·critical 0)가 잡은 결함 — 단언을 완화하지 않고 테마를 고쳤다. Modal 헤더의 중복 banner 랜드마크(moderate)는 Phase 8 접근성 점검으로 미룬다.
+- **보안 검토 P2-T04**: CRITICAL/HIGH 없음. S-01(returnTo 정화기가 점 세그먼트 정규화 뒤 `//evil` 을 통과 — React Router 8 이 실제 이동은 막음) **수정**(정규화 뒤 `//` 거부 + 회귀 사례 4개, 가드 제거 시 4건 실패 확인). S-02(재설정 요청의 가입/미가입 응답 시간 미세 차이)는 **위험 수용** — `reset:ip` 10회/시간·`reset:account` 3회/시간으로 통계적 측정이 비현실적, 메일은 커밋 뒤 비동기. S-03(레이트 리밋 키 축출)은 D-053 대로 수용. Java 의존성 취약점 점검은 여전히 미검증.
+- **구성원 추가 거부 감사**(D-053) 구현: `WORKSPACE_MEMBER_ADD_REJECTED` — `recordIndependently`(별도 트랜잭션), 같은 트랜잭션으로 바꾸면 테스트가 실패함을 확인.
+- **E2E 실행 체계**: Playwright `webServer` 배열(API = `e2e/support/start-api.ts` 가 bootJar 를 JDK 21 로 직접 실행 — `JAVA21_HOME` → `JAVA_HOME` → PATH → `java_home` → `~/.gradle/jdks` 탐색, 레이트 리밋 7개 키를 E2E 용으로 상향; Web = `npm run dev`), 로컬은 이미 떠 있는 서버 재사용·CI 는 항상 기동, 재시도 0·CI `failOnFlakyTests`, 실패 시 trace·video·screenshot 보존, 프로젝트 ko(`Asia/Seoul`)·en(`America/New_York`, `@en` 태그). E2E 는 아직 개발 DB(`taskflow`)를 쓴다 — 전용 DB(`taskflow_e2e`)는 테스트 전략 P-10 으로 Phase 3 devops 작업.
+- 프런트 devDependency 추가: `@axe-core/playwright` 4.14.0(MPL-2.0, D-045), `js-yaml` 4.3.2(이미 설치된 전이 의존성을 명시 — 계약 YAML 을 읽는 상한 대조 테스트용).
+
+## D-053 · Phase 2 구현(P2-T01·P2-T02) 중 확정한 것 · Accepted · 2026-10-25
+- **가입 연쇄의 단계 분할**: Phase 2 는 사용자 + PERSONAL 워크스페이스 + OWNER 멤버십까지(`WorkspaceCreated` 동기 이벤트 발행). **기본 프로젝트·기본 상태 4종은 Phase 3** 의 project 모듈이 이 이벤트를 구독해 만든다 — 그때까지 `register` 는 계약 설명(기본 프로젝트 생성)의 일부를 충족하지 못한다(진행 상태 문서에 명시, Phase 3 게이트에서 완성 확인).
+- **로그인 판정은 `LoginService`**(ADR-005 의 `AuthenticationManager` 서술 대체): 세션 주체를 사용자 ID 하나로 고정하고 레이트 리밋·감사를 한 곳에서. 없는 계정은 더미 해시 비교로 응답 시간을 맞추고, `login:*` 키는 실패만 세며 성공 시 되돌린다.
+- **비밀번호 = 이메일 금지**는 대소문자·앞뒤 공백 무시로 판정(결정보다 엄격).
+- **세션 쿠키 직렬화기를 앱이 정의**: Boot 는 내장 서버로 뜰 때만 `server.servlet.session.cookie.*` 를 Spring Session 에 적용한다(MockMvc 에서는 `SESSION`·HttpOnly/SameSite 누락을 실측) — 환경과 무관하게 `TASKFLOW_SESSION`·HttpOnly·SameSite=Lax·Secure(설정/운영 강제).
+- **API 세부**: `sort` 는 반복 파라미터(Spring 의 `List<String>` 쉼표 분할 회피 — `SortParameters`), PATCH·가입 요청은 "생략"과 "명시적 null"을 구분하는 DTO, 본문 없는 POST = 400 `MALFORMED_REQUEST`, 같은 값으로의 PATCH(같은 역할 등)는 200·version 유지·감사 없음, 비밀번호 변경·재설정은 `users.version` 을 올리지 않는다. 이메일은 ASCII 만, trim + 소문자. 이름은 유니코드 공백까지 trim, 공백뿐이면 400 `REQUIRED`.
+- **클라이언트 IP** = `getRemoteAddr()` 만(`server.forward-headers-strategy` 기본 NONE — `X-Forwarded-For` 위조 무효를 테스트로 확인). 운영에서 리버스 프록시 뒤에 둘 때는 `native` + 신뢰 프록시 대역 설정(Phase 8).
+- **구성원 추가 거부 감사**(D-013a 의 "감사 로그로 완화"를 실제로): 미가입 이메일 추가 시도(422 `USER_NOT_REGISTERED`)를 감사 이벤트 `WORKSPACE_MEMBER_ADD_REJECTED`(행위자·워크스페이스·사유 코드, **시도한 이메일은 기록하지 않음**)로 남긴다 — 명세 §2.5 표 추가, P2 보안 수정 라운드에서 구현.
+- **레이트 리밋 저장소** = 인메모리(키 상한 10만, 넘으면 오래된 키 축출 — 대량 키로 다른 키의 카운터를 지울 수 있음: 단일 인스턴스 MVP 위험 수용, 다중 인스턴스·운영 강화는 Phase 8/P2).
+- **테스트 이메일 도메인** = `@example.com`(networknt 의 email format 이 IANA 최상위 도메인을 요구 — 테스트 전략 DI-1 의 `.test` 는 이에 맞춘다). 상한 경계 픽스처는 SQL 로 준비 가능(DI-4 예외), 운영 쿠키 Secure 테스트는 별도 컨텍스트(E-7 예외).
+- **프런트**: Vitest `test.fsModuleCache: false`(기본 모듈 캐시가 `import.meta.glob` 결과를 굳혀 i18n 키 일치·테스트 위치 가드가 새 파일을 못 봄 — 실측), CSRF 재시도는 403 problem 의 `code == CSRF_INVALID` 일 때만 1회, `INVALID_CREDENTIALS` 외 401 = 세션 종료 → `/login?returnTo=`(같은 오리진의 `/` 하나로 시작하는 경로만, `//`·`\`·스킴·제어문자·`/login`·`/register` 거부), 로그인 후 계정 `locale` 우선·언어 변경은 `PATCH /auth/me`, 마지막 선택 워크스페이스는 `localStorage` `taskflow.lastWorkspaceId`, 구성원 목록 URL 은 1부터·API 는 0부터.
+- **재설정 링크 경로 정본** = `/password-reset/confirm#token=…`(프런트 라우트·`PasswordResetMailComposer.CONFIRM_PATH`; ADR-005 예시 정정).
+
 ## D-052 · ADR 수정(P0-T08-ADR) 후속 결정·정정 · Accepted · 2026-10-25
 - **공유 잠금 문법 정정(Queen 오류)**: D-048 A-07·테스트 전략 TS-04 의 `SELECT … FOR SHARE` 는 MariaDB 12.3.3 에서 **ERROR 1064**(ADR 작성자 실측) — MariaDB 는 `LOCK IN SHARE MODE`. 의미(공유 잠금)는 그대로, SQL 표기만 정정. 교훈: MySQL 문법을 MariaDB 에 그대로 쓰지 않는다 — 잠금·윈도·JSON 문법은 실제 서버로 확인.
 - **"구현 채택" 항목 등록**: P1-T06 이식으로 빌드가 이미 강제하는 규칙 — 모듈 허용 목록(AR-07, 간선 42개 = architecture-overview §3.1 = ADR-001 = `ArchitectureRulesTest`), 이벤트 리스너 규칙(AR-11: 동기·같은 트랜잭션, application 계층, `@Async` 금지), 조회 SPI 규칙(AR-15: SPI 구현은 소유 모듈을 되부르지 않음, spi 패키지에는 인터페이스만) — 을 결정으로 승인(architecture-overview §13 P-1·P-3·P-12 → Accepted).

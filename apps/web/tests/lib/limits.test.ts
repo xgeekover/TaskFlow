@@ -1,0 +1,137 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { load } from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+import { LIMITS } from '@/lib/limits';
+
+interface Schema {
+  minLength?: number;
+  maxLength?: number;
+  description?: string;
+  properties?: Record<string, Schema>;
+}
+
+interface Operation {
+  operationId?: string;
+  description?: string;
+  parameters?: { $ref?: string }[];
+}
+
+interface Contract {
+  paths: Record<string, Record<string, Operation>>;
+  components: { schemas: Record<string, Schema>; parameters: Record<string, { schema?: Schema }> };
+}
+
+// The contract itself, read at test time (outside the Vite root, so from disk): when a limit changes there, this test
+// fails until `src/lib/limits.ts` follows. TASKFLOW_CONTRACT_PATH points it at another copy (e.g. to check that a
+// changed limit is caught), like the backend's `taskflow.contract.path`.
+const CONTRACT_PATH =
+  process.env['TASKFLOW_CONTRACT_PATH'] ??
+  resolve(dirname(fileURLToPath(import.meta.url)), '../../../../contracts/openapi.yaml');
+const contract = load(readFileSync(CONTRACT_PATH, 'utf8')) as Contract;
+
+function property(schemaName: string, propertyName: string): Schema {
+  const found = contract.components.schemas[schemaName]?.properties?.[propertyName];
+  if (!found) {
+    throw new Error(`contracts/openapi.yaml has no components.schemas.${schemaName}.properties.${propertyName}`);
+  }
+  return found;
+}
+
+function constraint(schemaName: string, propertyName: string, keyword: 'minLength' | 'maxLength'): number | undefined {
+  return property(schemaName, propertyName)[keyword];
+}
+
+function operation(operationId: string): Operation {
+  for (const pathItem of Object.values(contract.paths)) {
+    for (const candidate of Object.values(pathItem)) {
+      if (typeof candidate === 'object' && candidate.operationId === operationId) {
+        return candidate;
+      }
+    }
+  }
+  throw new Error(`contracts/openapi.yaml has no operation ${operationId}`);
+}
+
+/**
+ * A limit the contract states only in prose (D-012 byte limit, D-048 A-23 count limits): the number captured by
+ * `pattern` in `text`, markdown emphasis and thousands separators removed.
+ */
+function stated(text: string | undefined, pattern: RegExp): number | undefined {
+  const match = pattern.exec((text ?? '').replaceAll('**', ''));
+  return match?.[1] === undefined ? undefined : Number(match[1].replaceAll(',', ''));
+}
+
+/**
+ * Where the contract states each limit of `src/lib/limits.ts` — every request field the forms check with it. Typed as
+ * a complete record, so a new limit does not compile without naming its source.
+ */
+const SOURCES: Record<keyof typeof LIMITS, () => (number | undefined)[]> = {
+  emailMax: () =>
+    ['RegisterRequest', 'LoginRequest', 'PasswordResetRequest', 'AddWorkspaceMemberRequest'].map((schema) =>
+      constraint(schema, 'email', 'maxLength'),
+    ),
+  loginPasswordMax: () => [
+    constraint('LoginRequest', 'password', 'maxLength'),
+    constraint('ChangePasswordRequest', 'currentPassword', 'maxLength'),
+  ],
+  passwordMin: () => [
+    constraint('RegisterRequest', 'password', 'minLength'),
+    constraint('PasswordResetConfirmRequest', 'newPassword', 'minLength'),
+    constraint('ChangePasswordRequest', 'newPassword', 'minLength'),
+  ],
+  passwordMax: () => [
+    constraint('RegisterRequest', 'password', 'maxLength'),
+    constraint('PasswordResetConfirmRequest', 'newPassword', 'maxLength'),
+    constraint('ChangePasswordRequest', 'newPassword', 'maxLength'),
+  ],
+  passwordMaxBytes: () => [stated(property('RegisterRequest', 'password').description, /UTF-8 (\d+)바이트/)],
+  displayNameMax: () => [
+    constraint('RegisterRequest', 'displayName', 'maxLength'),
+    constraint('UpdateCurrentUserRequest', 'displayName', 'maxLength'),
+  ],
+  timeZoneMax: () => [
+    constraint('RegisterRequest', 'timeZone', 'maxLength'),
+    constraint('UpdateCurrentUserRequest', 'timeZone', 'maxLength'),
+  ],
+  workspaceNameMax: () => [
+    constraint('CreateWorkspaceRequest', 'name', 'maxLength'),
+    constraint('UpdateWorkspaceRequest', 'name', 'maxLength'),
+  ],
+  workspaceDescriptionMax: () => [
+    constraint('CreateWorkspaceRequest', 'description', 'maxLength'),
+    constraint('UpdateWorkspaceRequest', 'description', 'maxLength'),
+  ],
+  searchQueryMax: () => {
+    const usesSearchQuery = operation('listWorkspaceMembers').parameters?.some(
+      (parameter) => parameter.$ref === '#/components/parameters/SearchQuery',
+    );
+    return [usesSearchQuery ? contract.components.parameters['SearchQuery']?.schema?.maxLength : undefined];
+  },
+  workspacesPerUserMax: () => [
+    stated(operation('listWorkspaces').description, /소속 워크스페이스는 최대 ([\d,]+)개/),
+    stated(operation('createWorkspace').description, /소속 워크스페이스는 최대 ([\d,]+)개/),
+    stated(operation('addWorkspaceMember').description, /소속 워크스페이스 최대 ([\d,]+)개/),
+  ],
+  workspaceMembersMax: () => [
+    stated(operation('addWorkspaceMember').description, /워크스페이스 구성원 최대 ([\d,]+)명/),
+  ],
+};
+
+describe('input limits match contracts/openapi.yaml', () => {
+  it('names a contract source for every limit', () => {
+    expect(Object.keys(SOURCES).sort()).toEqual(Object.keys(LIMITS).sort());
+  });
+
+  it.each(Object.keys(SOURCES) as (keyof typeof LIMITS)[])('%s', (key) => {
+    const values = SOURCES[key]();
+    expect(values.length).toBeGreaterThan(0);
+    for (const value of values) {
+      expect(value, `contract value for ${key}`).toBe(LIMITS[key]);
+    }
+  });
+});

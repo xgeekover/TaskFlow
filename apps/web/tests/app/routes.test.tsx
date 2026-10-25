@@ -1,23 +1,30 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { changeLanguage } from '@/i18n/i18n';
 import koErrors from '@/i18n/ko/errors.json';
 import koPages from '@/i18n/ko/pages.json';
 
+import { installFakeApi, json } from '../support/fake-api';
+import { meAsMember, memberPage, PERSONAL_WORKSPACE, teamWorkspace, USER } from '../support/fixtures';
 import { renderRoute, withRootRoute } from '../test-utils';
+
+const PROJECT = '/projects/0192f5d0-0000-7000-8000-000000000002';
+const TEAM = teamWorkspace();
 
 describe('routing', () => {
   beforeEach(async () => {
     await changeLanguage('ko');
   });
 
-  it('shows the login placeholder at /login', async () => {
+  it('shows the sign-in screen at /login when signed out', async () => {
+    installFakeApi({ user: null });
     renderRoute('/login');
 
     expect(await screen.findByRole('heading', { level: 1, name: '로그인' })).toBeInTheDocument();
-    expect(screen.getByText('준비 중 (Phase 2)')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '이메일' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: '언어' })).toBeInTheDocument();
+    expect(document.title).toBe('로그인 · TaskFlow');
   });
 
   it('shows the 404 screen for an unknown path', async () => {
@@ -29,27 +36,35 @@ describe('routing', () => {
     expect(screen.getByRole('link', { name: koErrors.notFound.goHome })).toHaveAttribute('href', '/');
   });
 
-  // Requirements §10: every screen has a registered route (placeholder until its phase).
+  // Requirements §10: every screen has a registered route. Signed-out screens first.
   it.each([
-    ['/login', koPages.login.title, 2],
-    ['/register', koPages.register.title, 2],
-    ['/password-reset', koPages.passwordReset.title, 2],
-    ['/password-reset/confirm', koPages.passwordResetConfirm.title, 2],
+    ['/login', koPages.login.title],
+    ['/register', koPages.register.title],
+    ['/password-reset', koPages.passwordReset.title],
+    ['/password-reset/confirm', koPages.passwordResetConfirm.title],
+  ])('registers %s for signed-out visitors', async (path, title) => {
+    installFakeApi({ user: null });
+    renderRoute(path);
+
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · TaskFlow`);
+  });
+
+  // Signed-in screens still waiting for their phase show a placeholder (no fake data).
+  it.each([
     ['/', koPages.dashboard.title, 7],
     ['/my-tasks', koPages.myTasks.title, 7],
-    ['/workspaces', koPages.workspaces.title, 2],
-    ['/workspaces/0192f5d0-0000-7000-8000-000000000001', koPages.workspaceDetail.title, 2],
-    ['/projects', koPages.projects.title, 3],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002', koPages.projectOverview.title, 3],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002/list', koPages.projectTaskList.title, 5],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002/board', koPages.projectBoard.title, 5],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002/timeline', koPages.projectTimeline.title, 5],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002/milestones', koPages.projectMilestones.title, 5],
-    ['/projects/0192f5d0-0000-7000-8000-000000000002/settings/fields', koPages.projectFieldSettings.title, 4],
+    [`/workspaces/${TEAM.id}/projects`, koPages.projects.title, 3],
+    [PROJECT, koPages.projectOverview.title, 3],
+    [`${PROJECT}/list`, koPages.projectTaskList.title, 5],
+    [`${PROJECT}/board`, koPages.projectBoard.title, 5],
+    [`${PROJECT}/timeline`, koPages.projectTimeline.title, 5],
+    [`${PROJECT}/milestones`, koPages.projectMilestones.title, 5],
+    [`${PROJECT}/settings/fields`, koPages.projectFieldSettings.title, 4],
     ['/tasks/0192f5d0-0000-7000-8000-000000000003', koPages.taskDetail.title, 3],
     ['/notifications', koPages.notifications.title, 6],
-    ['/settings', koPages.settings.title, 2],
-  ])('registers %s', async (path, title, phase) => {
+  ])('registers %s for signed-in users', async (path, title, phase) => {
+    installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     renderRoute(path);
 
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
@@ -57,14 +72,42 @@ describe('routing', () => {
     expect(document.title).toBe(`${title} · TaskFlow`);
   });
 
+  it.each([
+    ['/workspaces', koPages.workspaces.title],
+    ['/settings', koPages.settings.title],
+  ])('registers %s (built in Phase 2)', async (path, title) => {
+    installFakeApi();
+    renderRoute(path);
+
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+  });
+
+  it('registers /workspaces/:workspaceId', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    api.on('GET', '/workspaces/:workspaceId', json(TEAM));
+    api.on('GET', '/workspaces/:workspaceId/members', json(memberPage([meAsMember()])));
+    renderRoute(`/workspaces/${TEAM.id}`);
+
+    expect(await screen.findByRole('heading', { level: 1, name: TEAM.name })).toBeInTheDocument();
+  });
+
+  it('sends /projects to the project list of the current workspace (FR-011)', async () => {
+    installFakeApi();
+    const { router } = renderRoute('/projects');
+
+    expect(await screen.findByRole('heading', { level: 1, name: koPages.projects.title })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/workspaces/${USER.personalWorkspaceId}/projects`);
+  });
+
   it('marks the current section in the main navigation without relying on colour', async () => {
-    renderRoute('/projects/0192f5d0-0000-7000-8000-000000000002/board');
+    installFakeApi();
+    renderRoute(`${PROJECT}/board`);
     await screen.findByRole('heading', { level: 1, name: koPages.projectBoard.title });
 
     const navigation = screen.getByRole('navigation', { name: '주 메뉴' });
-    const current = navigation.querySelector('[aria-current="page"]');
-    expect(current).toHaveTextContent('프로젝트');
-    expect(navigation.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    await waitFor(() => expect(navigation.querySelectorAll('[aria-current="page"]')).toHaveLength(1));
+    expect(navigation.querySelector('[aria-current="page"]')).toHaveTextContent('프로젝트');
   });
 
   it('shows a human-readable error screen instead of the router default', async () => {

@@ -23,11 +23,12 @@ import java.util.Map;
  * <table>
  *   <caption>매핑</caption>
  *   <tr><th>입력</th><th>FieldErrorCode</th></tr>
- *   <tr><td>NotNull, NotBlank, NotEmpty, 필수 파라미터·파트 누락, JSON null 금지</td><td>REQUIRED</td></tr>
+ *   <tr><td>NotNull, NotBlank, NotEmpty, NotBlankText(유니코드 공백뿐), 필수 파라미터·파트 누락, JSON null 금지</td>
+ *       <td>REQUIRED</td></tr>
  *   <tr><td>Size, Length, CodePointLength — 값이 min 보다 작음 / 그 밖(max 초과)</td><td>TOO_SHORT / TOO_LONG</td></tr>
  *   <tr><td>Min, Max, DecimalMin, DecimalMax, Positive, PositiveOrZero, Negative, NegativeOrZero, Digits, Range,
  *       Past, PastOrPresent, Future, FutureOrPresent</td><td>OUT_OF_RANGE</td></tr>
- *   <tr><td>Pattern, Email, URL, UUID, 타입 변환 실패(enum 제외)</td><td>INVALID_FORMAT</td></tr>
+ *   <tr><td>Pattern, Email, URL, UUID, EmailAddress, TimeZoneId, 타입 변환 실패(enum 제외)</td><td>INVALID_FORMAT</td></tr>
  *   <tr><td>enum 으로의 변환 실패, 다형 타입 ID 오류</td><td>INVALID_VALUE</td></tr>
  *   <tr><td>UniqueElements</td><td>DUPLICATE</td></tr>
  *   <tr><td>계약에 없는 JSON 속성</td><td>UNKNOWN_FIELD</td></tr>
@@ -67,7 +68,11 @@ final class FieldErrorCodes {
             entry("UUID", INVALID_FORMAT),
             // DataBinder 의 타입 변환 실패 코드 (enum 대상이면 INVALID_VALUE — forTypeMismatch)
             entry("typeMismatch", INVALID_FORMAT),
-            entry("UniqueElements", DUPLICATE));
+            entry("UniqueElements", DUPLICATE),
+            // 이 프로젝트의 제약(shared.presentation.rest.validation) — 계약 pattern '\S'·format: email·IANA 시간대
+            entry("NotBlankText", REQUIRED),
+            entry("EmailAddress", INVALID_FORMAT),
+            entry("TimeZoneId", INVALID_FORMAT));
 
     /** 길이·개수 제약 — 위반 값이 {@code min} 보다 작으면 TOO_SHORT, 아니면(= max 초과) TOO_LONG. */
     static final Map<String, LengthMeasure> LENGTH_CONSTRAINTS = Map.of(

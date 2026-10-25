@@ -8,10 +8,34 @@
   "header": {
     "notifications": "Notifications",
     "userMenu": "User menu",
-    "accountSettings": "Account & language settings"
+    "accountSettings": "Account & language settings",
+    "signOut": "Sign out"
   },
   "placeholder": {
     "status": "Coming soon (Phase {{phase}})",
     "description": "This screen is not implemented yet. It is planned for Phase {{phase}}."
+  },
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "retry": "Try again",
+    "goHome": "Go to dashboard"
+  },
+  "conflict": {
+    "title": "Changed somewhere else first",
+    "description": "Nothing was saved because someone else (or another tab) changed this first. The latest version has been loaded. You can apply your changes on top of it again, or discard them.",
+    "reapply": "Apply my changes again",
+    "discard": "Discard my changes"
+  },
+  "inaccessible": {
+    "title": "Not found, or you don't have access",
+    "description": "The address may be wrong, or you may not have permission to see this."
+  },
+  "loadFailed": "This could not be loaded.",
+  "pagination": {
+    "previous": "Previous page",
+    "next": "Next page",
+    "page": "Page {{page}}"
   }
 }

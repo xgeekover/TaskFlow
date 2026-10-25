@@ -1,0 +1,80 @@
+{
+  "type": {
+    "PERSONAL": "Personal",
+    "TEAM": "Team"
+  },
+  "role": {
+    "OWNER": "Owner",
+    "ADMIN": "Admin",
+    "MEMBER": "Member"
+  },
+  "personalName": "Personal workspace",
+  "typeLabel": "Type: {{type}}",
+  "myRole": "My role: {{role}}",
+  "memberCount_one": "{{count}} member",
+  "memberCount_other": "{{count}} members",
+  "list": {
+    "description": "The workspaces you belong to. Only you use your personal workspace; in team workspaces you work with other members.",
+    "create": "Create team workspace",
+    "justCreated": "New",
+    "teamEmptyTitle": "No team workspaces yet",
+    "teamEmptyDescription": "Create a team workspace to manage projects together with your colleagues."
+  },
+  "create": {
+    "title": "Create team workspace",
+    "name": "Name",
+    "description": "Description",
+    "descriptionHint": "Optional (up to {{workspaceDescriptionMax}} characters).",
+    "submit": "Create",
+    "success": "Workspace '{{name}}' created.",
+    "limitExceeded": "You already belong to {{workspacesPerUserMax}} workspaces (your personal workspace included), so you can't create another one."
+  },
+  "detail": {
+    "infoTitle": "Details",
+    "name": "Name",
+    "description": "Description",
+    "noDescription": "No description.",
+    "saved": "Workspace details saved.",
+    "readOnlyHint": "Only owners and admins can change the name and description.",
+    "personalHint": "Your personal workspace is just for you. To work with others, create a team workspace."
+  },
+  "members": {
+    "title": "Members",
+    "search": "Search members",
+    "searchPlaceholder": "Name or email",
+    "add": "Add member",
+    "tableCaption": "Member list",
+    "columnName": "Name",
+    "columnEmail": "Email",
+    "columnRole": "Role",
+    "columnJoinedAt": "Joined",
+    "you": "You",
+    "roleFor": "Role of {{name}}",
+    "roleChanged": "{{name}} is now '{{role}}'.",
+    "noResults": "No members match your search.",
+    "clearSearch": "Clear search",
+    "manageHint": "Only owners and admins can add members and change roles.",
+    "ownerOnlyHint": "Only owners can make someone an owner or change an owner's role.",
+    "personalRestricted": "You can't add members or change roles in a personal workspace. To work with others, create a team workspace.",
+    "goToWorkspaces": "Go to workspaces",
+    "pagination": "Member list pages",
+    "total_one": "{{count}} member in total",
+    "total_other": "{{count}} members in total"
+  },
+  "addMember": {
+    "title": "Add member",
+    "email": "Email",
+    "emailHint": "Enter the email of someone who already has an account. No invitation email is sent.",
+    "role": "Role",
+    "submit": "Add",
+    "success": "{{name}} was added as a member.",
+    "limitExceeded": "The workspace already has {{workspaceMembersMax}} members, or this person already belongs to {{workspacesPerUserMax}} workspaces."
+  },
+  "switcher": {
+    "label": "Current workspace",
+    "personalGroup": "Personal",
+    "teamGroup": "Team",
+    "loadFailed": "Couldn't load your workspaces.",
+    "nothingFound": "No matching workspace"
+  }
+}

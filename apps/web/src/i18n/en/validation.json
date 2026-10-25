@@ -1,0 +1,21 @@
+{
+  "invalid": "This value is invalid.",
+  "emailRequired": "Enter your email.",
+  "emailInvalid": "Enter a valid email address.",
+  "emailTooLong": "The email must be at most {{emailMax}} characters.",
+  "passwordRequired": "Enter your password.",
+  "passwordTooLong": "The password must be at most {{loginPasswordMax}} characters.",
+  "currentPasswordRequired": "Enter your current password.",
+  "passwordLength": "The password must be {{passwordMin}}–{{passwordMax}} characters.",
+  "passwordBytes": "The password is too long: it must be at most {{passwordMaxBytes}} bytes in UTF-8 (a Korean character takes 3 bytes).",
+  "passwordSameAsEmail": "The password must be different from your email.",
+  "passwordConfirmRequired": "Enter the password again.",
+  "passwordMismatch": "The passwords don't match.",
+  "displayNameRequired": "Enter a display name.",
+  "displayNameTooLong": "The display name must be at most {{displayNameMax}} characters.",
+  "timeZoneRequired": "Choose a time zone.",
+  "timeZoneInvalid": "Choose a time zone from the list.",
+  "workspaceNameRequired": "Enter a name.",
+  "workspaceNameTooLong": "The name must be at most {{workspaceNameMax}} characters.",
+  "workspaceDescriptionTooLong": "The description must be at most {{workspaceDescriptionMax}} characters."
+}

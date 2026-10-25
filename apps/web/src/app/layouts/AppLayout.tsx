@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
 import { BellIcon } from '@/components/icons';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { SkipLink } from '@/components/SkipLink';
+import { AccountLanguageSwitcher } from '@/features/account/AccountLanguageSwitcher';
+import { RequireAuth } from '@/features/auth/guards';
 
 import { MainNavigation } from './MainNavigation';
 import { UserMenu } from './UserMenu';
@@ -13,8 +14,17 @@ import { UserMenu } from './UserMenu';
 const NAVBAR_ID = 'app-navbar';
 const MAIN_CONTENT_ID = 'main-content';
 
-/** Signed-in application shell: header, main navigation (collapsible below the `sm` breakpoint) and content. */
+/** Signed-in application shell. Nothing inside renders until a session is confirmed (`RequireAuth`). */
 export function AppLayout() {
+  return (
+    <RequireAuth>
+      <AppShellLayout />
+    </RequireAuth>
+  );
+}
+
+/** Header, main navigation (collapsible below the `sm` breakpoint) and content. */
+function AppShellLayout() {
   const { t } = useTranslation();
   const { t: tNav } = useTranslation('nav');
   const theme = useMantineTheme();
@@ -29,7 +39,7 @@ export function AppLayout() {
   return (
     <AppShell
       header={{ height: 56 }}
-      navbar={{ width: 240, breakpoint: 'sm', collapsed: { mobile: !navOpened } }}
+      navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !navOpened } }}
       padding="md"
     >
       <SkipLink targetId={MAIN_CONTENT_ID} />
@@ -51,7 +61,7 @@ export function AppLayout() {
             </Anchor>
           </Group>
           <Group gap={6} wrap="nowrap">
-            <LanguageSwitcher />
+            <AccountLanguageSwitcher />
             <ActionIcon
               component={Link}
               to="/notifications"

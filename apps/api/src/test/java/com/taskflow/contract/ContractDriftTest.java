@@ -59,6 +59,21 @@ class ContractDriftTest extends IntegrationTest {
         assertThat(missing).as("계약에 x-taskflow-status: implemented 로 표시됐지만 실제 매핑이 없다").isEmpty();
     }
 
+    /**
+     * 게이트 ② 역방향(테스트 전략 P-03): 실제로 매핑된 오퍼레이션이 계약에서 아직 {@code planned} 면 표시 갱신 누락이다 — 구현한
+     * 작업이 같은 변경에서 {@code implemented} 로 바꿔야 한다(README §12).
+     */
+    @Test
+    void mappedOperationsAreMarkedImplemented() throws IOException {
+        OpenApiContract contract = OpenApiContract.loadOrSkip();
+
+        Set<String> unmarked = new TreeSet<>(ImplementedEndpoints.of(handlerMapping));
+        unmarked.retainAll(contract.operations());
+        unmarked.removeAll(contract.implementedOperations());
+
+        assertThat(unmarked).as("매핑돼 있는데 계약은 x-taskflow-status: planned — implemented 로 바꿔야 한다").isEmpty();
+    }
+
     @Test
     void errorCodesMatchTheContract() throws IOException {
         OpenApiContract contract = OpenApiContract.loadOrSkip();

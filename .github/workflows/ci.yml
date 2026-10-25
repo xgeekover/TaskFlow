@@ -1,10 +1,11 @@
 # =============================================================================
 # TaskFlow CI
 #
-# 서로 독립인 잡 3개가 병렬로 돈다.
+# 서로 독립인 잡 4개가 병렬로 돈다.
 #   web      — apps/web : npm ci → lint → typecheck → test → build (+ npm audit 의존성 점검)
 #   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용)
 #   contract — contracts/openapi.yaml 린트 (Redocly CLI)
+#   e2e      — 실제 스택 Playwright: compose(MariaDB·Mailpit) + API jar(JDK 21) + Vite dev 서버 (testing-strategy §3.4)
 #
 # 액션 버전: 2026-10-25 GitHub API(releases/latest)로 최신 메이저를 확인해 메이저 태그로 고정했다.
 #   actions/checkout v7 (7.0.1) · actions/setup-node v7 (7.1.0) · actions/setup-java v6 (6.1.0)
@@ -162,3 +163,79 @@ jobs:
         env:
           REDOCLY_TELEMETRY: "off"
         run: npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml
+
+  e2e:
+    name: e2e (Playwright · compose DB + API jar + Vite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 로컬과 같은 docker-compose.yml — MariaDB 는 공용 설정 deploy/docker/mariadb/conf.d/taskflow.cnf(D-035)를 마운트한다.
+      # .env 가 없으므로 compose 와 API 모두 개발 기본값(D-036)으로 붙는다. Mailpit 은 재설정 메일 확인에 쓴다.
+      - name: MariaDB·Mailpit 기동 (compose)
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Temurin 21 설치
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Gradle 설정 (basic 캐시)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      # 테스트는 api 잡이 돌린다 — 여기서는 실행할 boot jar 만 만든다. 경로를 E2E_API_JAR 로 넘기면
+      # e2e/support/start-api.ts 가 Gradle 을 다시 부르지 않고 그 jar 를 JDK 21(setup-java 의 JAVA_HOME)로 띄운다.
+      - name: API jar 빌드
+        working-directory: apps/api
+        run: |
+          ./gradlew bootJar
+          jar="$(find "$PWD/build/libs" -name '*.jar' ! -name '*-plain.jar' -print -quit)"
+          test -n "$jar"
+          echo "E2E_API_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: Node 24 설치 (npm 캐시)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: 의존성 설치
+        working-directory: apps/web
+        run: npm ci
+
+      # package-lock 의 @playwright/test 버전에 맞는 Chromium 과 그 OS 의존 패키지만 받는다.
+      - name: Playwright Chromium 설치
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+
+      # Playwright webServer 가 API(jar · E2E 레이트 리밋 상향 — 리밋은 켠 채로)와 Vite dev 서버(:5173, /api → :8090)를
+      # 띄우고 헬스를 기다린다. CI 는 떠 있는 서버를 재사용하지 않고(reuseExistingServer: false) 재시도 없이(retries: 0,
+      # failOnFlakyTests) ko 전체 + en(@en 태그) 을 돈다.
+      - name: E2E (ko + en)
+        working-directory: apps/web
+        env:
+          E2E_API_LOG: ${{ github.workspace }}/logs/e2e-api.log
+        run: npm run e2e
+
+      - name: E2E 리포트·trace·API 로그 업로드 (실패 시)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+            logs/e2e-api.log
+          retention-days: 7
+
+      - name: compose 로그 (실패 시)
+        if: failure()
+        run: docker compose logs --no-color --tail 200

@@ -43,3 +43,34 @@ export function UserIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+export function TeamIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.5a3.5 3.5 0 0 1 0 7" />
+      <path d="M18 14a6.5 6.5 0 0 1 3.5 6" />
+    </StrokeIcon>
+  );
+}
+
+export function AlertIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5.5" />
+      <path d="M12 16.5h.01" />
+    </StrokeIcon>
+  );
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5.5" />
+      <path d="M12 7.5h.01" />
+    </StrokeIcon>
+  );
+}

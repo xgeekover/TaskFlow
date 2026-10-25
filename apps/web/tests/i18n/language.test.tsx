@@ -8,6 +8,7 @@ import { AppProviders } from '@/app/providers/AppProviders';
 import { LANGUAGE_STORAGE_KEY } from '@/i18n/config';
 import { changeLanguage, getCurrentLanguage } from '@/i18n/i18n';
 
+import { installFakeApi } from '../support/fake-api';
 import { renderRoute } from '../test-utils';
 
 describe('language switching', () => {
@@ -23,6 +24,7 @@ describe('language switching', () => {
   });
 
   it('switches the screen from Korean to English and remembers the choice', async () => {
+    installFakeApi({ user: null });
     const user = userEvent.setup();
     renderRoute('/login');
     expect(await screen.findByRole('heading', { level: 1, name: '로그인' })).toBeInTheDocument();
@@ -30,7 +32,7 @@ describe('language switching', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: '언어' }), 'en');
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
-    expect(screen.getByText('Coming soon (Phase 2)')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Email' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
     expect(screen.queryByRole('heading', { name: '로그인' })).not.toBeInTheDocument();
     expect(document.documentElement).toHaveAttribute('lang', 'en');

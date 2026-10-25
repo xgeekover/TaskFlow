@@ -126,7 +126,7 @@
 
 | # | 규칙 |
 |---|---|
-| DI-1 고유 데이터 | 테스트마다 자기 사용자·워크스페이스·프로젝트를 만든다. 이메일은 `<용도>-<UUIDv7 앞 12자>@taskflow.test` (`.test` 는 예약 최상위 도메인이라 실제로 배달될 수 없다), 이름에도 같은 접미사 |
+| DI-1 고유 데이터 | 테스트마다 자기 사용자·워크스페이스·프로젝트를 만든다. 이메일은 `<용도>-<UUIDv7 앞 12자>@example.com`(**D-053 으로 변경** — 계약 응답 검증기 networknt 의 email 형식이 IANA 최상위 도메인을 요구해 `.test` 는 응답 검증에서 실패; `example.com` 도 배달되지 않는 예약 도메인. E2E 는 `e2e-*@taskflow.test` 를 계속 쓴다 — 백엔드는 둘 다 받는다), 이름에도 같은 접미사 |
 | DI-2 공유 가변 픽스처 금지 | `static` 사용자, 클래스 간 공유 시드 SQL, 실행 순서 의존 금지. 클래스 단위 공유 픽스처 (`@TestInstance(PER_CLASS)` + `@BeforeAll`) 는 **읽기 전용일 때만** 허용 — 성공 (변경) 하는 셀은 셀마다 새 대상 리소스를 만든다 |
 | DI-3 전역 단언 금지 | "사용자 수 = 3" 같은 DB 전체 단언 금지. 단언은 자기 워크스페이스·프로젝트 ID 로 범위를 좁힌다. 목록·대시보드는 접근 범위 자체가 격리를 제공한다 |
 | DI-4 준비는 공개 경로로 | Given 은 application 공개 API 를 부르는 테스트 헬퍼 (`com.taskflow.support.Fixtures`) 나 `TestApi` 로 만든다. 원시 SQL 은 마이그레이션 테스트·성능 시드·E-17 트리거, 그리고 **잠금 검증용 별도 커넥션** (TS-04·TS-08 — 앱도 만들 수 있는 상태를 잠근 채 만든다) 에서만 — 앱이 만들 수 없는 상태로 "불가능한 상황" 을 테스트하지 않게. 단언에서 DB 행을 SQL 로 읽는 것 (값 테이블·활동 이력 확인) 은 허용 |
@@ -137,6 +137,8 @@
 | DI-9 E2E | 테스트마다 사용자를 새로 가입시킨다: `e2e-<흐름>-<실행ID>-<worker>-<n>@taskflow.test`. 선행 데이터는 UI 가 아니라 API 헬퍼로 만든다 (§3.4). 세션 파일 (`storageState`) 을 테스트 사이에 공유하지 않는다. 정리: 테스트별 삭제 없음 — E2E 전용 DB 를 전체 실행 전에 새로 만든다 (P-10). 남은 데이터는 실행 ID 접두사로 식별한다 |
 
 ### 3.4 E2E 환경 (로컬 스택)
+
+> **Phase 2 반영(2026-10-25, P2-T03 → Queen 기록)**: 아래 ⚠ 항목(`webServer`·`timezoneId`·screenshot·video·`failOnFlakyTests`)은 **적용 완료**. `webServer` 는 배열 — API 는 `e2e/support/start-api.ts`(bootJar 를 JDK 21 로 직접 실행, E2E 용 레이트 리밋 상향), Web 은 `npm run dev`; 반복 실행용 `npm run e2e:api`. 지원 파일 `e2e/support/{start-api,api,fixtures,i18n,mail}.ts`. en 프로젝트 시간대는 `America/New_York`. axe(`@axe-core/playwright` 4.14.0)는 Phase 5 가 아니라 **Phase 2 부터** 연결(serious/critical 0 단언). 실행: `docker compose up -d --wait` → `cd apps/web && npm run e2e`. E2E 전용 DB(P-10)는 아직 없음 — 개발 DB 에 `e2e-*` 계정이 남는다(Phase 3 devops).
 
 ```
 Playwright ─▶ Web :5173 (Vite dev) 또는 :4173 (vite preview) ─ /api 프록시 ─▶ API :8090 (Spring Boot) ─▶ MariaDB 12.3 :3306 (compose)
@@ -220,7 +222,7 @@ E2E 자동 감시 (위반하면 그 테스트가 실패한다):
 | 아키텍처 | `com.taskflow.architecture` | **`ArchitectureRulesTest`** 하나 (D-047 — 규칙 번호 AR-01 ~ AR-15 는 ADR-002, §9) — 구현됨 (P1-T06, `@ArchTest` 19개) | 없음 | backend-engineer (P1-T01·P1-T06) |
 | 계약 | `com.taskflow.contract` | 구현됨: `ContractDriftTest` (게이트 ①②④), `ContractDriftGateTest` (판정 로직), `ContractSecurityCrossCheckTest` (P-18 — P1-T06), `ProblemContractConformanceTest` (Problem 응답 ⊆ 계약 스키마 — P1-T06), 지원 `OpenApiContract`·`ImplementedEndpoints`·`ProblemContract`. 추가 예정: `<검사>ContractTest` (§7) | `IntegrationTest` | backend-engineer, 규칙은 §7 |
 | 성능 | `com.taskflow.performance` | `<대상>PerformanceTest` + `@Tag("performance")` | `HttpIntegrationTestBase` | qa-engineer (Phase 5·7) |
-| 테스트 지원 | `com.taskflow.support` | 있음: `IntegrationTest`, `MariaDbTestContainer`, `TestcontainersConfiguration`, `web.SpaCsrf`, `web.SessionProbeFilter`, `web.TestSupportController` (`test-support` 프로필 전용 — §2.3). 예정: `HttpIntegrationTestBase`, `TestApi`, `Fixtures`, `ProblemAssertions`, `TestClocks`, `SqlStatementCounter`, `FailureTriggers` | — | backend-engineer, qa 기여 |
+| 테스트 지원 | `com.taskflow.support` | 있음: `IntegrationTest`, `MariaDbTestContainer`, `TestcontainersConfiguration`, `web.SpaCsrf`, `web.TestSupportController`, `api.TestApi`(계약 응답 검증·오류 코드 관측 — P2-T01), `contract.ContractValidator`, `mail.RecordingEmailSender` (`SessionProbeFilter` 는 P2-T01 에서 삭제) (`test-support` 프로필 전용 — §2.3). 예정: `HttpIntegrationTestBase`, `TestApi`, `Fixtures`, `ProblemAssertions`, `TestClocks`, `SqlStatementCounter`, `FailureTriggers` | — | backend-engineer, qa 기여 |
 
 - 운영 코드용 ArchUnit 규칙은 테스트 클래스를 가져오지 않는다 (`ImportOption.DoNotIncludeTests`) — 모듈 루트 패키지에 있는 통합 테스트가 계층 규칙에 걸리지 않게.
 - 메서드 이름은 영어 camelCase 문장: `returns404WhenRequesterBelongsToAnotherWorkspace`, `rejectsDuplicateParticipantIds`, `keepsCompletedAtNullWhenMovedToCancelled`. `@DisplayName` 은 선택 (쓰면 한국어 문장도 가능).

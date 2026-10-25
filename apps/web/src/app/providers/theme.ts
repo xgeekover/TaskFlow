@@ -1,4 +1,4 @@
-import { createTheme } from '@mantine/core';
+import { type CSSVariablesResolver, createTheme } from '@mantine/core';
 
 /**
  * Minimal design tokens. Shade 7 is the light-scheme primary because indigo.6
@@ -15,4 +15,14 @@ export const theme = createTheme({
   headings: {
     fontWeight: '700',
   },
+});
+
+/**
+ * Mantine's light-scheme `dimmed` text (gray.6 #868e96) is only 3.32:1 on white — below the WCAG AA 4.5:1 for body
+ * text (NFR-085, found by the E2E axe check in P2-T03). gray.7 (#495057) reaches 8.18:1 and stays visibly secondary.
+ */
+export const cssVariablesResolver: CSSVariablesResolver = (resolvedTheme) => ({
+  variables: {},
+  light: { '--mantine-color-dimmed': resolvedTheme.colors.gray[7] ?? '#495057' },
+  dark: {},
 });

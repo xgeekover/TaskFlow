@@ -93,6 +93,21 @@
 - **Phase 7** — BE: dashboard(overview·my-tasks·overdue·project). FE: 통합 대시보드·내 업무. E2E 11.
 - **Phase 8** — 전체 회귀·보안 검토·성능 점검·ko/en 전체 화면 검증·컨테이너 이미지·compose 풀스택·CI·설치/운영/백업 문서·릴리스 체크리스트. E2E 12·13.
 
+## 5A. Phase 2 작업 카드 (인증·워크스페이스) — 2026-10-25 상세화
+
+대상 오퍼레이션 16개(계약 `x-taskflow-phase: 2`): identity — `getCsrfToken`, `register`, `login`, `logout`, `getCurrentUser`, `updateCurrentUser`, `changePassword`, `requestPasswordReset`, `confirmPasswordReset` / workspace — `listWorkspaces`, `createWorkspace`, `getWorkspace`, `updateWorkspace`, `listWorkspaceMembers`, `addWorkspaceMember`, `updateWorkspaceMember`. (구성원 제거·팀은 프로젝트 정리 절차가 필요해 Phase 3.)
+
+| ID | 목표 | 담당 | 선행 | 수정 가능 | 테스트 명령 | 완료 조건 |
+|---|---|---|---|---|---|---|
+| P2-T01 | 백엔드 identity·workspace: Spring Session JDBC, 위 16개 오퍼레이션, 레이트 리밋(D-047, 한도는 설정값 — E2E 용 상향 가능), 메일(재설정, 커밋 뒤 발송, ko/en), 감사 이벤트, `WorkspaceAccessService`, 가입 → PERSONAL 워크스페이스(동기 이벤트), 계약 게이트 ③(응답 스키마 검증)·P-20(오퍼레이션별 오류 코드) 도입, 구현 오퍼레이션 `implemented` 전환 | backend-engineer | Phase 1 | `apps/api/**`(마이그레이션 제외 — 스키마 변경 필요 시 보고), `contracts/openapi.yaml` 의 대상 16개 `x-taskflow-status` 값만 | `./gradlew build` | 전체 녹색, 오퍼레이션별 정상·오류·권한 부정 테스트, 응답이 계약 스키마와 일치 |
+| P2-T02 | 프런트 인증·워크스페이스: CSRF 부트스트랩·재시도, 인증 상태·가드·401 처리, 로그인·가입·재설정 요청/확정·계정 설정(언어·시간대·비밀번호 변경)·워크스페이스 목록/생성/관리(구성원·역할) 화면, 오류 코드 → 메시지 소진 매핑, ko/en | frontend-engineer | Phase 1 | `apps/web/**`(e2e 제외) | `npm run lint && npm run typecheck && npm run test && npm run build` | 4명령 통과, 화면 상태(로딩·빈·오류·403/404·409·429) 처리, RTL 테스트 |
+| P2-T03 | E2E-01(가입·로그인·로그아웃, ko + `@en`)·E2E-03(팀 워크스페이스 생성·구성원 추가·역할), 실제 스택(compose DB + bootRun + Vite)으로 실행하는 Playwright 설정, CI e2e 잡 | qa-engineer | P2-T01, P2-T02 | `apps/web/e2e/**`, `apps/web/playwright.config.ts`, `.github/workflows/ci.yml`(e2e 잡 — 예외 허용) | `npm run e2e` | 두 흐름 통과(재시도 없이), axe 위반 0(심각·중대) |
+| P2-T04 | Phase 2 보안 검토(반증형): CSRF·세션 고정·로그아웃/재설정 후 세션 무효·IDOR·역할·레이트 리밋·계정 열거·감사 롤백 함정 | security-reviewer | P2-T01 | `apps/api/src/test/java/com/taskflow/security/**`, `docs/development/security-review.md` | `./gradlew test --tests 'com.taskflow.security.*'` | CONFIRMED 결함 0(또는 수정 완료), 부정 테스트 실행 기록 |
+| P2-T05 | 통합 검증·게이트·문서 갱신·커밋 | Queen | P2-T01~T04 | Queen 소유 | 전체 재실행 | Phase 2 게이트(원본 §11) 기록 |
+
+- 병렬: P2-T01 ∥ P2-T02(디렉터리 분리). 이어서 P2-T03 ∥ P2-T04. 결함은 원 작업자에게 되돌린다.
+- Phase 2 게이트(원본 §11): 인증·인가 테스트 통과 · 다른 워크스페이스 데이터 접근 차단 · 세션 보안 및 CSRF 검증 · DB 통합 테스트 통과 (+ E2E-01·03, 계약 게이트 ③·P-20).
+
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.
 

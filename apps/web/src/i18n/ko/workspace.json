@@ -1,0 +1,78 @@
+{
+  "type": {
+    "PERSONAL": "개인",
+    "TEAM": "팀"
+  },
+  "role": {
+    "OWNER": "소유자",
+    "ADMIN": "관리자",
+    "MEMBER": "구성원"
+  },
+  "personalName": "개인 워크스페이스",
+  "typeLabel": "유형: {{type}}",
+  "myRole": "내 역할: {{role}}",
+  "memberCount_other": "구성원 {{count}}명",
+  "list": {
+    "description": "내가 속한 워크스페이스입니다. 개인 워크스페이스는 나만 쓰고, 팀 워크스페이스에서는 구성원과 함께 일합니다.",
+    "create": "팀 워크스페이스 만들기",
+    "justCreated": "새로 만듦",
+    "teamEmptyTitle": "아직 팀 워크스페이스가 없습니다",
+    "teamEmptyDescription": "팀 워크스페이스를 만들어 동료와 프로젝트를 함께 관리하세요."
+  },
+  "create": {
+    "title": "팀 워크스페이스 만들기",
+    "name": "이름",
+    "description": "설명",
+    "descriptionHint": "선택 사항입니다(최대 {{workspaceDescriptionMax}}자).",
+    "submit": "만들기",
+    "success": "'{{name}}' 워크스페이스를 만들었습니다.",
+    "limitExceeded": "이미 워크스페이스 {{workspacesPerUserMax}}개(개인 워크스페이스 포함)에 속해 있어 더 만들 수 없습니다."
+  },
+  "detail": {
+    "infoTitle": "기본 정보",
+    "name": "이름",
+    "description": "설명",
+    "noDescription": "설명이 없습니다.",
+    "saved": "워크스페이스 정보를 저장했습니다.",
+    "readOnlyHint": "이름과 설명은 소유자와 관리자만 바꿀 수 있습니다.",
+    "personalHint": "개인 워크스페이스는 나만 쓰는 공간입니다. 함께 일하려면 팀 워크스페이스를 만드세요."
+  },
+  "members": {
+    "title": "구성원",
+    "search": "구성원 검색",
+    "searchPlaceholder": "이름 또는 이메일",
+    "add": "구성원 추가",
+    "tableCaption": "구성원 목록",
+    "columnName": "이름",
+    "columnEmail": "이메일",
+    "columnRole": "역할",
+    "columnJoinedAt": "참여일",
+    "you": "나",
+    "roleFor": "{{name}}의 역할",
+    "roleChanged": "{{name}} 님의 역할을 '{{role}}'(으)로 바꿨습니다.",
+    "noResults": "검색어와 일치하는 구성원이 없습니다.",
+    "clearSearch": "검색어 지우기",
+    "manageHint": "구성원 추가와 역할 변경은 소유자와 관리자만 할 수 있습니다.",
+    "ownerOnlyHint": "소유자 지정과 소유자의 역할 변경은 소유자만 할 수 있습니다.",
+    "personalRestricted": "개인 워크스페이스에는 구성원을 추가하거나 역할을 바꿀 수 없습니다. 함께 일하려면 팀 워크스페이스를 만드세요.",
+    "goToWorkspaces": "워크스페이스 목록으로 이동",
+    "pagination": "구성원 목록 페이지",
+    "total_other": "총 {{count}}명"
+  },
+  "addMember": {
+    "title": "구성원 추가",
+    "email": "이메일",
+    "emailHint": "이미 가입한 사용자의 이메일을 입력하세요. 초대 메일은 보내지 않습니다.",
+    "role": "역할",
+    "submit": "추가",
+    "success": "{{name}} 님을 구성원으로 추가했습니다.",
+    "limitExceeded": "구성원이 이미 {{workspaceMembersMax}}명이거나, 상대방이 이미 워크스페이스 {{workspacesPerUserMax}}개에 속해 있어 추가할 수 없습니다."
+  },
+  "switcher": {
+    "label": "현재 워크스페이스",
+    "personalGroup": "개인",
+    "teamGroup": "팀",
+    "loadFailed": "워크스페이스 목록을 불러오지 못했습니다.",
+    "nothingFound": "일치하는 워크스페이스가 없습니다"
+  }
+}

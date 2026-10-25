@@ -10,7 +10,7 @@ import { toAppLanguage } from '@/i18n/config';
 import { i18n } from '@/i18n/i18n';
 
 import { createQueryClient } from './query-client';
-import { theme } from './theme';
+import { cssVariablesResolver, theme } from './theme';
 
 interface AppProvidersProps {
   children: ReactNode;
@@ -26,7 +26,7 @@ export function AppProviders({ children, queryClient, env = 'default' }: AppProv
 
   return (
     <I18nextProvider i18n={i18n}>
-      <MantineProvider theme={theme} env={env}>
+      <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} env={env}>
         <LocalizedDatesProvider>
           <QueryClientProvider client={queryClient ?? defaultClient}>
             <Notifications position="top-right" />

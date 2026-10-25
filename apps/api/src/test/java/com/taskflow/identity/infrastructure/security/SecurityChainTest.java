@@ -46,7 +46,7 @@ class SecurityChainTest extends IntegrationTest {
                 .andExpect(header().string("X-Frame-Options", "DENY"))
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andReturn();
-        // request cache 비활성 — 익명 요청이 세션을 만들지 않는다(Phase 2 의 JDBC 세션 행이 쌓이지 않게).
+        // request cache 비활성 — 익명 요청이 세션을 만들지 않는다(JDBC 세션 행이 쌓이지 않게).
         assertThat(result.getRequest().getSession(false)).isNull();
     }
 
@@ -141,7 +141,7 @@ class SecurityChainTest extends IntegrationTest {
 
     @Test
     void anonymousCookieTossingAgainstPublicLoginIsRejected() throws Exception {
-        // 통과했다면 404(엔드포인트 미구현)가 됐을 것이다 — 403 CSRF_INVALID 여야 한다.
+        // 통과했다면 폼 본문이라 415 가 됐을 것이다 — 403 CSRF_INVALID 여야 한다.
         String tossed = "tossed-cookie-value";
         for (String field : List.of(tossed, SpaCsrf.xorMasked(tossed))) {
             expectProblem(mockMvc.perform(post("/api/v1/auth/login")
@@ -154,11 +154,11 @@ class SecurityChainTest extends IntegrationTest {
 
     @Test
     void csrfHeaderMatchingTheCookiePassesTheCsrfCheck() throws Exception {
-        // CSRF 는 통과하고, 그 뒤의 이유(엔드포인트 미구현 404 / 인증 필요 401)로 거절된다.
+        // CSRF 는 통과하고, 그 뒤의 이유(본문 없음 → 400 MALFORMED_REQUEST / 인증 필요 401)로 거절된다.
         expectProblem(mockMvc.perform(post("/api/v1/auth/login")
                         .cookie(new Cookie(SpaCsrf.COOKIE, "header-token"))
                         .header(SpaCsrf.HEADER, "header-token")),
-                404, "RESOURCE_NOT_FOUND");
+                400, "MALFORMED_REQUEST");
         expectProblem(mockMvc.perform(post(PROTECTED_POST)
                         .cookie(new Cookie(SpaCsrf.COOKIE, "header-token"))
                         .header(SpaCsrf.HEADER, "header-token")),
@@ -193,13 +193,15 @@ class SecurityChainTest extends IntegrationTest {
 
     @Test
     void publicAuthEndpointsArePermittedWithoutAuthentication() throws Exception {
-        // 인가는 통과하고(401/403 아님) 엔드포인트가 아직 없어서(Phase 2) 404 가 된다.
-        expectProblem(mockMvc.perform(get("/api/v1/auth/csrf")), 404, "RESOURCE_NOT_FOUND");
-        expectProblem(mockMvc.perform(post("/api/v1/auth/login").with(validToken())), 404, "RESOURCE_NOT_FOUND");
-        expectProblem(mockMvc.perform(post("/api/v1/auth/register").with(validToken())), 404, "RESOURCE_NOT_FOUND");
-        expectProblem(mockMvc.perform(post("/api/v1/auth/password-reset/request").with(validToken())), 404,
-                "RESOURCE_NOT_FOUND");
-        expectProblem(mockMvc.perform(post("/api/v1/auth/logout").with(validToken())), 404, "RESOURCE_NOT_FOUND");
+        // 인가는 통과한다(401/403 아님) — 본문이 없는 요청은 그 뒤 요청 형식 단계에서 400 MALFORMED_REQUEST 로 거절된다.
+        mockMvc.perform(get("/api/v1/auth/csrf")).andExpect(status().isOk());
+        expectProblem(mockMvc.perform(post("/api/v1/auth/login").with(validToken())), 400, "MALFORMED_REQUEST");
+        expectProblem(mockMvc.perform(post("/api/v1/auth/register").with(validToken())), 400, "MALFORMED_REQUEST");
+        expectProblem(mockMvc.perform(post("/api/v1/auth/password-reset/request").with(validToken())), 400,
+                "MALFORMED_REQUEST");
+        expectProblem(mockMvc.perform(post("/api/v1/auth/password-reset/confirm").with(validToken())), 400,
+                "MALFORMED_REQUEST");
+        mockMvc.perform(post("/api/v1/auth/logout").with(validToken())).andExpect(status().isNoContent());
     }
 
     @Test
@@ -212,10 +214,12 @@ class SecurityChainTest extends IntegrationTest {
 
     @Test
     void sessionlessLogoutWithCsrfTokenIsNotRejectedAsUnauthenticated() throws Exception {
-        // 인가는 통과한다(401 아님). 로그아웃 핸들러는 Phase 2 라 지금은 핸들러 없음 404.
-        MvcResult result = expectProblem(mockMvc.perform(post("/api/v1/auth/logout").with(validToken())),
-                404, "RESOURCE_NOT_FOUND").andReturn();
+        // 인가는 통과한다(401 아님) — 세션이 없어도 멱등 204(D-048 A-03).
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/logout").with(validToken()))
+                .andExpect(status().isNoContent())
+                .andReturn();
         assertThat(result.getResponse().getStatus()).isNotEqualTo(401);
+        assertThat(result.getResponse().getContentAsString()).isEmpty();
     }
 
     @Test

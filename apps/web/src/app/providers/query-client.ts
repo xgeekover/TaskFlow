@@ -1,6 +1,7 @@
-import { QueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/api/errors';
+import { handleRequestError } from '@/features/auth/session';
 
 const MAX_QUERY_RETRIES = 2;
 
@@ -16,7 +17,14 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 }
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const queryClient: QueryClient = new QueryClient({
+    // Every request, query or mutation, reports a lost session in one place (401 → sign-in screen with returnTo).
+    queryCache: new QueryCache({
+      onError: (error, query) => handleRequestError(queryClient, error, query.queryKey),
+    }),
+    mutationCache: new MutationCache({
+      onError: (error) => handleRequestError(queryClient, error),
+    }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -28,4 +36,5 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  return queryClient;
 }

@@ -1,15 +1,34 @@
-import { Box, NavLink } from '@mantine/core';
+import { Box, Divider, NavLink, Stack } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { Link, useMatch } from 'react-router';
+import { Link, matchPath, useLocation } from 'react-router';
 
-const NAV_ITEMS = [
-  { to: '/', labelKey: 'dashboard', end: true },
-  { to: '/my-tasks', labelKey: 'myTasks', end: false },
-  { to: '/workspaces', labelKey: 'workspaces', end: false },
-  { to: '/projects', labelKey: 'projects', end: false },
-  { to: '/notifications', labelKey: 'notifications', end: false },
-  { to: '/settings', labelKey: 'settings', end: false },
-] as const;
+import { useCurrentWorkspace, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
+import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher';
+
+type NavLabelKey = 'dashboard' | 'myTasks' | 'projects' | 'workspaces' | 'notifications' | 'settings';
+
+interface NavItem {
+  to: string;
+  labelKey: NavLabelKey;
+  /** Route patterns that belong to this section (`end` matching unless they end in `/*`). */
+  sections: readonly string[];
+}
+
+function navItems(currentWorkspaceId: string): NavItem[] {
+  return [
+    { to: '/', labelKey: 'dashboard', sections: ['/'] },
+    { to: '/my-tasks', labelKey: 'myTasks', sections: ['/my-tasks/*'] },
+    {
+      // Projects belong to a workspace: the link follows the current one (FR-011, A-14).
+      to: workspaceProjectsPath(currentWorkspaceId),
+      labelKey: 'projects',
+      sections: ['/projects/*', '/workspaces/:workspaceId/projects/*', '/tasks/*'],
+    },
+    { to: '/workspaces', labelKey: 'workspaces', sections: ['/workspaces', '/workspaces/:workspaceId'] },
+    { to: '/notifications', labelKey: 'notifications', sections: ['/notifications/*'] },
+    { to: '/settings', labelKey: 'settings', sections: ['/settings/*'] },
+  ];
+}
 
 interface MainNavigationProps {
   /** Called after a link is chosen (closes the collapsed mobile navigation). */
@@ -18,21 +37,32 @@ interface MainNavigationProps {
 
 export function MainNavigation({ onNavigate }: MainNavigationProps) {
   const { t } = useTranslation('nav');
+  const { pathname } = useLocation();
+  const { currentId } = useCurrentWorkspace();
 
   return (
-    <Box component="ul" m={0} p={0} style={{ listStyle: 'none' }}>
-      {NAV_ITEMS.map((item) => (
-        <li key={item.to}>
-          <MainNavLink to={item.to} end={item.end} label={t(`items.${item.labelKey}`)} onNavigate={onNavigate} />
-        </li>
-      ))}
-    </Box>
+    <Stack gap="sm">
+      <WorkspaceSwitcher onNavigate={onNavigate} />
+      <Divider />
+      <Box component="ul" m={0} p={0} style={{ listStyle: 'none' }}>
+        {navItems(currentId).map((item) => (
+          <li key={item.labelKey}>
+            <MainNavLink
+              to={item.to}
+              active={item.sections.some((pattern) => matchPath(pattern, pathname) !== null)}
+              label={t(`items.${item.labelKey}`)}
+              onNavigate={onNavigate}
+            />
+          </li>
+        ))}
+      </Box>
+    </Stack>
   );
 }
 
 interface MainNavLinkProps {
   to: string;
-  end: boolean;
+  active: boolean;
   label: string;
   onNavigate: () => void;
 }
@@ -41,9 +71,7 @@ interface MainNavLinkProps {
  * The current section is marked three ways, never by colour alone:
  * `aria-current="page"` for assistive technology, a bold label and a bar on the inline-start edge.
  */
-function MainNavLink({ to, end, label, onNavigate }: MainNavLinkProps) {
-  const active = useMatch({ path: to, end }) !== null;
-
+function MainNavLink({ to, active, label, onNavigate }: MainNavLinkProps) {
   return (
     <NavLink
       component={Link}

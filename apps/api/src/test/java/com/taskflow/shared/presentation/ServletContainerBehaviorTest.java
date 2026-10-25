@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
 import com.taskflow.support.IntegrationTest;
-import com.taskflow.support.web.SessionProbeFilter;
 import com.taskflow.support.web.SpaCsrf;
 import com.taskflow.support.web.TestSupportController;
 import java.net.URI;
@@ -22,7 +21,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
- * MockMvc 로는 보이지 않는 실제 서블릿 컨테이너(Tomcat) 동작: ERROR 디스패치 오류 응답, 컨테이너가 만드는 세션 쿠키,
+ * MockMvc 로는 보이지 않는 실제 서블릿 컨테이너(Tomcat) 동작: ERROR 디스패치 오류 응답, 실제 HTTP 의 세션 쿠키(Spring Session),
  * 필터 순서(traceId 가 보안 응답보다 먼저).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -68,17 +67,30 @@ class ServletContainerBehaviorTest extends IntegrationTest {
     }
 
     @Test
-    void sessionCookieUsesConfiguredNameAndAttributes() throws Exception {
-        HttpResponse<String> response = send(SessionProbeFilter.PATH);
+    void sessionCookieFromRealRegistrationUsesConfiguredNameAndAttributes() throws Exception {
+        // 실제 컨테이너 + Spring Session JDBC: 가입(자동 로그인)이 만든 세션 쿠키의 속성 (D-012, 테스트 전략 S-01)
+        HttpResponse<String> csrf = send("/api/v1/auth/csrf");
+        assertThat(csrf.statusCode()).isEqualTo(200);
+        String token = JsonPath.read(csrf.body(), "$.token");
+        String email = "container-" + System.nanoTime() + "@example.com";
+        HttpResponse<String> response = post("/api/v1/auth/register", token, "application/json",
+                "{\"email\":\"" + email + "\",\"password\":\"Passw0rd!container\",\"displayName\":\"컨테이너\"}", token);
 
-        assertThat(response.statusCode()).isEqualTo(204);
-        List<String> cookies = response.headers().allValues("Set-Cookie");
-        assertThat(cookies).hasSize(1);
-        List<String> attributes = attributes(cookies.getFirst());
-        assertThat(attributes.getFirst()).startsWith("TASKFLOW_SESSION=");
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+        List<String> session = response.headers().allValues("Set-Cookie").stream()
+                .filter(cookie -> cookie.startsWith("TASKFLOW_SESSION=")).toList();
+        assertThat(session).hasSize(1);
+        List<String> attributes = attributes(session.getFirst());
+        assertThat(attributes.getFirst()).isNotEqualTo("TASKFLOW_SESSION=");
         assertThat(attributes).contains("HttpOnly", "SameSite=Lax", "Path=/");
         // 개발 기본값 TASKFLOW_COOKIE_SECURE=false (운영 프로필은 항상 Secure)
         assertThat(attributes).doesNotContain("Secure");
+        // 세션 쿠키로 다음 요청이 인증된다 — Flyway 의 SPRING_SESSION(대문자) 테이블과 세션 저장소 이름이 맞다(테스트 전략 E-16).
+        HttpRequest me = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/auth/me"))
+                .header("Cookie", attributes.getFirst()).GET().build();
+        HttpResponse<String> current = http.send(me, HttpResponse.BodyHandlers.ofString());
+        assertThat(current.statusCode()).isEqualTo(200);
+        assertThat((String) JsonPath.read(current.body(), "$.email")).isEqualTo(email);
     }
 
     @Test
@@ -105,9 +117,9 @@ class ServletContainerBehaviorTest extends IntegrationTest {
         HttpResponse<String> response = post("/api/v1/auth/login", "header-token", "application/json", "{}",
                 "header-token");
 
-        // CSRF 통과 → 엔드포인트 미구현(Phase 2)이라 404
-        assertThat(response.statusCode()).isEqualTo(404);
-        assertThat((String) JsonPath.read(response.body(), "$.code")).isEqualTo("RESOURCE_NOT_FOUND");
+        // CSRF 통과 → 본문 검증(이메일·비밀번호 없음)에서 400
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat((String) JsonPath.read(response.body(), "$.code")).isEqualTo("VALIDATION_FAILED");
     }
 
     private static void assertCsrfInvalid(HttpResponse<String> response) {

@@ -1,0 +1,21 @@
+{
+  "invalid": "입력값이 올바르지 않습니다.",
+  "emailRequired": "이메일을 입력하세요.",
+  "emailInvalid": "올바른 이메일 형식이 아닙니다.",
+  "emailTooLong": "이메일은 {{emailMax}}자 이하여야 합니다.",
+  "passwordRequired": "비밀번호를 입력하세요.",
+  "passwordTooLong": "비밀번호는 {{loginPasswordMax}}자 이하여야 합니다.",
+  "currentPasswordRequired": "현재 비밀번호를 입력하세요.",
+  "passwordLength": "비밀번호는 {{passwordMin}}~{{passwordMax}}자여야 합니다.",
+  "passwordBytes": "비밀번호가 너무 깁니다. UTF-8 기준 {{passwordMaxBytes}}바이트 이하여야 합니다(한글은 한 글자에 3바이트).",
+  "passwordSameAsEmail": "비밀번호는 이메일과 달라야 합니다.",
+  "passwordConfirmRequired": "비밀번호를 한 번 더 입력하세요.",
+  "passwordMismatch": "비밀번호가 일치하지 않습니다.",
+  "displayNameRequired": "표시 이름을 입력하세요.",
+  "displayNameTooLong": "표시 이름은 {{displayNameMax}}자 이하여야 합니다.",
+  "timeZoneRequired": "시간대를 선택하세요.",
+  "timeZoneInvalid": "목록에 있는 시간대를 선택하세요.",
+  "workspaceNameRequired": "이름을 입력하세요.",
+  "workspaceNameTooLong": "이름은 {{workspaceNameMax}}자 이하여야 합니다.",
+  "workspaceDescriptionTooLong": "설명은 {{workspaceDescriptionMax}}자 이하여야 합니다."
+}

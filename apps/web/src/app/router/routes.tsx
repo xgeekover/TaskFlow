@@ -3,6 +3,7 @@ import type { RouteObject } from 'react-router';
 import { AppLayout } from '@/app/layouts/AppLayout';
 import { AuthLayout } from '@/app/layouts/AuthLayout';
 import { FullPageLoader } from '@/components/FullPageLoader';
+import { GuestOnlyRoute } from '@/features/auth/guards';
 import { NotFoundPage } from '@/pages/errors/NotFoundPage';
 import { RouteErrorPage } from '@/pages/errors/RouteErrorPage';
 
@@ -10,6 +11,8 @@ import { RouteErrorPage } from '@/pages/errors/RouteErrorPage';
  * All screens of the product (requirements §10) are registered here.
  * Pages are code-split with `lazy`; layouts and error screens load eagerly so
  * they still render when a page chunk cannot be fetched.
+ * Everything under `AppLayout` requires a session (`RequireAuth`); sign-in and registration are for signed-out
+ * visitors only (`GuestOnlyRoute`); the password reset screens work either way.
  */
 export const routes: RouteObject[] = [
   {
@@ -22,12 +25,17 @@ export const routes: RouteObject[] = [
         Component: AuthLayout,
         children: [
           {
-            path: 'login',
-            lazy: async () => ({ Component: (await import('@/pages/auth/LoginPage')).LoginPage }),
-          },
-          {
-            path: 'register',
-            lazy: async () => ({ Component: (await import('@/pages/auth/RegisterPage')).RegisterPage }),
+            Component: GuestOnlyRoute,
+            children: [
+              {
+                path: 'login',
+                lazy: async () => ({ Component: (await import('@/pages/auth/LoginPage')).LoginPage }),
+              },
+              {
+                path: 'register',
+                lazy: async () => ({ Component: (await import('@/pages/auth/RegisterPage')).RegisterPage }),
+              },
+            ],
           },
           {
             path: 'password-reset',
@@ -36,6 +44,8 @@ export const routes: RouteObject[] = [
             }),
           },
           {
+            // The mail link is `${TASKFLOW_APP_BASE_URL}/password-reset/confirm#token=…` (D-044; built by the API's
+            // PasswordResetMailComposer — keep both paths equal).
             path: 'password-reset/confirm',
             lazy: async () => ({
               Component: (await import('@/pages/auth/PasswordResetConfirmPage')).PasswordResetConfirmPage,
@@ -67,8 +77,13 @@ export const routes: RouteObject[] = [
             }),
           },
           {
-            path: 'projects',
+            // Projects are listed per workspace; the workspace is part of the path (FR-011, A-14).
+            path: 'workspaces/:workspaceId/projects',
             lazy: async () => ({ Component: (await import('@/pages/projects/ProjectListPage')).ProjectListPage }),
+          },
+          {
+            path: 'projects',
+            lazy: async () => ({ Component: (await import('@/pages/projects/ProjectsRedirect')).ProjectsRedirect }),
           },
           {
             path: 'projects/:projectId',

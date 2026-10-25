@@ -36,6 +36,12 @@ spring:
   mail:
     host: ${TASKFLOW_MAIL_HOST:localhost}
     port: ${TASKFLOW_MAIL_PORT:1025}
+  session:
+    # Spring Session JDBC (D-012). 테이블(SPRING_SESSION·SPRING_SESSION_ATTRIBUTES)은 Flyway V1 이 만든다 — 자동 스키마 초기화 끔.
+    # 쿠키 이름·HttpOnly·SameSite·Secure·유휴 만료는 아래 server.servlet.session.* 를 Spring Boot 가 Spring Session 에 적용한다.
+    jdbc:
+      initialize-schema: never
+    timeout: ${TASKFLOW_SESSION_TIMEOUT:60m}
   web:
     resources:
       # API 서버는 정적 리소스를 서빙하지 않는다 — 없는 경로는 405 가 아니라 404 problem 이 되게 한다.
@@ -79,7 +85,26 @@ logging:
 
 taskflow:
   app:
+    # 비밀번호 재설정 링크의 기준 — ${base-url}/password-reset/confirm#token=… (토큰은 URL fragment — D-044)
     base-url: ${TASKFLOW_APP_BASE_URL:http://localhost:5173}
+  security:
+    # DelegatingPasswordEncoder 의 BCrypt 강도 (D-012 — 12). 통합 테스트만 낮춘다(테스트 전략 P-07).
+    bcrypt-strength: 12
+  password-reset:
+    token-validity: 30m
+  # 레이트 리밋 — 고정 창, 단일 인스턴스 인메모리 (D-031). 기본값 = D-047 표(운영 기본값 그대로 둔다).
+  # E2E 처럼 한도를 올려야 하는 실행은 환경 변수로 바꾼다(Spring Boot 완화 바인딩 — 점은 _, 대시는 제거, 대문자):
+  #   TASKFLOW_RATELIMIT_LOGINACCOUNT_LIMIT=1000   TASKFLOW_RATELIMIT_REGISTERIP_LIMIT=1000   …
+  rate-limit:
+    login-ip: { limit: 20, window: 10m }
+    login-account: { limit: 5, window: 15m }
+    register-ip: { limit: 10, window: 1h }
+    reset-ip: { limit: 10, window: 1h }
+    reset-account: { limit: 3, window: 1h }
+    password-change-account: { limit: 5, window: 15m }
+    member-add-actor: { limit: 30, window: 10m }
+    # 메모리에 둘 카운터 키 수 상한(무작위 키 생성 대비 — ADR-005 §3.6)
+    max-tracked-keys: 100000
   mail:
     from: ${TASKFLOW_MAIL_FROM:no-reply@taskflow.local}
   storage:

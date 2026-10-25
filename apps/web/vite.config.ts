@@ -48,5 +48,11 @@ export default defineConfig({
     include: ['tests/**/*.test.{ts,tsx}'],
     restoreMocks: true,
     unstubGlobals: true,
+    // Vitest 5 caches transformed modules on disk by default, keyed by file content. An `import.meta.glob` result is
+    // baked into that output, so after adding a file the cached test still sees the old directory listing: the
+    // ko/en key check (tests/i18n/keys.test.ts) missed new namespaces and the test-location guard (G-02) would miss
+    // new misplaced tests. Both must see the real file system, so the cache stays off (measured 2026-10-25: the full
+    // suite takes about 6 s with or without it).
+    fsModuleCache: false,
   },
 });

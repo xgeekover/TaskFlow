@@ -1,0 +1,155 @@
+import { vi } from 'vitest';
+
+import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from '@/api/csrf';
+import type { components } from '@/api/generated/schema';
+
+import { PERSONAL_WORKSPACE, USER } from './fixtures';
+import { unmockedRequests } from './unmocked';
+
+type Problem = components['schemas']['Problem'];
+type ErrorCode = components['schemas']['ErrorCode'];
+type CurrentUser = components['schemas']['CurrentUser'];
+type Workspace = components['schemas']['Workspace'];
+
+export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+
+/** One request the app sent, as the server would see it. */
+export interface ApiCall {
+  method: string;
+  /** Path below `/api/v1`, e.g. `/auth/login`. */
+  path: string;
+  query: URLSearchParams;
+  headers: Headers;
+  /** Parsed JSON body, or `null`. */
+  body: unknown;
+}
+
+type Handler = (call: ApiCall, params: Record<string, string>) => Response | Promise<Response>;
+
+interface Route {
+  method: string;
+  pattern: RegExp;
+  keys: string[];
+  handler: Handler;
+}
+
+const API_PREFIX = '/api/v1';
+
+export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...Object.fromEntries(new Headers(headers)) },
+  });
+}
+
+export function noContent(status = 204): Response {
+  return new Response(null, { status });
+}
+
+/** A contract `Problem` response (every field present — D-028). */
+export function problem(
+  status: number,
+  code: ErrorCode,
+  extra: Partial<Problem> = {},
+  headers: HeadersInit = {},
+): Response {
+  const body: Problem = {
+    type: `urn:taskflow:problem:${code.toLowerCase().replaceAll('_', '-')}`,
+    title: code,
+    status,
+    detail: null,
+    instance: '/api/v1/test',
+    code,
+    fieldErrors: [],
+    traceId: 'trace-test-1',
+    currentVersion: null,
+    ...extra,
+  };
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/problem+json', ...Object.fromEntries(new Headers(headers)) },
+  });
+}
+
+function compile(path: string): { pattern: RegExp; keys: string[] } {
+  const keys: string[] = [];
+  const source = path.replace(/:([A-Za-z]+)/g, (_, key: string) => {
+    keys.push(key);
+    return '([^/]+)';
+  });
+  return { pattern: new RegExp(`^${source}$`), keys };
+}
+
+/** A tiny in-memory API: register handlers per method + path (`:param` segments), then let the app call it. */
+export class FakeApi {
+  readonly calls: ApiCall[] = [];
+  private readonly routes: Route[] = [];
+  private csrfIssued = 0;
+
+  /** Later registrations win, so a test can override a default handler. */
+  on(method: Method, path: string, handler: Handler | Response): this {
+    const { pattern, keys } = compile(path);
+    const respond: Handler = typeof handler === 'function' ? handler : () => handler.clone();
+    this.routes.unshift({ method, pattern, keys, handler: respond });
+    return this;
+  }
+
+  /** Requests to one endpoint, oldest first. */
+  callsTo(method: Method, path: string): ApiCall[] {
+    const { pattern } = compile(path);
+    return this.calls.filter((call) => call.method === method && pattern.test(call.path));
+  }
+
+  /** The CSRF token the fake server issued last (what a correct client sends in `X-XSRF-TOKEN`). */
+  get lastCsrfToken(): string {
+    return `csrf-token-${this.csrfIssued}`;
+  }
+
+  issueCsrfToken(): Response {
+    this.csrfIssued += 1;
+    document.cookie = `${CSRF_COOKIE_NAME}=${this.lastCsrfToken}; path=/`;
+    return json({ headerName: CSRF_HEADER_NAME, token: this.lastCsrfToken });
+  }
+
+  readonly fetch = vi.fn(async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const path = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname;
+    const text = await request.clone().text();
+    const call: ApiCall = {
+      method: request.method,
+      path,
+      query: url.searchParams,
+      headers: new Headers(request.headers),
+      body: text ? (JSON.parse(text) as unknown) : null,
+    };
+    this.calls.push(call);
+    for (const route of this.routes) {
+      const match = route.method === request.method ? route.pattern.exec(path) : null;
+      if (match) {
+        const params = Object.fromEntries(route.keys.map((key, index) => [key, match[index + 1] ?? '']));
+        return route.handler(call, params);
+      }
+    }
+    unmockedRequests.push(`${request.method} ${url.pathname}`);
+    throw new TypeError(`Failed to fetch (FakeApi has no handler for ${request.method} ${path})`);
+  });
+}
+
+export interface FakeApiOptions {
+  /** The signed-in user, or `null` for "no session" (GET /auth/me → 401). */
+  user?: CurrentUser | null;
+  workspaces?: Workspace[];
+}
+
+/**
+ * Replaces `fetch` for the current test (restored automatically — `unstubGlobals`). Defaults: a CSRF endpoint that
+ * plants a new token cookie on every call, `/auth/me` for the given user, and `/workspaces` with the given list.
+ */
+export function installFakeApi({ user = USER, workspaces = [PERSONAL_WORKSPACE] }: FakeApiOptions = {}): FakeApi {
+  const api = new FakeApi();
+  api.on('GET', '/auth/csrf', () => api.issueCsrfToken());
+  api.on('GET', '/auth/me', () => (user ? json(user) : problem(401, 'AUTHENTICATION_REQUIRED')));
+  api.on('GET', '/workspaces', () => json({ items: workspaces }));
+  vi.stubGlobal('fetch', api.fetch);
+  return api;
+}

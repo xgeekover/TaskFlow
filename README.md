@@ -8,8 +8,8 @@
 - 프런트엔드: React 19 · TypeScript 6 · Vite 8 · TanStack Query 5 · Mantine 9
 - 정확한 버전과 근거는 [`docs/development/decision-log.md`](docs/development/decision-log.md) D-002
 
-> **상태: Phase 1(기반 구성) 통합 검증 완료 — 아직 사용자 기능(로그인·Task 등)은 없다.** 화면은 자리 표시뿐이고 API 오퍼레이션은
-> 모두 `x-taskflow-status: planned` 다. 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
+> **상태: Phase 2(인증·워크스페이스) 완료** — 회원가입·로그인·로그아웃·비밀번호 재설정/변경·계정 설정·워크스페이스와 구성원 관리가
+> 동작한다(API 오퍼레이션 88개 중 16개 `implemented`). 프로젝트·Task 등은 아직 없다(Phase 3~). 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
 > 아래 명령에는 상태를 붙였다. **검증됨** 은 2026-10-25 에 이 저장소에서 실제로 실행해 확인한 명령이고,
 > 그렇지 않은 명령은 실행되는 것처럼 읽지 말 것.
 
@@ -71,7 +71,7 @@ cp .env.example .env   # 그다음 .env 에서 필요한 값만 고친다. .env 
 
 | 목적 | 명령 | 상태 |
 |---|---|---|
-| 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 269개 통과(2026-10-25) |
+| 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트·응답 스키마 검증 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 390개 통과(2026-10-25, Phase 2) |
 | 테스트만 | `./gradlew test` | **검증됨** |
 | 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V9 적용, http://localhost:8090/actuator/health → `UP`(db 포함) |
 | 실행(compose 없이, Testcontainers 로 DB 자동 기동) | `./gradlew bootTestRun` | 검증됨(P1-T01 작업자 실행) |
@@ -86,8 +86,8 @@ cp .env.example .env   # 그다음 .env 에서 필요한 값만 고친다. .env 
 |---|---|---|
 | 의존성 설치 | `cd apps/web && npm ci` | **검증됨** |
 | 개발 서버 | `npm run dev` (http://localhost:5173, `/api` → 8090 프록시) | **검증됨** — 프록시 경유 `/api/v1/**` 무인증 요청이 백엔드의 401 problem+json 으로 돌아옴 |
-| 린트 · 타입 · 테스트 · 빌드 | `npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | **검증됨** — 테스트 58개 통과 |
-| E2E | `npm run e2e` | **검증됨**(스모크 1개 — 로그인 화면·언어 전환). 처음 한 번 `npx playwright install chromium` 필요 |
+| 린트 · 타입 · 테스트 · 빌드 | `npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | **검증됨** — 테스트 203개 통과(Phase 2) |
+| E2E (실제 스택) | 저장소 루트에서 `docker compose up -d --wait` 후 `npm run e2e` — API jar(JDK 21 자동 탐색, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 끝나면 내린다 | **검증됨** — 10개 통과(회원가입·로그인 E2E-01, 팀 워크스페이스 E2E-03, ko + 영어), 접근성 axe serious/critical 0. 처음 한 번 `npx playwright install chromium` 필요. 개발 DB 에 `e2e-*` 계정이 남는다 |
 
 API 타입은 `contracts/openapi.yaml` 에서 생성한다(`gen:api` 가 위 명령 전에 자동 실행 — D-028). 생성물(`src/api/generated/`)은 커밋하지 않는다.
 

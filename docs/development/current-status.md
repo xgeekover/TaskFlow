@@ -1,6 +1,6 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-25 — **Phase 0·Phase 1 게이트 통과**, 다음은 Phase 2(인증·워크스페이스).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-25 — **Phase 0·1·2 게이트 통과**, 다음은 Phase 3(프로젝트·Task).
 
 ## 재개 지침 (먼저 읽기)
 1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-052) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
@@ -12,7 +12,24 @@
 ## 현재 단계
 - **Phase 0 (환경 점검·실행 계획)** — ✅ 통과 (2026-10-25)
 - **Phase 1 (기반 구성)** — ✅ 통과 (2026-10-25, 게이트 8개 중 7개 실측 + `.env.example` 은 사용자 조치 대기)
-- **Phase 2 (인증·워크스페이스)** — 다음
+- **Phase 2 (인증·워크스페이스)** — ✅ 통과 (2026-10-25)
+  - P2-T01 백엔드: 16 오퍼레이션 `implemented`(계약 게이트 ③ 응답 스키마 검증·P-20 오류 코드 검사 도입). ⚠ `register` 는 PERSONAL 워크스페이스까지 — **기본 프로젝트·상태 4종은 Phase 3 에서 완성**(D-053)
+  - P2-T02 프런트: 인증·재설정·설정·워크스페이스 화면, CSRF 부트스트랩·1회 재시도, 401·returnTo, 오류 코드 소진 매핑
+  - P2-T03 E2E-01·03 + 실제 스택 E2E 체계 + CI e2e 잡(GitHub 미실행), 상한 대조 테스트
+  - P2-T04 보안 검토: CRITICAL/HIGH 0, LOW 3(S-01 수정, S-02·S-03 수용) — `docs/development/security-review.md`
+  - P2-T05 수정 라운드(Queen): 명도 대비 테마 수정(D-054), S-01 수정, 구성원 추가 거부 감사(D-053) — 각각 가드 깨뜨려 보기 확인
+- **Phase 3 (프로젝트·Task)** — 다음
+
+### Phase 2 게이트 (원본 §11 + 카드) — Queen 직접 재실행
+| 기준 | 결과 |
+|---|---|
+| 인증·인가 테스트 통과 | `./gradlew cleanTest build` **390 테스트 통과**(identity 85+, workspace 23+, security 2, contract 24 등) |
+| 다른 워크스페이스 데이터 접근 차단 | IDOR 테스트(비구성원 404, 본문이 임의 UUID 와 동일), MEMBER 쓰기 403 |
+| 세션 보안·CSRF | 로그인 시 세션 ID·CSRF 토큰 교체, 로그아웃·비밀번호 변경·재설정 후 옛 세션 401, `_csrf` 파라미터 거부, 쿠키 이름 `TASKFLOW_SESSION` 하나 |
+| DB 통합 테스트 | Testcontainers MariaDB 12.3(마이그레이션 69 포함) |
+| E2E | `npm run e2e` **10 통과**(재시도 0, ko + `@en`), axe serious/critical 0 |
+| 프런트 | lint 0 · typecheck 0 · **test 203** · build 성공 |
+| CI | actionlint 0(e2e 잡 포함) — GitHub 미실행 |
 
 ## 단계 게이트 판정 근거
 ### Phase 0
@@ -49,13 +66,12 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 2 — 인증·워크스페이스, `taskflow-plan` 으로 카드화)
-1. **백엔드 identity**: Spring Session JDBC(테이블은 V1 에 있음), `GET /auth/csrf`, 가입(PERSONAL 워크스페이스 생성 이벤트), 로그인(세션 ID·CSRF 교체, principal = 사용자 ID), 로그아웃(공개·멱등 204), `GET /auth/me`, 계정 설정·비밀번호 변경, 재설정 요청/확정(fragment 링크, 커밋 뒤 메일, 전체 세션 무효화), 레이트 리밋(D-047 키·한도, `reset:account` 는 제출 이메일 기준).
-2. **백엔드 workspace/team**: 워크스페이스 CRUD·구성원(추가는 가입된 이메일, 역할, 마지막 OWNER, PERSONAL 제한, 상한 D-048), 팀, `WorkspaceAccessService`, 감사 이벤트.
-3. **계약 게이트 ③·P-20**: 응답 스키마 검증(networknt 3.0.8)·오퍼레이션별 오류 코드 검사, 구현 오퍼레이션의 `x-taskflow-status: implemented` 전환.
-4. **프런트**: 로그인·가입·재설정·워크스페이스 화면, CSRF 부트스트랩(시작·로그인/로그아웃 후 재발급, 403 `CSRF_INVALID` 1회 재시도), 인증 가드, 401 전역 처리, 오류 코드 → 메시지 `Record<ErrorCode,…>`, 계정 언어 설정, E2E 설정 남은 보정(스크린샷·비디오·timezoneId·API webServer).
-5. **E2E**: E2E-01(가입·로그인), E2E-03(팀 워크스페이스) + CI e2e 잡.
-6. **보안 검토**(`taskflow-security-review`): CSRF·세션·IDOR·레이트 리밋·계정 열거.
+## 다음 작업 (Phase 3 — 프로젝트·Task, `taskflow-plan` 으로 카드화)
+1. 계약에서 `x-taskflow-phase: 3` 오퍼레이션(26개)을 뽑아 카드화 — project(CRUD·구성원·설정·보관/복원·소유권 이전), task(생성·조회·수정·보관/복원·담당자·참여자·우선순위·일정·하위 Task·활동 이력·낙관적 잠금), workspace 구성원 제거·팀(Phase 3 분)
+2. **가입 연쇄 완성**: project 모듈이 `WorkspaceCreated` 를 구독해 기본 프로젝트 + 기본 상태 4종 생성(D-053) — `register` 계약 설명 충족
+3. 구성원 제거 절차(D-019a·D-041 P-03: 배정 해제·참여 삭제·USER 필드 값 삭제·보관 Task 포함·`cause=MEMBER_REMOVED`), 소유자 불변식(D-019b), 잠금 순서(ADR-011)
+4. 프런트: 프로젝트 목록·상세, Task 상세/편집, 충돌(409) UI, 개인 Todo
+5. E2E-02·04·06·12(D-047), E2E 전용 DB(P-10, devops), 보안 검토(IDOR — 프로젝트·Task)
 
 ## 실행한 빌드·테스트 (Queen 재실행, 최종)
 | 일시 | 명령 | 결과 |

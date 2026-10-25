@@ -19,6 +19,9 @@ export interface ApiErrorInit {
   fieldErrors?: readonly ApiFieldError[];
   traceId?: string | null;
   currentVersion?: number | null;
+  retryAfterSeconds?: number | null;
+  /** When the response arrived; anchors {@link ApiError.retryAt}. Defaults to now. */
+  receivedAt?: number;
 }
 
 /**
@@ -45,6 +48,13 @@ export class ApiError extends Error {
   readonly traceId: string | null;
   /** Server-side `version` reported with 409 `VERSION_CONFLICT` (D-009). */
   readonly currentVersion: number | null;
+  /** Seconds until a retry is allowed, from the `Retry-After` header of 429 `RATE_LIMITED` (D-012, D-031). */
+  readonly retryAfterSeconds: number | null;
+  /**
+   * The moment a retry is allowed, fixed when the response arrived — so a message naming it does not drift each
+   * time the screen re-renders.
+   */
+  readonly retryAt: Date | null;
 
   constructor(init: ApiErrorInit) {
     super(init.detail ?? init.title ?? `HTTP ${init.status}`);
@@ -55,7 +65,45 @@ export class ApiError extends Error {
     this.fieldErrors = init.fieldErrors ?? [];
     this.traceId = init.traceId ?? null;
     this.currentVersion = init.currentVersion ?? null;
+    this.retryAfterSeconds = init.retryAfterSeconds ?? null;
+    this.retryAt =
+      this.retryAfterSeconds === null
+        ? null
+        : new Date((init.receivedAt ?? Date.now()) + this.retryAfterSeconds * 1000);
   }
+}
+
+/** Narrows an unknown thrown value to an API error, optionally with a specific code. */
+export function isApiError(error: unknown, code?: ErrorCode): error is ApiError {
+  return error instanceof ApiError && (code === undefined || error.code === code);
+}
+
+/**
+ * The session is missing or expired: any 401 except a failed sign-in (`INVALID_CREDENTIALS`), which is an answer
+ * about the submitted credentials, not about the session (contract `Unauthorized`).
+ */
+export function isAuthenticationRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code !== 'INVALID_CREDENTIALS';
+}
+
+/**
+ * RFC 9110 `Retry-After`: delay-seconds (what TaskFlow sends) or an HTTP-date. Whole seconds from `now`, or `null`
+ * when the header is absent or unreadable.
+ */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | null {
+  if (value === null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  // Every HTTP-date form names the day and month in letters; `Date.parse` alone also accepts junk such as "-5".
+  if (!/[A-Za-z]{3}/.test(trimmed)) {
+    return null;
+  }
+  const at = Date.parse(trimmed);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -97,10 +145,16 @@ async function readJsonBody(response: Response): Promise<unknown> {
 }
 
 /** Builds an {@link ApiError} from any error response; never throws itself. */
-export async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response, receivedAt: number = Date.now()): Promise<ApiError> {
+  const retryAfterSeconds = parseRetryAfter(response.headers.get('Retry-After'), receivedAt);
   const body = await readJsonBody(response);
   if (!isRecord(body)) {
-    return new ApiError({ status: response.status, title: response.statusText || null });
+    return new ApiError({
+      status: response.status,
+      title: response.statusText || null,
+      retryAfterSeconds,
+      receivedAt,
+    });
   }
   return new ApiError({
     // The HTTP status is authoritative even if the body disagrees.
@@ -111,6 +165,8 @@ export async function toApiError(response: Response): Promise<ApiError> {
     fieldErrors: toFieldErrors(body['fieldErrors']),
     traceId: stringOrNull(body['traceId']),
     currentVersion: typeof body['currentVersion'] === 'number' ? body['currentVersion'] : null,
+    retryAfterSeconds,
+    receivedAt,
   });
 }
 

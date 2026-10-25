@@ -1,0 +1,203 @@
+/**
+ * E2E-03 팀 워크스페이스 생성 (testing-strategy §5.4) — AC-003, with member management (AC-005 screen part, AC-006
+ * hidden controls) and FR-011 switching. Korean only (§5.3).
+ */
+import type { Page } from '@playwright/test';
+
+import { newAccount, register, workspaceMembers, workspaces } from './support/api';
+import { checkScreen, expect, test } from './support/fixtures';
+
+const ADD_MEMBER = /^\/api\/v1\/workspaces\/[^/]+\/members$/;
+
+function mainList(page: Page) {
+  return page.getByRole('main').getByRole('listitem');
+}
+
+test.describe('E2E-03 team workspace', () => {
+  test(
+    'E2E-03 creates a team workspace, adds a registered member, changes the role, and the member sees it',
+    { tag: ['@E2E-03', '@AC-003'] },
+    async ({ page, playwright, baseURL, openPage, t, watch }, testInfo) => {
+      const owner = newAccount('03', testInfo, '소유자');
+      const colleague = newAccount('03', testInfo, '동료');
+      const unregistered = newAccount('03', testInfo, '미가입').email;
+      const teamName = `E2E 디자인팀 ${owner.suffix}`;
+      // The owner registers through this browser's own request context, so the browser is signed in as the owner.
+      await register(page.request, owner, { locale: 'ko', timeZone: 'Asia/Seoul' });
+      const api = await playwright.request.newContext({ baseURL });
+      try {
+        await register(api, colleague, { locale: 'ko', timeZone: 'Asia/Seoul' });
+      } finally {
+        await api.dispose();
+      }
+      const switcher = page.getByRole('combobox', { name: t('workspace:switcher.label') });
+      const ownerRole = t('workspace:myRole', { role: t('workspace:role.OWNER') });
+
+      await test.step('the list starts with the personal workspace, marked in text', async () => {
+        await page.goto('/workspaces');
+        await expect(page.getByRole('heading', { level: 1, name: t('pages:workspaces.title') })).toBeVisible();
+        const personal = mainList(page).first();
+        await expect(personal).toContainText(t('workspace:personalName'));
+        await expect(personal).toContainText(t('workspace:type.PERSONAL'));
+        await expect(personal).toContainText(ownerRole);
+        await expect(page.getByRole('heading', { name: t('workspace:list.teamEmptyTitle') })).toBeVisible();
+        await checkScreen(page, 'workspace list');
+      });
+
+      await test.step('create the team workspace', async () => {
+        // The same action is offered twice while there is no team workspace yet (page header and empty state).
+        await page
+          .getByRole('button', { name: t('workspace:list.create') })
+          .first()
+          .click();
+        const dialog = page.getByRole('dialog', { name: t('workspace:create.title') });
+        await dialog.getByRole('textbox', { name: t('workspace:create.name'), exact: true }).fill(teamName);
+        await dialog.getByRole('textbox', { name: t('workspace:create.description') }).fill('E2E-03 팀 워크스페이스');
+        await checkScreen(page, 'create team workspace dialog');
+        await dialog.getByRole('button', { name: t('workspace:create.submit'), exact: true }).click();
+
+        await expect(dialog).toBeHidden();
+        await expect(
+          page.getByRole('alert').filter({ hasText: t('workspace:create.success', { name: teamName }) }),
+        ).toBeVisible();
+        const team = mainList(page).filter({ hasText: teamName });
+        await expect(team).toContainText(t('workspace:type.TEAM'));
+        await expect(team).toContainText(ownerRole);
+        await expect(team).toContainText(t('workspace:list.justCreated'));
+        await expect(mainList(page).first(), 'PERSONAL first').toContainText(t('workspace:personalName'));
+      });
+
+      const teamId =
+        await test.step('the API has the same: PERSONAL first, the new TEAM owned by its creator', async () => {
+          const list = await workspaces(page.request);
+          expect(list.map((workspace) => workspace.type)).toEqual(['PERSONAL', 'TEAM']);
+          expect(list[1]).toMatchObject({ name: teamName, type: 'TEAM', myRole: 'OWNER', memberCount: 1 });
+          return list[1]?.id ?? '';
+        });
+
+      await test.step('switching to it moves the navigation into the workspace', async () => {
+        await switcher.click();
+        await page.getByRole('option', { name: teamName }).click();
+        await expect(page).toHaveURL(`/workspaces/${teamId}`);
+        await expect(page.getByRole('heading', { level: 1, name: teamName })).toBeVisible();
+        await expect(switcher).toHaveValue(teamName);
+        // FR-011: projects follow the current workspace.
+        await expect(
+          page.getByRole('navigation', { name: t('nav:label') }).getByRole('link', { name: t('nav:items.projects') }),
+        ).toHaveAttribute('href', `/workspaces/${teamId}/projects`);
+        await expect(page.getByRole('main')).toContainText(ownerRole);
+        await checkScreen(page, 'team workspace (owner)');
+      });
+
+      await test.step('add a registered user by email', async () => {
+        await page.getByRole('button', { name: t('workspace:members.add'), exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: t('workspace:addMember.title') });
+        await dialog.getByRole('textbox', { name: t('workspace:addMember.email') }).fill(colleague.email);
+        await expect(dialog.getByRole('radio', { name: t('workspace:role.MEMBER') })).toBeChecked();
+        await checkScreen(page, 'add member dialog');
+        await dialog.getByRole('button', { name: t('workspace:addMember.submit'), exact: true }).click();
+
+        await expect(dialog).toBeHidden();
+        await expect(
+          page
+            .getByRole('alert')
+            .filter({ hasText: t('workspace:addMember.success', { name: colleague.displayName }) }),
+        ).toBeVisible();
+        const row = page.getByRole('row').filter({ hasText: colleague.email });
+        await expect(row).toContainText(colleague.displayName);
+        await expect(page.getByRole('main')).toContainText(t('workspace:members.total', { count: 2 }));
+      });
+
+      await test.step('an unregistered email is refused with an explanation', async () => {
+        watch.allowApiError('POST', ADD_MEMBER, 422);
+        await page.getByRole('button', { name: t('workspace:members.add'), exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: t('workspace:addMember.title') });
+        const email = dialog.getByRole('textbox', { name: t('workspace:addMember.email') });
+        await email.fill(unregistered);
+        await dialog.getByRole('button', { name: t('workspace:addMember.submit'), exact: true }).click();
+        await expect(email).toHaveAttribute('aria-invalid', 'true');
+        await expect(dialog).toContainText(t('apiErrors:code.USER_NOT_REGISTERED'));
+        await dialog.getByRole('button', { name: t('common:actions.cancel') }).click();
+        await expect(dialog).toBeHidden();
+      });
+
+      await test.step('make the member an admin', async () => {
+        const role = page.getByRole('combobox', {
+          name: t('workspace:members.roleFor', { name: colleague.displayName }),
+        });
+        await expect(role).toHaveValue(t('workspace:role.MEMBER'));
+        await role.click();
+        await page.getByRole('option', { name: t('workspace:role.ADMIN'), exact: true }).click();
+        await expect(
+          page.getByRole('alert').filter({
+            hasText: t('workspace:members.roleChanged', {
+              name: colleague.displayName,
+              role: t('workspace:role.ADMIN'),
+            }),
+          }),
+        ).toBeVisible();
+        await expect(role).toHaveValue(t('workspace:role.ADMIN'));
+
+        const members = await workspaceMembers(page.request, teamId);
+        expect(Object.fromEntries(members.map((member) => [member.email, member.role]))).toEqual({
+          [owner.email]: 'OWNER',
+          [colleague.email]: 'ADMIN',
+        });
+      });
+
+      await test.step('the member signs in and finds the workspace, as an admin', async () => {
+        const colleaguePage = await openPage();
+        await colleaguePage.goto('/login');
+        await colleaguePage.getByRole('textbox', { name: t('auth:fields.email'), exact: true }).fill(colleague.email);
+        await colleaguePage
+          .getByRole('textbox', { name: t('auth:fields.password'), exact: true })
+          .fill(colleague.password);
+        await colleaguePage.getByRole('button', { name: t('auth:login.submit'), exact: true }).click();
+        await expect(colleaguePage).toHaveURL('/');
+
+        await colleaguePage.goto('/workspaces');
+        const team = mainList(colleaguePage).filter({ hasText: teamName });
+        await expect(team).toContainText(t('workspace:type.TEAM'));
+        await expect(team).toContainText(t('workspace:myRole', { role: t('workspace:role.ADMIN') }));
+        expect(await workspaces(colleaguePage.request)).toContainEqual(
+          expect.objectContaining({ id: teamId, type: 'TEAM', myRole: 'ADMIN', memberCount: 2 }),
+        );
+
+        await team.getByRole('link', { name: teamName }).click();
+        await expect(colleaguePage).toHaveURL(`/workspaces/${teamId}`);
+        await expect(colleaguePage.getByRole('heading', { level: 1, name: teamName })).toBeVisible();
+        // An admin manages members but cannot touch an owner (D-013): the owner's role is plain text.
+        await expect(
+          colleaguePage.getByRole('button', { name: t('workspace:members.add'), exact: true }),
+        ).toBeVisible();
+        await expect(colleaguePage.getByText(t('workspace:members.ownerOnlyHint'))).toBeVisible();
+        await expect(
+          colleaguePage.getByRole('combobox', { name: t('workspace:members.roleFor', { name: owner.displayName }) }),
+        ).toHaveCount(0);
+        await expect(colleaguePage.getByRole('row').filter({ hasText: owner.email })).toContainText(
+          t('workspace:role.OWNER'),
+        );
+      });
+    },
+  );
+
+  test(
+    'E2E-03 the personal workspace has no member management',
+    { tag: ['@E2E-03'] },
+    async ({ page, t }, testInfo) => {
+      const account = newAccount('03', testInfo, '개인');
+      const me = await register(page.request, account, { locale: 'ko', timeZone: 'Asia/Seoul' });
+
+      await page.goto(`/workspaces/${me.personalWorkspaceId}`);
+      await expect(page.getByRole('heading', { level: 1, name: t('workspace:personalName') })).toBeVisible();
+      await expect(page.getByRole('main')).toContainText(t('workspace:type.PERSONAL'));
+      await expect(page.getByText(t('workspace:members.personalRestricted'))).toBeVisible();
+      await expect(page.getByRole('button', { name: t('workspace:members.add'), exact: true })).toHaveCount(0);
+      await expect(
+        page.getByRole('combobox', { name: t('workspace:members.roleFor', { name: account.displayName }) }),
+      ).toHaveCount(0);
+      await expect(page.getByRole('row').filter({ hasText: account.email })).toContainText(t('workspace:role.OWNER'));
+      await checkScreen(page, 'personal workspace');
+    },
+  );
+});

@@ -1,19 +1,42 @@
 package com.taskflow.identity.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.logout.CompositeLogoutHandler;
+import org.springframework.security.web.authentication.logout.LogoutHandler;
+import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
+import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.context.DelegatingSecurityContextRepository;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import org.springframework.security.web.csrf.CsrfLogoutHandler;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 /**
- * 기본 보안 체인 (D-012, D-033). 인증 엔드포인트 자체는 Phase 2 에서 구현한다.
+ * 보안 체인 (D-012, D-012a, D-033, ADR-005). 세션은 Spring Session JDBC(쿠키 {@code TASKFLOW_SESSION} — 이름·HttpOnly·SameSite·
+ * Secure·유휴 만료는 {@code server.servlet.session.*} 를 Spring Boot 가 Spring Session 쿠키에 그대로 적용한다).
  *
- * <p>매처는 위에서부터 먼저 맞는 것이 이긴다 — 순서가 곧 인가 규칙이다. 마지막은 {@code denyAll()}:
- * 여기 적지 않은 경로는 열리지 않는다.
+ * <p>매처는 위에서부터 먼저 맞는 것이 이긴다 — 순서가 곧 인가 규칙이다. 마지막은 {@code denyAll()}: 여기 적지 않은 경로는 열리지
+ * 않는다.
+ *
+ * <p>로그인·가입·로그아웃·비밀번호 변경은 컨트롤러가 처리하므로(JSON API), Spring Security 의 인증 필터가 해 주던 일을 아래 빈으로
+ * 명시적으로 한다(Spring Security 6+ 는 SecurityContext 를 자동 저장하지 않는다):
+ * <ul>
+ *   <li>{@link #sessionAuthenticationStrategy} — 로그인·가입·비밀번호 변경 때 세션 ID 교체(고정 공격 방지) + CSRF 토큰 교체.</li>
+ *   <li>{@link #securityContextRepository} — 인증 결과를 세션에 저장한다. 체인이 다음 요청에서 읽는 저장소와 같은 빈이다.</li>
+ *   <li>{@link #logoutHandler} — 세션 무효화(Spring Session 행 삭제 + 쿠키 만료), SecurityContext 비우기, CSRF 토큰 제거.</li>
+ * </ul>
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfiguration {
@@ -35,18 +58,22 @@ public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemSecurityHandler problemSecurityHandler,
-            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) throws Exception {
+            CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository)
+            throws Exception {
         http
             // SPA CSRF — 쿠키 XSRF-TOKEN(HttpOnly=false, JS 가 읽음) 값을 헤더 X-XSRF-TOKEN 으로 되돌려 보낸다(이중 제출).
             // 토큰은 헤더에서만 읽는다(D-012a). csrf().spa() 는 _csrf 파라미터도 읽어(cookie tossing 우회) 쓰지 않는다.
             .csrf(csrf -> csrf
-                .csrfTokenRepository(csrfTokenRepository(secureCookies))
+                .csrfTokenRepository(csrfTokenRepository)
                 .csrfTokenRequestHandler(new HeaderOnlyCsrfTokenRequestHandler()))
-            // 로그인 시 세션 ID 교체(고정 공격 방지) — Spring Security 기본값을 명시.
+            // 컨트롤러가 저장한 인증을 다음 요청에서 같은 저장소로 읽는다.
+            .securityContext(context -> context.securityContextRepository(securityContextRepository))
+            // 로그인 시 세션 ID 교체(고정 공격 방지) — Spring Security 기본값을 명시. 컨트롤러 로그인은 아래
+            // sessionAuthenticationStrategy 빈이 같은 일을 한다.
             .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
             // JSON API 는 인증 실패 요청을 세션에 저장해 리다이렉트할 일이 없다 — 익명 요청이 세션을 만들지 않게 끈다.
             .requestCache(AbstractHttpConfigurer::disable)
-            // 기본 /logout 필터를 끈다. 로그아웃은 Phase 2 의 POST /api/v1/auth/logout 으로 구현한다.
+            // 기본 /logout 필터를 끈다. 로그아웃은 POST /api/v1/auth/logout 컨트롤러가 처리한다(D-048 A-03 — 공개·멱등 204).
             .logout(AbstractHttpConfigurer::disable)
             .exceptionHandling(exceptions -> exceptions
                 .authenticationEntryPoint(problemSecurityHandler)
@@ -61,9 +88,40 @@ public class SecurityConfiguration {
         return http.build();
     }
 
-    private static CookieCsrfTokenRepository csrfTokenRepository(boolean secureCookies) {
+    /** CSRF 토큰 저장소 — 쿠키 {@code XSRF-TOKEN}(JS 가 읽음), 헤더 {@code X-XSRF-TOKEN}, SameSite=Lax, 운영 Secure. */
+    @Bean
+    CsrfTokenRepository csrfTokenRepository(@Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookieCustomizer(cookie -> cookie.secure(secureCookies).sameSite("Lax"));
         return repository;
+    }
+
+    /** 체인과 컨트롤러가 함께 쓰는 SecurityContext 저장소(요청 속성 + 서블릿 세션 = Spring Session). */
+    @Bean
+    SecurityContextRepository securityContextRepository() {
+        return new DelegatingSecurityContextRepository(new RequestAttributeSecurityContextRepository(),
+                new HttpSessionSecurityContextRepository());
+    }
+
+    /**
+     * 인증(로그인·가입)과 비밀번호 변경 직후에 부른다: ① 이미 세션이 있으면 그 ID 를 바꾸고(세션 고정 방지 — Spring Session 이
+     * 저장소의 SESSION_ID 를 바꾼다) ② CSRF 토큰을 지우고 새 토큰을 같은 응답의 쿠키로 심는다(헤더 전용 처리기로 — 새 토큰을
+     * 바로 만든다). 클라이언트는 그 뒤 {@code GET /auth/csrf} 로 새 토큰을 받는다(계약).
+     */
+    @Bean
+    SessionAuthenticationStrategy sessionAuthenticationStrategy(CsrfTokenRepository csrfTokenRepository) {
+        CsrfAuthenticationStrategy csrfRotation = new CsrfAuthenticationStrategy(csrfTokenRepository);
+        csrfRotation.setRequestHandler(new HeaderOnlyCsrfTokenRequestHandler());
+        return new CompositeSessionAuthenticationStrategy(
+                List.of(new ChangeSessionIdAuthenticationStrategy(), csrfRotation));
+    }
+
+    /** 로그아웃·재설정 확정 후 정리: 세션 무효화(행 삭제 + 쿠키 만료) → 빈 SecurityContext 저장 → CSRF 토큰 제거. */
+    @Bean
+    LogoutHandler logoutHandler(CsrfTokenRepository csrfTokenRepository,
+            SecurityContextRepository securityContextRepository) {
+        SecurityContextLogoutHandler sessionLogout = new SecurityContextLogoutHandler();
+        sessionLogout.setSecurityContextRepository(securityContextRepository);
+        return new CompositeLogoutHandler(sessionLogout, new CsrfLogoutHandler(csrfTokenRepository));
     }
 }
