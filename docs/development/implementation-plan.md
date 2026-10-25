@@ -7,7 +7,7 @@
 
 | Phase | 목표 | 통과 기준(요약 — 프롬프트 §11) | 우선순위 |
 |---|---|---|---|
-| 0 | 환경 점검·요구사항·ADR·ERD·OpenAPI·테스트 전략·운영 체계 | 기존 작업 보존, 범위·미확정 사항 문서화, 다음 작업이 명확 | — |
+| 0 | 환경 점검·요구사항·ADR·ERD·OpenAPI·테스트 전략·운영 체계 | 기존 작업 보존, 핵심 요구사항·범위 문서화, **의존성 및 미확정 사항 기록**, 다음 작업이 명확 | — |
 | 1 | 기반: FE/BE 빌드, compose(MariaDB), Flyway, 공통 오류, 헬스, 테스트 기반, CI | FE·BE 빌드 성공, DB 기동, 마이그레이션 적용, 테스트 명령 문서화 | P0 |
 | 2 | 인증·워크스페이스 | 인증·인가 테스트, 타 워크스페이스 차단, 세션·CSRF 검증, DB 통합 테스트 | P0 |
 | 3 | 프로젝트·Task 도메인 | 도메인 규칙, 잘못된 프로젝트 참조 차단, 담당자·참여자 검증, 충돌 테스트 | P0 |
@@ -34,7 +34,8 @@
 | `docker-compose.yml`, `.env.example`, `deploy/**`, `.github/**`, `.dockerignore`, `apps/*/Dockerfile` | devops-engineer | |
 | `README.md` | devops-engineer(P1 초안) → Queen 검토 | 실행 명령은 실제 실행한 것만 |
 | `CONTRIBUTING.md`, `.editorconfig`, `.gitignore` | Queen | |
-| `.claude/**` | Queen | |
+| `.claude/**` | Queen | 스킬: `taskflow-test`·`taskflow-implement`·`taskflow-security-review`·`taskflow-plan`(Phase 1), `taskflow-release-check`(Phase 8) |
+| `contracts/openapi.yaml` 의 `x-taskflow-status` 값 | 구현 작업자(예외) | **작업 카드에 나열된 오퍼레이션에 한해** 구현·테스트 통과 후 `planned`→`implemented` 변경 허용. 그 밖의 계약 변경은 solution-architect + Queen 승인 |
 
 ## 3. Phase 0 작업 카드
 
@@ -56,7 +57,31 @@
 | P1-T02 | Flyway 마이그레이션 전체(스키마 명세 기준) + 마이그레이션·제약 테스트 | database-engineer | P0-T04 승인, P1-T01 | 마이그레이션·migration 테스트 | `./gradlew test --tests '*migration*'` | 빈 DB 에 전부 적용, 핵심 제약 부정 테스트 통과 |
 | P1-T03 | 프런트 골격: Vite·TS·Router·Query·Mantine·i18n(ko/en)·RHF/Zod, 레이아웃·라우트 뼈대, API 클라이언트(openapi-fetch + CSRF), `gen:api`, Vitest/RTL/Playwright 설정, ESLint | frontend-engineer | P0-T01 (계약은 P0-T05 후 연결) | `apps/web/**` | `npm run lint && npm run typecheck && npm run test && npm run build` | 4개 명령 통과, dev 서버 기동, i18n 키 일치 테스트 |
 | P1-T04 | compose(MariaDB 12.3·Mailpit), `.env.example`, MariaDB 설정(utf8mb4), CI 워크플로, 실행 문서 초안 | devops-engineer | P0-T01 | devops 소유 경로 | `docker compose up -d` + 헬스 확인 | DB healthy, utf8mb4·UUID 타입 실측, CI 명령 로컬 실행 |
-| P1-T05 | 통합 검증·스킬 작성(`taskflow-*`)·README/CONTRIBUTING·상태 갱신·커밋 | Queen | P1-T01~04 | Queen 소유 + `.claude/skills/**` | 전체 명령 재실행 | Phase 1 게이트 통과 기록 |
+| P1-T06 | 백엔드 계약 동기화: ErrorCode 54종, Problem 형식(`currentVersion` 항상), FieldErrorCode 매핑, 알 수 없는 JSON 필드 400, UUID 형식 아닌 경로 404, Hikari READ COMMITTED(D-042)+1020→409, 테스트 JVM Asia/Seoul(D-045), ArchUnit AR-01~15 이식 | backend-engineer | P0-T05, P1-T02 | `apps/api/**`(마이그레이션·migration 테스트 제외) | `./gradlew build` | 전체 녹색, 규칙별 깨뜨려 보기 결과 |
+| P1-T05 | 통합 검증·스킬 작성(`taskflow-*`)·README/CONTRIBUTING·상태 갱신·커밋 | Queen | P1-T01~04, P1-T06 | Queen 소유 + `.claude/skills/**` | 전체 명령 재실행 | Phase 1 게이트 통과 기록 |
+
+### Phase 1 게이트 목록 (D-047 로 확정 — Queen 이 직접 재실행해 판정)
+1. `docker compose up -d --wait` → mariadb·mailpit healthy, DB 설정 실측(utf8mb4·uca1400·`+00:00`·READ-COMMITTED).
+2. `cd apps/api && ./gradlew build` **전체 녹색**: 단위 + Testcontainers 통합 + 마이그레이션 V1~V9·제약 부정 테스트 + ArchUnit AR-01~15 + 계약 드리프트 ①②④. (③ 응답 스키마 검증·오퍼레이션별 오류 코드 검사는 Phase 2)
+3. 앱 기동 시 compose DB 에 Flyway V1~V9 적용(`flyway_schema_history` 확인).
+4. `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` 통과 + `npm run e2e` 스모크 통과.
+5. 실제 배선: 백엔드(8090, compose DB) 기동 → `/actuator/health` UP, Vite dev 서버 프록시 경유 `/api/v1/**` 무인증 요청이 401 problem+json.
+6. 실행 명령이 README·CLAUDE.md 에 "검증됨"으로 문서화(실제 실행한 것만).
+7. CI 워크플로 정의 + actionlint 통과(GitHub 실행은 원격 없음 — 미실행으로 기록).
+8. `.env.example`: 사용자 전역 권한 규칙 때문에 에이전트가 쓸 수 없음 — 완성본을 사용자가 복사(게이트 위험으로 기록).
+- 수락된 설정 보정(D-045): G-04(test 태스크 시간대)는 P1-T06, G-01(Playwright 재시도·trace·baseURL·ko/en 프로젝트)·G-02·G-03 은 프런트 보정 작업으로 Phase 1 안에서 처리.
+
+### E2E 도입 단계 (D-045 P-01 → D-047)
+| Phase | E2E |
+|---|---|
+| 1 | E2E-00 스모크(로그인 화면·언어 전환) |
+| 2 | E2E-01 회원가입·로그인, E2E-03 팀 워크스페이스 생성 |
+| 3 | E2E-02 개인 Todo, E2E-04 프로젝트·구성원, E2E-06 Task 생성·담당자, E2E-12 권한 없는 접근 |
+| 4 | E2E-05 사용자 정의 필드 |
+| 5 | E2E-07 칸반 상태 변경, E2E-08 간트 일정 변경, E2E-09 마일스톤·의존성 |
+| 6 | E2E-10 댓글·첨부 |
+| 7 | E2E-11 지연 업무 대시보드 |
+| 8 | E2E-13 영어 전체 흐름 + 전체 재실행 |
 
 ## 5. Phase 2~8 작업 윤곽 (단계 시작 시 카드로 상세화)
 

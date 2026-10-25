@@ -1,0 +1,616 @@
+# TaskFlow API 계약 안내
+
+> **정본은 `contracts/openapi.yaml`(OpenAPI 3.1.1)** 이다. 이 문서는 그 계약의 규칙을 사람이 읽기 쉽게 요약하고, 원본 요구사항 §9 대비
+> 변경 목록·오류 코드 이름 대응표·검증/변경 절차를 담는다. 이 문서와 계약이 다르면 **계약**이, 계약과 결정 로그가 다르면 **결정 로그**가
+> 우선한다(먼저 결정 로그를 고치고 계약을 따라 고친다 — `docs/development/decision-log.md`).
+>
+> 작성: P0-T05(solution-architect, API) · 갱신: P0-T08-API(Phase 0 일관성 검토 P0-T07 반영) · 계약 버전 `0.1.0-draft` ·
+> 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
+> D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함)
+
+## 0. 한눈에
+
+| 항목 | 값 |
+|---|---|
+| 기본 경로 | `servers: [{url: /api/v1}]` — 프런트는 같은 오리진의 **상대 경로**만(D-012) |
+| 오퍼레이션 | **88개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 40개**(§15) |
+| 태그 | 모듈 12개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` |
+| 오류 코드 | `components.schemas.ErrorCode` enum **54개**(정본) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
+| 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건은 응답 상한(D-048 A-04) |
+| 구현 상태 | 모든 오퍼레이션 `x-taskflow-status: planned` |
+
+| Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 합계 |
+|---|---|---|---|---|---|---|---|
+| 오퍼레이션 수 | 16 | 26 | 13 | 14 | 15 | 4 | 88 |
+
+## 1. 인증·세션·CSRF
+
+### 1.1 보안 스킴과 적용
+
+| 스킴 | 위치 | 의미 |
+|---|---|---|
+| `sessionCookie` | 쿠키 `TASKFLOW_SESSION` | Spring Session JDBC 세션. HttpOnly·SameSite=Lax·운영 Secure·유휴 60분(D-012) |
+| `csrfHeader` | 헤더 `X-XSRF-TOKEN` | CSRF 토큰. **헤더로만** 받는다 — `_csrf` 폼 필드(multipart 포함)·쿼리 파라미터는 읽지 않는다(**D-012a**) |
+
+| 오퍼레이션 묶음 | `security` |
+|---|---|
+| `GET /auth/csrf` | `[]` (인증 없음) |
+| 가입·로그인·재설정 요청/확정 | `[{csrfHeader}]` — 세션 없이 CSRF 만 |
+| 로그아웃 | `[{sessionCookie, csrfHeader}, {csrfHeader}]` — **인증이 필요 없는 공개 경로**(D-048 A-03): 세션이 없거나 만료돼도 401 이 아니라 204(멱등), 401 응답 없음. CSRF 헤더는 필수(없으면 403 `CSRF_INVALID`) |
+| 그 밖의 GET | `[{sessionCookie}]` |
+| 그 밖의 변경(POST·PUT·PATCH·DELETE, 첨부 업로드 포함) | `[{sessionCookie, csrfHeader}]` |
+
+### 1.2 흐름
+1. 앱 시작: `GET /auth/csrf` → `XSRF-TOKEN` 쿠키(스크립트가 읽을 수 있음) + 본문 `{headerName: "X-XSRF-TOKEN", token}`.
+   `token` 은 쿠키와 **같은 원문 값**이다 — 서버는 헤더 값을 원문 그대로 쿠키 토큰과 비교한다(D-012a·D-038 보강: 헤더 원문 비교 핸들러).
+   이어서 `GET /auth/me` → 200(로그인됨) 또는 401 `AUTHENTICATION_REQUIRED`(미로그인).
+2. GET·HEAD·OPTIONS 외 **모든** 요청은 `X-XSRF-TOKEN: <token>` 을 붙인다. 첨부 업로드도 브라우저 기본 폼 전송이 아니라 스크립트(fetch)로 헤더를 붙여 보낸다.
+3. 로그인(`POST /auth/login`)·가입(`POST /auth/register`, 자동 로그인)·로그아웃·비밀번호 변경 뒤에는 세션 ID 와 CSRF 토큰이 바뀐다 → `GET /auth/csrf` 를 다시 부른다.
+4. 403 `CSRF_INVALID` → 토큰을 다시 받아 **한 번만** 재시도. 401 `AUTHENTICATION_REQUIRED` → 로그인 화면(돌아갈 경로 보존).
+5. 비밀번호 재설정: `POST /auth/password-reset/request` 는 가입 여부와 무관하게 항상 202. 메일 링크는 `TASKFLOW_APP_BASE_URL` 기준 프런트 경로이고
+   토큰은 **URL fragment `#token=…`** 에 싣는다(서버 로그·Referer 유출 방지 — D-044). 프런트는 fragment 의 토큰을 `POST /auth/password-reset/confirm`
+   본문 `token` 으로 보내고, 성공(204)하면 그 사용자의 **모든 세션이 무효화**된다(자동 로그인 없음).
+6. 비밀번호 변경(`POST /auth/me/password`): 현재 비밀번호 확인 → 성공 시 **현재 세션을 제외한** 모든 세션 무효화(A-29).
+
+### 1.3 레이트 리밋 (429 `RATE_LIMITED` + `Retry-After` 초)
+키와 기본 한도는 D-031·D-047 표를 그대로 옮겼다. 한도는 설정값이고 아래는 기본값이다. 단일 인스턴스 인메모리 고정 창(D-031 — 다중
+인스턴스는 공유 저장소 필요, ADR-005).
+
+| 오퍼레이션 | 키 | 기본 한도 |
+|---|---|---|
+| `login` | `login:ip` / `login:account` | 20회/10분 / 5회/15분 |
+| `register` | `register:ip` | 10회/시간 |
+| `requestPasswordReset` | `reset:ip` / `reset:account` | 10회/시간 / 3회/시간 |
+| `changePassword` | `password-change:account`(D-044) | 5회/15분 |
+| `addWorkspaceMember` | `member-add:actor` — 요청한 OWNER·ADMIN 기준(D-013a 의 "레이트 리밋으로 완화", D-047 로 확정) | 30회/10분 |
+
+- `reset:account` 는 **가입 여부와 관계없이 정규화한(앞뒤 공백 제거·소문자) 제출 이메일로 센다** — 429 가 나오는지로 가입 여부가 드러나지
+  않게(D-049, 재설정 요청이 항상 202 인 것과 같은 이유 — D-012).
+
+## 2. 오류 응답
+
+### 2.1 형식 — `Problem` (`application/problem+json`, RFC 9457 + 확장, D-010)
+모든 필드가 **항상 존재**한다(값이 없으면 `null`·빈 배열 — D-028).
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `type` | URI | `urn:taskflow:problem:` + `code` 의 소문자 kebab (`VERSION_CONFLICT` → `urn:taskflow:problem:version-conflict`) |
+| `title` | string | 코드별 고정 요약(영어, 개발자용 — D-043) |
+| `status` | int | HTTP 상태(코드마다 하나로 고정) |
+| `detail` | string\|null | 발생 건별 보조 설명(개발자용). 예외 메시지·SQL·스택·민감정보 금지 |
+| `instance` | string | 요청 경로(쿼리 제외) |
+| `code` | `ErrorCode` | 안정 코드 — **UI 는 이것으로만 메시지를 만든다**(`Record<ErrorCode, …>` 소진 매핑, D-028·D-043) |
+| `fieldErrors` | `FieldError[]` | `{field: string\|null, code: FieldErrorCode, message}`. 객체 전체 오류면 `field = null` |
+| `traceId` | string | 서버가 요청마다 만든 추적 ID(D-033) |
+| `currentVersion` | int\|null | `VERSION_CONFLICT` 일 때 서버의 현재 `version`, 그 밖에는 null(D-009) |
+
+- **오류 코드 목록의 정본**: `contracts/openapi.yaml` → `components.schemas.ErrorCode` 의 `enum`(54개). 같은 스키마의 `description` 표에
+  코드별 HTTP 상태·의미·주요 발생 오퍼레이션이 있다. 이 문서는 목록을 복제하지 않는다(드리프트 방지) — §16 은 이름 대응만 다룬다.
+- **`FieldErrorCode`**(`fieldErrors[].code`): `REQUIRED` `INVALID_FORMAT` `TOO_SHORT` `TOO_LONG` `OUT_OF_RANGE` `INVALID_VALUE` `DUPLICATE` `UNKNOWN_FIELD`.
+  백엔드는 Bean Validation 제약 이름(`NotBlank`, `Size` …)을 이 값으로 매핑해 내보낸다(백엔드 `FieldErrorCodes` — P1-T06 에서 구현, 소스 기준).
+- **사용자 정의 필드 오류의 `field`**(D-050)는 배열 인덱스가 아니라 필드로 가리킨다 — 제출한 필드가 이 프로젝트의 필드(보관 포함)로 해석되면
+  `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른 프로젝트) `customFieldValues.<제출한 fieldId>`. 후자는 클라이언트가 보낸 값 그대로라
+  다른 프로젝트 필드의 존재·`fieldKey` 를 드러내지 않는다(프로젝트 접근을 확인하기 전에 판정하는 오류도 아직 해석 전이므로 `fieldId` 경로).
+  빠진 필수 필드(`CUSTOM_FIELD_REQUIRED`)는 항상 `fieldKey` 경로다. 프런트는 자기가 보낸 `fieldId` 와 필드 정의의 `fieldKey` 를 모두 알므로
+  어느 경로든 입력 칸에 바로 대응시킬 수 있다.
+- **오퍼레이션별 가능한 코드**는 각 응답(`'409'`, `'422'` …)의 `description` 에 백틱으로 적혀 있다(3.1 Reference Object 의 description 재정의).
+
+### 2.2 상태 코드 구분 규칙
+400·422·409 의 경계는 **D-048 A-16 원칙**(§17.1)을 따른다. 원칙의 승인된 예외(D-049)는 §17.3 에 있다.
+
+| 상태 | 쓰는 경우 |
+|---|---|
+| 400 | 요청(본문·경로·쿼리)만으로 판정되는 오류(원칙 ①): 계약 스키마 위반과 요청 본문 안의 형식·조합 오류(`VALIDATION_FAILED`), 해석 불가(`MALFORMED_REQUEST`), 비밀번호·재설정 토큰 입력 오류(`PASSWORD_POLICY_VIOLATION`·`PASSWORD_RESET_TOKEN_INVALID`·`CURRENT_PASSWORD_MISMATCH` — 서버 값과 비교하지만 400 인 승인된 예외 E-2, D-049 · §17.3) |
+| 401 | 세션 없음·만료(`AUTHENTICATION_REQUIRED`), 로그인 실패(`INVALID_CREDENTIALS`) |
+| 403 | 읽을 수 있지만 동작 권한 없음(`ACCESS_DENIED`), CSRF 실패(`CSRF_INVALID`) |
+| 404 | 없음 또는 **읽을 권한 없음**(`RESOURCE_NOT_FOUND`) — §3. 이미 삭제된 첨부도 404(§8 삭제 재요청) |
+| 409 | 리소스의 현재 상태와 충돌: `VERSION_CONFLICT`, 보관된 리소스 자신(또는 그것을 담은 상위 리소스)의 수정(`*_ARCHIVED` — 원칙 ③), 삭제됨(`COMMENT_DELETED`), 이미 있음(`*_ALREADY_*`, `CUSTOM_FIELD_KEY_DUPLICATE`, `EMAIL_ALREADY_REGISTERED`) |
+| 413 / 415 | 크기 초과 / 요청 Content-Type 불가 · 첨부 형식 불가(`FILE_TYPE_NOT_ALLOWED` — 바이트 판별 허용 목록·확장자 거부 목록·확장자와 형식 일치의 이중 검사, D-050) |
+| 422 | 형식은 맞지만 서버 상태와 비교해야 판정되는 의미 오류(참조 무효·불변식·개수 상한 — 원칙 ②), 다른 쓰기에서 보관된 리소스를 참조(원칙 ④ — `INVALID_STATUS`·`CUSTOM_FIELD_OPTION_INVALID`·`CUSTOM_FIELD_NOT_IN_PROJECT`). 요청만으로 판정되지만 422 인 승인된 예외 E-3(D-049)은 §17.3 |
+| 429 / 500 | 레이트 리밋 / 예상하지 못한 오류(`INTERNAL_ERROR`, `traceId` 만) |
+
+- **동시 수정 경쟁은 항상 409 `VERSION_CONFLICT`** — DB 오류(예: MariaDB 1020)·내부 메시지를 노출하지 않는다(D-042).
+- **검사 순서**(같은 요청에 여러 문제가 있을 때): CSRF(403) → 인증(401) → 요청 형식 — **경로 변수 → 쿼리 파라미터 → 본문** 순서
+  (경로 ID 형식 오류는 404 `RESOURCE_NOT_FOUND`, 쿼리·본문 오류는 400·413·415) → 리소스 접근(404) → 역할 권한(403)
+  → 상태 충돌(409)·도메인 규칙(422). 요청 형식 단계의 순서는 Spring 이 핸들러 파라미터를 선언 순서대로 해석하는 실제 동작이다
+  (D-049, P1-T06 실측) — 그래서 **경로 ID 형식 오류(404)가 본문 오류(400)보다 먼저** 나온다. 보관 상태는 바깥부터:
+  `PROJECT_ARCHIVED` → `TASK_ARCHIVED`.
+
+## 3. 404 / 403 정책 (D-010·D-013)
+- 다른 워크스페이스·비구성원 프로젝트와 그 하위 리소스는 존재를 숨기고 **404**. 읽을 수 있지만 그 동작의 역할이 없으면 **403**.
+- 경로 ID 가 UUID 형식이 아니어도 **404**(존재하지 않는 리소스와 같게, `fieldErrors` 없음). UUID 는 8-4-4-4-12 하이픈 형식만 받는다
+  (대소문자는 구분하지 않고, 응답의 ID 는 소문자 — D-006·D-049). 본문·쿼리의 UUID 형식 오류는 400 `VALIDATION_FAILED`(`INVALID_FORMAT`).
+- 쿼리의 **범위 파라미터**(`workspaceId`, `projectId`)가 접근할 수 없는 대상이면 404. 그 밖의 필터 ID(`teamId`, `statusId`, `assigneeId`, `milestoneId`)는
+  일치하는 것이 없을 뿐이므로 빈 결과.
+- 목록·집계는 접근 가능한 프로젝트로 SQL 에서 먼저 제한한다(대시보드 포함).
+
+## 4. 페이지네이션·정렬·필터 (D-011)
+- 쿼리 `page`(0부터, 기본 0)·`size`(기본 20, 최대 100 — 넘으면 400)·`sort`(`field` 또는 `field,asc|desc`, 반복 가능, 앞이 우선, 엔드포인트별 허용 목록 —
+  허용 밖은 400). 응답 `{items, page, size, totalElements, totalPages}`.
+- **모든 목록 정렬의 마지막 키는 `id`**(D-045 P-09 → D-048 A-22 로 계약의 일반 규칙): 목록 API(페이지·`{items}`), 보드 열과 열 안,
+  타임라인, 그리고 순서를 명시한 응답 안 배열은 정해진 키 뒤에 `id` 를 덧붙여 끊는다 — 같은 요청은 항상 같은 순서·같은 페이지를
+  돌려준다(동률 때문에 페이지 사이에서 항목이 겹치거나 빠지지 않는다). `id` 의 방향은 **마지막 정렬 키의 방향**을 따른다
+  (`createdAt,desc` → `id` 내림차순). 클라이언트는 `sort` 로 `id` 를 지정하지 않는다(서버가 항상 덧붙인다). ID 는 UUIDv7 이라
+  `id` 오름차순 = 생성 순이다.
+- 날짜 정렬에서 null 은 방향과 관계없이 마지막.
+- 페이지가 있는 목록: 프로젝트, 워크스페이스 구성원, Task, 활동 이력, 댓글(최상위 기준), 알림, 내 업무, 지연 업무.
+  페이지 없이 `{items}` 인 목록: 내 워크스페이스, 팀·팀 구성원, 프로젝트 구성원, 상태, 사용자 정의 필드, 마일스톤, 첨부 — 모두 **개수 상한**이
+  있다(§4.1).
+- 보드·타임라인은 페이지 대신 **응답 상한 2,000건**(D-011): 넘으면 `truncated: true`(보드는 열 순서 → 열 안 정렬 순서로, 타임라인은
+  `Timeline.tasks` 정렬 순서로 앞에서부터 채우고, 보드 열의 `taskCount` 는 실제 개수). 이것은 **응답 상한이지 데이터 상한이 아니다**
+  (D-048 A-04) — 프로젝트당 활성 Task 수는 제한하지 않으며 이 수 때문에 Task 생성·복원이 `LIMIT_EXCEEDED` 로 거부되지 않는다(부모 Task 당
+  하위 Task 200 상한은 별개 — §4.1). 응답에서 빠진 Task 는 리스트(페이지)나
+  더 좁은 필터로 본다. 활성 Task 2,000건을 넘는 프로젝트의 성능은 Phase 7 성능 시나리오에서 다룬다.
+- 필터끼리는 AND, 같은 필터 반복은 OR. `dueBefore`/`dueAfter` 는 경계 포함이고 지정하면 마감일 없는 Task 는 빠진다. `q` 는 부분 일치·대소문자 무시
+  (Task 는 제목만). `unassigned=true` 는 담당자 필터에 "담당자 없음"을 더한다(FR-082).
+- 보관 필터: 콘텐츠 목록(프로젝트·Task·마일스톤)은 `archived`(기본 false = 보관 안 된 것만, true = 보관된 것만), 설정 목록(상태·필드)은
+  `includeArchived`(true 면 보관된 것도 함께).
+
+정렬 파라미터가 있는 목록(지정한 정렬과 기본 정렬 모두 뒤에 `id` 가 붙는다):
+
+| 엔드포인트 | 허용 정렬 | 기본(→ `id`) |
+|---|---|---|
+| `listProjects` | name, status, startDate, dueDate, createdAt, updatedAt | `name,asc` |
+| `listWorkspaceMembers` | displayName, email, joinedAt | `displayName,asc`(→ 사용자 `id`) |
+| `listTasks` | title, priority, status, startDate, dueDate, createdAt, updatedAt | `createdAt,desc` |
+| `getBoard`(열 안) | title, priority, startDate, dueDate, createdAt, updatedAt | `priority,desc` → `dueDate,asc` → `createdAt,asc`(FR-065) |
+| `listMyTasks` | title, priority, startDate, dueDate, createdAt, updatedAt | `dueDate,asc` → `priority,desc`(요구사항 A-23) |
+| `listOverdueTasks` | dueDate, priority, updatedAt | `dueDate,asc` |
+| `listComments` / `listTaskActivities` | createdAt | 작성순(`asc`) / 최신순(`desc`) |
+
+정렬 파라미터가 없는 목록과 응답 안 배열(고정 순서):
+
+| 대상 | 순서 |
+|---|---|
+| `listWorkspaces` | PERSONAL 먼저 → 이름 오름차순 → `id` |
+| `listTeams` | 이름 오름차순 → `id` |
+| `listTeamMembers` · `listProjectMembers` | 표시 이름 오름차순 → 사용자 `id` |
+| `listWorkflowStatuses` · `listCustomFields`(필드의 `options` 포함) | 활성 먼저 → `position` 오름차순 → `id` |
+| `listMilestones` · `Timeline.milestones` | `dueDate` 오름차순 → `id` |
+| `listTaskAttachments` | `createdAt` 내림차순 → `id` 내림차순(최신순) |
+| `listNotifications` | **`createdAt` 내림차순 → `id` 내림차순 고정 — `sort` 파라미터 없음**(D-048 A-22) |
+| `Board.columns` · `ProjectDashboard.byStatus` | `position` → `id` |
+| `Timeline.tasks` | `startDate`(null 은 마지막) → `createdAt` → `id` |
+| `CommentThread.replies` · `Comment.attachments` · `Task.subtasks` | `createdAt` 오름차순 → `id` |
+| `ProjectDashboard.byAssignee` | 표시 이름 → 사용자 `id`, "담당자 없음"은 마지막 |
+
+### 4.1 개수 상한 (D-048 A-23·D-049)
+페이지 없는 `{items}` 목록과 페이지 없는 응답 안 배열이 끝없이 커지지 않도록 앱이 개수를 제한한다. 상한을 넘기는 생성·추가(·복원·부모 변경)는 **422 `LIMIT_EXCEEDED`** 다
+(서버 상태의 개수와 비교 — 원칙 ②). 요청 목록 자체의 길이 상한은 스키마(`maxItems`)라 400 `VALIDATION_FAILED`(원칙 ①).
+동시 요청이 경쟁해도 상한을 넘지 않아야 한다(구현은 집합 불변식 잠금 — D-042·ADR-011).
+
+| 상한 | 값 | 세는 것 | 넘으면 거부하는 오퍼레이션 | 묶이는 목록 | 근거 |
+|---|---|---|---|---|---|
+| 사용자당 소속 워크스페이스 | 100 | 그 사용자가 구성원인 워크스페이스(PERSONAL 포함) | `createWorkspace`(생성자), `addWorkspaceMember`(**추가되는 사용자** 기준) | `listWorkspaces` | D-048 A-23 |
+| 워크스페이스 구성원 | 1,000 | 그 워크스페이스의 구성원 | `addWorkspaceMember` | `listTeamMembers`·`listProjectMembers` 도 이 안에 묶인다(`listWorkspaceMembers` 는 페이지) | D-048 A-23 |
+| 워크스페이스당 팀 | 200 | 그 워크스페이스의 팀(팀은 삭제·보관하지 않음 — D-044) | `createTeam` | `listTeams` | D-048 A-23 |
+| 프로젝트 구성원 | 1,000 | 명시적 프로젝트 구성원 | `addProjectMember`, `addProjectMembersFromTeam`(넘으면 아무도 추가하지 않음) | `listProjectMembers` | D-048 A-23 |
+| 프로젝트당 활성 마일스톤 | 500 | 보관되지 않은 마일스톤 | `createMilestone`, `restoreMilestone` | `listMilestones`(기본), `Timeline.milestones` | D-048 A-23 |
+| Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함**(§17.4-15) | `uploadTaskAttachment`, `uploadCommentAttachment` | `listTaskAttachments` | D-048 A-23 |
+| 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `uploadCommentAttachment` | `Comment.attachments` | D-048 A-23 |
+| 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준) | `Task.subtasks` | D-049 |
+| 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 `replies` 에 남으므로) | `createComment`(답글) | `CommentThread.replies` | D-049 |
+| Task 당 의존성 | 100 | 그 Task 의 선행+후행 의존성 — 상대 Task 가 보관된 것 포함. 추가할 때 양쪽 Task 를 모두 검사 | `addTaskDependency` | `listTaskDependencies`(`predecessors`+`successors`) | D-049 |
+| 프로젝트당 활성 상태 | 30 | 보관되지 않은 상태 | `createWorkflowStatus` | `listWorkflowStatuses`(기본), `Board.columns` | D-048 A-23(기존 상한 확정) |
+| 프로젝트당 활성 사용자 정의 필드 | 50 | 보관되지 않은 필드 | `createCustomField`, `restoreCustomField` | `listCustomFields`(기본) | D-021a |
+| 필드당 활성 옵션 | 100 | 보관되지 않은 옵션 | `createCustomFieldOption`(생성 요청의 처음 `options` 는 스키마 `maxItems: 100` → 400) | `CustomFieldDefinition.options` | D-048 A-23(기존 상한 확정) |
+| Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
+| 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
+
+- 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
+  실제로는 넘을 수 없다 — 그래도 검사(`addProjectMember`·`addProjectMembersFromTeam` 의 422)는 방어적으로 둔다.
+- **보관분은 상한이 없다 — 위험 수용**(D-049): 보관된 항목을 함께 보는 목록(`includeArchived=true`·`archived=true` 로 보는 상태·필드·옵션·
+  마일스톤)은 보관이 쌓인 만큼 커질 수 있다. 실사용 규모에서는 문제가 되지 않는다고 보고 받아들였으며, 필요해지면 P2 에서 페이지네이션을 둔다.
+  (하위 Task·대댓글·의존성은 응답 배열을 묶으려고 보관·삭제된 것까지 센다 — 위 표.)
+- 상한은 오퍼레이션 설명에도 적혀 있다 — 계약과 이 표가 다르면 계약이 정본이다.
+
+## 5. 낙관적 잠금 — `version` (D-009 + D-041 C-01 + D-042)
+- **`version` 을 가진 리소스**(응답에 항상 포함): workspaces, projects, tasks, workflow_statuses, custom_field_definitions, custom_field_options,
+  milestones, task_comments(D-009) + **users(`CurrentUser`), teams, workspace_members, project_members, project_settings(`WorkflowTransitionConfig`)**(D-041 C-01).
+- **본문에 `version` 필수**: 모든 `PATCH`, `PUT /tasks/{taskId}/participants`, `PATCH …/status`, `PATCH …/schedule`, `PUT …/workflow-transitions`,
+  모든 `…/archive`·`…/restore`, `archiveWorkflowStatus`. `DELETE /comments/{commentId}` 는 본문을 쓰지 않으므로 **쿼리** `?version=`.
+- **`version` 을 받지 않는 변경**(근거): 생성 요청 전부 / 구성원·팀 구성원 **추가·제거**(관계 생성·삭제 — 대상 행의 상태와 무관, `team_members` 에는 version 없음)
+  / 의존성·마일스톤 연결 **추가·삭제**(증분 연산 — 잃어버릴 동시 변경이 없다) / 알림 읽음 / 첨부 삭제 / 비밀번호 변경(프로필 필드가 아님).
+- 불일치 → 409 `VERSION_CONFLICT` + `currentVersion`. 프런트는 최신 데이터를 다시 받아 "내 변경 다시 적용 / 버리기"를 고르게 한다(D-009, FR-345).
+- **보관·복원은 멱등**: 이미 그 상태면 변경 없이 200(그때는 version 검사도 하지 않는다 — 목표 상태가 이미 이뤄졌으므로).
+- **정렬 위치(`position`)**: 상태·필드·옵션의 `position` 은 활성 형제들 사이의 목표 위치(0부터)다. 하나를 옮기면 서버가 나머지 형제의 `position` 을
+  다시 매기지만 **그들의 `version` 은 바뀌지 않는다**(위치는 형제 간 version 보호 대상이 아님).
+
+## 6. 날짜·시간·"오늘" (D-007, D-026a)
+- 날짜 `YYYY-MM-DD`(`format: date`), 타임스탬프 ISO-8601 UTC `Z`(`format: date-time`). DATETIME 사용자 정의 필드 입력은 `Z` 형식만이고
+  **소수 초는 최대 6자리**(마이크로초 — DB `DATETIME(6)`). 7자리 이상은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`) — 반올림·절삭하지 않고
+  거부한다(D-048 A-19).
+- "오늘"은 **요청한 사용자의 시간대**(`CurrentUser.timeZone`, 기본 `Asia/Seoul`) 기준이다.
+  - 지연(`overdue`) = `dueDate < 오늘` 이고 카테고리가 DONE·CANCELLED 아님.
+  - 마감 임박(`dueSoon`) = **오늘부터 3일 이내**(D-026a): `오늘 ≤ dueDate ≤ 오늘 + dueSoonDays`(경계 포함, 기본 3 — 서버 설정, `DashboardOverview.dueSoonDays`),
+    DONE·CANCELLED 아님. 둘은 동시에 true 가 되지 않는다.
+- 진행률 `TaskCounts.progress` = `done ÷ (total − cancelled)`(0~1 비율), 분모 0 이면 null(화면 "—", A-08). 완료와 취소를 섞지 않는다(D-015).
+
+## 7. 요청 본문 규칙
+- 요청 스키마는 `additionalProperties: false` — 알 수 없는 필드는 400 `VALIDATION_FAILED`(`UNKNOWN_FIELD`).
+  Spring Boot 기본(`FAIL_ON_UNKNOWN_PROPERTIES=false`)과 다르므로 백엔드가 켜야 한다.
+- **불변 필드는 수정 스키마에 없다**: 사용자 정의 필드 `fieldKey`·`fieldType`(D-021), 상태 `category`(D-015a), Task `projectId`. 보내면 400(`UNKNOWN_FIELD`).
+- **생성 때 서버가 정하는 값은 생성 스키마에 없다**: 마일스톤 `status` — 새 마일스톤은 항상 `OPEN` 으로 시작한다(D-048 A-18). 보내면 400(`UNKNOWN_FIELD`),
+  완료는 `PATCH /milestones/{milestoneId}` 의 `status`.
+- `PATCH`: 생략 = 그대로, nullable 필드의 `null` = 비움. `version` 외에 바꿀 필드가 하나 이상(`minProperties`).
+- 응답 필드는 required + nullable(D-028) — 클라이언트(Zod)는 `.optional()` 이 아니라 `.nullable()`.
+- 생성(201)은 만든 리소스 표현을 본문으로 돌려준다(`Location` 헤더는 쓰지 않는다).
+- 문자열 길이 상한(계약 = DB 명세, §18): 표시 이름 50, 워크스페이스·팀·프로젝트·마일스톤 이름 100, 워크스페이스·팀 설명 1,000, 프로젝트 설명 5,000,
+  마일스톤 설명 2,000, Task 제목 200·설명 20,000, 댓글 10,000, 상태 이름 50, 필드 이름·옵션 라벨 100, 검색어 100.
+
+## 8. 보관(Archive)·권한 요약
+- 보관 가능한 리소스는 `archived`(편의) + `archivedAt` 을 함께 준다. Task 는 `archivedBy`·`archivedViaParent` 도(D-018).
+- 보관된 프로젝트·Task·마일스톤은 읽기 전용 → 쓰기 409(`PROJECT_ARCHIVED`·`TASK_ARCHIVED`·`MILESTONE_ARCHIVED`). 보관된 상태 수정 409 `STATUS_ARCHIVED`,
+  보관된 필드 자신·그 옵션의 수정(필드 수정, 옵션 추가·수정·보관) 409 `CUSTOM_FIELD_ARCHIVED`(원칙 ③ — 보관된 리소스 자신 또는 그것을 담은
+  상위의 수정, D-049). 보관된 상태·필드·옵션을 다른 쓰기에서 **지정·참조**하면 422(`INVALID_STATUS`·`CUSTOM_FIELD_NOT_IN_PROJECT`·
+  `CUSTOM_FIELD_OPTION_INVALID` — 원칙 ④).
+- 권한(D-013·D-013a·D-044·D-047): Task 보관·복원 = `MEMBER` 이상(VIEWER 403). 프로젝트·상태·필드/옵션·마일스톤 보관 = `MANAGER`.
+  마일스톤 생성·수정(완료 포함)·보관·복원 = `MANAGER`, Task 연결·해제 = `MEMBER` 이상. 다른 마일스톤에 이미 연결된 Task 를 연결하면
+  409 `TASK_ALREADY_IN_MILESTONE` — 자동으로 옮기지 않는다(먼저 해제, D-047). TEAM 워크스페이스의 `MEMBER` 도 프로젝트 생성(생성자 = 소유자 + MANAGER).
+  첨부: Task 첨부 업로드 `MEMBER` 이상, 댓글 첨부는 그 댓글 작성자(VIEWER 포함), 삭제는 업로더 또는 `MANAGER`.
+- **삭제 재요청(D-048 A-17)** — 의도된 차이다:
+  - 이미 삭제된 **댓글** `DELETE` = **204**(멱등). 삭제된 댓글은 대댓글을 지키려고 목록에 자리 표시(`deleted=true`, `body=null`)로 계속
+    보이는 리소스라, 다시 지워도 목표 상태가 이미 이뤄진 것으로 본다(`version` 검사도 하지 않는다).
+  - 이미 삭제된 **첨부** `DELETE` = **404**. 삭제된 첨부는 목록·미리보기·다운로드 어디에도 나오지 않아 없는 리소스와 같다.
+- **프로젝트 소유자 불변식(D-019b)**: 소유자는 항상 명시적 MANAGER. 강등·제거 → 422 `PROJECT_OWNER_NOT_MANAGER`, 먼저
+  `PATCH /projects/{projectId}` 의 `ownerId` 로 다른 MANAGER 에게 넘긴다(이 불변식이 "명시적 MANAGER 최소 1명"을 보장 — `LAST_MANAGER_REQUIRED` 없음).
+- **구성원 제거(D-019a·D-041 P-03)**: 같은 트랜잭션에서 보관된 Task 를 포함해 담당 해제 → 참여 삭제 → 그 사람을 가리키는 USER 필드 값 삭제 → 멤버십 삭제.
+  워크스페이스 구성원 제거는 모든 프로젝트에 같은 절차 + 팀 구성원 삭제. 역할이 VIEWER 로 바뀌면 담당 해제(D-044).
+- **범위 밖**: 워크스페이스 보관(P2 — D-018a), 팀 삭제·보관(D-044), 저장된 뷰 `project_views`(P1/P2 — D-041 C-05), 칸반 수동 순서(P1 — D-041 C-02).
+
+## 9. 사용자 정의 필드 값 (D-021·D-021b·D-049·D-050)
+값은 **`fieldType` 판별 유니온**이다(`oneOf` + `discriminator`). 응답은 값이 있는 **활성** 필드만 담고(`value` 는 null 아님), 요청은 보낸 필드만 바꾼다.
+
+```json
+// 응답 (Task.customFieldValues / TaskListItem.customFieldValues)
+[{"fieldId": "0192f1a0-…", "fieldKey": "story_points", "fieldType": "NUMBER", "value": 5},
+ {"fieldId": "0192f1a0-…", "fieldKey": "reviewer", "fieldType": "USER", "value": "<userId>", "user": {"id": "<userId>", "displayName": "길동"}}]
+
+// 요청 (CreateTaskRequest / UpdateTaskRequest .customFieldValues) — null 은 값 삭제
+[{"fieldId": "0192f1a0-…", "fieldType": "MULTI_SELECT", "value": ["<optionId>", "<optionId>"]},
+ {"fieldId": "0192f1a0-…", "fieldType": "TEXT", "value": null}]
+```
+
+- `fieldType` 이 정의와 다르면 422 `CUSTOM_FIELD_TYPE_MISMATCH`. 필수 검증은 생성 때와, 수정 요청에 `customFieldValues` 가 있을 때만(D-021).
+- `fieldId` 가 이 프로젝트의 **활성** 필드가 아니면(없음·다른 프로젝트·보관됨) 422 `CUSTOM_FIELD_NOT_IN_PROJECT` — 보관된 필드에 값을 쓰는
+  것도 이것이다(다른 쓰기에서 보관된 필드를 참조 — 원칙 ④, D-049). 보관된 옵션을 고르면 422 `CUSTOM_FIELD_OPTION_INVALID`.
+- 오류 위치(`fieldErrors[].field`)는 이 프로젝트의 필드(보관 포함)면 `customFieldValues.<fieldKey>`, 이 프로젝트에서 해석되지 않는 필드(없음·
+  다른 프로젝트)면 `customFieldValues.<제출한 fieldId>`(D-050, §2.1). 예: 다른 프로젝트의 필드 ID 를 보내면 422 `CUSTOM_FIELD_NOT_IN_PROJECT` +
+  `field = customFieldValues.<그 ID>`(그 필드의 `fieldKey` 는 드러나지 않는다), 보관된 이 프로젝트 필드면 같은 코드 + `customFieldValues.<fieldKey>`.
+- NUMBER: JSON number, **유효 숫자 15자리 이하·소수점 이하 9자리 이하**(D-021b) — 넘으면 400 `VALIDATION_FAILED`(`OUT_OF_RANGE`). 서버는 BigDecimal 로 파싱.
+- DATETIME: UTC `Z` 만, **소수 초 최대 6자리**(D-048 A-19) — 넘으면 400 `VALIDATION_FAILED`(`INVALID_FORMAT`).
+- MULTI_SELECT 를 모두 비우려면 빈 배열이 아니라 `null`. USER 값은 프로젝트의 명시적 구성원(아니면 422 `CUSTOM_FIELD_VALUE_INVALID`).
+- 필드 정의의 `settings`(`multiline`, `decimalPlaces`)는 **표시 힌트**일 뿐 값 검증·저장에 영향이 없다.
+
+## 10. 첨부 (D-025·D-012a·D-044·D-048·D-050)
+- 업로드: `multipart/form-data` 의 `file` 파트 1개, **CSRF 는 헤더로만**. 파일 ≤ 20MB(정확히 20MB 허용, 초과 413 `PAYLOAD_TOO_LARGE`).
+  판별한 `contentType` 은 최대 127자(D-041 C-07).
+- **빈 파일(0바이트)은 400 `VALIDATION_FAILED`**(field `file`, `REQUIRED`) — 저장되는 첨부는 항상 `sizeBytes ≥ 1`(D-048 A-20).
+- **파일명 정규화**(D-048 A-20·D-050) — 파트의 파일명을 `fileName`(표시·다운로드 이름)으로 저장하기 전에, 그리고 확장자 검사보다 먼저:
+  ① 유니코드 NFC ② 경로 구분자(`/`·`\`), 제어 문자(유니코드 Cc), **서식 문자(유니코드 Cf — 양방향 재정의 U+202A–U+202E·U+2066–U+2069,
+  영폭 문자 등)** 제거 — 오른쪽→왼쪽 재정의(RTLO)로 `….pdf` 처럼 보이게 한 `….exe` 같은 확장자 위장을 막는다 ③ 앞뒤 공백 제거
+  ④ 비면 400 `VALIDATION_FAILED`(field `file`, `INVALID_VALUE`) ⑤ 255자(코드 포인트)를 넘으면 **확장자를 보존해** 기본 이름 쪽을 잘라 255자로
+  (확장자 = 마지막 `.` 부터, 맨 앞 `.` 은 확장자가 아님 — 세부는 계약 `uploadTaskAttachment`). **저장 키는 파일명과 무관**한 서버 생성 UUID 경로다(D-025).
+- **형식 이중 검사**(D-025·D-050) — 셋 다 만족해야 하고 하나라도 어기면 **415 `FILE_TYPE_NOT_ALLOWED`**:
+  1. **바이트로 판별한** 형식이 허용 목록(PNG·JPEG·GIF·WebP·PDF·TXT·CSV·DOCX·XLSX·PPTX·ZIP)에 있다 — 클라이언트의 Content-Type 은 믿지 않는다.
+  2. 정규화한 파일명의 **확장자가 거부 목록에 없다**: `exe` `msi` `bat` `cmd` `com` `scr` `ps1` `sh` `js` `mjs` `jar` `apk` `app` `dmg` `pkg` `vbs`
+     `wsf` `html` `htm` `xhtml` `svg` 등(전체 목록은 서버 설정).
+  3. **확장자가 판별 형식과 맞는다**: `png`=PNG, `jpg`·`jpeg`=JPEG, `gif`=GIF, `webp`=WebP, `pdf`=PDF, `docx`=DOCX, `xlsx`=XLSX, `pptx`=PPTX,
+     `zip`=ZIP(ZIP 바이트라도 `.zip` 만 — `.jar`·`.apk` 거부), 텍스트 바이트는 `txt`(→ `text/plain`)·`csv`(→ `text/csv`). 대소문자는 구분하지
+     않고, 확장자가 없으면 맞지 않는 것으로 본다.
+  - 서버는 압축을 풀지 않는다(ZIP·OOXML 의 내용물은 검사하지 않음). 운영 악성 파일 검사는 ADR-008(운영 과제). Phase 6 보안 검토 항목.
+- 개수 상한(§4.1): Task 하나의 첨부(댓글 첨부 포함) 100개, 댓글 하나의 첨부 10개 → 넘으면 422 `LIMIT_EXCEEDED`.
+- 미리보기(`…/preview`): 래스터 이미지(PNG·JPEG·GIF·WebP)만, 그 외 422 `PREVIEW_NOT_SUPPORTED`. 헤더 `Content-Disposition: inline; filename*=UTF-8''…`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`.
+- 다운로드(`…/download`): `Content-Disposition: attachment; filename*=UTF-8''…` + 같은 보안 헤더. 보관된 Task 의 첨부도 미리보기·다운로드 가능.
+- 권한은 매 요청 검사(읽을 수 없으면 404). 저장 경로·저장 키는 응답에 없다.
+
+## 11. 활동 이력 — `TaskActivity` (D-027·D-044)
+- `type`(CREATED·UPDATED·ARCHIVED·RESTORED·DEPENDENCY_ADDED/REMOVED·ATTACHMENT_ADDED/DELETED) + `field`(UPDATED 일 때) + **`cause`**.
+- `cause` 로 사용자 직접 변경(`USER`)과 시스템 연쇄 변경(`MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`)을
+  구분한다. 연쇄 변경의 `actor` 는 그 연쇄를 일으킨 사용자다.
+- `oldValue`/`newValue` 는 그 시점의 **표시용 스냅샷**(형식은 계약의 `TaskActivity` 설명 표). **Task 설명(`DESCRIPTION`) 변경은 둘 다 null** —
+  "변경됨"만 남긴다(D-044).
+
+## 12. 확장 필드
+- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 전부) | `implemented`(백엔드에 실제 매핑됨). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
+  ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
+  같은 변경에서 `implemented` 로 바꾼다.
+- `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
+  (예: `listTasks` 의 필터·정렬은 Phase 5, Task 의 `customFieldValues` 는 Phase 4).
+
+## 13. 계약 검증 방법
+저장소 루트에 `package.json`·`node_modules` 를 만들지 않도록 **저장소 밖(스크래치) 디렉터리**에서 실행한다.
+
+```bash
+REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <repo>/contracts/openapi.yaml
+npx --yes openapi-typescript@7.13.0 <repo>/contracts/openapi.yaml -o <scratch>/schema.d.ts
+```
+
+마지막 실행(2026-10-25, P0-T08-API + D-049·D-050 판)의 실제 결과: Redocly **오류 0 · 경고 1**(`info-license` — 비공개 로컬 프로젝트라 라이선스가
+정해지지 않았다. 임의로 정하지 않고 경고로 둔다), openapi-typescript **생성 성공**(종료 코드 0). 스크래치 규칙 검사(아래 (1), P0-T05 스크립트
+재사용) 위반 0 — 오퍼레이션 88(원본 48 + 추가 40), `ErrorCode` 54. P0-T08-API 수정 전 판과의 비교 검사: `ErrorCode` 이름·순서 동일, HTTP 상태는
+`CUSTOM_FIELD_ARCHIVED` 422→409 **1건만** 다름(D-049), 오퍼레이션·operationId·메서드/경로·`x-taskflow-*`·`security`·파라미터 동일, 구조 변경은
+`CreateMilestoneRequest`(`status` 제거)·`DateTimeCustomFieldValueInput`(소수 초 6자리 패턴), 422 응답 추가 5건(`LIMIT_EXCEEDED`), 422 응답 제거
+2건(`updateCustomFieldOption`·`archiveCustomFieldOption` — 유일한 코드였던 `CUSTOM_FIELD_ARCHIVED` 가 409 로 옮겨감), `LIMIT_EXCEEDED` 선언
+17개 오퍼레이션. 생성 타입 TypeScript 6.0.3 `--strict` 컴파일 통과(`Record<ErrorCode, …>` 54개 소진, `CreateMilestoneRequest` 에 `status` 를 넣으면
+컴파일 오류, 새 422 응답 타입 존재 — 같은 검사를 수정 전 판에 돌리면 실패함을 확인). P0-T05 작성 중에는 추가로 스크래치에서
+(1) 원본 §9 48개 경로 전부 존재, 오퍼레이션마다 `operationId`·단일 모듈 태그·`summary`·`x-taskflow-*`·명시적 `security`,
+변경 요청의 CSRF, 본문 오퍼레이션의 400/415, 경로 ID 의 404, 모든 응답 속성 required(D-028), 요청 스키마 `additionalProperties: false`,
+PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코드가 `ErrorCode` 에 있고 그 HTTP 상태와 일치하는지, `ErrorCode` 표 행 = enum 을 검사했고
+(2) 생성 타입을 TypeScript 6.0.3 `--strict` 로 컴파일해 판별 유니온 좁히기·`Record<ErrorCode, …>` 소진 매핑을 확인했다(스크래치 전용 — 저장소에 두지 않음).
+
+후속 게이트: 백엔드 `ContractDriftTest`(D-028 ①②④), 프런트 `gen:api`(`openapi-typescript` 생성 → typecheck).
+
+## 14. 변경 절차
+1. 변경 제안(이유·영향 오퍼레이션·호환성) → **Queen 승인**. 교차 결정이 바뀌면 결정 로그부터.
+2. `contracts/openapi.yaml` 수정 → §13 검증 두 개를 다시 실행(오류 0).
+3. **같은 변경 묶음에서** 백엔드(DTO·오류 enum·매핑) → 프런트(`gen:api`·`Record<ErrorCode, …>` 메시지·화면) → 테스트를 함께 갱신(D-028).
+   `ErrorCode` 를 바꾸면 백엔드 enum 과 프런트 매핑이 테스트·타입 검사로 즉시 깨지므로 반드시 함께 바꾼다.
+4. 원본 §9 대비 변경이면 §15 표, 오류 코드 이름을 바꾸면 §16 표, 새 규칙이면 §17 을 고친다.
+5. 구현이 끝난 오퍼레이션만 `x-taskflow-status: implemented` 로 바꾼다(미구현을 완성으로 보고하지 않는다).
+
+## 15. 원본 §9 대비 변경 목록 (Queen 승인 대상)
+경로는 원본 그대로 두었다(기본 경로 `/api/v1` 은 `servers`). 아래는 **추가**와 원본 오퍼레이션의 **변경·구체화**다.
+
+### 15.1 추가한 오퍼레이션 (40)
+
+| # | 메서드·경로 | operationId | Phase | 이유 |
+|---|---|---|---|---|
+| 1 | `PATCH /auth/me` | updateCurrentUser | 2 | 화면 17: 표시 이름·언어(locale)·시간대 저장(FR-312·FR-322, D-007) |
+| 2 | `POST /auth/me/password` | changePassword | 2 | 화면 17: 로그인 상태 비밀번호 변경(FR-311, A-29) |
+| 3 | `GET /workspaces/{workspaceId}` | getWorkspace | 2 | 화면 6: 워크스페이스 상세(FR-004) |
+| 4 | `PATCH /workspaces/{workspaceId}` | updateWorkspace | 2 | 화면 6: 이름·설명 수정(FR-005) |
+| 5 | `GET /workspaces/{workspaceId}/members` | listWorkspaceMembers | 2 | 화면 6 구성원 목록, 프로젝트 구성원 추가 후보 |
+| 6 | `POST /workspaces/{workspaceId}/members` | addWorkspaceMember | 2 | 가입된 사용자를 이메일로 추가 — 초대 메일 없음(FR-006, D-013a) |
+| 7 | `PATCH /workspaces/{workspaceId}/members/{userId}` | updateWorkspaceMember | 2 | 역할 변경(FR-007) |
+| 8 | `DELETE /workspaces/{workspaceId}/members/{userId}` | removeWorkspaceMember | 3 | 구성원 제거·탈퇴 — 프로젝트 연쇄 처리가 있어 Phase 3(FR-008, D-019a) |
+| 9 | `GET /workspaces/{workspaceId}/teams` | listTeams | 3 | 팀 목록·프로젝트의 선택적 팀(§6, FR-009) |
+| 10 | `POST /workspaces/{workspaceId}/teams` | createTeam | 3 | 팀 생성(FR-009) |
+| 11 | `PATCH /teams/{teamId}` | updateTeam | 3 | 팀 이름·설명 수정(삭제·보관은 범위 밖 — D-044) |
+| 12 | `GET /teams/{teamId}/members` | listTeamMembers | 3 | 팀 구성원(§6 team_members) |
+| 13 | `POST /teams/{teamId}/members` | addTeamMember | 3 | 〃 |
+| 14 | `DELETE /teams/{teamId}/members/{userId}` | removeTeamMember | 3 | 〃 |
+| 15 | `POST /projects/{projectId}/archive` | archiveProject | 3 | 프로젝트 보관(FR-029, D-018) |
+| 16 | `POST /projects/{projectId}/restore` | restoreProject | 3 | 〃 복원 |
+| 17 | `GET /projects/{projectId}/members` | listProjectMembers | 3 | 화면 8, 담당자·참여자·USER 필드 선택기(D-020) |
+| 18 | `POST /projects/{projectId}/members` | addProjectMember | 3 | 구성원 추가(FR-025, E2E 4) |
+| 19 | `POST /projects/{projectId}/members/from-team` | addProjectMembersFromTeam | 3 | 팀 구성원 일괄 추가(FR-032, AC-033, D-013 편의 기능) |
+| 20 | `PATCH /projects/{projectId}/members/{userId}` | updateProjectMember | 3 | 역할 변경(FR-026) |
+| 21 | `DELETE /projects/{projectId}/members/{userId}` | removeProjectMember | 3 | 구성원 제거(FR-027, D-019a·D-041 P-03) |
+| 22 | `GET /projects/{projectId}/workflow-statuses` | listWorkflowStatuses | 3 | Task 폼·보드 열·필터의 상태 목록(FR-142) — Phase 3 부터 필요 |
+| 23 | `POST /projects/{projectId}/workflow-statuses` | createWorkflowStatus | 4 | 워크플로 커스터마이징(§1.3-8, FR-145) |
+| 24 | `PATCH /workflow-statuses/{statusId}` | updateWorkflowStatus | 4 | 이름·색·순서·기본 상태(FR-145·FR-146) |
+| 25 | `POST /workflow-statuses/{statusId}/archive` | archiveWorkflowStatus | 4 | 대체 상태 지정 보관(D-015, FR-147) |
+| 26 | `GET /projects/{projectId}/workflow-transitions` | getWorkflowTransitions | 4 | 전환 규칙 조회(D-015, FR-148) |
+| 27 | `PUT /projects/{projectId}/workflow-transitions` | replaceWorkflowTransitions | 4 | 강제 여부(`enforceTransitions` — "프로젝트 설정", FR-030) + 허용 전환 전체 교체 |
+| 28 | `POST /custom-fields/{fieldId}/restore` | restoreCustomField | 4 | 보관 필드 복원(FR-167, A-22) — 값이 보존되고 `fieldKey` 는 재사용 불가 |
+| 29 | `POST /custom-fields/{fieldId}/options` | createCustomFieldOption | 4 | 화면 13 옵션 관리(FR-165) |
+| 30 | `PATCH /custom-field-options/{optionId}` | updateCustomFieldOption | 4 | 〃 |
+| 31 | `POST /custom-field-options/{optionId}/archive` | archiveCustomFieldOption | 4 | 〃 옵션 보관(D-021) |
+| 32 | `GET /tasks/{taskId}/activities` | listTaskActivities | 6 | 화면 14 활동 이력(FR-282, D-027) — 기록은 Phase 3 부터 |
+| 33 | `GET /tasks/{taskId}/dependencies` | listTaskDependencies | 5 | 화면 14 의존성 표시·삭제 대상 확인(D-022) |
+| 34 | `PATCH /milestones/{milestoneId}` | updateMilestone | 5 | 마일스톤 수정·완료(FR-122) |
+| 35 | `POST /milestones/{milestoneId}/archive` | archiveMilestone | 5 | 마일스톤 보관(FR-123, D-023 `archived_at`) |
+| 36 | `POST /milestones/{milestoneId}/restore` | restoreMilestone | 5 | 〃 복원 |
+| 37 | `DELETE /milestones/{milestoneId}/tasks/{taskId}` | unlinkMilestoneTask | 5 | Task 연결 해제(FR-124) |
+| 38 | `GET /tasks/{taskId}/attachments` | listTaskAttachments | 6 | 화면 15 첨부 목록(FR-224) |
+| 39 | `DELETE /attachments/{attachmentId}` | deleteAttachment | 6 | 첨부 삭제(FR-228, D-025 소프트 삭제) |
+| 40 | `GET /notifications/unread-count` | getUnreadNotificationCount | 6 | 화면 16 알림 배지 — 60초 폴링을 가볍게(D-026, FR-287) |
+
+### 15.2 원본 오퍼레이션의 변경·구체화
+
+| 메서드·경로 | 변경·구체화 | 근거 |
+|---|---|---|
+| `GET /auth/csrf` | 응답 `{headerName, token}`(token = 쿠키와 같은 원문). 토큰은 헤더로만 | D-012, D-012a |
+| `POST /auth/register` | 201 + 자동 로그인, 본문 `CurrentUser`. 비밀번호 정책 위반 400 | D-012 |
+| `POST /auth/login` | 200 `CurrentUser`, 세션 ID·CSRF 토큰 교체 | D-012 |
+| `POST /auth/logout` | 인증 불필요 공개 경로 — 204, 세션이 없어도 204(CSRF 는 필수) | D-012, D-048 A-03 |
+| `GET /auth/me` | `locale`·`timeZone`·`personalWorkspaceId`·`version` 포함 | FR-304, D-041 C-01 |
+| `POST /auth/password-reset/request` | 항상 202, 링크 토큰은 URL fragment, `reset:account` 는 가입 여부와 무관하게 정규화한 제출 이메일로 셈 | D-012, D-044, D-049 |
+| `POST /auth/password-reset/confirm` | 204, 자동 로그인 없음, 모든 세션 무효화, 토큰 오류 400 | D-012 |
+| `GET /workspaces` | 페이지 없이 `{items}`(PERSONAL 먼저 → 이름 → `id`), 최대 100건 | D-048 A-22·A-23 |
+| `POST /workspaces` | TEAM 만 만든다(PERSONAL 은 가입 시 1개). 사용자당 소속 100개 상한 → 422 `LIMIT_EXCEEDED` | D-013, FR-001~003, D-048 A-23 |
+| `GET /projects` | 페이지, 필터 `workspaceId`·`teamId`·`status`·`archived`·`q`, 항목마다 `taskCounts`(진행률 포함) | D-011, FR-022·FR-241 |
+| `POST /projects` | 생성자 = 소유자 + 명시적 MANAGER, 기본 상태 4종 생성, 상태 기본 `ACTIVE` | D-013a, D-015, D-040 |
+| `PATCH /projects/{projectId}` | `version` 필수, `ownerId` 로 소유권 이전(새 소유자는 명시적 MANAGER) | D-009, D-019b |
+| `GET /projects/{projectId}/tasks` | 필터 `status` → **`statusId`**(+ `statusCategory`·`milestoneId`·`unassigned`·`archived`), `dueBefore`/`dueAfter` 경계 포함, `q` 는 제목만, 정렬 허용 목록, 응답 항목에 활성 필드 값 | FR-081~083, A-20 |
+| `POST /projects/{projectId}/tasks` | 사용자 정의 필드 값은 `fieldType` 판별 유니온 배열(보관된 필드 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT`), 참여자 최대 50(넘으면 400), 부모당 하위 Task 200(넘으면 422) | D-021, D-047, D-049 |
+| `PATCH /tasks/{taskId}` | 상태·일정도 받는다(전용 API 와 같은 규칙 — 폼을 한 번에 저장), 참여자는 제외, 부모 변경 시 새 부모의 하위 Task 200 상한 | 화면 14, D-049 |
+| `POST /tasks/{taskId}/archive`·`restore` | 본문 `version`, 멱등, MEMBER 이상, 하위 Task 연쇄 | D-009, D-013a, D-018 |
+| `PUT /tasks/{taskId}/participants` | 본문 `{version, participantIds}`(최대 50, 중복 400), 응답 `Task` | D-020, D-047 |
+| `GET /projects/{projectId}/board` | 열(활성 상태)·전환 규칙 포함, **응답 상한** 2,000 + `truncated`(데이터 상한 아님) | D-011, 요구사항 A-19, D-048 A-04 |
+| `PATCH /tasks/{taskId}/status` | 본문 `{version, statusId}`, 응답 `Task` | D-015 |
+| `GET /projects/{projectId}/timeline` | Task·의존성 간선·마일스톤·경고(`DEPENDENCY_SCHEDULE_CONFLICT`)·`today` 를 한 번에, Task **응답 상한** 2,000 + `truncated` | D-022, D-011, D-048 A-04 |
+| `PATCH /tasks/{taskId}/schedule` | 본문 `{version, startDate, dueDate}` — 두 날짜 모두 필수(null = 비움) | D-022 |
+| `POST /tasks/{taskId}/dependencies` | 경로 Task = 후행, 본문 `predecessorTaskId`, FS 만, Task 당 의존성 100(양쪽 검사, 넘으면 422) | D-022, A-37, D-049 |
+| `DELETE /tasks/{taskId}/dependencies/{dependencyId}` | 경로 Task 가 선행·후행 어느 쪽이어도 된다 | 화면 14 |
+| `GET`·`POST /projects/{projectId}/milestones` | 항목에 `taskCounts`(진행률), 생성 = MANAGER, `dueDate` 필수, 생성 요청에 `status` 없음(항상 `OPEN`), 활성 500개 상한 | D-013a, D-023, D-047, D-048 A-18·A-23 |
+| `POST /milestones/{milestoneId}/tasks` | 본문 `{taskIds}`(여러 개), 다른 마일스톤에 연결된 Task 는 409 `TASK_ALREADY_IN_MILESTONE`(자동으로 옮기지 않음) | D-023, D-047 |
+| `GET`·`POST /projects/{projectId}/custom-fields` | 옵션 포함, `includeArchived`, 활성 50개 상한 | D-021, D-021a |
+| `PATCH /custom-fields/{fieldId}` | `fieldKey`·`fieldType` 불변(스키마에 없음), `version` 필수, 보관된 필드 수정 409 `CUSTOM_FIELD_ARCHIVED` | D-021, D-049 |
+| `POST /custom-fields/{fieldId}/archive` | 본문 `version`, 멱등 | D-009, D-021 |
+| `GET`·`POST /tasks/{taskId}/comments` | 최상위 댓글 페이지 + 각 댓글의 `replies`(최상위 댓글당 대댓글 500 — 넘는 답글 생성은 422) | D-024, D-049 |
+| `PATCH`·`DELETE /comments/{commentId}` | 수정은 작성자만(`version`), 삭제는 작성자·MANAGER + 쿼리 `?version=`, 이미 삭제된 댓글 204(멱등) | D-009, D-024, D-048 A-17 |
+| `POST /tasks/{taskId}/attachments`·`/comments/{commentId}/attachments` | multipart `file`, 형식 이중 검사(바이트 판별 + 확장자 — 위반 415 `FILE_TYPE_NOT_ALLOWED`), CSRF 헤더만, 빈 파일 400·파일명 정규화(Cc·Cf 제거), 개수 상한(Task 100·댓글 10) | D-025, D-012a, D-044, D-048 A-20·A-23, D-050 |
+| `GET /attachments/{attachmentId}/preview`·`download` | 보안 헤더 명시, 미리보기는 래스터 이미지만(그 외 422) | D-025 |
+| `GET /dashboard/overview` | `workspaceId` 범위, `today`·`dueSoonDays`·내 Task·전체 Task 집계(프로젝트별 진행률은 `GET /projects`) | FR-241 |
+| `GET /dashboard/my-tasks` | `dueSoon` 필터(대시보드 마감 임박 목록), 기본 정렬 | FR-264, A-23 |
+| `GET /dashboard/overdue` | `assigneeId` 로 "내 담당만" | FR-263, A-24 |
+| `GET /dashboard/projects/{projectId}` | `taskCounts`(progress)·상태별·담당자별 집계 | FR-243, AC-243 |
+| `GET /notifications` | `unreadOnly`, 접근을 잃은 프로젝트의 알림 제외, 정렬 `createdAt desc → id desc` 고정(`sort` 없음) | A-27, D-046, D-048 A-22 |
+| `POST /notifications/{notificationId}/read`·`read-all` | 204, 멱등 | FR-286 |
+
+## 16. 오류 코드 이름 대응표 — 다른 문서의 이름 → 정본 이름
+정본은 `ErrorCode` enum 하나다(D-010·D-028). 요구사항·ADR·테스트 전략·첫 계약 초안이 쓰던 이름은 아래처럼 바꿔 쓴다. 결정 로그가 이름을 정한
+코드 23개 중 22개(`VERSION_CONFLICT`·`CSRF_INVALID`·`TASK_ARCHIVED`·`PROJECT_OWNER_NOT_MANAGER` 등)는 그대로 썼고, `LAST_MANAGER_REQUIRED` 만 D-019b 에
+따라 없앴다. 작업 카드가 정한 공통 코드(`AUTHENTICATION_REQUIRED`·`MALFORMED_REQUEST`·`PASSWORD_POLICY_VIOLATION` 등)도 그대로다.
+
+### 16.1 다른 문서에서 쓰던 이름
+
+| 쓰던 이름 | 쓰인 곳 | 정본 (HTTP) | 비고 |
+|---|---|---|---|
+| `CSRF_TOKEN_INVALID` | requirements-v1, acceptance-criteria, testing-strategy | `CSRF_INVALID` (403) | D-012a·백엔드 enum 의 이름 |
+| `FILE_TOO_LARGE` | requirements-v1, acceptance-criteria, testing-strategy | `PAYLOAD_TOO_LARGE` (413) | 같은 의미 |
+| `RESET_TOKEN_INVALID` | requirements-v1, acceptance-criteria | `PASSWORD_RESET_TOKEN_INVALID` (400) | 상태 400 은 같음 |
+| `CUSTOM_FIELD_LIMIT_EXCEEDED` | requirements-v1, acceptance-criteria | `LIMIT_EXCEEDED` (422) | §4.1 의 모든 개수 상한 공용(D-048 A-23·D-049) |
+| 보관된 필드에 **값을 쓸 때**의 `CUSTOM_FIELD_ARCHIVED`(409) | requirements-v1(FR-166·FR-168), testing-strategy | `CUSTOM_FIELD_NOT_IN_PROJECT` (422) | D-049 — 원칙 ④(다른 쓰기에서 보관된 필드 참조). `CUSTOM_FIELD_ARCHIVED`(409)는 보관된 필드 자신·옵션 수정 전용 |
+| `CUSTOM_FIELD_IMMUTABLE`, `CUSTOM_FIELD_TYPE_IMMUTABLE` | requirements-v1, acceptance-criteria / testing-strategy | `VALIDATION_FAILED` (400, `UNKNOWN_FIELD`) | 수정 스키마에 `fieldKey`·`fieldType` 이 없다 |
+| `STATUS_CATEGORY_IMMUTABLE` | requirements-v1, acceptance-criteria | `VALIDATION_FAILED` (400, `UNKNOWN_FIELD`) | D-015a — 수정 스키마에 `category` 없음 |
+| `WORKSPACE_ARCHIVED` | requirements-v1, acceptance-criteria | (없음) | 워크스페이스 보관은 P2(D-018a) |
+| `LAST_MANAGER_REQUIRED` | requirements-v1, acceptance-criteria, 첫 계약 초안 | `PROJECT_OWNER_NOT_MANAGER` (422) | D-019b — 도달 불가 코드 제거 |
+| `COMMENT_PARENT_INVALID`, `COMMENT_DEPTH_EXCEEDED` | testing-strategy | `INVALID_PARENT_COMMENT` (422) | 부모가 삭제된 경우는 `COMMENT_DELETED`(409) |
+| `FILE_EMPTY` | testing-strategy | `VALIDATION_FAILED` (400, field `file`, `REQUIRED`) | D-048 A-20 |
+| `INVALID_SORT`, `INVALID_PAGE_REQUEST` | testing-strategy | `VALIDATION_FAILED` (400) | |
+| `DEPENDENCY_SELF_REFERENCE` | testing-strategy | `DEPENDENCY_CYCLE` (422) | 자기 참조 = 길이 1 순환(D-022, AC-106). 원칙 ①과의 관계는 §17.3 E-3 |
+| `DEPENDENCY_DUPLICATE` | testing-strategy | `DEPENDENCY_ALREADY_EXISTS` (409) | |
+| `DEPENDENCY_CROSS_PROJECT` | testing-strategy | `TASK_NOT_IN_PROJECT` (422) | |
+| AC-313 의 `VALIDATION_FAILED`(field `currentPassword`) | acceptance-criteria | `CURRENT_PASSWORD_MISMATCH` (400, field `currentPassword`) | 전용 코드 — 메시지를 구분하려고 |
+| `ASSIGNEE_CHANGED`, `PARTICIPANTS_CHANGED` | ADR-010 | (오류 코드 아님) `TaskActivity.type = UPDATED` + `field = ASSIGNEE`/`PARTICIPANTS` | 활동 이력 표현 |
+| `MEMBER_REMOVED` | ADR-011 | (오류 코드 아님) 감사 이벤트 이름은 계약 밖, 활동 이력에서는 `TaskActivity.cause = MEMBER_REMOVED` | |
+
+같은 이름이지만 HTTP 상태를 확정한 것: `FILE_TYPE_NOT_ALLOWED` 415, `CUSTOM_FIELD_ARCHIVED` 409(D-049 — 보관된 필드 자신·옵션 수정 전용,
+§17.2), `PASSWORD_RESET_TOKEN_INVALID` 400(테스트 전략의 "400/410" 중 400), `PREVIEW_NOT_SUPPORTED` 422. `CUSTOM_FIELD_VALUE_INVALID` 는
+"USER 값이 프로젝트 구성원이 아님"으로 의미를 좁혔다 — 길이·개수·범위처럼 스키마로 표현되는 위반은 400 `VALIDATION_FAILED`.
+
+**정본 이름은 이 대응표(§16.1·§16.2) 기준으로 확정됐다** — 정본은 `ErrorCode` enum 하나다(D-010·D-028). 다른 문서(요구사항·인수 기준·테스트
+전략·ADR)에 표 왼쪽의 이름 — §16.2 의 첫 계약 초안 이름(`ALREADY_EXISTS`, `USER_NOT_IN_PROJECT`, `STATUS_NOT_IN_PROJECT`, `DEFAULT_STATUS_INVALID`,
+`REPLACEMENT_STATUS_REQUIRED` 등) 포함 — 이 남아 있으면 오른쪽 정본 이름으로 바꾼다(요구사항·인수 기준·테스트 전략은 P0-T08 에서 정본 이름으로 갱신됐다). 같은 이름이라도 HTTP 상태는
+이 계약의 `ErrorCode` 표가 정본이고, 같은 상황에 쓰는 코드도 이 계약을 따른다(예: 보관된 필드에 값 쓰기 — 요구사항의 409
+`CUSTOM_FIELD_ARCHIVED` → 계약 422 `CUSTOM_FIELD_NOT_IN_PROJECT`, D-049).
+
+### 16.2 첫 계약 초안(2026-10-25 09:28 판)에서 바뀐 이름 — 그 판으로 타입을 생성했다면 갱신
+
+| 초안 이름 | 정본 |
+|---|---|
+| `ALREADY_EXISTS` | `MEMBER_ALREADY_EXISTS`(구성원) / `DEPENDENCY_ALREADY_EXISTS`(의존성) / `CUSTOM_FIELD_KEY_DUPLICATE`(필드 키) |
+| `EMAIL_NOT_REGISTERED` | `USER_NOT_REGISTERED` |
+| `USER_NOT_IN_WORKSPACE` | `NOT_WORKSPACE_MEMBER` |
+| `USER_NOT_IN_PROJECT` | `ASSIGNEE_NOT_ALLOWED`(담당자) / `PARTICIPANT_NOT_ALLOWED`(참여자) / `CUSTOM_FIELD_VALUE_INVALID`(USER 값) |
+| `STATUS_NOT_IN_PROJECT` | `INVALID_STATUS`(보관된 상태를 지정하는 경우도 포함 — 초안의 409 `STATUS_ARCHIVED` 일부를 흡수) |
+| `DEFAULT_STATUS_INVALID` | `INVALID_DEFAULT_STATUS` |
+| `REPLACEMENT_STATUS_REQUIRED` | `STATUS_REPLACEMENT_REQUIRED` |
+| `LAST_MANAGER_REQUIRED` | (삭제) `PROJECT_OWNER_NOT_MANAGER` |
+| 상태 변경 | `PASSWORD_POLICY_VIOLATION`·`PASSWORD_RESET_TOKEN_INVALID`·`CURRENT_PASSWORD_MISMATCH` 422→400, `CUSTOM_FIELD_ARCHIVED` 409→422(P0-T05)→**409**(D-049 — 이제 보관된 필드 자신·옵션 수정 전용, 값 쓰기는 422 `CUSTOM_FIELD_NOT_IN_PROJECT`), `FILE_TYPE_NOT_ALLOWED` 422→415 |
+| 새 코드 | `TASK_ALREADY_IN_MILESTONE`, `LAST_ACTIVE_STATUS`, `PREVIEW_NOT_SUPPORTED`(+ 위 이름 변경분) |
+| 사용처 변경 | 부모 Task 가 다른 프로젝트·없음 → `INVALID_PARENT_TASK`(초안은 `TASK_NOT_IN_PROJECT`) |
+
+## 17. 오류 코드 경계 원칙과 계약 규칙
+
+### 17.1 오류 코드 경계 원칙 (D-048 A-16, 적용 기준은 D-049 로 승인)
+같은 종류의 오류가 오퍼레이션마다 다른 상태로 나오지 않도록 400·422·409 를 아래 원칙으로 가른다.
+
+| # | 상황 | 상태·코드 | 예 |
+|---|---|---|---|
+| ① | 요청(본문·경로·쿼리)만으로 판정되는 형식·조합 오류 | 400 `VALIDATION_FAILED` | 스키마 위반·목록 안 중복, 유형에 맞지 않는 필드 `settings`·`options`(필드 생성), `isDefault=true` + DONE/CANCELLED(상태 생성), 자기 자신을 대체 상태로(`archiveWorkflowStatus`), `fromStatusId = toStatusId`, 빈 파일·정규화 후 빈 파일명, DATETIME 소수 초 7자리 이상, 참여자 51명 이상 |
+| ② | 서버 상태와 비교해야 판정되는 의미 오류 | 422 | 참조 무효(`TEAM_NOT_IN_WORKSPACE`·`INVALID_STATUS`·`TASK_NOT_IN_PROJECT` …), 불변식(`LAST_OWNER_REQUIRED`·`PROJECT_OWNER_NOT_MANAGER`·`DEPENDENCY_CYCLE` …), 개수 상한(`LIMIT_EXCEEDED` — §4.1), 저장된 불변 값과 비교(필드 수정의 `CUSTOM_FIELD_TYPE_MISMATCH`, 상태 수정의 `INVALID_DEFAULT_STATUS`) |
+| ③ | **자기 자신이 보관된 리소스를 수정** | 409 `*_ARCHIVED` | `PROJECT_ARCHIVED`·`TASK_ARCHIVED`·`PARENT_ARCHIVED`·`STATUS_ARCHIVED`·`MILESTONE_ARCHIVED`·`CUSTOM_FIELD_ARCHIVED` |
+| ④ | **다른 쓰기에서 보관된 리소스를 참조** | 422 | 보관된 상태 지정 `INVALID_STATUS`, 보관된 옵션 선택 `CUSTOM_FIELD_OPTION_INVALID`, 보관된 필드에 값 `CUSTOM_FIELD_NOT_IN_PROJECT` |
+
+적용 기준(D-049 로 승인):
+- ①의 "요청"은 본문·경로·쿼리다(경로·쿼리의 형식 오류도 요청만으로 판정 — 단 경로 ID 형식 오류는 존재를 숨기려고 404, §3).
+- ③ 의 "자기 자신"에는 쓰기 대상을 **담는 상위 리소스**가 포함된다 — 보관은 그 안의 것까지 읽기 전용으로 만들기 때문이다(D-018).
+  담는 관계: 프로젝트 → 그 안의 모든 리소스, Task → 하위 Task·참여자·필드 값·의존성·마일스톤 연결·댓글·첨부, 마일스톤 → Task 연결,
+  필드 → 옵션. 그래서 보관된 Task 에 댓글을 달거나(`TASK_ARCHIVED`) 보관된 부모 아래 하위 Task 를 만들거나(`PARENT_ARCHIVED`) 보관된 필드에
+  옵션을 추가하는 것(`CUSTOM_FIELD_ARCHIVED`)도 409 다. 의존성·마일스톤 연결은 양쪽 Task 의 일부이므로 상대 Task 가 보관돼 있어도
+  409 `TASK_ARCHIVED`(D-018).
+- ④ 는 쓰기 대상이 속성 값으로 **가리키기만** 하는 리소스(Task 의 상태, 필드 값의 필드·옵션, 상태 보관의 대체 상태, 전환 규칙의 상태)가
+  보관된 경우다. 쓰기 대상 자체는 읽기 전용이 아니므로 "참조가 무효"인 422 다. 상태·필드·옵션 모두 "없음·다른 프로젝트(필드)·보관됨"을
+  한 코드(`INVALID_STATUS`·`CUSTOM_FIELD_NOT_IN_PROJECT`·`CUSTOM_FIELD_OPTION_INVALID`)로 묶는다.
+- **필드 생성 400 / 수정 422 의 차이는 원칙에 맞다**: `createCustomField` 에서 `fieldType` 과 맞지 않는 `settings`·`options` 는 같은 본문 안의
+  조합이라 ①(400 `VALIDATION_FAILED`), `updateCustomField` 에서 맞지 않는 `settings` 는 저장된 불변 `fieldType` 과 비교해야 판정되므로
+  ②(422 `CUSTOM_FIELD_TYPE_MISMATCH`)다. 상태의 `isDefault` 도 같은 구조다 — 생성 요청 안의 `isDefault=true` + DONE/CANCELLED 는 ①(400),
+  저장된(불변 — D-015a) DONE/CANCELLED 상태를 기본으로 지정하는 수정은 ②(422 `INVALID_DEFAULT_STATUS`).
+- 검사 순서(§2.2): CSRF → 인증 → 요청 형식(경로 변수 → 쿼리 → 본문, 경로 형식 오류는 404) → 리소스 접근(404) → 역할 권한(403) → 409·422.
+
+### 17.2 보관된 사용자 정의 필드에 관한 코드 (D-049)
+`CUSTOM_FIELD_ARCHIVED`(409)는 원칙 ③ 전용이다 — 보관된 필드 자신이나 그것이 담은 옵션을 고치려 할 때. 보관된 필드에 **값을 쓰는** 것(④)은
+422 `CUSTOM_FIELD_NOT_IN_PROJECT`("이 프로젝트의 **활성** 필드가 아님" — 없음·다른 프로젝트·보관됨)다. 상태(`INVALID_STATUS`)·옵션
+(`CUSTOM_FIELD_OPTION_INVALID`)이 보관된 대상 참조를 흡수하는 방식과 같다. 사용처 전체:
+
+| 오퍼레이션 | 상황 | 분류 | 코드 |
+|---|---|---|---|
+| `createTask`·`updateTask`(`customFieldValues`) | 보관된 필드에 값을 씀 | ④ 참조 | 422 `CUSTOM_FIELD_NOT_IN_PROJECT` |
+| `updateCustomField` | 보관된 필드 자신을 수정 | ③ | 409 `CUSTOM_FIELD_ARCHIVED` |
+| `createCustomFieldOption` | 보관된 필드에 옵션 추가(필드가 옵션을 담는다) | ③ | 409 `CUSTOM_FIELD_ARCHIVED` |
+| `updateCustomFieldOption` | 보관된 필드의 옵션 수정 | ③ | 409 `CUSTOM_FIELD_ARCHIVED` |
+| `archiveCustomFieldOption` | 보관된 필드의 옵션 보관 | ③ | 409 `CUSTOM_FIELD_ARCHIVED` |
+
+상태가 바뀐 경과는 §16.2 "상태 변경" 행에 있다.
+
+### 17.3 원칙의 승인된 예외 (D-049)
+
+| # | 사용처 | 원칙상 | 실제 | 승인 근거(D-049) |
+|---|---|---|---|---|
+| E-2 | 자격 증명 입력 오류 — `CURRENT_PASSWORD_MISMATCH`(저장된 해시와 비교), `PASSWORD_RESET_TOKEN_INVALID`(저장된 토큰과 비교), `PASSWORD_POLICY_VIOLATION` 중 "이메일과 같음"(비밀번호 변경·재설정 확정에서 저장된 이메일과 비교) | 422(②) | 400 | 형식 오류와 구분하지 않아 추측 단서를 줄인다. 클라이언트는 폼 입력 오류로 다루고, 401 은 "세션 없음" 전용으로 남긴다(§16.2 "422→400"). |
+| E-3 | 요청만으로 판정되지만 422 인 도메인 규칙 — 두 날짜를 모두 보낸 `startDate > dueDate`(`createProject`·`createTask`·`changeTaskSchedule`, 두 날짜를 다 보낸 수정 — `INVALID_SCHEDULE`, D-022), 자기 자신을 선행으로(`addTaskDependency` — `DEPENDENCY_CYCLE`, AC-106), 자기 자신을 부모로(`updateTask` — `INVALID_PARENT_TASK`, FR-047) | 400(①) | 422 | 같은 규칙의 다른 경우(수정에서 저장된 값과 합쳐 판정, 길이 2 이상 순환, 하위 Task 를 부모로)와 코드를 통일한다. (같은 "자기 자신 지정"이라도 `archiveWorkflowStatus` 의 대체 상태·`replaceWorkflowTransitions` 의 `from = to` 는 도메인 규칙이 아니라 400 이다.) |
+
+(예외 번호 E-2·E-3 은 D-049·계약 설명에서 쓰는 이름 그대로 둔다.)
+
+### 17.4 결정 로그 밖에서 정한 계약 규칙
+D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유자 불변식, 워크스페이스 보관 범위 밖, 상태 카테고리 불변, 활성 필드 50,
+마감 임박 3일, 프로젝트 상태 5종, version 범위, 구성원 제거 절차, NUMBER 정밀도, 활동 이력 원인, 첨부 권한, 비UUID 경로 ID → 404(D-045),
+보관된 Task 의 상태 처리·접근을 잃은 알림 제외(D-046), 마일스톤 권한·참여자 50·레이트 리밋 한도(D-047), 오류 코드 경계·개수 상한·정렬
+마지막 키·로그아웃 공개 경로(D-048), 오류 코드 경계 적용 기준·예외·추가 상한·검사 순서(D-049), 필드 오류 경로·첨부 파일명 서식 문자 제거·
+형식 이중 검사(D-050)). 아래 목록에서 "확정"·"승인" 표시가 없는 항목과 부분(2·3·4·7·8 의 `settings` 부분·10·19·20)은 결정 로그에
+아직 없는 이 계약의 규칙이다(Queen 확인 대상).
+
+1. (D-049 로 확정) 검사 순서(§2.2) — CSRF → 인증 → 요청 형식(경로 변수 → 쿼리 → 본문) → 리소스 접근 → 역할 권한 → 상태 충돌·도메인 규칙.
+   접근할 수 없는 범위 파라미터 → 404.
+2. `FieldErrorCode` enum(8개)을 `fieldErrors[].code` 의 정본으로 둔다 — 백엔드는 Bean Validation 제약 이름을 매핑한다.
+3. 보관·복원 멱등(이미 그 상태면 200, version 검사 생략), 생성 201 은 본문만(`Location` 없음).
+4. `position` 의 의미(목표 위치, 형제의 version 은 그대로). 상태 보관·Task 생성에는 전환 규칙을 적용하지 않는다.
+5. (D-046 으로 확정) 보관된 Task 는 상태가 보관돼도 원래 상태를 유지하고, 복원 때 그 상태가 보관돼 있으면 기본 상태로 옮긴다(`cause = STATUS_ARCHIVED`).
+6. (D-048 A-17 로 확정) 댓글 삭제의 `version` 은 쿼리 파라미터(DELETE 본문 미사용), 첨부 삭제는 version 없음, 재삭제는 댓글 204·첨부 404(§8).
+7. 보드·타임라인 응답 상한(D-011·D-048 A-04)을 넘을 때 채우는 순서(보드: 열 순서 → 열 안 정렬, 타임라인: `Timeline.tasks` 정렬)와 `truncated`.
+8. 사용자 정의 필드 `settings` 키(`multiline`, `decimalPlaces`)와 "표시 힌트일 뿐" 원칙. 값은 `fieldType` 판별 유니온 배열 `customFieldValues` 로
+   주고받으며 응답 값에 `fieldKey` 를 동봉하고 요청 값은 `fieldId` 로 지정한다(요구사항 FR-161 과 같다). (D-050 으로 확정) 오류 경로는
+   이 프로젝트의 필드면 `customFieldValues.<fieldKey>`, 해석되지 않는 필드(없음·다른 프로젝트)면 `customFieldValues.<제출한 fieldId>`(§2.1).
+9. (D-047·D-048 A-23 으로 확정) 상한 — 활성 상태 30·필드당 활성 옵션 100·Task 참여자 50. 전체 표는 §4.1.
+10. 미배정 필터를 `assigneeId=none` 이 아니라 `unassigned=true` 로(A-20 이 계약에 위임), 내 업무 `dueSoon` 필터, 팀 일괄 추가 경로 `…/members/from-team` 과 결과 `{added, skipped}`.
+11. (D-047 로 확정) 워크스페이스 구성원 추가의 레이트 리밋 키 `member-add:actor`, 기본 30회/10분.
+12. (D-046 으로 일부 확정) 알림: 접근을 잃은 프로젝트의 알림 제외. 지연 알림 dedupe 키 `overdue:<taskId>:<dueDate>`(D-026 은 마감 임박 키만 명시)는 계약 규칙.
+13. (D-049 승인) 정렬 마지막 키 `id` 의 방향은 마지막 정렬 키의 방향을 따른다(D-048 A-22 의 알림 `createdAt desc, id desc` 를 일반화).
+    설정 목록(상태·필드·옵션)의 고정 순서는 "활성 먼저 → `position` → `id`"(보관된 항목의 `position` 은 의미가 없어서).
+14. (D-049 승인, D-050 보강) 파일명 정규화의 세부(D-048 A-20 의 구체화): 제어 문자 = 유니코드 Cc, **서식 문자 = 유니코드 Cf(양방향 재정의·영폭
+    문자 — D-050)도 제거**, 255자 = 코드 포인트, 확장자 = 마지막 `.` 부터(맨 앞 `.` 은 제외), 확장자만으로 255자를 넘으면 앞에서부터 255자.
+    정규화 후 빈 파일명 → 400 `VALIDATION_FAILED`(fieldErrors `INVALID_VALUE`), 빈 파일 → 400 `VALIDATION_FAILED`(fieldErrors `REQUIRED`).
+15. (D-049 승인) "Task 첨부 100" 은 그 Task 의 첨부 **전체(댓글 첨부 포함)** 다 — `listTaskAttachments` 가 댓글 첨부까지 돌려주므로 그래야
+    페이지 없는 이 목록의 상한이 성립한다. 댓글 첨부 업로드는 댓글 10개와 Task 100개를 모두 검사한다.
+16. (D-049 승인) 사용자당 소속 워크스페이스 100 에 PERSONAL 을 포함한다. `addWorkspaceMember` 는 워크스페이스 구성원 1,000 과 **추가되는
+    사용자**의 소속 100 을 모두 검사한다.
+17. (D-049 승인) `restoreMilestone` 도 활성 마일스톤 500 을 검사한다(422 — `restoreCustomField` 의 활성 필드 50 과 같은 방식).
+    `addProjectMembersFromTeam` 은 상한을 넘으면 아무도 추가하지 않는다(전부 아니면 전무).
+18. (D-049 승인) 상태 생성의 `isDefault=true` + DONE/CANCELLED 는 400 `VALIDATION_FAILED`(`INVALID_VALUE`) — 요청만으로 판정(원칙 ①).
+19. **(P0-T08-API, D-049 반영 중 정한 세부)** D-049 추가 상한의 세는 범위 — 응답 배열을 묶으려고 부모당 하위 Task 는 **보관된 하위 Task 포함**,
+    최상위 댓글당 대댓글은 **삭제된 대댓글 포함**, Task 당 의존성은 **상대가 보관된 의존성 포함**으로 센다. 의존성 추가는 양쪽 Task 를 모두
+    검사하고, Task 의 부모 변경은 새 부모 기준으로 검사한다. (보관·삭제할 수는 있어도 지울 수는 없으므로 이 상한은 되돌릴 수 없게 찰 수 있다 —
+    그 규모에 이를 일은 드물다고 본다.)
+20. **(P0-T08-API, D-050 반영 중 정한 세부)** 첨부 형식 이중 검사의 구체화 — 확장자 검사는 **정규화한** 파일명으로 한다(Cf 제거 뒤라 RTLO 위장이
+    드러난다). 확장자·형식 대응: `png`=PNG, `jpg`·`jpeg`=JPEG, `gif`=GIF, `webp`=WebP, `pdf`=PDF, `docx`=DOCX, `xlsx`=XLSX, `pptx`=PPTX,
+    `zip`=ZIP, 텍스트 바이트는 `txt`·`csv` 이고 이 확장자가 `contentType`(`text/plain`·`text/csv`)을 정한다(바이트로는 둘을 가를 수 없어서).
+    확장자는 대소문자를 구분하지 않고, 확장자가 없으면 맞지 않는 것으로 본다(415). 서식 문자 예시 범위는 U+202A–U+202E·U+2066–U+2069(양방향)과
+    U+200B–U+200D·U+2060·U+FEFF(영폭) — 제거 대상은 Cf 전체다. 사용자 정의 필드 오류에서 프로젝트 접근을 확인하기 전에 판정하는 오류는
+    아직 해석 전이므로 `fieldId` 경로를 쓴다(D-050 의 비노출 취지).
+
+## 18. DB 설계(`docs/database/schema-specification.md` §8.3)와의 정합
+- 이름은 명세의 대응표와 일치한다(`joinedAt`←`joined_at`, `fileName`←`file_name`, `uploadedBy`←`uploaded_by`, `TaskActivity.type/field/customFieldId`,
+  `TaskDependency.type`, `personalWorkspaceId`←`workspaces.personal_owner_id`, `projects.status` 5종 CHECK = D-040).
+- 길이: Task 설명 20,000(`MEDIUMTEXT`), 프로젝트 설명 5,000, 마일스톤 `due_date` NOT NULL — 모두 명세와 같고, 요구사항도 같은 값을 쓴다
+  (입력 한도 가정 A-13 은 폐기되어 계약 요청 스키마가 정본, FR-121 의 마감일은 필수).
+- 명세 §8.3 대응표는 `users`·`teams`·`workspace_members`·`project_members`·`project_settings` 의 `version` 노출(D-041 C-01)과
+  `task_activities.cause` 를 반영했다. C-04 정밀도는 앱 검증(BigDecimal, 유효 15자리·소수 9자리)으로 해소했다.
+- 남은 차이(DB 명세 담당): 명세 §2 의 `task_activities.cause` 컬럼 설명이 아직 "NULL 허용 — NULL = 사람이 직접 한 변경, 계약 필드 예정, 예
+  `ROLE_CHANGED_TO_VIEWER`"로 적혀 있다(2026-10-25 확인). 정본은 D-048 A-02 — `NOT NULL DEFAULT 'USER'` + `CHECK IN`(6값 = 계약 `TaskActivityCause`:
+  `USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`).
+
+## 19. 미해결·후속
+- 백엔드 `ErrorCode` enum 54개의 이름·HTTP 상태는 이 계약의 표와 같다(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함 — 2026-10-25 소스 대조,
+  백엔드 테스트 실행 결과는 백엔드 작업 보고를 따른다). `ApiProblem` 의 `currentVersion` 항상 출력과 `FieldErrorCode` 매핑(`FieldErrorCodes`)도
+  P1-T06 에서 들어갔다(소스 기준).
+- D-050 의 첨부 검사(서식 문자 제거·형식 이중 검사)와 필드 오류 경로 규칙은 첨부(Phase 6)·사용자 정의 필드(Phase 4) 구현에서 테스트로 고정한다 —
+  RTLO 파일명·`.jar`·`.apk`·확장자 없음·대문자 확장자·다른 프로젝트 필드 ID 의 경로(`fieldKey` 비노출)가 부정 테스트 후보다. Phase 6 보안 검토 항목.
+- 깨진 multipart 는 백엔드에서 현재 500 이다 — 계약은 400 `MALFORMED_REQUEST` 이며 Phase 6(첨부 구현)에서 맞춘다(D-049).
+- `info-license` 경고 — 라이선스 결정 시 `info.license` 추가.
+- 범위 밖으로 남긴 것: 워크스페이스 보관(P2), 팀 삭제·보관(P2), 저장된 뷰(P1/P2), 칸반 수동 순서(P1), 옵션·상태 복원, 사용자 정의 필드로 필터·정렬,
+  이메일 변경, 프로젝트·Task 삭제(보관·복원만 제공), 보관분 목록의 페이지네이션(위험 수용 — §4.1, 필요하면 P2).

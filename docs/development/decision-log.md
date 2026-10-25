@@ -66,6 +66,12 @@
 | dayjs | 1.11.23 | Mantine dates 의존 |
 | @dnd-kit/* , 간트 | Phase 5 에서 선정 | 후보: @dnd-kit/core 6.3.1, 간트는 자체 SVG 또는 @svar-ui/react-gantt(MIT) — ADR-009 |
 
+**프런트 버전 보정 (2026-10-25, P1-T03 통합 시 Queen 결정)**
+- `@hookform/resolvers` **5.9.2**(표의 6.0.0 대신): 6.0.0(2026-10-19 출시)은 npm 11 에서 설치되지도 않는 선택 peer 끼리(`effect ^4` vs `@typeschema/main` 의 `effect ^3`) ERESOLVE 를 일으켜 `overrides` 2개가 필요했다. 5.9.2 는 `zod ^3.25 || ^4`, `react-hook-form ^7.55` peer 로 override 없이 설치되고 테스트 통과(실측).
+- `openapi-typescript` 7.13.0 의 peer `typescript ^5.x` ↔ TS 6.0.3 충돌 → `overrides: { "openapi-typescript": { "typescript": "$typescript" } }` 유지. TS 6 에서 생성·타입 검사 정상(실측). 새 버전이 TS 6 을 peer 로 받으면 override 제거.
+- `@testing-library/dom` 10.4.2 추가(RTL 16·jest-dom 7 의 peer).
+- `engines.node` = `^22.22.0 || ^24.0.0 || >=26.0.0` (React Router 8 최소 22.22 ∩ Vitest 5 지원 범위 — Node 25 제외).
+
 ## D-003 · 포트 · Accepted
 | 서비스 | 포트 | 설정 키 |
 |---|---|---|
@@ -119,7 +125,7 @@
 ## D-011 · 페이지네이션·정렬·필터 · Accepted
 - 쿼리: `page`(0부터, 기본 0), `size`(기본 20, 최대 100), `sort`(반복 가능 `field,asc|desc`, 엔드포인트별 **허용 목록**).
 - 응답: `{ "items": [...], "page": 0, "size": 20, "totalElements": 0, "totalPages": 0 }`.
-- 보드·타임라인처럼 구조화된 응답은 페이지 대신 상한(예: 프로젝트당 활성 Task 2,000)을 둔다.
+- 보드·타임라인처럼 구조화된 응답은 페이지 대신 **응답 상한**(예: 프로젝트당 활성 Task 2,000 — 넘으면 `truncated`, 데이터 상한 아님 — D-048·D-049)을 둔다.
 
 ## D-012 · 인증·세션 · Accepted
 - **서버 세션 쿠키**: Spring Session **JDBC**(MariaDB, 테이블은 Flyway 가 생성 — Spring Session 의 자동 스키마 초기화 끔). 비밀번호 재설정 시 해당 사용자의 **모든 세션 무효화**가 가능해야 해서 인메모리 세션 대신 채택.
@@ -132,6 +138,7 @@
 - **재설정**: 요청은 항상 202(계정 열거 방지). 토큰 256비트 난수(URL-safe), DB 에는 SHA-256 해시만, 유효 30분, 1회용. 확정 시 새 비밀번호 저장 + 모든 세션 무효화 + 감사 로그. 메일은 `EmailSender` 포트(개발: Mailpit SMTP, 테스트: 가짜 구현). 토큰·링크는 **로그에 남기지 않는다**.
 - **회원가입**: 이메일 정규화(소문자·trim) 후 유니크. 가입 시 PERSONAL 워크스페이스 + 기본 프로젝트(“내 할 일”/“My Tasks”) + 기본 상태 4종 생성, 세션 생성(자동 로그인). 중복 이메일은 409 `EMAIL_ALREADY_REGISTERED`(가입 단계의 열거 가능성은 레이트 리밋으로 완화 — ADR-005 에 트레이드오프 기록).
 - CORS: 기본 비활성(개발은 Vite 프록시로 동일 오리진). 프런트는 **상대 경로 `/api/v1`** 만 쓴다 — 절대 URL 금지.
+- **D-012a (2026-10-25 추가) — CSRF 토큰은 헤더로만 받는다.** Spring 기본 요청 핸들러는 토큰을 헤더 **또는 `_csrf` 파라미터**에서 읽는다. 쿠키 이중 제출 방식에서 같은 사이트(같은 호스트의 다른 포트·형제 서브도메인)가 `XSRF-TOKEN` 쿠키를 심으면(cookie tossing), 사전 요청(preflight) 없이 보낼 수 있는 폼/multipart POST 에 `_csrf` 필드를 넣어 검사를 통과시킬 수 있다(특히 첨부 업로드). → 토큰은 **`X-XSRF-TOKEN` 헤더에서만** 읽고(파라미터 무시), CORS 는 계속 끈다. 다른 오리진은 사용자 정의 헤더를 붙이려면 CORS 승인이 필요하므로 막힌다. 부정 테스트: 쿠키와 같은 값을 `_csrf` 폼 필드로 보낸 POST 는 403 `CSRF_INVALID`. 세션 쿠키 심기(계정 혼동) 방어(같은 이름 쿠키 중복 감지·정리)는 Phase 8 보안 강화 항목.
 
 ## D-013 · 권한 모델 · Accepted
 - 워크스페이스 역할: `OWNER`, `ADMIN`, `MEMBER`. PERSONAL 워크스페이스는 소유자 1인만(구성원 추가 불가, 삭제 불가). TEAM 워크스페이스는 생성자가 OWNER, OWNER 는 최소 1명 유지.
@@ -164,7 +171,7 @@
 - 보관된 Task 는 리스트·보드·타임라인·대시보드·집계에서 **기본 제외**(`archived=true` 필터로 조회 가능).
 - 보관된 Task 는 **읽기 전용**: 수정·상태/일정 변경·참여자·사용자 정의 필드 값·의존성·마일스톤 연결·댓글·첨부 쓰기는 409 `TASK_ARCHIVED`.
 - 부모 보관 → 보관되지 않은 하위 Task 를 함께 보관하고 `archived_via_parent=true`. 부모 복원 → `archived_via_parent=true` 인 하위 Task 를 함께 복원. 부모가 보관 상태일 때 하위 Task 단독 복원은 409 `PARENT_ARCHIVED`. 보관된 부모 아래 새 하위 Task 생성 불가.
-- 프로젝트 보관(`projects.archived_at`): 읽기 전용, 기본 목록·대시보드에서 제외. 워크스페이스 보관은 P1.
+- 프로젝트 보관(`projects.archived_at`): 읽기 전용, 기본 목록·대시보드에서 제외. 워크스페이스 보관은 ~~P1~~ → **P2(범위 밖), D-018a 로 대체**.
 
 ## D-019 · 동일 프로젝트 무결성은 DB 가 강제한다 (복합 FK) · Accepted
 "외래 키와 유니크 제약조건을 적극적으로 활용한다" + 데이터 무결성 최우선. 애플리케이션 검증(친절한 오류)과 **DB 제약(최후 방어선)** 을 둘 다 둔다.
@@ -256,7 +263,7 @@
 
 ## D-035 · 문자셋·콜레이션 · Accepted
 - 서버·데이터베이스 기본: `utf8mb4` + **`utf8mb4_uca1400_ai_ci`**(MariaDB 11.4+ 기본, UCA 14 — 한글 정렬 포함). 테이블은 마이그레이션에서 문자셋·콜레이션을 명시한다.
-- 정확히 일치해야 하는 식별 문자열(정규화된 이메일, `field_key`, 저장 키, dedupe 키, 토큰 해시 등)은 `utf8mb4_bin`(또는 ASCII 바이너리) — 대소문자·악센트 무시 비교로 서로 다른 값이 같은 값으로 취급되지 않게.
+- 정확히 일치해야 하는 식별 문자열(정규화된 이메일, `field_key`, 저장 키, dedupe 키, 토큰 해시, enum 코드 등)은 ~~`utf8mb4_bin`~~ **`utf8mb4_nopad_bin`**(D-041 P-08 — `utf8mb4_bin` 은 끝 공백을 무시) — 대소문자·악센트·끝 공백 차이로 서로 다른 값이 같은 값으로 취급되지 않게.
 - compose 의 MariaDB 설정과 Testcontainers 컨테이너 설정이 같은 값을 쓴다.
 
 ## D-036 · 환경 변수 이름과 개발 기본값 · Accepted
@@ -275,6 +282,154 @@
 | `TASKFLOW_STORAGE_DIR` | `./data/attachments` | api |
 | `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` | `20MB` | api |
 
+- 보정(P1-T04): `TASKFLOW_MAIL_PORT` 는 compose 도 Mailpit SMTP 호스트 포트로 쓴다(api 와 어긋나지 않게).
+- 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
+- ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
+
+## D-052 · ADR 수정(P0-T08-ADR) 후속 결정·정정 · Accepted · 2026-10-25
+- **공유 잠금 문법 정정(Queen 오류)**: D-048 A-07·테스트 전략 TS-04 의 `SELECT … FOR SHARE` 는 MariaDB 12.3.3 에서 **ERROR 1064**(ADR 작성자 실측) — MariaDB 는 `LOCK IN SHARE MODE`. 의미(공유 잠금)는 그대로, SQL 표기만 정정. 교훈: MySQL 문법을 MariaDB 에 그대로 쓰지 않는다 — 잠금·윈도·JSON 문법은 실제 서버로 확인.
+- **"구현 채택" 항목 등록**: P1-T06 이식으로 빌드가 이미 강제하는 규칙 — 모듈 허용 목록(AR-07, 간선 42개 = architecture-overview §3.1 = ADR-001 = `ArchitectureRulesTest`), 이벤트 리스너 규칙(AR-11: 동기·같은 트랜잭션, application 계층, `@Async` 금지), 조회 SPI 규칙(AR-15: SPI 구현은 소유 모듈을 되부르지 않음, spi 패키지에는 인터페이스만) — 을 결정으로 승인(architecture-overview §13 P-1·P-3·P-12 → Accepted).
+- **잠금 설계 승인(ADR-011 §3.4)**: 개수 상한마다 잠글 부모 행 표, 잠금 순서(워크스페이스 → 프로젝트 → 상태 행 → Task 행, `users`·설정 행·`task_comments` 포함한 확장 순서)를 기준으로 채택. 구현 단계에서 동시성 테스트로 확인하고, 다르게 해야 하면 decision-log 에 기록.
+- **필드 보관 ↔ 그 필드에 값 쓰기 경쟁은 잠그지 않는다(위험 수용)**: 결과는 보관된 필드에 숨겨진 값 1건(무결성 위반 아님, 보관된 필드 값은 응답에서 숨김) — 비용 대비 이득이 작다.
+- **의존성 추가의 422 검사 순서**: `LIMIT_EXCEEDED`(개수, 싸다) → `DEPENDENCY_CYCLE`(그래프 탐색). Phase 5 에서 계약 설명에 반영.
+- **`TASK_ASSIGNED` dedupe 키** = `task_assigned:<taskId>:<activityId>`(배정 활동 행이 사건의 원천 — 명세 예시 채택, ADR-012 의 `<taskVersion>` 표기는 이것으로 맞춘다 — Phase 6).
+- **multipart 413 과 경로 404 의 순서**: 크기 초과가 컨테이너 단계에서 먼저 나올 수 있다 — Phase 6 테스트로 실제 순서를 고정한 뒤 계약 README §2.2 에 예외로 기록.
+
+## D-051 · DB 수정(P0-T08-DB) 후속 결정·정정 · Accepted · 2026-10-25
+- **D-048 A-01 식 정정(Queen 오류)**: D-048 에 적은 `CHECK ((deleted_at IS NULL AND char_length(body) BETWEEN 1 AND 10000) OR (deleted_at IS NOT NULL AND body IS NULL))` 는 **구멍이 있다** — 삭제되지 않은 댓글의 `body = NULL` 이면 `char_length(NULL)` 이 NULL 이라 식 전체가 UNKNOWN 이 되고, **CHECK 는 UNKNOWN 을 위반으로 보지 않아 통과**시킨다(MariaDB 12.3.3 실측). 실제 구현은 `body IS NOT NULL` 항을 더한 `ck_task_comments__body_matches_deleted`. 교훈: NULL 이 될 수 있는 컬럼의 CHECK 는 각 항에 `IS NOT NULL` 을 명시하고 NULL 사례를 부정 테스트에 넣는다.
+- **D-048 A-21 방향 보정**: `field` 는 "UPDATED 일 때만"이 아니라 **양방향** — `(type = 'UPDATED') = (field IS NOT NULL)`(계약 `TaskActivity.field`·`TaskActivityField` 설명과 type/field 표 근거).
+- **리스트 기본 정렬 인덱스 추가**: `ix_tasks__project_id_archived_at_created_at (project_id, archived_at, created_at)` 를 **V5 첫 커밋 전에** 넣는다(`listTasks` 기본 `createdAt,desc → id` 를 filesort 없이 — 1만 행 표본 6.3ms → 0.03ms 스파이크 실측). 인덱스 합계 123 → 124. 보드 기본 정렬(Q13)의 우선순위 숫자 랭크 등은 Phase 7 측정 후.
+- **감사 이벤트 세부**: 명세 §2.5 의 `event_type` 표(P0-T08-DB 시점 18종 + 아래 `COMMENT_DELETED` = **19종**, 행위자·대상·`details.traceId` 포함)를 정본으로 승인(앱 enum 은 이와 같아야 함). **댓글 삭제**는 Task 활동 이력이 아니라 감사 이벤트 `COMMENT_DELETED`(행위자·댓글 ID·Task ID, 본문 없음)로 기록 — 스레드에는 "삭제된 댓글" 자리 표시가 남으므로 활동 항목은 두지 않는다(D-046 의 "활동 이력" 문구는 이것으로 대체). 명세 §2.5 표에 추가 필요.
+
+## D-050 · 테스트 전략 수정(P0-T08-QA) 후속 결정 · Accepted · 2026-10-25
+- **Q-18 사용자 정의 필드 오류의 `field` 경로**: 제출한 필드가 이 프로젝트에서 해석되지 않으면(없음·다른 프로젝트) `customFieldValues.<제출한 fieldId>` — 클라이언트가 보낸 값 그대로라 다른 프로젝트 필드의 존재·`fieldKey` 를 드러내지 않는다. 이 프로젝트의 필드(보관 포함)면 `customFieldValues.<fieldKey>`.
+- **첨부 파일명 정규화 보강(D-048 A-20)**: 유니코드 제어 문자(Cc)에 더해 **서식 문자(Cf)** — 양방향 재정의(U+202A–U+202E, U+2066–U+2069)·영폭 문자 등 — 도 제거한다(RTLO 확장자 위장 방지).
+- **첨부 형식 이중 검사(D-025 보강)**: 바이트로 판별한 형식이 허용 목록에 있어야 하고, **확장자 거부 목록**(exe, msi, bat, cmd, com, scr, ps1, sh, js, mjs, jar, apk, app, dmg, pkg, vbs, wsf, html, htm, xhtml, svg 등)에 없어야 하며, 확장자가 판별 형식과 맞아야 한다(ZIP 바이트라도 `.zip` 만 — `.jar`·`.apk` 거부). 서버는 압축을 풀지 않는다. 운영 악성 파일 검사는 ADR-008(운영 과제). Phase 6 보안 검토 항목.
+- 프런트 E2E 설정 남은 보정(스크린샷·비디오 실패 시 보존, `timezoneId`, API·DB 를 띄우는 `webServer`)과 CI e2e 잡은 **Phase 2** 작업 카드로.
+- **첨부 검사 세부(계약 README §17.4-20 승인)**: 확장자 검사는 **정규화된 파일명** 기준(서식 문자 제거 뒤라 RTLO 위장이 드러남), 확장자↔형식 대응(`jpg`·`jpeg`→JPEG, 텍스트 바이트는 `txt`·`csv` 확장자가 `contentType` 결정), 대소문자 무시, 확장자 없음 = 415. 프로젝트 접근 확인 전에 판정하는 필드 오류도 `fieldId` 경로.
+- **D-049 추가 상한의 계수 기준(계약 README §17.4-19 승인)**: 하위 Task 200 은 보관된 하위 Task 포함, 대댓글 500 은 삭제된 대댓글 포함, 의존성 100 은 상대 Task 가 보관된 것 포함(응답 배열 크기를 묶기 위해). 의존성 추가는 양쪽 Task 모두, 부모 변경은 새 부모 기준으로 검사. 대가 — 완전 삭제가 없으므로 찬 상한은 풀리지 않는다(상한이 넉넉해 수용). 복원 시 재검사 불필요.
+
+## D-049 · 계약 수정(P0-T08-API)·백엔드 동기화(P1-T06) 후속 결정 · Accepted · 2026-10-25
+- **`CUSTOM_FIELD_ARCHIVED` = 409**(422 에서 변경, 권장안 A): 보관된 필드 **자신**이나 그 옵션을 수정·옵션 추가·옵션 보관(원칙 ③). 보관된 필드에 **값을 쓰는** 경우(원칙 ④)는 422 `CUSTOM_FIELD_NOT_IN_PROJECT`("이 프로젝트의 활성 필드가 아님"으로 의미 확장) — 상태(`INVALID_STATUS`)·옵션(`CUSTOM_FIELD_OPTION_INVALID`)이 보관된 대상 참조를 흡수하는 방식과 같다. 계약·백엔드 `ErrorCode`·요구사항·테스트 전략을 함께 갱신.
+- **원칙 예외 승인**(계약 README §17.3): E-2 비밀번호·재설정 토큰 입력 오류는 서버 값과 비교하지만 400(형식 오류와 구분하지 않아 추측 단서를 줄임), E-3 `INVALID_SCHEDULE`(D-022)·자기 자신 선행 `DEPENDENCY_CYCLE`·자기 자신 부모 `INVALID_PARENT_TASK` 는 요청만으로 판정되지만 422(같은 규칙의 다른 경우와 코드를 통일).
+- **계약 해석 승인**(README §17.4): 원칙 ①의 "요청" = 본문·경로·쿼리, ③의 "자기 자신" = 그것을 담은 상위 리소스 포함, `id` 정렬 방향은 마지막 정렬 키를 따름, "Task 첨부 100" 은 댓글 첨부 포함, 워크스페이스 100 은 PERSONAL 포함, `restoreMilestone` 도 활성 500 검사, 팀 일괄 추가는 상한 초과 시 전부 거부, 파일명 정규화 세부(유니코드 Cc 제거, 코드 포인트 255, 확장자 = 마지막 `.` 부터). `createWorkflowStatus` 의 `isDefault=true` + DONE/CANCELLED 조합은 요청만으로 판정 → 400.
+- **추가 상한**(D-048 A-23 보완, 넘으면 422 `LIMIT_EXCEEDED`): 부모 Task 당 하위 Task 200, 최상위 댓글당 대댓글 500, Task 당 의존성(선행+후행) 100. 보관된 항목을 포함하는 목록(상태·필드·옵션·마일스톤)의 보관분은 상한 없음 — 위험 수용(P2 에서 필요하면 페이지네이션).
+- **`reset:account` 레이트 리밋은 가입 여부와 무관하게 정규화된 제출 이메일로 센다** — 429 로 가입 여부가 드러나지 않게(security-reviewer 검토 항목).
+- **D-011 문구 정정**: "(예: 프로젝트당 활성 Task 2,000)" 은 **응답 상한**(D-048 A-04)이다.
+- **검사 순서**(P1-T06 실측): 경로 변수 형식 오류(404)가 본문 오류(400)보다 먼저 판정된다(Spring 이 파라미터를 선언 순서대로 해석) — 계약 README §2.2 를 실제 동작(경로 → 쿼리 → 본문)에 맞춘다.
+- **백엔드 규약**(P1-T06): 필수 요청 필드는 primitive 가 아니라 wrapper + `@NotNull`(Jackson 3 에서 primitive 의 null·누락은 타입 오류로 와서 `REQUIRED` 가 아닌 `INVALID_FORMAT` 이 됨), UUID 는 8-4-4-4-12 형식만, 연결 격리 수준은 JDBC URL `transactionIsolation=READ_COMMITTED` 로도 강제(Hikari 7.0.2 는 서버 기본값과 같으면 SET 을 생략 — 서버 기본이 바뀌면 새 연결이 REPEATABLE-READ 가 되는 것을 실측). 깨진 multipart 는 현재 500 → Phase 6 에서 400 `MALFORMED_REQUEST`.
+
+## D-048 · 데이터·계약 검토(P0-T07-A) 기반 결정 · Accepted · 2026-10-25
+- **A-01 댓글 본문 삭제(D-046)의 스키마 표현**: `task_comments.body` 를 NULL 허용으로 바꾸고 `CHECK ((deleted_at IS NULL AND char_length(body) BETWEEN 1 AND 10000) OR (deleted_at IS NOT NULL AND body IS NULL))` — 삭제된 댓글은 본문이 반드시 비어 있다. 마이그레이션은 아직 커밋 전이므로 V8 을 직접 고친다.
+- **A-02 활동 이력 `cause`**: 계약이 정본 — `NOT NULL` enum 6종 `USER`, `MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`(사람의 직접 변경 = `USER`, NULL 사용 안 함). DB 는 `NOT NULL DEFAULT 'USER'` + `CHECK IN (6값)`(V5 직접 수정). A-21 함께: `field` 는 `type = 'UPDATED'` 일 때만 값(CHECK).
+- **A-03 로그아웃**은 인증 불필요 공개 경로(CSRF 는 필요) — 멱등 204.
+- **A-04 "활성 Task 2,000"(D-011)은 응답 상한**이다(보드·타임라인 `truncated`), 데이터 상한이 아니다 — 생성·복원에 `LIMIT_EXCEEDED` 없음. 프로젝트당 활성 Task 2,000 초과 상황의 성능은 Phase 7 성능 시나리오에 포함.
+- **A-07 상태 보관 경쟁**: 상태 보관은 (프로젝트 잠금 뒤) 그 상태 행을 `FOR UPDATE` 로 잠그고, 상태를 지정하는 쓰기(Task 생성·상태 변경·복원)는 상태 행을 **공유 잠금**으로 읽어 `archived_at IS NULL` 을 재검사한다(⚠ 정정 D-052: MariaDB 12.3 에서 `SELECT … FOR SHARE` 는 문법 오류 1064 — SQL 은 `LOCK IN SHARE MODE`) — 보관과 지정이 동시에 커밋되어 비보관 Task 가 보관된 상태를 가리키는 일을 막는다. ADR-011 잠금 표에 추가, Phase 4 동시성 테스트.
+- **A-16 오류 코드 경계 원칙**(계약 README §17 에 명시): ① 요청 본문만으로 판정되는 형식·조합 오류 = 400(`VALIDATION_FAILED`) ② 서버 상태와 비교해야 판정되는 의미 오류 = 422 ③ **자기 자신이 보관된 리소스를 수정** = 409 `*_ARCHIVED` ④ **다른 쓰기에서 보관된 리소스를 참조** = 422(예: `INVALID_STATUS`). 필드 생성 시 유형과 맞지 않는 설정(본문 안의 조합) = 400, 수정 시(저장된 불변 유형과 비교) = 422 `CUSTOM_FIELD_TYPE_MISMATCH` 는 이 원칙에 맞는 차이다. `CUSTOM_FIELD_ARCHIVED` 는 ③/④ 중 어느 상황인지에 맞춰 정리.
+- **A-17**: 이미 삭제된 댓글 DELETE = 204(삭제된 댓글은 자리 표시로 계속 보이므로 멱등), 이미 삭제된 첨부 DELETE = 404(삭제된 첨부는 보이지 않으므로) — 의도된 차이로 문서화.
+- **A-18**: 마일스톤 생성 요청에서 `status` 제거 — 항상 `OPEN` 으로 시작.
+- **A-19**: DATETIME 사용자 정의 필드 값의 소수 초는 최대 6자리(`DATETIME(6)`), 초과 시 400.
+- **A-20 첨부**: 빈 파일 거부(`size_bytes > 0`, 400). 파일명 정규화 — NFC, 경로 구분자·제어 문자 제거, 앞뒤 공백 제거, 비면 400, 255자 초과는 **확장자를 보존해 자름**(저장 키는 파일명과 무관, D-025).
+- **A-22**: "정렬 마지막 키 `id`"(D-045 P-09)를 계약의 일반 규칙으로 명시, 알림 목록은 `createdAt desc, id desc` 고정.
+- **A-23 페이지 없는 목록의 상한(앱 강제, 넘으면 422 `LIMIT_EXCEEDED`)**: 사용자당 소속 워크스페이스 100, 워크스페이스 구성원 1,000, 워크스페이스당 팀 200, 프로젝트 구성원 1,000, 프로젝트당 활성 마일스톤 500, Task 첨부 100, 댓글 첨부 10. (기존: 활성 필드 50, 필드당 옵션 100, 활성 상태 30, 참여자 50.)
+
+## D-047 · 문서 일관성 검토(P0-T07-B) 기반 결정·정정 · Accepted · 2026-10-25
+- **D-045 일부 정정(Queen 오류)**: D-045 의 마일스톤 두 항목은 테스트 전략 작업자가 요약한 **옛 계약 시점**의 내용을 "계약 기준"이라며 확정한 것이었다 — 최종 계약과 정반대였다(검토 B-01·B-02, CRITICAL). 최종 계약을 직접 확인해 아래로 대체한다. 교훈: 정본 기준이라고 적을 때는 Queen 이 정본 파일을 직접 확인한 뒤에만.
+  - 마일스톤 생성·수정(완료 포함)·보관·복원 = **MANAGER**, Task 연결·해제 = **MEMBER 이상**(계약 `createMilestone`·`updateMilestone`·`archiveMilestone`·`restoreMilestone`·`linkMilestoneTasks`·`unlinkMilestoneTask`).
+  - 이미 다른 마일스톤에 연결된 Task 를 연결하면 **409 `TASK_ALREADY_IN_MILESTONE`** — 자동으로 옮기지 않는다(조용한 재배정 금지). 먼저 해제 후 연결(UI 는 이를 한 번에 안내). 요구사항 AC-124 의 "옮김"은 이에 맞춰 고친다.
+- **Task 참여자 상한 = 50명**(계약 `maxItems: 50` 이 정본, 요구사항의 100 은 폐기).
+- **D-031 레이트 리밋 키·기본 한도(설정값)**: `login:ip` 20회/10분, `login:account` 5회/15분, `register:ip` 10회/시간, `reset:ip` 10회/시간, `reset:account` 3회/시간, `password-change:account` 5회/15분, `member-add:actor`(워크스페이스 구성원 추가, D-013a) 30회/10분. 초과 시 429 `RATE_LIMITED` + `Retry-After`.
+- **보안 필터 체인 위치** = `com.taskflow.identity.infrastructure.security`(실제 코드가 정본 — 프레임워크 설정은 infrastructure). ArchUnit 테스트 파일 = `ArchitectureRulesTest`. ADR-002·개요는 이에 맞춰 고친다.
+- **Phase 1 게이트 목록 확정**(implementation-plan §4): 계약 게이트 ③(응답 스키마 검증)·P-20(오퍼레이션별 오류 코드 검사)은 **Phase 2**(D-045 대로) — Phase 1 은 드리프트 ①②④ + ArchUnit + 마이그레이션 + 프런트 4명령 + E2E 스모크 + 실제 배선 확인.
+- **E2E 조기 도입 배치**(D-045 P-01 의 구체화): Phase 2 = E2E-01·03, Phase 3 = E2E-02·04·06·12, Phase 4 = E2E-05, Phase 5 = E2E-07·08·09, Phase 6 = E2E-10, Phase 7 = E2E-11, Phase 8 = E2E-13(영어 전체 흐름) + 전체 재실행.
+- D-002 표에 테스트 도구 추가: `@axe-core/playwright` 4.14.0(MPL-2.0, 테스트 전용), networknt json-schema-validator 3.0.8(Apache-2.0, Phase 2).
+
+## D-046 · 마이그레이션(P1-T02) 중 남은 질문 결정 · Accepted · 2026-10-25
+- **상태 보관과 보관된 Task**: 상태를 보관할 때 대체 상태로 옮기는 대상은 **보관되지 않은 Task** 뿐이다. 보관된 Task 는 원래 상태를 유지하고, **복원할 때 그 상태가 보관돼 있으면 프로젝트 기본 상태로** 옮긴다(활동 이력 `cause` 기록) — 계약 README §17-5 와 같음.
+- **댓글 삭제**: 소프트 삭제(`deleted_at`·삭제자 기록, 행 유지로 대댓글 구조 보존)이되 **본문은 지운다** — 사용자가 지운 내용(민감정보 포함)이 남지 않게. 그 댓글의 첨부도 소프트 삭제. 감사·활동 이력에는 "삭제됨"만(본문 없이).
+- **접근을 잃은 사용자의 알림**: 삭제하지 않고 **조회에서 제외**(현재 접근 가능한 프로젝트의 알림만 목록·미읽음 수에 포함) — ADR-012.
+- **사용자 정의 필드 값 테이블 8종의 소유 모듈** = `customfield`(값 쓰기·검증은 customfield 의 application API 로만, task 모듈은 그것을 호출).
+- **사용자 계정 삭제(탈퇴)** = P2(범위 밖).
+- 명명 보정: P-06 실제 형식은 `fk_<table>__<ref>__<role>`, P-02 복합 FK 컬럼 순서는 P-07 에 따라 `(project_id, status_id, status_category)`.
+
+## D-045 · 테스트 전략(P0-T06) 제안 결정 · Accepted · 2026-10-25
+- **충돌 해소**: ~~마일스톤 생성·수정·Task 연결 = MEMBER 이상, 마일스톤 보관/복원 = MANAGER(D-039 와 같은 구조). 다른 마일스톤에 연결된 Task 를 연결하면 이 마일스톤으로 옮긴다(409 아님 — 계약 기준).~~ → **Superseded by D-047**(옛 계약 시점 정보에 근거한 Queen 오류). 경로의 ID 가 UUID 형식이 아니면 **404 `RESOURCE_NOT_FOUND`**(존재 여부와 형식 정보를 드러내지 않음 — 요구사항 NFR-015 를 이에 맞춘다).
+- **P-01 수락**: E2E 는 화면이 생기는 단계에서 바로 도입(인증 흐름은 Phase 2 부터). Phase 5 의 "주요 E2E" 게이트는 그대로.
+- **P-04 수락**: 통합 테스트는 `@Transactional` 롤백을 쓰지 않는다 — 실제 커밋 + 테스트마다 고유 데이터(커밋 시점 동작·격리 수준·이벤트를 숨기지 않기 위해).
+- **P-05/P-06 수락**: 백엔드 테스트 JVM 기본 시간대를 `Asia/Seoul` 로 고정(서버 기본 UTC 와 달라 기본 시간대 오용이 9시간 차이로 드러난다), 통합 테스트의 `Clock` 은 고정 기준 시각에서 흐르게. 시간대 민감 테스트는 대상 시간대를 테스트 안에서 명시.
+- **P-09 수락**: 모든 목록 정렬의 마지막 키는 `id`(동률 시 결정적 페이지네이션).
+- **P-11 수락**: `@axe-core/playwright` 4.14.0(MPL-2.0, 테스트 전용) 으로 E2E 접근성 자동 점검.
+- **P-16 수락**: 응답 계약 검증(D-028 ③)은 networknt json-schema-validator 3.0.8(Apache-2.0, Jackson 3) 후보로 Phase 2 에 도입.
+- **P-17 해소**: ArchUnit 1.5.1 은 JUnit 6 환경의 P1-T01 빌드에서 실제로 실행됨(6 규칙 통과) — 추가 조치 불필요.
+- **P-18/P-20/P-21 수락**: 계약 보안 선언을 실제 요청으로 교차 검증(인증 필요 오퍼레이션 → 무인증 401, 변경 오퍼레이션 → CSRF 없음 403 `CSRF_INVALID` — 경로 변수는 **존재하지 않는 값**), 응답 오류 코드가 그 오퍼레이션에 선언된 코드인지 검사, 오류 코드 커버리지 보고. Phase 2 부터 단계적으로.
+- 나머지 P-02·03·07·08·10·12~15·19 는 testing-strategy §15.1 대로 수락(P0-T07 검토에서 문제 발견 시 재검토).
+- **설정 차이(구현 측 수정)**: G-01 Playwright 는 CI 재시도로 간헐 실패를 가리지 않는다(`retries: 0`, `trace: 'retain-on-failure'`), `baseURL` 환경 변수화, ko/en 프로젝트 분리. G-02 테스트 파일이 `tests/` 밖에 있으면 실패하는 가드(또는 수집 범위 확대). G-03 i18n 키 일치 테스트의 복수형 접미사 정규화. G-04 `build.gradle` 의 test 태스크에 `user.timezone=Asia/Seoul`·성능 테스트 분리.
+- **운영**: 작업자는 스크래치 디렉터리 안에서 **작업 ID 하위 폴더**(`<scratchpad>/<작업ID>/`)만 쓴다(같은 이름 파일 덮어쓰기 사고 방지).
+
+## D-042 · 트랜잭션 격리 수준 READ COMMITTED · Accepted · 2026-10-25
+- **실측(ADR 작성자, MariaDB 12.3.3)**: 기본 REPEATABLE READ 에서는 `innodb_snapshot_isolation=ON`(기본값) 때문에 "읽은 뒤 버전 조건 UPDATE" 가 동시 수정 시 409 가 아니라 `ERROR 1020 (Record has changed since last read)` 로 실패한다. 그 설정을 끄면 이번엔 재조회가 **옛 version** 을 돌려준다. 낙관적 잠금(D-009)·의존성 순환 검사(D-022)·집합 불변식 잠금은 READ COMMITTED 에서만 의도대로 동작한다.
+- **결정**: 애플리케이션 연결 풀의 기본 격리 수준을 `READ COMMITTED` 로 고정(Hikari `transaction-isolation: TRANSACTION_READ_COMMITTED` — 서버 설정에 기대지 않는다) + compose/Testcontainers 공용 cnf 에도 `transaction-isolation = READ-COMMITTED`. 테스트로 앱 연결의 `@@transaction_isolation` 을 단언한다. 혹시 1020 이 나면 409 `VERSION_CONFLICT` 로 변환(방어).
+- 집합 불변식(마지막 OWNER, 기본 상태 1개 등)은 부모 행 `SELECT … FOR UPDATE` 로 보호하고 잠금 순서는 ADR-011 을 따른다.
+
+## D-043 · 다국어(i18n) 결정 묶음 · Accepted · 2026-10-25
+ADR-007 의 근거 결정 번호(작업 카드에서 D-027 로 잘못 적었음 — D-027 은 활동·감사).
+- 한국어 기본, 지원 ko/en. 사용자별 `users.locale`(로그인 후 서버 값이 우선, 로그인 전에는 localStorage). 기본 프로젝트 이름은 가입 시 언어로.
+- 서버는 오류를 **코드**로만 알리고(problem `title`/`detail` 은 개발자용 영어), 프런트가 `Record<ErrorCode, …>` 소진 매핑으로 사용자 메시지를 만든다. 모르는 코드는 대체 메시지.
+- 상태 표시 이름은 `nameKo`/`nameEn`(D-015), 상태 카테고리·우선순위 등 enum 은 프런트 i18n 키. 날짜·숫자·시각은 locale 별 포맷(사용자 시간대 D-007).
+- i18next `interpolation.escapeValue: false`(React 가 이스케이프 — 기본값이면 "R&D" 가 이중 이스케이프됨). 조건: 번역 문자열을 HTML 로 렌더링하지 않는다(`dangerouslySetInnerHTML` 금지, `<Trans>` 안에 사용자 입력 금지).
+- 메일(비밀번호 재설정 등) 템플릿은 수신자 locale 로.
+
+## D-044 · 권한·이력 세부 확정 (ADR·요구사항 제안 수락) · Accepted · 2026-10-25
+- **첨부 권한(요구사항 A-06 확정)**: Task 첨부 업로드 = MEMBER 이상, 댓글 첨부 = **그 댓글 작성자**(VIEWER 작성자 포함 — 댓글 작성의 일부), 첨부 삭제 = 업로더 또는 MANAGER.
+- 프로젝트 역할이 VIEWER 로 바뀌면 그 사람의 담당 배정을 해제한다(VIEWER 는 담당자가 될 수 없음, D-020) — 같은 트랜잭션, 활동 이력에 원인 기록.
+- 팀(`teams`)은 MVP 에서 **삭제·보관하지 않는다**(이름 변경·구성원 관리만). 팀 보관/삭제와 `projects.team_id` 처리 규칙은 P2.
+- 활동 이력에 **원인**을 남긴다: 시스템 연쇄 변경(구성원 제거에 따른 배정 해제, 역할 강등, 상태 보관에 따른 이동 등)은 행위자 + `cause` 로 구분(계약 `TaskActivity.cause`).
+- Task 설명(`description`) 변경 이력은 본문 전체를 이전/이후로 두 벌 저장하지 않는다 — "변경됨"만 기록(값 null). 다른 텍스트 필드는 값 기록.
+- D-031 레이트 리밋 키에 `password-change:account` 추가.
+- ADR-005 제안 수락: 재설정 링크의 토큰은 **URL fragment**(`#token=`)에 실어 서버 로그·Referer 로 새지 않게, 재설정 메일은 **커밋 뒤** 비동기 발송, BCrypt 계산은 트랜잭션 밖, 세션 principal 이름 = **사용자 ID**(이메일 변경에 영향받지 않게, 전체 세션 무효화 색인 키).
+
+## D-041 · 스키마 실측(P0-T04) 기반 결정 · Accepted · 2026-10-25
+database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, V1–V9)를 실제로 만들고 제약 사례 169건을 검증한 뒤 올린 제안(P-01~P-10)과 계약 불일치(C-01~C-07)에 대한 Queen 결정.
+- **P-01 수락**: 하위 Task 깊이 1 을 DB 가 강제(보조 컬럼 + 자기 참조 FK). 동시 요청 경쟁에서도 깨지지 않음을 실측.
+- **P-02 수락**: `tasks` 가 상태 카테고리 사본을 갖고 `(status_id, project_id, category)` 복합 FK 로 상태와 일치를 강제, `completed_at` 은 DONE 과 일치(CHECK). 상태 카테고리 불변(D-015a)이 전제.
+- **P-03 수락 → D-019a 보강**: 프로젝트 구성원 제거 시 같은 트랜잭션에서 ① 그 사람의 담당 배정 해제 ② 참여 행 삭제 ③ 그 사람을 가리키는 USER 타입 사용자 정의 필드 값 삭제 ④ **보관된 Task 포함**(FK 는 보관 여부를 모른다) — 모두 활동 이력 기록. 소유자는 먼저 소유권 이전(D-019b). 워크스페이스 구성원 제거는 그 워크스페이스의 모든 프로젝트에 위 절차 + 팀 구성원 삭제를 먼저.
+- **P-04 수락 + C-01 결정**: `version` 을 6개 테이블에 추가(users, teams, workspace_members, project_members, project_settings 등 — 정확한 목록은 schema-specification). 그리고 D-009 원칙대로 이들을 바꾸는 요청(계정 설정, 팀 수정, 구성원 역할 변경, 전환 규칙 교체 등)도 본문에 `version` **필수**.
+- **P-05 수락**: PERSONAL 워크스페이스의 구성원은 소유자 1명뿐 — DB 강제.
+- **P-06 수락**: 이름 규칙 보강 — 같은 테이블을 두 번 참조하는 FK 는 역할 접미사(`fk_tasks__users__assignee` 식), 64자 초과 이름 축약 규칙(schema-specification 정의).
+- **P-07 수락**: 복합 키는 `(project_id, id)` 순서(프로젝트 범위 조회의 접두 인덱스로 재사용). FK 컬럼 순서도 이에 맞춘다.
+- **P-08 수락 → D-035 보정**: 정확 일치 컬럼(코드·식별자·해시·키)은 `utf8mb4_bin` 이 아니라 **`utf8mb4_nopad_bin`** — `utf8mb4_bin` 은 PAD SPACE 라 `'DONE '` 이 `'DONE'` 과 같게 비교되고 CHECK 도 통과한다(실측). 채택 시 P1-T02 에서 재검증. 코드 컬럼이 기본(대소문자 무시) 콜레이션이면 `'done'` 이 `IN ('DONE')` CHECK 를 통과한다는 점도 실측됨.
+- **P-09 수락**: `audit_logs` 는 FK 없음(대상이 사라져도 기록 보존, 쓰기 경합 회피), `shared` 모듈 소유.
+- **P-10 정정 기록**: "생성 컬럼에는 FK 를 걸 수 없다"는 Queen 의 작업 지시 전제는 **틀렸다** — 12.3·11.8 모두 생성 컬럼 FK 를 받아 강제한다. 거부되는 것은 `SET NULL`·`ON UPDATE CASCADE`(오류 1905)뿐. 복합 FK 의 `ON DELETE SET NULL` 은 NOT NULL 컬럼이 포함되면 테이블 생성부터 실패(errno 150).
+- **C-02**: `tasks.position` 컬럼은 유지(서버가 생성 순서로 채움). 열 안 수동 정렬 API 는 P1 — 그때까지 계약에 노출하지 않는다(마이그레이션 없이 기능 추가 가능하도록).
+- **C-03**: 계약의 구성원 제거 설명에 P-03 절차를 반영한다.
+- **C-04 → D-021b**: NUMBER 사용자 정의 필드 값은 JSON number 로 주고받되 **유효 숫자 15자리 이하·소수점 이하 9자리 이하**만 허용(DECIMAL(38,9) 에 손실 없이 저장되고 JS double 왕복에도 보존). 서버는 BigDecimal 로 파싱(double 경유 금지), 범위 밖은 400 `VALIDATION_FAILED`(fieldErrors `OUT_OF_RANGE`). MariaDB 는 소수 10자리 이상을 오류 없이 반올림하므로(실측) 반드시 앱에서 거부.
+- **C-05~C-07**: `project_views`(저장된 뷰) API·팀 보관 API 는 P1/P2 — 테이블·컬럼은 원본 §6 대로 두되 미사용임을 명세에 표시. contentType 길이 차이(127 vs 255)는 무해 — 계약 127 이 정본.
+- 기타 실측 사실(명세에 기록됨): `BOOLEAN` 은 자체 CHECK 없으면 7 도 받음, `TEXT` 는 4바이트 문자 기준 16,383자 → Task 설명(20,000자)은 `MEDIUMTEXT`, 세션 단위로 CHECK 를 끌 수 있으므로 CHECK 는 앱 검증을 대체하지 않는다, Spring Session 4.1.1 jar 에는 MariaDB 전용 스크립트가 없어 MySQL DDL 을 그대로 사용(체크섬 확인), 한국어 FULLTEXT 불가 → `LIKE`.
+
+## D-039 · Phase 0 문서 작성 중 확정한 보완 결정 · Accepted · 2026-10-25
+요구사항 작성자(P0-T02)·계약 작성자(P0-T05)가 결정 로그에 없어 가정으로 둔 것을 Queen 이 확정한다.
+- **D-013a 권한 세부**: Task 보관·복원 = `MEMBER` 이상(VIEWER 403) — 보관은 되돌릴 수 있고 감사되며 MEMBER 는 이미 Task 의 모든 필드를 바꿀 수 있어 위험이 늘지 않는다. 프로젝트·상태·사용자 정의 필드/옵션·마일스톤 보관 = `MANAGER`. TEAM 워크스페이스의 `MEMBER` 도 프로젝트를 만들 수 있다(만든 사람이 소유자 + MANAGER). 워크스페이스 구성원 추가는 **가입된 사용자의 이메일**로만(관리자가 가입 여부를 알 수 있음 — 레이트 리밋·감사 로그로 완화, security-reviewer 검토 항목).
+- **D-019b 프로젝트 소유자 불변식**: `projects.owner_id` 는 항상 명시적 `MANAGER` 구성원이다. 소유자를 강등·제거하려 하면 422 `PROJECT_OWNER_NOT_MANAGER`(먼저 `PATCH /projects/{id}` 로 소유자를 다른 MANAGER 에게 넘긴다). 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 함축하므로 **`LAST_MANAGER_REQUIRED` 는 도달 불가 → 계약에서 제거**(죽은 오류 코드를 두지 않는다). 워크스페이스의 `LAST_OWNER_REQUIRED` 는 유지.
+- **D-018a 워크스페이스 보관 = P2(범위 밖)**: 원본에 요구가 없고 워크스페이스 삭제 기능도 없으므로 보관할 이유가 없다. 계약에 오퍼레이션을 두지 않는다.
+- **D-015a 상태 카테고리 불변**: 상태를 만든 뒤 카테고리는 바꿀 수 없다(기존 Task 의 완료 의미가 바뀌므로). 바꾸려면 새 상태를 만들고 옮긴 뒤 보관.
+- **D-021a**: "프로젝트당 최대 50개"는 **활성(보관되지 않은) 필드** 기준.
+- **D-026a**: 마감 임박 = 사용자 시간대 기준 오늘부터 3일 이내(설정값). 알림 수신자 규칙은 요구사항 A-26 을 따른다.
+- **D-027a**: 감사 이벤트에 로그아웃·비밀번호 변경·Task 보관/복원 포함.
+- **D-040 프로젝트 상태 값**: `PLANNED`, `ACTIVE`, `ON_HOLD`, `COMPLETED`, `CANCELLED`(보관 `archivedAt` 과 별개).
+- **우선순위 정렬(원본 §18)**: 지연·마감 임박 대시보드 = P1(Phase 7), 워크플로 상태 편집·전환 규칙 = P1(Phase 4 — 기본 상태 4종으로 P0 동작), 활동 이력은 P1 이지만 기록은 Phase 3 부터 시작(§8·§11).
+
+## D-038 · P1-T01 실측으로 확정·보정한 것 · Accepted · 2026-10-25
+- **D-029a — `shared` 모듈 예외**: 업무 모듈 간에는 "상대 모듈의 application·domain 만" 규칙을 그대로 적용하되, `shared` 는 **같은 계층에서** 어느 모듈이든 쓸 수 있다(예: `task.infrastructure` → `shared.infrastructure` JDBC 헬퍼). 대신 `shared` 는 다른 어떤 모듈에도 의존할 수 없다(ArchUnit 강제).
+- **D-007a — Instant 바인딩**: MariaDB Connector/J 3.5.10 의 `InstantCodec` 은 URL 시간대 옵션을 무시하고 JVM 기본 시간대로 저장한다 → `Instant` 는 `JdbcValues.utc()` 로 UTC `LocalDateTime` 바인딩. JDBC URL 에는 `connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true`(세션 `time_zone='+00:00'`·`Timestamp` 변환). 서버 전역 시간대를 `+09:00` 으로 바꿔도 통과하는 테스트로 증명. JDK 21 의 `Clock.tick(…, 1µs).millis()` 0 나눗셈 버그 때문에 `MicrosecondClock` 사용.
+- **D-012a 보강**: Spring Security 7.1 의 `csrf().spa()` 는 XOR 마스킹된 `_csrf` 폼/multipart 파라미터로 **실제 우회됨**(마스킹 값은 쿠키 값을 아는 쪽이 만들 수 있음)을 실측 → `HeaderOnlyCsrfTokenRequestHandler`(헤더 원문 비교, 마스킹 없음). BREACH 비해당 근거: 토큰이 HTML 에 실리지 않고 응답 압축 기본 꺼짐.
+- **Flyway 12.4 ↔ MariaDB 12.3**: "검증된 최신 버전(11.7)보다 새 버전" **경고만** 내고 동작. 11.8 LTS 로 내려도 같은 경고 대상이라 이득 없음 → 12.3 유지, 실제 12.3 에 대한 마이그레이션 테스트로 위험을 관리.
+- `@ServiceConnection` 대신 `@DynamicPropertySource` 로 `TASKFLOW_DB_*` 를 채운다(실제 JDBC URL 옵션을 우회하지 않도록). Testcontainers 는 cnf 정본을 컨테이너에 복사(0644).
+- prod 프로필: 필수 환경 변수가 없으면 기동 전에 한 번에 거부(`ProductionSettingsInitializer`), 쿠키는 항상 Secure.
+
+## D-037 · 개발 서비스 포트는 루프백에만 · Accepted · 2026-10-25
+- compose 의 MariaDB(3306)·Mailpit(1025/8025)는 `127.0.0.1` 에만 바인딩한다. 개발 비밀번호가 공개 값이고 Mailpit UI 에는 비밀번호 재설정 링크가 보이기 때문이다. Mailpit 은 `MP_ALLOWED_HOSTS=localhost,127.0.0.1` 로 DNS 리바인딩을 막는다(다른 호스트명으로 접근하면 403 — Phase 8 에서 컨테이너 간 접근이 필요하면 목록에 추가).
+- CI 의 `gradle/actions/setup-gradle@v6` 는 `cache-provider: basic`(MIT·무료) — 기본값(Enhanced)은 상용 약관 동의가 필요해 쓰지 않는다.
+
 ---
 
 ## 변경 이력
@@ -282,3 +437,7 @@
 |---|---|---|
 | 2026-10-25 | 최초 작성 (D-001 ~ D-034) | Queen |
 | 2026-10-25 | D-035 콜레이션, D-036 환경 변수 추가 (병렬 작업자 간 일치용) | Queen |
+| 2026-10-25 | D-002 프런트 버전 보정, D-012a(CSRF 헤더 전용), D-036 보정, D-037(루프백 바인딩) | Queen |
+| 2026-10-25 | D-038(P1-T01 실측: D-029a·D-007a·Flyway 경고), D-039(권한·소유자 불변식·워크스페이스 보관 P2·D-040 프로젝트 상태) | Queen |
+| 2026-10-25 | D-041(스키마 실측 P-01~10, D-035 nopad_bin 정정), D-042(READ COMMITTED), D-043(i18n), D-044(권한·이력 세부) | Queen |
+| 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |

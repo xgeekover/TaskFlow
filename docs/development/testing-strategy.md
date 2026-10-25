@@ -1,0 +1,1464 @@
+# TaskFlow 테스트 전략 (Testing Strategy)
+
+> 작업 **P0-T06** (최초) · **P0-T08-QA** (P0-T07 일관성 검토·D-045 ~ D-049 반영) · 작성 qa-engineer · 상태 **Phase 0 검토 반영본** · 최종 갱신 2026-10-25
+>
+> - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 이 문서가 그것과 어긋나면 결정 로그가 우선하고, 어긋남은 Queen 에 보고한다.
+> - **오류 코드·경로·오퍼레이션·보안 선언의 정본은 `contracts/openapi.yaml`** 이다 (0.1.0-draft — 오퍼레이션 **88개** 전부 `planned`, `ErrorCode` **54종**, `FieldErrorCode` 8종, P0-T08 시점에 스크립트로 다시 확인함). 이 문서의 기대 오류 코드는 그 enum 이름·HTTP 상태와 **정확히 같다** (상태는 계약 `ErrorCode` 설명 표). 계약이 바뀌면 부록 A 와 해당 행을 함께 고친다.
+> - **이 문서가 정한 테스트는 아직 실행된 것이 아니다.** Phase 1 골격이 만든 테스트 (§3·§4 에 "있음" 으로 표시) 외의 테스트 클래스·파일·명령은 *예정*이다. 명령은 그 Phase 에서 실제로 정의·실행된 뒤에야 "검증됨" 이 된다. E2E 는 Phase 1 스모크부터 단계별로 들어간다 (§5.3, D-047).
+> - 원본 요구사항 §11·§12·§13 을 테스트 ID 와 단계로 옮겼다. 요구 세부는 `docs/requirements/requirements-v1.md` 의 FR·NFR·가정 (A-xx) 을, 수용 기준은 `docs/requirements/acceptance-criteria.md` 의 AC ID 를 따른다 (§16.3). 이전 판에서 계약과 요구사항이 어긋났던 곳은 D-039·D-044·D-045·D-047·D-048·D-049 로 모두 정리됐고 그 결과를 §16.2 에 남겼다.
+> - "확인함" 은 2026-10-25 에 직접 확인한 사실 (레지스트리의 버전·라이선스, 그 시점의 파일 내용) 이다.
+
+## 0. 표기
+
+| 표기 | 뜻 |
+|---|---|
+| `TS-nn` | 원본 §12 필수 테스트 시나리오 15종 → §5.1 |
+| `E2E-nn` | 원본 §12 E2E 필수 흐름 13종 → §5.3 (`E2E-00` 은 필수 외 스모크) |
+| `M-` `W-` `N-` `C-` `S-` `R-` `U-` `V-` | 보안 부정 테스트 매트릭스의 행 → §6 |
+| `E-n` · `DI-n` · `K-n` · `I-n` | 환경 요구 (§3.1) · 데이터 격리 규칙 (§3.3) · 키보드 흐름 (§11) · i18n 검사 (§10) |
+| `AR-nn` | ArchUnit 규칙 — ADR-002 §3.3 의 번호를 그대로 쓴다 (§9) |
+| `FR-nnn` · `NFR-nnn` · `A-nn` · `AC-nnn` | 요구사항의 기능 요구·비기능 요구·가정·수용 기준 (`acceptance-criteria.md`) |
+| `D-048 A-nn` | 결정 로그 D-048 이 받아들인 데이터·계약 검토 (P0-T07-A) 항목. 요구사항 가정 `A-nn` 과 섞이지 않게 **항상 `D-048` 을 붙여** 쓴다 |
+| `createTask` 같은 이름 | 계약의 `operationId` |
+| `(D-nnn)` 이 붙은 기대값 | 계약 문구 외에 그 결정으로 확정된 값. 테스트 코드에 그 결정 ID 를 주석으로 남겨, 결정이 바뀌면 grep 으로 찾아 고친다 |
+| `❓Q-nn` | 아직 확정되지 않은 질문. 확정 전에는 그 기대값을 테스트에 **추측으로 고정하지 않는다** → §16.1 |
+| `P-nn` | 이 문서가 제안한 것 — P-01 ~ P-21 은 모두 수락됨 (D-045·D-047) → §15.1 |
+| `G-nn` | 실제 설정과 이 전략의 차이 → §15.2 |
+| `[미검증·Pn]` | 명령·설정을 Phase n 에서 정의·검증 예정 |
+
+## 1. 원칙
+
+1. **실행하지 않은 테스트를 통과로 쓰지 않는다.** 실행할 수 없으면 환경상 이유와 미검증 범위를 적는다 (D-030, 원본 §12).
+2. **테스트가 결함을 잡는지 부숴서 확인한다.** 새 보안·무결성 테스트는 가드를 일부러 부숴 실패를 본 뒤 원복하고 기록한다 (§14.2).
+3. **권한·제약·SQL·트랜잭션은 실제 MariaDB 로 증명한다.** Testcontainers MariaDB 12.3. H2·임베디드 DB 금지 (D-030, CLAUDE.md §6).
+4. **재시도로 덮지 않는다.** 간헐 실패는 결정적 재현과 원인 수정이 먼저다 (§14.3).
+5. **결정성**: 시간은 `Clock`, 시간대는 고정, 데이터는 테스트마다 고유, 정렬은 동률 깨기 키까지 (§3.2·§3.3).
+6. **부정 테스트에는 대조군**: "거부됐다" 는 같은 요청이 권한 있는 행위자에게 성공할 때만 의미가 있다. 상태 코드와 계약의 오류 `code` 를 함께 단언한다 (§6.1).
+7. **테스트도 계약을 따른다**: 기대 오류 코드는 계약 `ErrorCode`·`FieldErrorCode` 이름 그대로, 목 응답·픽스처는 생성된 API 타입과 계약 스키마로 만든다 — 계약이 바뀌면 테스트가 컴파일·실행에서 깨져야 한다 (D-028).
+8. **E2E 는 적게, 깊게**: 사용자 흐름과 계층 사이 연결 (쿠키·CSRF·프록시·라우팅·드래그·다운로드) 만 E2E 로. 규칙의 경계값은 단위, 권한 전수는 통합.
+
+## 2. 테스트 피라미드
+
+### 2.1 계층·도구·버전 (버전 정본 D-002)
+
+| 계층 | 검증 대상 | 도구 (버전) | 실행 환경 | 위치 (§4) |
+|---|---|---|---|---|
+| 백엔드 단위 | domain 규칙, application 유스케이스 (경계 포트는 가짜) | JUnit Jupiter 6.0.3 · AssertJ 3.27.7 · Mockito 5.23.0 (Boot 4.1.2 BOM 관리) | JVM 만 (Docker 불필요) | `com.taskflow.<module>.{domain,application}` |
+| 백엔드 통합 | HTTP → application → SQL → MariaDB 전 구간: 권한, 제약, 트랜잭션, 직렬화, problem+json, 계약 응답 | Spring Boot Test 4.1.2 + MockMvc · Testcontainers 2.0.5 (`testcontainers-mariadb`) · 이미지 `mariadb:12.3` · Flyway 12.4.0 | Docker | `com.taskflow.<module>` |
+| 보안 부정 | §6 매트릭스: 401/403/404, CSRF, 세션, 레이트 리밋, 업로드 공격, 정보 노출 | 통합과 동일 | Docker | `com.taskflow.security` |
+| 마이그레이션 | 빈 DB 전체 적용, 스키마 규칙, DB 제약 부정 | Flyway 12.4.0 + `flyway-mysql`, Testcontainers | Docker | `com.taskflow.migration` |
+| 아키텍처 | 계층·모듈 의존, 결정성 규칙 (ADR-002 AR-01 ~ AR-15) | ArchUnit 1.5.1 — JUnit 6 환경에서 실제 실행 확인됨 (D-045 P-17) | JVM 만 | `com.taskflow.architecture.ArchitectureRulesTest` |
+| 계약 | D-028 게이트 ①~④ + 추가 검사 | JUnit + 계약 YAML 파서 (①②④·P-18·Problem 형식 — Phase 1 구현됨, P1-T06) + 응답 스키마 검증기 networknt `json-schema-validator` 3.0.8 (③ 전체, Phase 2 — D-045 P-16·D-047) | JVM / Docker | `com.taskflow.contract` |
+| 프런트 단위·컴포넌트 | 순수 로직·훅·컴포넌트 동작, 폼 검증, 상태별 화면, 오류 코드 → 메시지, i18n 정합 | Vitest 5.0.5 · jsdom 30.1.3 · React Testing Library 16.3.3 · @testing-library/dom 10.4.2 · jest-dom 7.0.1 · user-event 14.6.8 | Node | `apps/web/tests/**` |
+| 프런트 정적 | 타입 (생성된 계약 타입 포함)·린트·접근성 린트 | TypeScript 6.0.3 (`tsc -b`) · openapi-typescript 7.13.0 · ESLint 9.39.5 + typescript-eslint 8.72.0 + eslint-plugin-jsx-a11y 6.10.2 | Node | — |
+| E2E | 사용자 흐름 (실제 백엔드 + MariaDB) | @playwright/test 1.64.1 — Chromium 전 흐름, Phase 8 에 Firefox·WebKit 스모크 (NFR-142) | 로컬 스택 (§3.4) | `apps/web/e2e/*.spec.ts` |
+| 접근성 자동 점검 | WCAG 위반 자동 탐지 | @axe-core/playwright 4.14.0 (MPL-2.0, 테스트 전용) — 채택 (D-045 P-11, D-002 추가 — D-047). 설치는 frontend, Phase 5 에 E2E 에 연결 (§11) | E2E 안 | `apps/web/e2e/**` |
+| 성능 점검 | NFR-121 ~ NFR-124 (§12) | JUnit + JDK `HttpClient`, `@Tag("performance")` | Docker, 별도 실행 | `com.taskflow.performance` |
+
+### 2.2 무엇을 어느 계층에서 검증하나
+
+| 검증 대상 | 주 계층 | 보조 | 이유 |
+|---|---|---|---|
+| 도메인 규칙: 하위 Task 깊이 1, `start ≤ due`, 완료/취소 판정, 지연·임박 판정, 순환 탐지, 필드 값 검증, 보관 연쇄 규칙, 레이트 리밋 창 | 단위 | 통합 (대표 값 1~2개) | 빠르고 경계값을 촘촘히 볼 수 있다 |
+| 진행률 (`TaskCounts.progress` = `done ÷ (total − cancelled)`, 0~1 비율, 분모 0 이면 null) | 통합 (시드 오라클과 서버 값 비교) | 프런트 단위 (표시만: 정수 % 반올림, null → "—") | 계약이 서버 계산값 `TaskCounts.progress` 를 준다 — 계산 규칙은 서버가 지키고 화면은 표시만 한다 (README §6, A-08) |
+| 권한 (404/403), 목록·집계의 접근 범위 | 통합 (MariaDB) | E2E-12 (대표 경로) | 접근 필터가 SQL 안에 있다 (D-013) — SQL 을 실행하지 않고는 증명되지 않는다 |
+| DB 제약 (복합 FK·UNIQUE·CHECK) | 마이그레이션 | 통합 (앱 검증의 오류 코드) | 앱 검증 (친절한 오류) 과 DB 최후 방어선을 **각각** 증명 (D-019, NFR-021) |
+| 낙관적 잠금·동시성 (`FOR UPDATE`)·중복 생성 경쟁·불변식 경쟁 | 통합 (커밋·다중 스레드) | RTL (409 화면) | 잠금과 트랜잭션은 실제 DB 에서만 드러난다 (NFR-041 ~ NFR-044) |
+| 여러 행을 바꾸는 동작의 원자성 | 통합 + 실패 주입 (E-17) | — | NFR-024 |
+| 직렬화 (날짜·UUID·nullable)·problem+json 형태·오퍼레이션별 허용 오류 코드 | 통합 + 계약 게이트 ③ + P-20 (둘 다 Phase 2 부터 — D-047) | — | |
+| 계약 준수 | 계약 테스트 (D-028) | tsc 소진 검사 | |
+| 모듈·계층 의존 | ArchUnit (D-029) | — | 위반하면 빌드 실패 |
+| 화면 동작: 폼 검증, 로딩·빈 상태·오류·권한 없음·저장 성공·충돌 상태, 오류 코드 → 메시지, 포커스·키보드 | RTL | E2E | 백엔드 없이 빠르게 |
+| i18n 키·오류 메시지 소진 | 프런트 단위 + tsc | E2E (en) | |
+| 사용자 흐름과 계층 사이 연결 (쿠키·CSRF·프록시·라우팅·드래그·다운로드) | E2E | — | 단위·통합은 연결 결함을 보지 못한다 |
+| 성능·N+1 | 성능 점검 + 통합 (SQL 수) | — | §12 |
+
+### 2.3 배치 규칙 (하지 않을 것)
+
+- 단위 테스트에서 저장소를 목으로 바꿔 놓고 "권한이 검증됐다" 고 하지 않는다.
+- 권한 매트릭스를 E2E 로 전수 검사하지 않는다 (느리고 원인 파악이 어렵다). E2E-12 는 화면 동작 (404 화면, 편집 컨트롤 숨김) 과 대표 경로만.
+- E2E 에서 서버 시계를 조작하지 않는다 — 시간 경계는 단위·통합 (`Clock`) 이 맡는다.
+- 프런트 테스트용 목 데이터를 실제 서비스 데이터처럼 화면에 쓰지 않는다 (원본 §10). 목은 `apps/web/tests/**` 에만 둔다.
+- 운영 코드 (`src/main`) 에 계약에 없는 테스트 전용 엔드포인트를 만들지 않는다 (게이트 ① 과 충돌). 공통 오류 형식 검증용으로 P1-T01 이 둔 **테스트 소스 전용** 컨트롤러 (`support.web.TestSupportController`, `test-support` 프로필에서만 등록) 는 운영 매핑에 없고 계약 드리프트 테스트 컨텍스트에서도 켜지지 않으므로 허용한다 — 업무 오퍼레이션의 검증에는 쓰지 않는다. 업무 오퍼레이션의 500 같은 실패 경로는 E-17 의 DB 트리거로 만든다.
+
+## 3. 테스트 환경
+
+### 3.1 백엔드 통합 — Testcontainers MariaDB 싱글턴 (D-030)
+
+구현은 P1-T01 (backend-engineer) 소유다. 이름은 **실제 코드가 정본**이다 — P1-T01 이 만든 것 (확인함): 통합 베이스 `com.taskflow.support.IntegrationTest` (추상, `@SpringBootTest` + `@AutoConfigureMockMvc`), 싱글턴 컨테이너 `support.MariaDbTestContainer`, CSRF 헬퍼 `support.web.SpaCsrf` (쿠키 + 헤더). 아직 없는 지원 클래스 (`TestApi`·`Fixtures`·`ProblemAssertions`·`HttpIntegrationTestBase` 등) 는 권장 이름이며, 만들 때 이름이 달라지면 이 문서를 실제에 맞춘다. `apps/api/build.gradle` 의 `test` 태스크는 `useJUnitPlatform()` + 계약·MariaDB 설정 경로 시스템 속성 + `user.timezone=Asia/Seoul` (G-04 중 시간대 — 적용됨, `support.TestJvmDefaultTimeZoneTest` 가 지킨다) 을 갖는다. 성능 태그 분리·`perfTest` (G-04 나머지) 는 첫 성능 테스트 (Phase 5) 와 함께 넣는다.
+
+| # | 요구 | 이유 |
+|---|---|---|
+| E-1 | 모든 통합 테스트는 추상 베이스 `com.taskflow.support.IntegrationTest` 를 상속한다. 컨테이너 (`MariaDbTestContainer`) 는 `static final` 로 **JVM 당 한 번** 기동하고 종료는 Testcontainers (Ryuk) 에 맡긴다. 상속되는 필드에 `@Testcontainers`/`@Container` 를 붙이지 않는다 | 클래스마다 컨테이너가 재기동되면 캐시된 Spring 컨텍스트가 죽은 컨테이너를 가리킨다 (Forge 함정 4) |
+| E-2 | 이미지 `mariadb:12.3`, 서버 문자셋 `utf8mb4` / 콜레이션 `utf8mb4_uca1400_ai_ci` — **compose 와 같은 값** (D-002, D-035). Phase 1 에서 compose 이미지와 digest 를 비교해 기록 | 테스트 DB 가 개발 DB 와 다르면 테스트가 다른 것을 증명한다 |
+| E-3 | 앱 커넥션의 세션 시간대 `+00:00` 은 **앱 설정**으로 건다 (컨테이너 기본값에 기대지 않음, D-007) | |
+| E-4 | `MariaDbEnvironmentIntegrationTest`: `VERSION()` 이 `12.3` 으로 시작, `@@character_set_server`, `@@collation_server`, 앱 커넥션의 `@@session.time_zone`, Flyway 이력 전부 성공을 단언 | 환경 드리프트를 테스트가 먼저 잡는다 |
+| E-5 | 4바이트 문자 왕복: 제목 `회의 준비 😀`·`👍한글` 저장·조회 동일 (NFR-025) | 3바이트 `utf8` 오설정 탐지 |
+| E-6 | 컨테이너 재사용 (`withReuse(true)`) 을 쓰지 않는다 | 실행 사이에 데이터·마이그레이션 상태가 남는 숨은 결합 |
+| E-7 | **컨텍스트 하나 원칙**: 통합 테스트는 같은 설정을 공유한다. 경계 가짜 (메일을 받아 두는 가짜 `EmailSender`, JVM 임시 디렉터리를 쓰는 실제 로컬 `FileStorage` 어댑터, §3.2 의 `Clock`, E-19 의 SQL 카운터) 는 공용 `@TestConfiguration` 에 둔다. 클래스별 `@MockitoBean`·`@TestPropertySource`·`@DirtiesContext` 금지 — 불가피하면 (예: S-01 의 `Secure` 쿠키 설정, 운영 프로필 기동 실패 검사) 클래스 주석과 작업 보고에 이유를 남긴다 | 컨텍스트가 갈라질 때마다 기동 시간·메모리가 늘어난다 |
+| E-8 | 업무 오퍼레이션 테스트는 MockMvc 를 직접 쓰지 않고 공용 래퍼 `com.taskflow.support.TestApi` (Phase 2 첫 작업) 를 쓴다: 행위자별 쿠키 보관 (세션·`XSRF-TOKEN`), `GET /api/v1/auth/csrf` 로 받은 실제 토큰을 `X-XSRF-TOKEN` 헤더로 전송 (`SpaCsrf` 재사용), 본문은 `getContentAsString(StandardCharsets.UTF_8)`, 응답마다 계약 검증 (§7 게이트 ③·P-20 — Phase 2 부터), 관측한 오류 `code` 기록 (P-21) | 한글 이중 인코딩 (D-030, Forge 함정 10), 계약 드리프트 |
+| E-9 | 통합 테스트에서 인증·CSRF 를 우회하는 지원 기능 (`@WithMockUser`, spring-security-test 의 `csrf()`) 을 쓰지 않는다. 실제 로그인 세션과 실제 토큰 (`SpaCsrf`) 으로 — `csrf()` 는 캐시된 컨텍스트의 CSRF 저장소를 바꿔 다른 테스트를 오염시킨다 (CLAUDE.md §4) | 우회하면 세션·CSRF 결함을 못 잡는다 |
+| E-10 | 실제 HTTP (`webEnvironment = RANDOM_PORT`) 가 필요한 검증은 `HttpIntegrationTestBase` 로 모은다: **multipart 크기 상한** (서블릿 컨테이너가 강제한다 — MockMvc 는 적용하지 않는다), 컨테이너 동작에 의존하는 쿠키·리다이렉트, 성능 점검 | MockMvc 로는 "상한이 동작한다" 를 증명할 수 없다 |
+| E-11 | Docker 29 ↔ Testcontainers 2.0.5 연결이 실패하면 **환경 결함**으로 기록하고, 해결은 Gradle `Test` 태스크의 환경 변수 (`DOCKER_API_VERSION`) 로 한다 — 셸 `export` 는 Gradle 데몬이 상속하지 않는다 | D-002 "실측으로 재확인", Forge 함정 3 |
+| E-12 | 테스트마다 사용자를 새로 만들면 BCrypt 강도 12 해시가 실행 시간을 지배한다 → P-07 | |
+| E-13 | Phase 1 은 순차 실행. 병렬 (`maxParallelForks`) 은 실행 시간이 문제가 될 때 — 싱글턴은 JVM (포크) 단위라 포크마다 컨테이너 하나. §3.3 원칙을 지키면 병렬이 가능하다 | |
+| E-14 | `@Scheduled` 작업 (D-032) 은 테스트에서 자동 실행하지 않고, 테스트가 작업 메서드를 직접 호출한다 | 실행 시점이 비결정적이다 |
+| E-15 | 시간 컬럼 값은 앱이 `Clock` 으로 넣는다. DB 의 현재 시각 기본값에 기대면 테스트 시계 (§3.2) 와 어긋난다 → P-08 | |
+| E-16 | Spring Session JDBC 의 기본 테이블 이름은 대문자 `SPRING_SESSION` 이고 D-008 은 소문자 snake_case 다. 리눅스 MariaDB 는 테이블 이름 대소문자를 구분하므로, "로그인 → 다음 요청에서 세션 조회" 통합 테스트로 Flyway DDL 과 세션 설정의 이름 일치를 증명한다 (D-012) | |
+| E-17 | **실패 주입은 테스트 전용 DB 트리거로**: 여러 행을 바꾸는 동작 (가입 시 개인 워크스페이스 생성, 구성원 제거 연쇄, 상태 보관 대체, 보관 연쇄, 원 변경 + 활동 이력 + 알림) 의 "중간 실패 시 전부 원복" (NFR-024, NFR-162) 은, 테스트가 **그 테스트의 고유 ID 에만 반응하는** 트리거 (`SIGNAL SQLSTATE '45000'`) 를 만들어 마지막 단계를 실패시킨 뒤 응답이 500 `INTERNAL_ERROR` 이고 앞 단계가 되돌려졌는지 본다. 트리거 메시지에 카나리 문자열을 넣어 응답에 SQL·메시지가 새지 않는지 (V-09) 도 같이 본다. 운영 코드에 테스트용 훅을 넣지 않는다. 트리거 생성 권한은 Phase 1 에서 실측하고, 테스트 끝에 트리거를 지운다 | 실패 경로를 운영 코드 변경 없이 결정적으로 만든다. 고유 ID 조건이라 다른 테스트에 영향이 없다 |
+| E-18 | DB 가 내려갔을 때 readiness `DOWN` (NFR-181) 은, 싱글턴 컨테이너를 멈추면 다른 테스트가 깨지므로 **전용 컨테이너를 쓰는 별도 클래스** 또는 헬스 인디케이터 단위 테스트로 검증한다 | 공유 컨테이너를 건드리지 않는다 |
+| E-19 | **SQL 실행 수 측정** (NFR-124 "N+1 없음"): 테스트 전용 `DataSource` 래퍼 (실행 문장 수를 세는 프록시 — 새 의존성 없이 만들거나, 라이브러리를 쓰면 D-002 에 추가) 로 결과 20행·100행 요청의 SQL 수가 같은지 본다 | 기계와 무관한 결정적 검사라 일반 게이트에 넣을 수 있다 |
+
+### 3.2 시간 고정 (`Clock`)
+
+| 대상 | 방식 | 규칙·이유 |
+|---|---|---|
+| 백엔드 단위 | `Clock.fixed(…)` 를 테스트마다 명시 | 자정·30분 만료·레이트 리밋 창·임박 경계 (`오늘`, `오늘+dueSoonDays`, 그 다음 날 — 계약 `TaskSummary.dueSoon`) 는 여기서 촘촘히 본다 |
+| 백엔드 통합 컨텍스트 | 기준 시각에서 흐르는 시계 `Clock.offset(Clock.systemUTC(), 기준 − 현재)`, 기준 `2026-10-25T03:00:00Z` (D-045 P-06 — `acceptance-criteria.md` §0 의 고정 시계와 같은 시각) | 날짜가 결정적이다: UTC 03:00 · 서울 12:00 · `Pacific/Pago_Pago` 전날 16:00 — 테스트에 쓰는 이 세 시간대 모두 다음 자정까지 8시간 이상 남는다 (테스트 실행이 8시간을 넘지 않는 한 "오늘" 이 바뀌지 않는다). 시각은 흘러서 `created_at` 이 한 값으로 뭉치지 않는다 |
+| 시간 경과가 필요한 통합 검증 | 시계를 움직이지 않고 **데이터를 과거로** 만든다 (예: 만료 시각이 지난 재설정 토큰 행). 꼭 움직여야 하면 `MutableClock` 을 쓰는 별도 컨텍스트 클래스 하나로 격리하고 병렬 실행에서 뺀다 | 공유되는 가변 시계는 공유 가변 픽스처다 (§3.3 금지) |
+| 사용자 시간대 (D-007, 계약 `CurrentUser.timeZone`) | 같은 기준 시각에서 `Asia/Seoul` 사용자 (오늘 10-25) 와 `Pacific/Pago_Pago` 사용자 (오늘 10-24) 에게 마감 10-24 인 Task 의 `overdue` 가 다름을 통합 테스트로 확인. 응답의 `today` (`DashboardOverview`·`getTimeline`) 도 사용자 시간대 기준인지 확인 | 시계를 움직이지 않고 시간대 배선을 검증한다 |
+| 테스트 JVM 기본 시간대 | `Asia/Seoul` 로 고정 (D-045 P-05 — 적용됨: `build.gradle` test 태스크의 `user.timezone`, 구현됨: `support.TestJvmDefaultTimeZoneTest` (P1-T06) 가 설정이 빠지면 실패) | CI (UTC) 와 로컬 (서울) 이 다르게 동작하지 않게, UTC 를 가정한 결함이 드러나게 (D-007, NFR-201) |
+| 프런트 단위 | 시간대 고정 (`Asia/Seoul`) + `vi.setSystemTime(기준 시각)`. 날짜 전용 값 표시 테스트는 `America/Los_Angeles` 에서도 같은 날짜인지 확인 | `new Date('2026-10-25')` 가 UTC 자정으로 해석돼 서쪽 시간대에서 전날로 보이는 결함 |
+| E2E | **서버 시계를 조작하지 않는다.** 상대 날짜의 기준은 서버가 돌려준 `today` (`getTimeline` — Phase 5, `getDashboardOverview` — Phase 7, 둘 다 사용자 시간대 기준) 를 쓰고, 경계에서 2일 이상 떨어진 값만 쓴다 (임박은 `today + 1`). 서버 `today` 를 얻을 수 없는 Phase 2~4 의 E2E 는 상대 날짜에 기대는 단언을 하지 않고 경계와 먼 고정 날짜 (예: `2099-06-15`) 를 쓴다. 브라우저는 `timezoneId: 'Asia/Seoul'`, 날짜 표시 흐름 (E2E-08) 은 `America/Los_Angeles` 로도 실행 (`timezoneId`·`locale` 옵션은 1.64.1 타입 정의에서 확인함) | 테스트 쪽에서 시간대를 계산하지 않아도 되고, 자정 근처에 실행해도 결과가 뒤집히지 않는다 |
+| 정렬 동률 | 모든 목록 정렬의 마지막 키는 `id` (D-045 P-09 — 계약 일반 규칙, D-048 A-22). 보드 열 안 정렬처럼 규칙 정렬이 있는 곳도 마지막에 `id`, 알림 목록은 `createdAt desc, id desc` 고정. 같은 `createdAt` 을 가진 항목들로 페이지 경계를 넘겨 순서가 결정적인지 단언한다 | 같은 값끼리 순서가 실행마다 달라지면 페이지 경계 테스트가 간헐 실패한다 |
+
+### 3.3 테스트 데이터 격리
+
+| # | 규칙 |
+|---|---|
+| DI-1 고유 데이터 | 테스트마다 자기 사용자·워크스페이스·프로젝트를 만든다. 이메일은 `<용도>-<UUIDv7 앞 12자>@taskflow.test` (`.test` 는 예약 최상위 도메인이라 실제로 배달될 수 없다), 이름에도 같은 접미사 |
+| DI-2 공유 가변 픽스처 금지 | `static` 사용자, 클래스 간 공유 시드 SQL, 실행 순서 의존 금지. 클래스 단위 공유 픽스처 (`@TestInstance(PER_CLASS)` + `@BeforeAll`) 는 **읽기 전용일 때만** 허용 — 성공 (변경) 하는 셀은 셀마다 새 대상 리소스를 만든다 |
+| DI-3 전역 단언 금지 | "사용자 수 = 3" 같은 DB 전체 단언 금지. 단언은 자기 워크스페이스·프로젝트 ID 로 범위를 좁힌다. 목록·대시보드는 접근 범위 자체가 격리를 제공한다 |
+| DI-4 준비는 공개 경로로 | Given 은 application 공개 API 를 부르는 테스트 헬퍼 (`com.taskflow.support.Fixtures`) 나 `TestApi` 로 만든다. 원시 SQL 은 마이그레이션 테스트·성능 시드·E-17 트리거, 그리고 **잠금 검증용 별도 커넥션** (TS-04·TS-08 — 앱도 만들 수 있는 상태를 잠근 채 만든다) 에서만 — 앱이 만들 수 없는 상태로 "불가능한 상황" 을 테스트하지 않게. 단언에서 DB 행을 SQL 로 읽는 것 (값 테이블·활동 이력 확인) 은 허용 |
+| DI-5 롤백 격리 미사용 | 통합 테스트에 `@Transactional` (테스트 후 롤백) 을 쓰지 않는다 (P-04). ① 커밋 단계에 묶인 동작 (트랜잭션 이벤트 리스너 등) 이 실행되지 않을 수 있다 ② `REQUIRES_NEW` (감사 로그·실패 기록) 와 Spring Session 쓰기는 어차피 롤백되지 않아 "격리됐다" 는 착시만 준다 ③ 운영 코드의 트랜잭션 경계 누락을 테스트 트랜잭션이 가린다 ④ 동시성 테스트가 불가능하다 |
+| DI-6 정리 정책 | 테스트 사이에 TRUNCATE·DELETE 하지 않는다. 데이터는 실행 동안 쌓이고 JVM 이 끝나면 컨테이너와 함께 사라진다. 마이그레이션·성능 테스트는 같은 컨테이너 안에 **새 데이터베이스**를 만들어 쓰고 지운다 (§8, §12) |
+| DI-7 레이트 리밋 상태 | 인메모리 카운터 (D-031) 도 공유 상태다 — 테스트마다 고유 이메일과 고유 `remoteAddr` (문서용 주소 대역 `198.51.100.0/24`, `203.0.113.0/24`) 로 키를 나눈다 |
+| DI-8 프런트 단위 | 테스트마다 새 `QueryClient` (`retry: false`), 언어를 테스트마다 명시, 모듈 전역 상태 금지. API 는 클라이언트에 가짜 `fetch` 를 주입한다 (방식은 P1-T03 확정 — `tests/test-utils.tsx` 에 모은다). 가짜 응답은 **생성된 계약 타입**으로 쓴다 |
+| DI-9 E2E | 테스트마다 사용자를 새로 가입시킨다: `e2e-<흐름>-<실행ID>-<worker>-<n>@taskflow.test`. 선행 데이터는 UI 가 아니라 API 헬퍼로 만든다 (§3.4). 세션 파일 (`storageState`) 을 테스트 사이에 공유하지 않는다. 정리: 테스트별 삭제 없음 — E2E 전용 DB 를 전체 실행 전에 새로 만든다 (P-10). 남은 데이터는 실행 ID 접두사로 식별한다 |
+
+### 3.4 E2E 환경 (로컬 스택)
+
+```
+Playwright ─▶ Web :5173 (Vite dev) 또는 :4173 (vite preview) ─ /api 프록시 ─▶ API :8090 (Spring Boot) ─▶ MariaDB 12.3 :3306 (compose)
+                                                                              └─▶ Mailpit SMTP :1025 / UI :8025
+```
+
+현재 실제 E2E 구조 (P0-T08 시점 확인함): `apps/web/e2e/smoke.spec.ts` 하나 (= E2E-00, 백엔드 불필요), Playwright 프로젝트 `ko` (기본, `locale: 'ko-KR'`) 와 `en` (`locale: 'en-US'`, `grep: /@en\b/`, 언어 선택을 저장한 `storageState` 로 시작), `webServer` 는 `E2E_BASE_URL` 이 없을 때만 `npm run dev` (`predev` 가 `gen:api` 를 먼저 돌린다). 명령은 `cd apps/web && npm run e2e` (= `playwright test`).
+
+| 모드 | 대상 | 쓰임 | `baseURL` |
+|---|---|---|---|
+| dev | Vite dev 서버 5173 | 로컬 기본 | `http://localhost:5173` |
+| preview | `npm run build` → `npm run preview` (4173. `vite.config.ts` 의 주석상 preview 가 `server.proxy` 를 상속 — 확인함, 동작은 미검증) | Phase 5 이후 게이트에서 1회 이상: **빌드 산출물**로 검증 | `E2E_BASE_URL=http://localhost:4173` |
+| compose | 풀스택 컨테이너 nginx 8088 (D-003) | Phase 8: 로컬 빌드 ≠ 컨테이너 빌드 (Forge 함정 13) | `E2E_BASE_URL=http://localhost:8088` |
+
+`playwright.config.ts` 요구 — 파일 소유는 frontend-engineer. G-01 의 핵심 (재시도 0·`trace`·`E2E_BASE_URL`·ko/en 프로젝트) 은 **적용됨** (Queen, 2026-10-25 — 가드 깨뜨려 보기 확인). 아직 남은 항목은 ⚠:
+
+| 항목 | 요구 | 현재 설정 (P0-T08 시점 확인함) |
+|---|---|---|
+| `testDir` | `./e2e` | 같음 |
+| `baseURL` | `process.env.E2E_BASE_URL ?? 'http://localhost:5173'` | 같음 (적용됨) |
+| `webServer` | 배열: API (`./gradlew bootRun`, cwd `../api`, 준비 확인 `http://localhost:8090/actuator/health`, toolchain 첫 다운로드를 고려한 넉넉한 timeout) + Web (`npm run dev`), `reuseExistingServer: !CI` — **백엔드가 필요한 첫 E2E (Phase 2 E2E-01) 전까지** | ⚠ Web 만 (`E2E_BASE_URL` 이 있으면 띄우지 않음). Phase 1 스모크는 백엔드가 필요 없어 지금은 문제없다 |
+| DB | `docker compose up -d --wait` 는 E2E 전에 사람/CI 가 실행한다 (Playwright 가 띄우지 않는다) | — |
+| `retries` | **0** (로컬·CI 모두) + CI 에서 `failOnFlakyTests: true` | `retries: 0` 적용됨. ⚠ `failOnFlakyTests` 없음 (재시도 0 이라 당장 영향은 없고, `--repeat-each` 로 간헐을 잴 때 필요) |
+| `trace` / `screenshot` / `video` | `retain-on-failure` / `only-on-failure` / `retain-on-failure` — 재시도 없이 첫 실패에서 증거를 남긴다 | `trace: 'retain-on-failure'` 적용됨. ⚠ `screenshot`·`video` 미설정 |
+| `projects` | `ko` (기본, `locale: 'ko-KR'`, `timezoneId: 'Asia/Seoul'`) + `en` (`locale: 'en-US'`, `grep: /@en\b/` — Phase 8 은 grep 해제) + Phase 8 용 `firefox-smoke`·`webkit-smoke` (NFR-142) | `ko`·`en` 적용됨. ⚠ `timezoneId` 미설정 (날짜 표시 E2E 가 생기는 Phase 3 전까지), Phase 8 브라우저 프로젝트는 그때 추가 |
+| 뷰포트 | 기본 1280×800 (NFR-101). Phase 8 스모크: 1024×768 (NFR-102), 360×740 + 페이지 가로 스크롤 없음 `scrollWidth ≤ clientWidth` + 주요 터치 대상 44×44 이상 (NFR-103, NFR-104) | 기기 프로필 기본값 (`Desktop Chrome`) |
+| `workers` | 기본값 허용 (고유 데이터 원칙). 서버가 단일 인스턴스라 부하성 실패가 의심되면 `--workers=1` 로 재현 | `fullyParallel: true` |
+| 산출물 | `test-results/`, `playwright-report/`, `blob-report/` | `.gitignore` 에 있음 |
+
+`failOnFlakyTests`, `repeatEach`, `retain-on-failure`, 테스트 `tag` 옵션, `webServer` 배열은 `playwright@1.64.1` 타입 정의에서 존재를 확인했다.
+
+E2E 서버 설정:
+- **전용 DB `taskflow_e2e`** (P-10): compose 초기화 스크립트로 만들고 앱 사용자에게 권한을 준다 (devops). API 를 `TASKFLOW_DB_NAME=taskflow_e2e` 로 띄우면 Flyway 가 빈 DB 에 전부 적용한다 — 매 전체 실행이 "신규 설치" 검증을 겸한다.
+- **레이트 리밋**: E2E 는 같은 IP (127.0.0.1) 에서 수십 명을 가입시켜 `register:ip` 한도 (기본 10회/시간 — D-047) 에 걸린다 → 리밋을 **끄지 말고 한도만 높인 설정**으로 띄운다 (끄는 스위치는 운영에서 잘못 켜질 위험이 있다). 한도는 설정값 (D-047) 이고 설정 키 이름은 Phase 2 구현에서 정해진다. 리밋 자체는 통합 테스트 (§6.6) 가 검증한다.
+- **메일**: Mailpit. 비밀번호 재설정 E2E 는 필수 13 흐름 밖의 선택 항목 (Phase 8 회귀 후보, Mailpit API 로 메일 확인).
+
+E2E 지원 코드 (`apps/web/e2e/support/`, qa-engineer):
+- `api.ts` — `context.request` (브라우저 컨텍스트와 쿠키를 공유) 로 `GET /api/v1/auth/csrf` → `X-XSRF-TOKEN` 헤더 → 가입·로그인·시드. 상대 경로만 쓴다. 403 `CSRF_INVALID` 면 토큰을 새로 받아 **한 번만** 재시도한다 (계약 `getCsrfToken` 설명과 같은 규칙).
+- `fixtures.ts` — `test.extend` 로 사용자·워크스페이스·프로젝트 픽스처를 만들고, 아래 **자동 감시**를 모든 테스트에 건다.
+- `i18n.ts` — 앱의 ko/en 번역 리소스 (`src/i18n/{ko,en}`) 에서 `t(key)` 로 접근 가능한 이름을 만든다 → 같은 테스트가 두 언어로 돈다 (번역이 빠지면 로케이터가 실패해 함께 드러난다).
+- 로케이터 우선순위: `getByRole` (이름은 `t()`) → `getByLabel` → `getByTestId` (역할·이름이 모호할 때만). CSS·XPath 와 고정 대기 (`waitForTimeout`) 금지.
+
+E2E 자동 감시 (위반하면 그 테스트가 실패한다):
+
+| 감시 | 기준 |
+|---|---|
+| `pageerror` | 0건 |
+| 콘솔 `error` | 0건 — 테스트가 일부러 일으킨 4xx 의 브라우저 네트워크 로그만 제외 목록에 둔다 |
+| API 응답 5xx | 0건 |
+| API 요청 오리진 | 모든 `/api/` 요청이 `baseURL` 과 같은 오리진의 `/api/v1/…` — `:8090` 직접 호출 0건 (D-012, NFR-017, Forge 함정 5) |
+| 번역 키 노출 | 화면 텍스트에 `^[a-z]+(\.[A-Za-z0-9_]+){2,}$` 꼴의 원문 키 0건 (NFR-062, 휴리스틱) |
+
+- **UI 단언 + API 단언**: 화면 결과를 본 뒤 같은 상태를 API 로 다시 읽어 확인한다 (화면만 바뀌고 저장이 안 된 결함 방지).
+- **드래그**: dnd-kit (D-002 후보) 은 `locator.dragTo()` 한 번으로 드래그가 시작되지 않을 수 있다 — `mouse.down → 여러 단계 move → up` 헬퍼를 쓰고, 키보드 대안 경로 (FR-064, FR-104) 도 따로 검증한다 (§11 K-3·K-4). 간트 상호작용은 ADR-009 확정 후 E2E-08 에 반영한다.
+
+### 3.5 프런트 단위·컴포넌트 환경
+
+현재 실제 구조 (P0-T08 시점 확인함):
+- Vitest 5 + jsdom. `vite.config.ts` 의 Vitest 설정: `environment: 'jsdom'`, `setupFiles: ['./tests/setup.ts']`, **`include: ['tests/**/*.test.{ts,tsx}']`**, `restoreMocks: true`.
+- 테스트는 **`apps/web/tests/**`** 아래에만 있다 (P0-T08 시점 확인함): `tests/app/` (`routes.test.tsx`, `query-client.test.ts`, `chunk-reload.test.ts`, `test-location.test.ts`), `tests/api/` (`client.test.ts`), `tests/i18n/` (`keys.test.ts`, `language.test.tsx`), `tests/forms/` (`zod-resolver.test.ts`), 공용 `tests/setup.ts`·`tests/test-utils.tsx`.
+- 명령: `cd apps/web && npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` · `npm run e2e` — `lint`·`typecheck`·`test`·`build`·`dev` 는 `pre` 스크립트가 `gen:api` (계약 → `src/api/generated/schema.d.ts`) 를 먼저 돌린다. `e2e` 는 `pre` 스크립트가 없지만 `webServer` 의 `npm run dev` 가 `predev` 로 생성한다.
+
+규칙:
+- `src/**` 옆에 둔 테스트는 수집되지 않는다 (include 가 `tests/**` 뿐) — 새 테스트는 반드시 `tests/` 아래에 둔다. `tests/app/test-location.test.ts` 가 `src/` 안의 `*.test`·`*.spec` 파일을 찾으면 실패하므로 조용히 빠지는 일은 없다 (G-02 적용됨).
+- `e2e/**` 는 Vitest 가 수집하지 않는다 (Vitest 기본 패턴은 `*.spec.ts` 도 집어 가지만 현재 include 가 막는다). E2E 코드의 타입 검사는 `tsconfig.node.json` 이 `e2e` 를 포함해 `npm run typecheck` 범위에 들어간다.
+- Mantine 이 jsdom 에서 요구하는 `matchMedia`·`ResizeObserver`·`scrollIntoView`·`getComputedStyle` 대체는 `tests/setup.ts` 에 있다.
+- 쿼리는 `getByRole`·`getByLabelText` 우선 — 접근성 이름이 곧 테스트의 계약이다. 사용자 동작은 `user-event` 로 (키보드 포함).
+- 알려진 함정: 거절 (rejected promise) 경로 테스트에서 unhandled rejection 이 보이면 목 초기화 (`beforeEach` 의 `mockReset()`, 설정의 `restoreMocks`) 부터 의심한다 — Forge 에서 실제로 밟았다. 우회했다면 이유를 테스트 파일 주석에 남긴다.
+
+## 4. 명명 규칙과 위치
+
+### 4.1 백엔드 (`apps/api/src/test/java/com/taskflow/…`)
+
+| 종류 | 패키지 | 클래스 이름 | 실행 기반 | 작성 소유 |
+|---|---|---|---|---|
+| 단위 | 대상과 같은 패키지 `<module>.domain…`, `<module>.application…` | `<대상>Test` | 없음 | 모듈 작업자 |
+| 모듈 통합 | `com.taskflow.<module>` | `<기능>IntegrationTest` | `support.IntegrationTest` | backend-engineer |
+| 실제 HTTP 통합 | `com.taskflow.<module>` | `<기능>HttpIntegrationTest` | `HttpIntegrationTestBase` | backend-engineer |
+| 보안 부정 | `com.taskflow.security` | `<리소스>AccessSecurityTest`, `CsrfProtectionSecurityTest` 등 | `support.IntegrationTest` | security-reviewer |
+| 마이그레이션 | `com.taskflow.migration` | `<범위>MigrationTest` | 컨테이너 안 새 DB | database-engineer |
+| 아키텍처 | `com.taskflow.architecture` | **`ArchitectureRulesTest`** 하나 (D-047 — 규칙 번호 AR-01 ~ AR-15 는 ADR-002, §9) — 구현됨 (P1-T06, `@ArchTest` 19개) | 없음 | backend-engineer (P1-T01·P1-T06) |
+| 계약 | `com.taskflow.contract` | 구현됨: `ContractDriftTest` (게이트 ①②④), `ContractDriftGateTest` (판정 로직), `ContractSecurityCrossCheckTest` (P-18 — P1-T06), `ProblemContractConformanceTest` (Problem 응답 ⊆ 계약 스키마 — P1-T06), 지원 `OpenApiContract`·`ImplementedEndpoints`·`ProblemContract`. 추가 예정: `<검사>ContractTest` (§7) | `IntegrationTest` | backend-engineer, 규칙은 §7 |
+| 성능 | `com.taskflow.performance` | `<대상>PerformanceTest` + `@Tag("performance")` | `HttpIntegrationTestBase` | qa-engineer (Phase 5·7) |
+| 테스트 지원 | `com.taskflow.support` | 있음: `IntegrationTest`, `MariaDbTestContainer`, `TestcontainersConfiguration`, `web.SpaCsrf`, `web.SessionProbeFilter`, `web.TestSupportController` (`test-support` 프로필 전용 — §2.3). 예정: `HttpIntegrationTestBase`, `TestApi`, `Fixtures`, `ProblemAssertions`, `TestClocks`, `SqlStatementCounter`, `FailureTriggers` | — | backend-engineer, qa 기여 |
+
+- 운영 코드용 ArchUnit 규칙은 테스트 클래스를 가져오지 않는다 (`ImportOption.DoNotIncludeTests`) — 모듈 루트 패키지에 있는 통합 테스트가 계층 규칙에 걸리지 않게.
+- 메서드 이름은 영어 camelCase 문장: `returns404WhenRequesterBelongsToAnotherWorkspace`, `rejectsDuplicateParticipantIds`, `keepsCompletedAtNullWhenMovedToCancelled`. `@DisplayName` 은 선택 (쓰면 한국어 문장도 가능).
+- `ProblemAssertions` 하나로 오류 응답 전체를 단언한다: `status`, `code` (계약 `ErrorCode`), `type = urn:taskflow:problem:<code 의 소문자 kebab>` (D-010, 계약 예시 `urn:taskflow:problem:validation-failed`), `traceId` 존재, `currentVersion` 은 `VERSION_CONFLICT` 일 때만 값이 있고 그 외에는 `null` (필드는 항상 존재), `fieldErrors[].code` 는 계약 `FieldErrorCode`, 스택·예외 클래스·SQL 문자열 없음.
+- 추적 태그 (P-12, D-045 수락): 시나리오를 덮는 테스트에 `@Tag("TS-04")` 와 그 시나리오의 AC 태그 `@Tag("AC-142")` 를 함께 단다 (AC 는 `acceptance-criteria.md` 의 ID — §5.1·§16.3). JUnit 태그는 공백과 `,` `(` `)` `&` `|` `!` 만 금지하므로 `TS-04`·`AC-142` 형식은 허용된다.
+
+### 4.2 프런트 (`apps/web/…`) — 실제 구조 기준
+
+| 종류 | 위치 | 이름 |
+|---|---|---|
+| 앱 골격 (라우팅·QueryClient·청크 재로딩·레이아웃·테스트 위치 가드) | `tests/app/` | `<주제>.test.ts(x)` — 있음: `routes.test.tsx`, `query-client.test.ts`, `chunk-reload.test.ts`, `test-location.test.ts` (G-02) |
+| API 클라이언트·CSRF·오류 변환 (`src/api/**`) | `tests/api/` | 있음: `client.test.ts`. 오류 코드 → 메시지 소진은 `tests/i18n/error-messages.test.ts` |
+| i18n (`src/i18n/**`) | `tests/i18n/` | 있음: `keys.test.ts`, `language.test.tsx` |
+| 폼 검증 (RHF + Zod) | `tests/forms/` | 있음: `zod-resolver.test.ts` |
+| 공용 컴포넌트 (`src/components/**`) | `tests/components/` | `<Component>.test.tsx` |
+| 화면 (`src/pages/<page>/**`) | `tests/pages/<page>/` | `<Page>.test.tsx` |
+| 기능 (`src/features/<feature>/**`, D-008 — 생기면) | `tests/features/<feature>/` | `<대상>.test.ts(x)` |
+| 순수 유틸 (`src/lib/**`) | `tests/lib/` | `<대상>.test.ts` (예: 진행률 표시 포맷·날짜 포맷) |
+| 공용 도구 | `tests/setup.ts` (전역 설정), `tests/test-utils.tsx` (렌더·가짜 `fetch`·QueryClient 헬퍼) | — |
+| E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) |
+| E2E 지원 | `e2e/support/` | `api.ts`, `fixtures.ts`, `i18n.ts` |
+
+- 규칙: `tests/` 아래 폴더 이름은 대상이 있는 `src/` 최상위 폴더 이름을 따르고, 여러 곳에 걸친 관심사 (`forms`, i18n 정합) 는 주제 이름을 쓴다.
+- 테스트 제목은 영어 (D-034: 코드는 영어) 로 쓰고 ID 로 시작하며 태그를 단다: `test('E2E-07 moves a card to Done and keeps it after reload', { tag: ['@E2E-07', '@en'] }, …)`.
+
+## 5. 시나리오 카탈로그
+
+### 5.1 필수 테스트 시나리오 TS-01 ~ TS-15 (원본 §12 "필수 테스트 시나리오")
+
+AC 는 `acceptance-criteria.md` 에서 그 시나리오를 "**필수 시나리오 #n**" 으로 태그한 AC 다 — 굵은 글씨 태그가 대표, 괄호 안은 "(… 보조)" 태그이거나 이 문서가 함께 검증하는 AC. 대조 방법·결과는 §16.3.
+
+| ID | 시나리오 (원본 번호) | 계층 | 모듈 | 시작 → 완결 Phase | 관련 결정·요구 | AC | 주 작성 |
+|---|---|---|---|---|---|---|---|
+| TS-01 | 다른 워크스페이스 사용자는 프로젝트·Task 를 읽거나 수정할 수 없다 (§12-1) | 통합(보안) · E2E | workspace, project, task | 2 → 3 | D-010, D-013 · FR-341, FR-342 | AC-341 (AC-010, AC-028, AC-342) | security-reviewer · qa (E2E) |
+| TS-02 | 주 담당자는 한 명만 (§12-2) | 단위 · 통합 · 마이그레이션 | task | 3 → 3 | D-019, D-020 · FR-181, FR-182 | AC-181 (AC-182) | backend · database |
+| TS-03 | 참여자 목록 중복 방지 (§12-3) | 단위 · 통합 · 마이그레이션 | task | 3 → 3 | D-009, D-019, D-020, D-047 (상한 50) · FR-183 ~ FR-185 | AC-183 (AC-184) | backend · database |
+| TS-04 | 프로젝트에 속하지 않은 상태를 Task 에 지정 불가 (§12-4) | 통합 · 마이그레이션 | task, workflow | 3 → 5 | D-015, D-019, D-048 A-07 (보관 경쟁) · FR-143 | AC-142 (AC-143) | backend · database |
+| TS-05 | 다른 프로젝트의 사용자 정의 필드 사용 불가 (§12-5) | 통합 · 마이그레이션 | customfield, task | 4 → 4 | D-019, D-021 · FR-168 | AC-167 | backend · database |
+| TS-06 | 필수 사용자 정의 필드 누락 시 저장 거부 (§12-6) | 단위 · 통합 · RTL | customfield, task, web | 4 → 4 | D-021 · FR-169, FR-171 | AC-170 (AC-171) | backend · frontend |
+| TS-07 | 완료와 취소 상태 구분 (§12-7) | 단위 · 통합 · RTL | workflow, task, dashboard, web | 3 → 7 | D-015, 계약 `TaskCounts.progress` · FR-144, FR-243, FR-261 | AC-144 (AC-243, AC-262) | backend · frontend |
+| TS-08 | Task 의존성 순환 참조 차단 (§12-8) | 단위 · 통합 (동시성) | task | 5 → 5 | D-022 · FR-105, NFR-042 | AC-106 (AC-107) | backend |
+| TS-09 | 오래된 버전으로 수정하면 충돌 (§12-9) | 통합 · 계약 · RTL | D-009 대상 전 모듈, web | 2 → 6 | D-009, D-010, D-041 C-01 (version 대상 확대) · FR-344, FR-345, NFR-041 | AC-345 (AC-014, AC-016, AC-346, AC-349) | backend · frontend |
+| TS-10 | 권한 없는 사용자의 파일 미리보기·다운로드 차단 (§12-10) | 통합(보안) · E2E | attachment | 6 → 6 | D-013, D-025, D-044 · FR-225 ~ FR-228 | AC-227 (AC-232) | security-reviewer · qa |
+| TS-11 | 댓글·대댓글의 작성자와 부모 관계 정확 (§12-11) | 단위 · 통합 · 마이그레이션 · RTL | collaboration, web | 6 → 6 | D-013, D-024, D-046, D-048 A-01·A-17 · FR-201 ~ FR-206 | AC-202 (AC-201) | backend · database · frontend |
+| TS-12 | 보관된 Task 처리 정책 일관 (§12-12) | 단위 · 통합 (계약에서 생성한 파라미터 표) | task (+ 모든 쓰기 모듈) | 3 → 7 | D-009, D-018, D-039 (보관 권한 MEMBER 이상), D-046 · FR-048 ~ FR-051, FR-029 | AC-049, AC-052 (AC-048, AC-050, AC-051) | backend |
+| TS-13 | 사용자 정의 필드 유형과 실제 값 일치 (§12-13) | 단위 · 통합 · 마이그레이션 · RTL | customfield, web | 4 → 4 | D-019, D-021, D-021b, D-048 A-19 · FR-164, FR-168, FR-171, NFR-027 | AC-168 (AC-169) | backend · database · frontend |
+| TS-14 | 대시보드가 접근 불가 프로젝트 데이터를 노출하지 않음 (§12-14) | 통합(보안) · E2E | dashboard, notification | 7 → 7 | D-013, D-015, D-018, D-046 (알림 조회 제외) · FR-244, FR-285 | AC-244 (AC-245) | security-reviewer · backend · qa |
+| TS-15 | 한국어·영어 모두에서 주요 업무 흐름 작동 (§12-15) | 프런트 단위 · 통합 · E2E | web (i18n), workflow, identity | 1 → 8 | D-015, D-028, ADR-007 · FR-321 ~ FR-328 | AC-324 (AC-321, AC-327, AC-328) | frontend · qa |
+
+Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-02·03·04·07·12) · P4 3개 (TS-05·06·13) · P5 1개 (TS-08) · P6 2개 (TS-10·11) · P7 1개 (TS-14). 완결: P3 3 · P4 3 · P5 2 · P6 3 · P7 3 · P8 1. (TS-09 는 `updateWorkspace` 가 Phase 2 라 거기서 시작한다.)
+
+### 5.2 TS 상세 — 계약 오퍼레이션·예정 테스트·핵심 단언
+
+패키지 접두사 `com.taskflow.` 는 생략한다. 모든 부정 단언은 §6.1 의 공통 규칙 (대조군·부작용 없음·코드까지 단언) 을 따른다. 오류 코드는 계약 `ErrorCode` 이름 그대로다.
+
+#### TS-01 — 다른 워크스페이스 사용자의 읽기·수정 차단
+- 오퍼레이션: `getProject`·`updateProject`·`getTask`·`updateTask`·`archiveTask`·`replaceTaskParticipants`·`listProjects`·`listTasks` (+ §6 의 모든 프로젝트 범위 오퍼레이션)
+- 예정: `security.WorkspaceAccessSecurityTest` (P2), `security.ProjectAccessSecurityTest`·`security.TaskAccessSecurityTest` (P3), E2E-12
+- 핵심 단언
+  - 다른 워크스페이스 사용자의 읽기·쓰기 → 모두 **404 `RESOURCE_NOT_FOUND`** (403 아님 — 존재 은닉, D-010, 계약 `NotFound`).
+  - 그 404 본문 = 존재하지 않는 무작위 UUID 요청의 404 본문 (`traceId`·`instance` 제외, NFR-002).
+  - 거부 뒤 소유자가 다시 읽으면 `version`·필드 불변, 활동 이력·알림 증가 없음.
+  - 목록 (`listProjects`, `listTasks`, 검색 `q`) 의 `items` 와 `totalElements` 에 다른 워크스페이스 항목 0. `listProjects?workspaceId=<다른 워크스페이스>` → 404 `RESOURCE_NOT_FOUND`.
+  - 대조군: 같은 요청을 대상 프로젝트 MEMBER·MANAGER 가 보내면 2xx.
+
+#### TS-02 — 주 담당자는 한 명
+- 오퍼레이션: `createTask`·`updateTask` (`assigneeId`), `updateProjectMember` (VIEWER 강등 시 배정 해제), `listProjectMembers` (후보)
+- 예정: `task.domain.TaskAssigneeTest`, `task.TaskAssigneeIntegrationTest`, `migration.TaskConstraintMigrationTest`
+- 핵심 단언
+  - 담당자 A 지정 뒤 B 지정 → 응답과 재조회 모두 담당자 = B 하나, 활동 이력에 A → B. `null` = 배정 해제.
+  - `assigneeId` 에 배열 등 단일 UUID·`null` 이 아닌 값 → 400 `VALIDATION_FAILED` (`fieldErrors[0].field = assigneeId`, `code = INVALID_FORMAT`).
+  - VIEWER, 프로젝트 비구성원, **암묵적 MANAGER (구성원 행이 없는 워크스페이스 OWNER/ADMIN)**, 존재하지 않는 사용자를 담당자로 → 모두 422 `ASSIGNEE_NOT_ALLOWED` (계약 — 담당자는 명시적 MANAGER/MEMBER 구성원만). 네 경우의 본문 구조가 같다 (존재 여부를 구분해 드러내지 않는다).
+  - 담당자 지정이 참여자를 자동으로 추가하지 않는다 (FR-185). MEMBER 를 VIEWER 로 강등하면 그 사람의 담당이 같은 트랜잭션에서 해제된다 (`updateProjectMember`) — **보관된 Task 포함**, 해제된 Task 마다 `version` 증가·활동 이력 `UPDATED`(field `ASSIGNEE`) + `cause = ROLE_CHANGED`, `actor` = 강등한 MANAGER (D-044).
+  - 활동 이력 `cause` 는 NOT NULL 6종 enum 이다 (D-048 A-02): 사용자가 직접 바꾼 담당자 변경은 `cause = USER`. 조회 API (`listTaskActivities`) 는 Phase 6 이므로 Phase 3 에서는 `task_activities` 행을 SQL 로 확인한다.
+  - DB: `tasks(project_id, assignee_id) → project_members` 복합 FK 가 비구성원 담당자 INSERT 를 거부한다 (오류에 기대한 제약 이름이 있는지까지 확인).
+
+#### TS-03 — 참여자 중복 방지
+- 오퍼레이션: `replaceTaskParticipants`, `createTask` (`participantIds`)
+- 예정: `task.domain.TaskParticipantsTest`, `task.TaskParticipantsIntegrationTest`, `migration.TaskConstraintMigrationTest`
+- 핵심 단언
+  - 본문 `participantIds: [u1, u1]` → 400 `VALIDATION_FAILED` (`fieldErrors[].field = participantIds[1]`, `code = DUPLICATE`), 참여자 행 변화 없음.
+  - **상한 50명** (계약 `maxItems: 50`, D-047 — 요구사항의 100 은 폐기): 서로 다른 구성원 50명 → 200 (경계 허용), 51명 → 400 `VALIDATION_FAILED` (`field = participantIds`, `TOO_LONG`), 행 변화 없음. `createTask` 의 `participantIds` 도 같은 경계.
+  - 같은 목록으로 두 번 PUT (각각 최신 `version`) → 둘 다 200, 집합 동일 (전체 교체·멱등), 행 수 = 고유 사용자 수. 빈 배열 → 전부 제거.
+  - 비구성원 참여자 → 422 `PARTICIPANT_NOT_ALLOWED` (역할은 무관 — VIEWER 도 참여자 가능).
+  - 참여자로 등록된 VIEWER 의 Task 수정 → 403 `ACCESS_DENIED` (참여는 권한을 주지 않는다). 프로젝트에서 제거되면 참여 행이 사라지고 그 Task 는 404.
+  - 오래된 `version` → 409 `VERSION_CONFLICT`. 보관된 Task → 409 `TASK_ARCHIVED`.
+  - 같은 참여자 동시 추가 경쟁 → 500 없이 정의된 결과 (NFR-043).
+  - DB: PK `(task_id, user_id)` 가 중복 INSERT 를 거부한다.
+
+#### TS-04 — 프로젝트에 속하지 않은 상태 지정 불가
+- 오퍼레이션: `createTask`·`updateTask` (P3), `changeTaskStatus` (P5), `archiveWorkflowStatus` (대체 상태)·`replaceWorkflowTransitions` (P4)
+- 예정: `task.TaskStatusReferenceIntegrationTest`, `workflow.WorkflowStatusIntegrationTest` (P4), `workflow.StatusArchiveRaceIntegrationTest` (P4), `migration.TaskConstraintMigrationTest` (현재 `migration.TaskConstraintsTest` 가 같은 범위)
+- 핵심 단언
+  - 같은 사용자가 접근할 수 있는 **다른 프로젝트**의 `statusId`, 존재하지 않는 `statusId`, 다른 워크스페이스의 `statusId` → 모두 422 `INVALID_STATUS` 와 같은 본문 구조 (존재 은닉), Task 상태 불변.
+  - 같은 프로젝트의 **보관된** 상태를 지정 (`createTask`·`updateTask`·`changeTaskStatus`) → 422 `INVALID_STATUS` (다른 쓰기에서 보관된 리소스를 참조 = 422 — D-048 A-16 ④). 보관 기능이 생기는 Phase 4 부터 — 원시 SQL 로 보관 상태를 만들지 않는다 (DI-4). 409 `STATUS_ARCHIVED` 는 보관된 상태 **자체를 수정**할 때만이다 (§13.5).
+  - `statusId` 생략 → 프로젝트 기본 상태. 생성에는 전환 규칙을 적용하지 않는다. 같은 상태로 바꾸면 변경 없이 200 (`changeTaskStatus`).
+  - **보관 ↔ 지정 경쟁 (D-048 A-07, Phase 4)**: 상태 보관은 상태 행을 `FOR UPDATE` 로, 상태를 지정하는 쓰기 (Task 생성·상태 변경·복원) 는 같은 행을 공유 잠금(`LOCK IN SHARE MODE` — MariaDB 12.3 은 `FOR SHARE` 문법을 거부, D-052)으로 읽어 `archived_at IS NULL` 을 다시 확인한다. ① 결정적 잠금 검증: 테스트가 별도 커넥션으로 상태 행을 `FOR UPDATE` 로 잡고 `archived_at` 을 채운 채 커밋을 미루는 동안 그 상태를 지정하는 `createTask` 가 정해진 시간 안에 끝나지 않고, 커밋하고 잠금을 풀면 422 `INVALID_STATUS` 로 끝난다 — 운영 코드에서 `FOR SHARE` 재확인을 빼면 즉시 201 이 나와 테스트가 실패한다 (가드 부수기가 운에 좌우되지 않는다). ② 경쟁: 상태 S 보관 (대체 R) 과 ⓐ `statusId = S` 인 Task 생성·상태 변경 ⓑ 상태가 S 인 보관된 Task 의 복원을 배리어로 동시에 20회 → 매회 "보관되지 않은 Task 가 보관된 상태를 가리키는 행" 이 0 (SQL), 500 없음. 결과는 순서에 따라 정해진 둘 중 하나다 — ⓐ 는 먼저 커밋되면 성공 후 보관 이동으로 R 로 옮겨지고, 늦으면 422 `INVALID_STATUS`. ⓑ 는 먼저 커밋되면 S 로 복원된 뒤 R 로 옮겨지고, 늦으면 프로젝트 기본 상태로 복원된다 (`cause = STATUS_ARCHIVED` — D-046).
+  - DB: `tasks(status_id, project_id) → workflow_statuses(id, project_id)` 복합 FK 위반.
+
+#### TS-05 — 다른 프로젝트의 사용자 정의 필드 사용 불가
+- 오퍼레이션: `createTask`·`updateTask` (`customFieldValues`)
+- 예정: `customfield.CustomFieldValueReferenceIntegrationTest`, `migration.CustomFieldConstraintMigrationTest`
+- 핵심 단언
+  - 다른 프로젝트·다른 워크스페이스·존재하지 않는 `fieldId` → 422 `CUSTOM_FIELD_NOT_IN_PROJECT` (같은 본문 구조), 어느 값 테이블에도 행 없음. 응답 어디에도 다른 프로젝트 필드의 `fieldKey`·이름이 없다 (존재 은닉) — 이 경우의 `fieldErrors[].field` 는 계약이 정하지 않았으므로 단언하지 않는다 (❓Q-18).
+  - 다른 필드의 옵션·보관 옵션·없는 옵션 → 422 `CUSTOM_FIELD_OPTION_INVALID`. **보관된 필드에 값 쓰기 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT`** (D-049 — "이 프로젝트의 **활성** 필드가 아님" 으로 의미를 넓혀 없음·다른 프로젝트·보관됨을 한 코드로 묶는다. 상태 `INVALID_STATUS`·옵션 `CUSTOM_FIELD_OPTION_INVALID` 와 같은 방식, 원칙 ④). 409 `CUSTOM_FIELD_ARCHIVED` 는 보관된 필드 **자신**을 고칠 때만이다 (TS-13).
+  - 배열 안 같은 `fieldId` 두 번 → 400 `VALIDATION_FAILED` (`code = DUPLICATE`). 사용자 정의 필드 값에 관한 `fieldErrors[].field` 는 항상 **`customFieldValues.<fieldKey>`** (계약 `FieldError.field`·README §2.1 — 배열 인덱스나 `fieldId` 가 아니다).
+  - DB: 값 테이블의 `(task_id, project_id)`·`(field_id, project_id, field_type)` 복합 FK 가 교차 프로젝트 INSERT 를 거부한다.
+
+#### TS-06 — 필수 사용자 정의 필드 누락 시 저장 거부
+- 오퍼레이션: `createTask`·`updateTask`, `createCustomField`·`restoreCustomField` (`required=true`)
+- 예정: `customfield.domain.RequiredFieldPolicyTest`, `task.TaskRequiredCustomFieldIntegrationTest`, `apps/web/tests/features/tasks/TaskForm.test.tsx`
+- 핵심 단언
+  - 활성 필수 필드 없이 생성 → 422 `CUSTOM_FIELD_REQUIRED`, 빠진 필드마다 `fieldErrors[]` 한 항목 (`field = customFieldValues.<fieldKey>`, `code = REQUIRED`), Task 미생성.
+  - `customFieldValues` 를 보낸 수정에서 필수 값에 `value: null` → 422 `CUSTOM_FIELD_REQUIRED`. 필수가 아닌 필드에 `null` → 값 삭제.
+  - `customFieldValues` 를 보내지 않은 수정 (제목만) → 200 — 나중에 필수가 된 필드가 비어 있는 기존 Task 도 막지 않는다. 기존 Task 에 값이 없어도 `required=true` 필드를 만들거나 복원할 수 있다.
+  - 보관된 필수 필드는 필수로 보지 않는다 → 생성 201.
+  - RTL: 필수 필드를 비우고 제출하면 그 입력에 오류 (ko/en, `aria-describedby` 로 연결 — NFR-086), 서버 422 의 `fieldErrors` 가 해당 입력에 표시된다.
+
+#### TS-07 — 완료와 취소 구분
+- 오퍼레이션: `createTask`·`changeTaskStatus`·`updateTask`·`archiveWorkflowStatus` (대체 이동), `getDashboardOverview`·`getProjectDashboard`·`listProjects` (`taskCounts`)
+- 예정: `task.domain.TaskCompletionTest`, `project.ProjectTaskCountsIntegrationTest` (P3 — `listProjects` 의 `taskCounts`), `dashboard.DashboardAggregationIntegrationTest`, `apps/web/tests/lib/progress.test.ts` (표시 포맷만), `apps/web/tests/components/StatusBadge.test.tsx`
+- 핵심 단언
+  - DONE 카테고리로 들어가면 `completedAt` 설정 (DONE 상태로 **생성**해도 설정), 나오면 `null`, CANCELLED → `null`. 상태 보관 대체 이동에서도 같은 규칙.
+  - `TaskCounts`: `total = notStarted + inProgress + done + cancelled`, `done` 과 `cancelled` 를 따로 센다, `overdue`·`dueSoon` 은 DONE·CANCELLED 제외 (계약 `TaskCounts`).
+  - 이름이 "완료" 인 IN_PROGRESS 상태는 `done` 으로 세지 않는다 (이름 ≠ 완료 여부).
+  - **진행률은 서버 값** `TaskCounts.progress` = `done ÷ (total − cancelled)` (0~1 비율 — 백분율 아님) 를 통합 테스트가 시드 오라클과 비교한다: DONE 1 · CANCELLED 1 · 진행 중 2 → 1/3 (허용 오차 1e-9), 마일스톤 DONE 2 · CANCELLED 1 · IN_PROGRESS 2 · 보관 1 → 0.5 (AC-125), AC-144 데이터 → 0.375 (AC-243), Task 없음·전부 CANCELLED → `null` (A-08). `listProjects`·`listMilestones`·`linkMilestoneTasks` 응답·`getProjectDashboard`·`getDashboardOverview` 가 모두 같은 규칙.
+  - 프런트는 계산하지 않고 **표시만** 단위 테스트한다 (`tests/lib/progress.test.ts`): 0.375 → "38%", 0.5 → "50%", 1/3 → "33%", 2/3 → "67%", 0 → "0%", 1 → "100%", `null` → "—" (정수 % 반올림 — FR-243). 화면이 `done`·`total` 로 다시 계산하지 않는지는 RTL 에서 `progress` 와 다른 비율이 되는 `TaskCounts` 픽스처로 확인한다 (예: `progress = 0.5` 인데 `done/total = 0.25`).
+  - UI: DONE 과 CANCELLED 배지가 텍스트·아이콘으로 구분된다 (색만으로 구분 금지, D-004, NFR-084).
+
+#### TS-08 — 의존성 순환 참조 차단
+- 오퍼레이션: `addTaskDependency` (경로 Task = 후행, 본문 `predecessorTaskId` = 선행)·`removeTaskDependency`·`listTaskDependencies`·`getTimeline`
+- 예정: `task.domain.DependencyGraphTest`, `task.TaskDependencyIntegrationTest`, `task.TaskDependencyLockIntegrationTest`
+- 핵심 단언
+  - A→B, B→C 에서 C→A → 422 `DEPENDENCY_CYCLE`, 의존성 수 불변. 자기 자신 → 422 `DEPENDENCY_CYCLE`. 같은 쌍 재등록 → 409 `DEPENDENCY_ALREADY_EXISTS`. 다른 프로젝트·존재하지 않는 선행 Task → 422 `TASK_NOT_IN_PROJECT`. 둘 중 하나라도 보관 → 409 `TASK_ARCHIVED`. 추가·삭제는 증분 연산이라 `version` 을 받지 않는다 (본문에 `version` 을 넣으면 400 `UNKNOWN_FIELD`).
+  - `removeTaskDependency` 에서 경로 Task 가 그 의존성의 선행·후행이 아니면 404 `RESOURCE_NOT_FOUND`.
+  - 다이아몬드 (A→B, A→C, B→D, C→D) 는 허용 — 과잉 차단 방지. 일정이 어긋나도 만들고 `scheduleConflict=true`, 타임라인 `warnings` 에 `DEPENDENCY_SCHEDULE_CONFLICT`.
+  - **잠금 검증 (결정적)**: 테스트가 별도 커넥션으로 프로젝트 행을 `SELECT … FOR UPDATE` 로 잡고 있는 동안 의존성 추가 요청이 정해진 시간 안에 끝나지 않고, 잠금을 풀면 끝난다. 운영 코드에서 `FOR UPDATE` 를 빼면 즉시 끝나서 테스트가 실패한다 — 가드 부수기 결과가 운에 좌우되지 않는다 (D-022, NFR-042).
+  - 경쟁: A→B 와 B→A 를 배리어로 동시에 20회 → 매회 정확히 하나만 성공, 그래프 비순환.
+
+#### TS-09 — 오래된 버전으로 수정하면 충돌
+- 오퍼레이션: `version` 을 가진 리소스 — D-009 (workspaces·projects·tasks·workflow_statuses·custom_field_definitions·custom_field_options·milestones·task_comments) + **D-041 C-01 (users·teams·workspace_members·project_members·project_settings)** — 를 바꾸는 모든 오퍼레이션 (README §5):
+  - P2: `updateCurrentUser` (users), `updateWorkspace`, `updateWorkspaceMember` (workspace_members)
+  - P3: `updateTeam` (teams), `updateProject`·`archiveProject`·`restoreProject`, `updateProjectMember` (project_members), `updateTask`·`archiveTask`·`restoreTask`·`replaceTaskParticipants`
+  - P4: `updateWorkflowStatus`·`archiveWorkflowStatus`, **`replaceWorkflowTransitions`** (project_settings — `GET` 응답의 `version`), `updateCustomField`·`archiveCustomField`·`restoreCustomField`, `updateCustomFieldOption`·`archiveCustomFieldOption`
+  - P5: `changeTaskStatus`·`changeTaskSchedule`, `updateMilestone`·`archiveMilestone`·`restoreMilestone`
+  - P6: `updateComment`, `deleteComment` (`version` 은 **쿼리** 파라미터)
+- 예정: 엔티티별 `*OptimisticLockIntegrationTest`, `contract.VersionRequiredContractTest`, `apps/web/tests/features/tasks/TaskConflict.test.tsx`
+- 핵심 단언
+  - v 로 읽음 → v 로 수정 성공 (v+1) → 다시 v 로 수정 → 409 `VERSION_CONFLICT`, `currentVersion = v+1`, 저장값 = 첫 수정 결과 (아무것도 저장하지 않음 — FR-344). 위 목록의 **모든** 오퍼레이션에 같은 테스트 (특히 D-041 C-01 로 새로 대상이 된 `updateCurrentUser`·`updateWorkspaceMember`·`updateTeam`·`updateProjectMember`·`replaceWorkflowTransitions` — 다른 탭·다른 관리자가 먼저 바꾼 설정·역할·전환 규칙을 조용히 덮어쓰지 않는다).
+  - `version` 누락·`null` → 400 `VALIDATION_FAILED` (`fieldErrors[].field = version`, **`REQUIRED`** — `INVALID_FORMAT` 이 아니다: 필수 필드는 wrapper + `@NotNull`, D-049 백엔드 규약), 문자열·소수 → `INVALID_FORMAT`, 없는 리소스 → 404.
+  - 같은 `version` 으로 두 스레드 동시 PATCH → 정확히 하나 200, 하나 409 (NFR-041) — DB 오류 (MariaDB 1020 등) 가 아니라 항상 409 (D-042).
+  - 보관·복원이 멱등으로 끝나는 경우 (이미 그 상태) 는 `version` 검사를 하지 않고 200 (README §5).
+  - **`version` 을 받지 않는 변경** (README §5 — 생성 전부, 구성원·팀 구성원 추가·제거, 의존성·마일스톤 연결 추가·삭제, 알림 읽음, 첨부 삭제, 비밀번호 변경) 은 요청 스키마에 `version` 이 없다. `contract.VersionRequiredContractTest` 는 두 방향을 다 본다 — 위 목록의 요청에 `version` 이 required (`deleteComment` 는 쿼리 required) 인지, 받지 않는 목록에 `version` 이 없는지.
+  - RTL: 409 를 받으면 최신 데이터를 다시 받고 충돌 안내 ("내 변경 다시 적용" / "버리기") 를 보여 주며, 고르기 전에는 아무것도 저장하지 않고 입력한 값이 사라지지 않는다 (FR-345).
+
+#### TS-10 — 권한 없는 사용자의 파일 미리보기·다운로드 차단
+- 오퍼레이션: `previewAttachment`·`downloadAttachment`·`listTaskAttachments`·`deleteAttachment`
+- 예정: `security.AttachmentAccessSecurityTest`, `attachment.AttachmentDownloadIntegrationTest`, E2E-10, E2E-12
+- 핵심 단언
+  - preview·download 모두: 비로그인 401 `AUTHENTICATION_REQUIRED`, 다른 워크스페이스·같은 워크스페이스 비구성원 404 `RESOURCE_NOT_FOUND`, VIEWER 200 (M-27·M-28).
+  - 소프트 삭제된 첨부 → 404, 프로젝트에서 제거된 사용자 → 404 (AC-232). 보관된 Task 의 첨부는 미리보기·다운로드 허용. 이미 삭제된 첨부를 다시 `deleteAttachment` → 404 (삭제된 첨부는 보이지 않으므로 — 댓글의 204 와 의도된 차이, D-048 A-17).
+  - `previewable=false` (래스터 이미지가 아닌) 첨부의 preview → 422 `PREVIEW_NOT_SUPPORTED` (계약 `previewAttachment`). 검사 순서 (README §2.2) 대로 **읽을 권한이 없으면 형식과 관계없이 404** — 비구성원의 PDF preview 는 422 가 아니라 404 여야 존재가 드러나지 않는다.
+  - 헤더: preview `Content-Disposition: inline; filename*=UTF-8''…`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`, `Content-Type` = 서버가 바이트로 판별한 이미지 형식. download `Content-Disposition: attachment; filename*=UTF-8''<원본 파일명>`.
+  - 응답 어디에도 저장 키·저장 경로가 없다.
+
+#### TS-11 — 댓글·대댓글의 작성자·부모 관계
+- 오퍼레이션: `createComment`·`updateComment`·`deleteComment`·`listComments`·`uploadCommentAttachment`
+- 예정: `collaboration.domain.CommentTest`, `collaboration.CommentThreadIntegrationTest`, `migration.CollaborationConstraintMigrationTest`, `apps/web/tests/features/comments/CommentThread.test.tsx`
+- 핵심 단언
+  - 작성자 = 세션 사용자. 본문에 `authorId` 를 넣으면 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD` — 요청 본문은 `additionalProperties: false`).
+  - 최상위 댓글에 답글 → `parentCommentId` 설정. 답글에 답글, 다른 Task 의 댓글, 존재하지 않는 댓글을 부모로 → 422 `INVALID_PARENT_COMMENT` (+ 다른 Task 는 DB 복합 FK 도 거부). **삭제된** 최상위 댓글에 답글 → 409 `COMMENT_DELETED` (계약 `createComment`, FR-205).
+  - 수정은 작성자만 (MANAGER 도 타인 댓글 수정 403 `ACCESS_DENIED`), 수정 시 `editedAt` 설정. 삭제는 작성자 또는 MANAGER, `version` 은 쿼리 파라미터. **이미 삭제된 댓글 삭제는 `version` 과 관계없이 204** (삭제된 댓글은 자리 표시로 계속 보이므로 멱등 — D-048 A-17, 첨부의 404 와 의도된 차이).
+  - 소프트 삭제: 목록에 자리를 지키며 `deleted=true`·`body=null`·`attachments=[]`, 답글 유지, 그 댓글의 첨부도 함께 소프트 삭제. **DB 에서도 본문이 지워진다** — 삭제 뒤 `task_comments.body IS NULL` 을 SQL 로 확인하고, 활동 이력·감사 로그에도 본문 문자열 (카나리) 이 없다 (D-046, D-048 A-01). 삭제된 댓글 수정·첨부 → 409 `COMMENT_DELETED`.
+  - 보관된 Task 의 댓글 작성·수정·삭제 → 409 `TASK_ARCHIVED`.
+  - RTL: `<script>`·`<img onerror>` 가 텍스트로 렌더링된다 (요소가 생기지 않는다, NFR-014).
+
+#### TS-12 — 보관된 Task 처리 정책
+- 오퍼레이션: `archiveTask`·`restoreTask` + 아래 표의 쓰기 오퍼레이션
+- 예정: `task.domain.TaskArchivePolicyTest`, `task.ArchivedTaskWritePolicyIntegrationTest`, `project.ArchivedProjectWritePolicyIntegrationTest`, `task.TaskArchiveCascadeIntegrationTest`, `task.TaskViewConsistencyIntegrationTest` (P5), `dashboard.DashboardAggregationIntegrationTest` (P7)
+- 핵심 단언
+  - **보관 Task 쓰기 표는 계약에서 생성한다**: 응답 409 설명에 `TASK_ARCHIVED` 가 나열된 오퍼레이션 (P0-T08 시점 14개: `updateTask`, `replaceTaskParticipants`, `changeTaskStatus`, `changeTaskSchedule`, `addTaskDependency`, `removeTaskDependency`, `linkMilestoneTasks`, `unlinkMilestoneTask`, `createComment`, `updateComment`, `deleteComment`, `uploadTaskAttachment`, `uploadCommentAttachment`, `deleteAttachment`) 각각에 보관된 Task 를 대상으로 요청 → 409 `TASK_ARCHIVED`. 계약에 오퍼레이션이 추가되면 표가 자동으로 늘고, 구현이 그 코드를 돌려주지 않으면 실패한다. Task 범위의 비GET 오퍼레이션인데 `TASK_ARCHIVED` 를 나열하지 않은 것 (`archiveTask`·`restoreTask`·`createTask` 제외) 이 생기면 테스트가 경고 목록으로 출력한다 (계약 검토 대상).
+  - **보관 프로젝트 쓰기 표도 계약에서 생성한다**: 응답 409 설명에 `PROJECT_ARCHIVED` 가 나열된 오퍼레이션 (P0-T08 시점 37개) → 보관된 프로젝트 아래에서 409 `PROJECT_ARCHIVED`. `restoreProject` 는 허용, `archiveProject` 는 멱등 200. 같은 요청이 두 보관 상태에 다 걸리면 바깥부터 — `PROJECT_ARCHIVED` 가 `TASK_ARCHIVED` 보다 먼저 (README §2.2).
+  - 읽기·첨부 미리보기·다운로드는 허용, 기본 목록·보드·타임라인·대시보드·집계에서 제외, 리스트 `archived=true` 는 보관 Task **만**.
+  - 부모 보관 → 보관되지 않은 하위 Task 를 함께 보관 (`archivedViaParent=true`, 하위의 활동 이력 `ARCHIVED` + `cause = PARENT_ARCHIVED`), 이미 따로 보관된 하위는 `false` 유지. 부모 복원 → `true` 인 하위만 복원 (`cause = PARENT_RESTORED`). 부모 자신의 이력은 `cause = USER`.
+  - 부모가 보관 중일 때 하위 단독 복원, 보관된 부모 아래 하위 생성·이동 → 409 `PARENT_ARCHIVED`.
+  - 이미 보관된 Task 의 보관·보관 안 된 Task 의 복원 → 변경 없이 200 (멱등, 계약). 상태 보관은 **보관되지 않은 Task 만** 대체 상태로 옮기므로 보관된 Task 는 원래 상태를 유지하고, 복원 때 그 상태가 보관돼 있으면 프로젝트 기본 상태로 옮겨진다 (활동 이력 `UPDATED`(field `STATUS`) + `cause = STATUS_ARCHIVED` — D-046).
+  - `version` 필수, 활동 이력 (`ARCHIVED`·`RESTORED`)·감사 로그 (D-027a) 기록. **보관·복원 권한 = MEMBER 이상** (VIEWER 403 — D-039 D-013a, 계약 `archiveTask`·`restoreTask`) — M-12.
+
+#### TS-13 — 사용자 정의 필드 유형과 값 일치
+- 오퍼레이션: `createTask`·`updateTask` (`customFieldValues` — `{fieldId, fieldType, value}` 판별 유니온), `createCustomField`·`updateCustomField`·`archiveCustomField`·`restoreCustomField`·`createCustomFieldOption`·`archiveCustomFieldOption`
+- 예정: `customfield.domain.CustomFieldValueValidatorTest`, `customfield.CustomFieldValueStorageIntegrationTest`, `migration.CustomFieldConstraintMigrationTest`, `apps/web/tests/features/custom-fields/CustomFieldInput.test.tsx`
+- 핵심 단언
+  - 제출한 `fieldType` 이 필드 정의의 유형과 다름 → 422 `CUSTOM_FIELD_TYPE_MISMATCH`.
+  - 선언한 유형의 값 스키마 위반 → 400 `VALIDATION_FAILED` (`field = customFieldValues.<fieldKey>`): NUMBER 에 문자열·DATE 에 `YYYY-MM-DD` 가 아닌 값·DATETIME 에 오프셋 표기 (`INVALID_FORMAT`), TEXT 5,001자 (`TOO_LONG`), MULTI_SELECT 51개 (`TOO_LONG`)·중복 (`DUPLICATE`)·빈 배열 (`TOO_SHORT` — 비우려면 `null`). 경계값 (5,000자·50개 등 허용) 은 단위에서 촘촘히.
+  - **NUMBER 정밀도 경계 (D-021b, AC-175)** — 서버는 BigDecimal 로 파싱하고 (double 경유 금지) 반올림하지 않고 거부한다. 요청 본문은 원문 JSON 으로 보내 클라이언트 쪽 double 변환이 끼지 않게 한다:
+    - 유효 숫자 **15자리** `123456789012345`·`-123456789012345`·`1234567.12345678` (7 + 8) → 저장되고 조회 값이 원문과 같다 / **16자리** `1234567.123456789` (7 + 9 — 소수 9자리·범위 안이라 유효 숫자 규칙에만 걸린다) → 400 `OUT_OF_RANGE`, 행 없음.
+    - 소수점 이하 **9자리** `0.123456789` → 저장·왕복 동일 / **10자리** `0.1234567891` → 400 `OUT_OF_RANGE`, 행 없음 (MariaDB 는 10자리 이상을 오류 없이 반올림하므로 앱이 막아야 한다 — SQL 로 확인). 끝자리 0 (`0.1234567890`) 을 소수 자릿수로 셀지는 계약이 정하지 않았으므로 경계 사례로 쓰지 않는다.
+    - 범위: 절댓값 10^15 이상 (`1000000000000000`, 정수 16자리) → 400 `OUT_OF_RANGE` (계약 `exclusiveMaximum`·`exclusiveMinimum`).
+  - **DATETIME 소수 초 (D-048 A-19, AC-176)**: `2026-10-25T03:00:00.123456Z` (6자리) → 저장·왕복 동일 (`DATETIME(6)`) / `2026-10-25T03:00:00.1234567Z` (7자리) → 400 `VALIDATION_FAILED`, 행 없음.
+  - USER 값이 프로젝트의 명시적 구성원이 아님 → 422 `CUSTOM_FIELD_VALUE_INVALID` (계약 — 스키마로 표현되는 위반은 400, 프로젝트 상태와 비교해야 하는 위반만 422). 선택형 값이 그 필드의 활성 옵션이 아님 → 422 `CUSTOM_FIELD_OPTION_INVALID`.
+  - 저장 위치: 해당 유형의 값 테이블에만 행이 있고 나머지 값 테이블은 0행 (SQL 로 확인, NFR-027). 왕복: 저장 값 = 조회 값 (JSON 타입, 숫자 정밀도, 날짜·시각 밀림 없음).
+  - 필드 정의 (오류 경계 원칙 D-048 A-16 — 본문만으로 판정 = 400, 저장된 상태와 비교 = 422):
+    - `createCustomField`: 선택형이 아닌 유형에 `options` → 400 `VALIDATION_FAILED`, 유형에 맞지 않는 `settings` 키 → 400 `VALIDATION_FAILED`, 같은 `fieldKey` (보관 포함) → 409 `CUSTOM_FIELD_KEY_DUPLICATE` (`fieldErrors[].field = fieldKey`), 활성 50개 초과 → 422 `LIMIT_EXCEEDED` (50개째는 201).
+    - `updateCustomField`: `fieldKey`·`fieldType` 을 보내면 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD`), 저장된 유형에 맞지 않는 `settings` → 422 `CUSTOM_FIELD_TYPE_MISMATCH`, 보관된 필드 수정 → **409** `CUSTOM_FIELD_ARCHIVED` (D-049 — 보관된 리소스 자신의 수정, 원칙 ③).
+    - `createCustomFieldOption`: 선택형이 아닌 필드 → 422 `CUSTOM_FIELD_TYPE_MISMATCH`, 보관된 필드 → **409** `CUSTOM_FIELD_ARCHIVED` (D-049 — 필드가 옵션을 담는다), 활성 옵션 100개 초과 → 422 `LIMIT_EXCEEDED`. `restoreCustomField` 가 활성 50개를 넘기면 422 `LIMIT_EXCEEDED`.
+  - 필드 보관 뒤: 값 테이블 행은 그대로 (SQL 확인), Task 응답의 `customFieldValues` 에서는 빠짐, 새 값 쓰기 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT` (D-049), 필드 수정·그 필드의 옵션 추가·수정·보관 → 409 `CUSTOM_FIELD_ARCHIVED` (D-049). 복원하면 보존된 값이 다시 보인다.
+  - **보관 필드 쓰기 표는 계약에서 생성한다** (TS-12 와 같은 방식): 응답 409 설명에 `CUSTOM_FIELD_ARCHIVED` 가 나열된 오퍼레이션 (D-049 반영 후 `updateCustomField`·`createCustomFieldOption`·`updateCustomFieldOption`·`archiveCustomFieldOption`) 각각에 보관된 필드를 대상으로 요청 → 409 `CUSTOM_FIELD_ARCHIVED`. `archiveCustomField`·`restoreCustomField` 는 멱등이라 표에서 뺀다.
+  - DB: `field_type` 고정값 CHECK + 복합 FK 가 유형이 맞지 않는 INSERT 를 거부한다.
+
+#### TS-14 — 대시보드의 접근 불가 데이터 비노출
+- 오퍼레이션: `getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`·`listProjects` (`taskCounts`)·`listNotifications`·`getUnreadNotificationCount`
+- 예정: `security.DashboardAccessSecurityTest`, `dashboard.DashboardAggregationIntegrationTest`, `notification.NotificationVisibilityIntegrationTest`, E2E-11
+- 핵심 단언
+  - 시드: 사용자 U 는 P1 구성원. P2 (같은 워크스페이스, 비구성원)·P3 (다른 워크스페이스)·P4 (U 가 구성원인 보관 프로젝트) 에 지연·임박 Task.
+  - `overview`·`my-tasks`·`overdue` 의 모든 항목 `projectId ∈ {P1}`, `myTasks`·`allTasks` 집계와 `totalElements` 가 P1 기준 오라클 값과 정확히 일치 (보관 Task·보관 프로젝트 제외).
+  - `getProjectDashboard` 의 P2·P3 → 404. P4 (보관됐지만 U 가 구성원) 는 조회 가능. `workspaceId` 로 접근 불가 워크스페이스를 넘기면 404.
+  - U 를 P1 에서 제거한 직후, 같은 세션의 다음 요청부터 P1 데이터가 사라진다. P1 관련 기존 알림도 목록·미읽음 수에서 빠진다 — 알림 행은 지워지지 않고 조회에서만 제외된다 (D-046, 계약 `listNotifications`).
+  - 응답 문자열 전체에 P2·P3 의 프로젝트 이름·Task 제목이 없다.
+
+#### TS-15 — 한국어·영어 모두에서 주요 흐름
+- 오퍼레이션: `register` (로케일), `updateCurrentUser` (`locale`·`timeZone`), `listWorkflowStatuses` (`nameKo`·`nameEn`)
+- 예정: `apps/web/tests/i18n/keys.test.ts` (있음 — 복수형 정규화 적용됨, §10 I-1·G-03), `apps/web/tests/i18n/language.test.tsx` (있음), `apps/web/tests/i18n/error-messages.test.ts`, `apps/web/tests/lib/format.test.ts`, `workflow.DefaultStatusSeedIntegrationTest`, `identity.UserLocaleIntegrationTest`, E2E-13, Playwright `en` 프로젝트
+- 핵심 단언
+  - ko/en 키 집합·보간 변수 일치, 빈 값 없음 (I-1 ~ I-3, FR-321).
+  - 계약 `ErrorCode` 54종·`FieldErrorCode` 8종 모두에 ko·en 메시지, 매핑에 없는 응답은 일반 메시지 + `traceId` (I-4, I-10).
+  - 기본 상태 4종의 `nameKo`·`nameEn` 존재, 기본 프로젝트 이름은 가입 로케일 기준 (D-043).
+  - 계정 로케일 저장 → 재로그인 후 유지, 비로그인 화면은 브라우저에 기억한 마지막 선택 아니면 ko (FR-322), 재설정 메일은 수신자 로케일 (FR-327).
+  - E2E en 실행: 화면 크롬에 한글·번역 키 원문 없음, 날짜·숫자 en 형식 (I-8, FR-324).
+
+### 5.3 E2E 필수 흐름 E2E-01 ~ E2E-13 (원본 §12 "E2E 필수 흐름")
+
+"게이트 Phase" 는 `implementation-plan.md` §4 **"E2E 도입 단계"** 표 (D-045 P-01 → D-047 확정) 와 같다 — 그 Phase 에서 흐름을 작성하고 그 Phase 게이트에 넣는다. 이후 Phase 게이트는 앞 Phase 의 E2E 를 모두 다시 실행한다 (누적 회귀, §13.1 규칙 3). "이후 확장" 은 뒤 Phase 에 기능이 생기면 같은 spec 에 단계를 더하는 것이다. 언어 "ko·en" 은 `@en` 태그를 달아 `ko`·`en` 두 프로젝트에서 실행하고, Phase 8 에는 grep 을 풀어 모든 흐름을 두 언어로 실행한다. AC 는 `acceptance-criteria.md` 에서 "**E2E #n**" 태그가 붙은 AC (괄호 안은 이 흐름이 함께 검증하는 AC).
+
+| ID | 흐름 | 게이트 Phase (D-047) | 이후 확장 | 언어 | AC | 파일 (`apps/web/e2e/`) |
+|---|---|---|---|---|---|---|
+| E2E-00 | 스모크: 앱 셸·언어 전환 — 필수 13종 외 | 1 | 2: 백엔드 연결 뒤 프록시 경유 `GET /api/v1/auth/csrf` 200 | ko (테스트 안에서 en 전환) | — | `smoke.spec.ts` (있음, 백엔드 불필요) |
+| E2E-01 | 회원가입 및 로그인 | 2 | — | ko·en | AC-301, AC-304, AC-306 | `e2e-01-register-login.spec.ts` |
+| E2E-02 | 개인 워크스페이스에서 Todo 생성 | 3 | 5: 완료 필터 (`listTasks` 필터) · 7: "내 업무" 표시 | ko·en | AC-041 | `e2e-02-personal-todo.spec.ts` |
+| E2E-03 | 팀 워크스페이스 생성 | 2 | — | ko | AC-003 | `e2e-03-team-workspace.spec.ts` |
+| E2E-04 | 프로젝트 생성 및 구성원 관리 | 3 | — | ko | AC-021, AC-024 | `e2e-04-project-members.spec.ts` |
+| E2E-05 | 사용자 정의 필드 생성 | 4 | — | ko | AC-161 | `e2e-05-custom-fields.spec.ts` |
+| E2E-06 | Task 생성 및 담당자 지정 | 3 | 4: 필수 필드 비우고 저장 → 오류 단계 | ko·en | AC-043, AC-181 | `e2e-06-task-assignee.spec.ts` |
+| E2E-07 | 칸반에서 상태 변경 | 5 | — | ko·en | AC-064 | `e2e-07-kanban-status-change.spec.ts` |
+| E2E-08 | 간트에서 일정 변경 | 5 | — | ko | AC-102 | `e2e-08-gantt-schedule.spec.ts` |
+| E2E-09 | 마일스톤 및 의존성 관리 | 5 | — | ko | AC-105, AC-121, AC-124 (AC-106) | `e2e-09-milestones-dependencies.spec.ts` |
+| E2E-10 | 댓글 및 파일 첨부 | 6 | — | ko | AC-201, AC-202, AC-221 | `e2e-10-comments-attachments.spec.ts` |
+| E2E-11 | 지연 업무 대시보드 확인 | 7 | — | ko | AC-265 | `e2e-11-overdue-dashboard.spec.ts` |
+| E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
+| E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 | `e2e-13-english-main-flow.spec.ts` |
+
+Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다.
+
+### 5.4 E2E 상세
+
+모든 흐름: 선행 데이터는 API 헬퍼로 만든 **새 사용자**에게만 속한다 (§3.3 DI-9). 화면 단언 뒤 API 재조회로 같은 상태를 확인한다. 자동 감시 (§3.4) 가 항상 켜져 있다. 화면 오류 메시지 단언은 계약 오류 코드의 번역 키로 찾는다.
+
+#### E2E-01 회원가입 및 로그인
+- 선행 데이터: 없음 (고유 이메일 생성). 오류 경로용으로 API 로 미리 가입한 사용자 1명.
+- 흐름: 가입 화면 → 이름·이메일·비밀번호 → 가입 → 자동 로그인 (개인 워크스페이스·기본 프로젝트 화면) → 로그아웃 → 로그인 → 새로고침 후 유지 → 로그아웃 → 보호 경로에 직접 접근하면 로그인 화면 → 로그인하면 원래 경로로 복귀 (FR-310).
+- 검증 포인트: 가입 직후 개인 워크스페이스와 기본 프로젝트 표시 (이름은 가입 로케일 기준 — A-30) · 잘못된 비밀번호 → `INVALID_CREDENTIALS` 메시지 (계정 존재를 드러내지 않는 문구) · 중복 이메일 → `EMAIL_ALREADY_REGISTERED` 메시지 · 7자 비밀번호 → 클라이언트 검증 메시지 · `TASKFLOW_SESSION` 쿠키가 HttpOnly (`context.cookies()`) · 로그인 전후 세션 쿠키 값이 다름 · 로그아웃 후 `GET /api/v1/auth/me` 401 `AUTHENTICATION_REQUIRED`.
+- 언어: ko·en.
+
+#### E2E-02 개인 워크스페이스에서 Todo 생성
+- 선행 데이터: API 로 가입한 사용자 (개인 워크스페이스 자동 생성).
+- 흐름 (Phase 3): 개인 워크스페이스 기본 프로젝트 → Todo 빠른 추가 (제목만, 이어서 마감일 = 고정 날짜 `2099-06-15` — §3.2) → 목록 표시 → 완료 처리 (`updateTask` 의 상태 변경) → 완료 표시. Phase 5 확장: 완료 필터 (`listTasks` 필터·URL 유지). Phase 7 확장: 마감일 `today + 3` (서버 `today`) 인 Todo 가 "내 업무"·마감 임박에 표시.
+- 검증 포인트: API 재조회로 같은 Task 가 개인 워크스페이스 프로젝트 소속임을 확인 (별도 Todo 모델이 아님, D-014) · 담당자 = 본인 (화면이 채워 보냄 — FR-042, A-18) · 완료 시 `completedAt` 설정 · (Phase 7) "내 업무" 에 표시.
+- 언어: ko·en.
+
+#### E2E-03 팀 워크스페이스 생성
+- 선행 데이터: API 로 가입한 사용자.
+- 흐름: 워크스페이스 목록 → 팀 워크스페이스 생성 → 전환 → 구성원 화면.
+- 검증 포인트: 목록에서 PERSONAL·TEAM 이 텍스트·아이콘으로 구분 (색만이 아님), PERSONAL 이 먼저 (계약 `listWorkspaces` 정렬) · 생성자가 OWNER · 개인 워크스페이스에는 구성원 추가 UI 가 없음 · 전환하면 프로젝트 목록·내비게이션이 그 워크스페이스 기준 (FR-011) · API 재조회 일치.
+- 언어: ko.
+
+#### E2E-04 프로젝트 생성 및 구성원 관리
+- 선행 데이터: A (팀 워크스페이스 OWNER), B·C·E (같은 워크스페이스 MEMBER), D (다른 워크스페이스 사용자) — API.
+- 흐름: 프로젝트 생성 (A = 소유자 + MANAGER) → 기본 상태 4종 확인 → B (MEMBER)·C (VIEWER)·E (MANAGER) 추가 → D 추가 시도 → C 역할 변경 (VIEWER → MEMBER) → B 에게 Task 배정·참여 (API) 후 B 제거 → 소유자 A 자신의 강등 시도 → MANAGER 가 아닌 C 에게 소유권 이전 시도 → E 에게 소유권 이전.
+- 검증 포인트: 구성원·역할 표시 · D → `NOT_WORKSPACE_MEMBER` 안내 · 소유자 A 강등 → `PROJECT_OWNER_NOT_MANAGER` 안내 (먼저 소유권을 넘기라는 문구 — D-019b, 마지막 MANAGER 를 따로 알리는 오류는 없다) · C 에게 이전 → `PROJECT_OWNER_NOT_MANAGER` 안내, 소유자 불변 (API) · E 에게 이전 뒤 화면·API 의 소유자 = E · B 제거 후 B 의 담당 Task 미배정·참여 제거 (API, D-019a — 활동 이력 `cause = MEMBER_REMOVED` 는 통합 테스트가 확인, 조회 API 는 Phase 6) · B 의 브라우저 컨텍스트에서 그 프로젝트 URL → "찾을 수 없거나 접근 권한이 없습니다" 화면 (FR-347).
+- 언어: ko.
+
+#### E2E-05 사용자 정의 필드 생성
+- 선행 데이터: A (MANAGER) 와 프로젝트.
+- 흐름: 필드 설정 → TEXT (필수)·NUMBER·DATE·SINGLE_SELECT (옵션 3개)·USER 생성 → 순서 변경 → 옵션 1개 보관 → 필드 1개 보관.
+- 검증 포인트: `fieldKey` 형식 위반 메시지 (`VALIDATION_FAILED`/`INVALID_FORMAT`) · 같은 `fieldKey` 중복 → `CUSTOM_FIELD_KEY_DUPLICATE` 메시지가 `fieldKey` 입력에 표시 · 생성 뒤 유형·키 변경 UI 없음 · 보관된 필드는 Task 폼에서 숨김 · 보관된 옵션은 새 선택지에서 빠지고 기존 값 표시는 유지 · API 정의 목록 일치.
+- 언어: ko.
+
+#### E2E-06 Task 생성 및 담당자 지정
+- 선행 데이터: 프로젝트, B (MEMBER), C (VIEWER) — API. Phase 4 확장부터 필수 TEXT 필드 포함.
+- 흐름: Task 생성 폼 → (Phase 4 확장: 필수 필드를 비우고 저장 → 오류 → 채우고) 저장 → 담당자 B → 참여자 B·C → 우선순위·일정 (고정 날짜 — §3.2) → 하위 Task 추가.
+- 검증 포인트: 담당자 후보에 C (VIEWER) 없음, 참여자 후보에는 명시적 구성원 전부 (`listProjectMembers`) · 담당자 1명 표시 · 같은 참여자를 두 번 추가할 수 없음 · 하위 Task 아래에 하위 Task 추가 UI 없음 (깊이 1) · API 재조회 값 일치 · (선택) 두 브라우저 컨텍스트 동시 편집 → 늦은 저장에 충돌 안내 (TS-09).
+- 언어: ko·en.
+
+#### E2E-07 칸반에서 상태 변경
+- 선행 데이터: 상태별 Task 4개와 보관 Task 1개 (API).
+- 흐름: 보드 → 카드 드래그 "진행 중" → "완료" → 키보드 대안 (카드 포커스 → "상태 변경" 메뉴 → 상태 선택, FR-064) 으로 다른 카드 상태 변경 → 새로고침 → 리스트 뷰 확인 → (P1 기능) 전환 규칙을 켠 프로젝트에서 금지 전환 시도.
+- 검증 포인트: 열 = 활성 상태 (이름은 현재 언어) · 이동이 새로고침 뒤에도 유지 · 리스트에서도 같은 상태 (뷰 일관성) · `completedAt` 설정 (API) · 보관 Task 미표시 · 금지 전환 → `TRANSITION_NOT_ALLOWED` 안내 + 카드 원위치 (FR-348).
+- 언어: ko·en.
+
+#### E2E-08 간트에서 일정 변경
+- 선행 데이터: 일정이 있는 Task 3개, 일정 없는 Task 1개, 의존성 1개 (API).
+- 흐름: 막대 이동·길이 변경 (상호작용은 ADR-009 확정 후) → 키보드 대안 (막대 포커스 → Enter → 날짜 대화상자 → 저장, FR-104) → 시작 > 마감 입력 → 의존 관계와 어긋나게 이동.
+- 검증 포인트: API 의 `startDate`·`dueDate` = 화면 · `INVALID_SCHEDULE` 메시지와 막대 원위치 (FR-348) · 의존 관계 어긋남은 저장되고 경고 (아이콘 + 텍스트) 만 표시 (`warnings` 의 `DEPENDENCY_SCHEDULE_CONFLICT`) · 일정 없는 Task 는 미배치 목록 (`getTimeline`) · 브라우저 시간대 `America/Los_Angeles` 실행에서도 같은 날짜 (하루 밀림 없음).
+- 언어: ko.
+
+#### E2E-09 마일스톤 및 의존성 관리
+- 선행 데이터: 프로젝트 MANAGER 인 사용자 (흐름의 행위자), Task 3개 (A, B, C), 마일스톤 M2 와 거기에 연결된 Task X — API.
+- 흐름: 마일스톤 M1 생성 (MANAGER) → Task 2개 연결 → M2 에 연결된 X 를 M1 에 연결 시도 → 안내에 따라 X 를 M2 에서 해제한 뒤 M1 에 연결 → 의존성 A→B, B→C 추가 → C→A 시도 → 의존성 삭제.
+- 검증 포인트: X 연결 시도는 `TASK_ALREADY_IN_MILESTONE` 안내로 거부되고 X 는 **M2 에 그대로** (자동으로 옮기지 않는다 — D-047, AC-124 — API 재조회. 여러 Task 를 함께 보낸 요청의 원자성은 §13.6 통합 테스트) · 해제 후 연결하면 X 가 M1 에 연결 (UI 는 해제→연결을 한 번에 안내 — D-047) · 마일스톤 진행 표시 (`taskCounts.progress`) · 간트에 마일스톤 마커 (FR-126) · C→A 는 `DEPENDENCY_CYCLE` 메시지와 함께 거부되고 기존 의존성 유지 (API) · 삭제 후 API 반영.
+- 언어: ko.
+
+#### E2E-10 댓글 및 파일 첨부
+- 선행 데이터: 프로젝트에 A (MANAGER), B (MEMBER), C (VIEWER), Task 1개 — API.
+- 흐름: A 댓글 → B 답글 → (답글에 답글 UI 없음) → A 수정 ("수정됨" 표시) → B 화면에 A 댓글 수정 메뉴 없음 → PNG 첨부·미리보기 → PDF 첨부·다운로드 → `.html`·`.svg` 첨부 시도 → C 가 자기 댓글에 첨부 → 댓글 삭제.
+- 검증 포인트: 작성자 표시 정확 · `<script>alert(1)</script>` 댓글이 텍스트로 보이고 `dialog` 이벤트 없음 · 다운로드 파일 이름 (한글)·크기 일치 (`download.suggestedFilename()`) · 차단 형식 → `FILE_TYPE_NOT_ALLOWED` 메시지 · PDF 에는 미리보기 버튼 없음 (`previewable=false`) · 삭제 후 "삭제된 댓글" 자리표시·답글 유지 · C: 미리보기 가능, Task 첨부 업로드 컨트롤 없음 (API 강제 시 403 `ACCESS_DENIED`), 자기 댓글 첨부는 가능.
+- 언어: ko.
+
+#### E2E-11 지연 업무 대시보드 확인
+- 선행 데이터: 먼저 `GET /dashboard/overview` 로 U (시간대 `Asia/Seoul`) 의 `today`·`dueSoonDays` 를 읽고, 그 값 기준으로 U 담당 Task — 지연 (`today − 3`) 1, 마감 임박 (`today + 1`) 1, `today − 3` 이지만 DONE 1, CANCELLED 1, 보관된 지연 1. U 가 접근할 수 없는 프로젝트 (다른 사용자 소유) 의 지연 Task.
+- 흐름: 대시보드 → 지연 업무 → 항목 → Task 상세.
+- 검증 포인트: 지연 1건·임박 1건 (DONE·CANCELLED·보관·비접근 제외) · 지연·임박 표시가 텍스트 라벨 + 아이콘 (FR-262) · 진행률 = 시드로 계산한 값 · 비접근 프로젝트의 이름·Task 제목이 화면 텍스트에 없음 · 화면 수치 = API 수치.
+- 날짜: 서버 시계를 조작하지 않는다 (§3.2). 경계 (`today`·`today + dueSoonDays`·그 다음 날) 는 통합 테스트가 맡는다.
+- 언어: ko.
+
+#### E2E-12 권한 없는 리소스 접근 시도
+- 선행 데이터: A 의 팀 워크스페이스·프로젝트·Task·첨부. B = 다른 워크스페이스 사용자, N = 같은 워크스페이스 비구성원, V = VIEWER.
+- 흐름: B·N 이 A 의 프로젝트·Task URL 을 직접 입력 → (Phase 6 확장) 첨부 다운로드 URL 직접 요청 → 로그아웃 상태로 보호 URL → 로그인 후 원래 URL 복귀 → `returnTo` 에 외부 주소를 넣은 로그인 URL → V 가 Task 편집 시도.
+- 검증 포인트: "찾을 수 없거나 접근 권한이 없습니다" 화면이 존재하지 않는 ID 의 화면과 같음 (FR-347) · 다운로드 404 `RESOURCE_NOT_FOUND` · 비로그인 → 로그인 화면, 로그인 뒤 접근 가능한 원래 URL 로 복귀 · 외부 `returnTo` (`https://evil.example`, `//evil.example`) 는 대시보드로 (V-15) · V: 편집 컨트롤 숨김·비활성, API 강제 요청 → 403 `ACCESS_DENIED` 안내 · 자동 감시 (일부러 일으킨 4xx 는 제외 목록).
+- 언어: ko·en.
+
+#### E2E-13 영어로 전환 후 주요 흐름 실행
+- 선행 데이터: 새 사용자 (ko 기본).
+- 흐름: 계정 설정에서 English 선택 (`updateCurrentUser`, 새로고침 없이 즉시 전환 — FR-323) → 새로고침·재로그인 후 유지 확인 → 프로젝트 생성 → Task 생성 (담당자·마감일) → 칸반 상태 변경 → 댓글 → 대시보드 → 한국어로 복귀.
+- 검증 포인트: 화면 크롬에 한글·번역 키 원문 없음 (§10 I-8) · 날짜·숫자가 en 형식 · 상태 이름 = `nameEn` · 서버 오류 코드의 영어 메시지 (일부러 `INVALID_SCHEDULE` 을 유발) · 한국어 복귀 정상.
+- 언어: en (전환 흐름 자체가 검증 대상).
+
+## 6. 보안 부정 테스트 매트릭스
+
+구현: `com.taskflow.security` (security-reviewer). 행 = 데이터 (행위자 × 기대값) 로 둔 파라미터화 테스트 — 오퍼레이션이 늘면 행만 추가한다 (NFR-001). 행은 계약의 `operationId` 로 적고, 프로젝트·워크스페이스 범위의 **모든** 오퍼레이션을 덮는다 (계약 88개 기준). 역할별 허용 동작은 계약 오퍼레이션 설명과 결정 (D-013a·D-039·D-044·D-047) 을 따른다 — 이전 판의 미확정 셀 (`❓`) 은 모두 확정됐다.
+
+### 6.1 행위자와 공통 규칙
+
+| 기호 | 행위자 | 만드는 법 |
+|---|---|---|
+| ANON | 비로그인 | 세션 없음. **유효한 CSRF 토큰은 가진다** (`getCsrfToken` 은 `security: []`) — 그래야 403 `CSRF_INVALID` 가 아니라 401 `AUTHENTICATION_REQUIRED` 를 검증한다 |
+| OTHER | 다른 워크스페이스 사용자 | 별도 가입자. 자기 워크스페이스에서는 OWNER — 권한이 "약해서" 가 아니라 "다른 곳" 이라서 막힘을 보인다 |
+| NONMEM | 같은 워크스페이스 비구성원 | 대상 워크스페이스 `MEMBER` 역할, 대상 프로젝트 구성원 행 없음. OWNER·ADMIN 은 암묵적 MANAGER 이므로 이 칸에 쓰면 안 된다 (D-013) |
+| VIEWER · MEMBER · MANAGER | 프로젝트 역할 | 워크스페이스 `MEMBER` + 명시적 프로젝트 역할 |
+| (보조) WS-ADMIN | 워크스페이스 OWNER/ADMIN, 프로젝트 비구성원 | 암묵적 MANAGER 확인용 — M-03·M-04·M-06·M-17·M-19·M-35·M-36 에서 MANAGER 와 같은 결과여야 한다. 단 `listProjectMembers` 에 나타나지 않고 담당자로 지정되지 않는다 (422 `ASSIGNEE_NOT_ALLOWED`, TS-02) |
+
+| 셀 | 뜻 |
+|---|---|
+| `401` | 401 `AUTHENTICATION_REQUIRED` |
+| `404` | 404 `RESOURCE_NOT_FOUND` — 존재 은닉 |
+| `403` | 403 `ACCESS_DENIED` |
+| `2xx` | 그 오퍼레이션의 계약상 성공 코드 (200/201/204) |
+| `제외` / `포함` | 목록·집계는 200 이지만 대상 항목이 `items`·건수·`totalElements` 에 없어야 / 있어야 한다 |
+| `—` | 해당 없음 |
+| `(D-nnn)` | 그 셀의 값을 확정한 결정 — 테스트 코드에 같은 ID 를 주석으로 남긴다 |
+
+모든 셀에 적용하는 규칙:
+1. **상태 코드 + 계약 오류 `code`** 를 함께 단언한다 (경로 오타로 생긴 404 와 구분).
+2. **대조군**: 부정 셀마다 같은 요청이 MANAGER (또는 소유자) 에게는 성공함을 같은 테스트에서 확인한다.
+3. **부작용 없음**: 쓰기가 거부된 뒤 대상을 다시 읽어 `version`·내용 불변, 활동 이력·알림 증가 없음.
+4. **존재 은닉 동일성**: 404 셀의 응답 본문 = 존재하지 않는 무작위 UUID 요청의 404 본문 (`traceId`·`instance` 제외, NFR-002).
+5. **권한 변경 즉시 반영**: 역할 강등·구성원 제거 직후 **같은 세션**의 다음 요청부터 새 권한이 적용된다 (세션에 권한을 캐시하지 않는다).
+
+### 6.2 프로젝트 범위 리소스 (M)
+
+| # | 리소스 · 동작 | 오퍼레이션 | ANON | OTHER | NONMEM | VIEWER | MEMBER | MANAGER |
+|---|---|---|---|---|---|---|---|---|
+| M-01 | 프로젝트 읽기 | `getProject` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-02 | 프로젝트 목록 | `listProjects` | 401 | 제외 | 제외 | 포함 | 포함 | 포함 |
+| M-03 | 프로젝트 수정 | `updateProject` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-04 | 프로젝트 보관·복원 | `archiveProject`·`restoreProject` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-05 | 프로젝트 구성원 목록 | `listProjectMembers` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-06 | 구성원 추가·역할 변경·제거 (타인) | `addProjectMember`·`updateProjectMember`·`removeProjectMember` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-07 | 본인 탈퇴 | `removeProjectMember` (자기 자신) | 401 | — | — | 2xx | 2xx | 2xx³ |
+| M-08 | Task 읽기 | `getTask` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-09 | Task 목록 | `listTasks` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-10 | Task 생성 | `createTask` | 401 | 404 | 404 | 403 | 2xx | 2xx |
+| M-11 | Task 수정 (필드·상태·일정·참여자) | `updateTask`·`changeTaskStatus`·`changeTaskSchedule`·`replaceTaskParticipants` | 401 | 404 | 404 | 403¹ | 2xx | 2xx |
+| M-12 | Task 보관·복원 | `archiveTask`·`restoreTask` | 401 | 404 | 404 | 403 | 2xx (D-039) | 2xx |
+| M-13 | 의존성 목록 | `listTaskDependencies` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-14 | 의존성 추가·삭제 | `addTaskDependency`·`removeTaskDependency` | 401 | 404 | 404 | 403 | 2xx | 2xx |
+| M-15 | 활동 이력 | `listTaskActivities` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-16 | 워크플로 상태·전환 규칙 조회 | `listWorkflowStatuses`·`getWorkflowTransitions` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-17 | 상태 생성·수정·보관, 전환 규칙 교체 | `createWorkflowStatus`·`updateWorkflowStatus`·`archiveWorkflowStatus`·`replaceWorkflowTransitions` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-18 | 필드 정의 목록 | `listCustomFields` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-19 | 필드 정의·옵션 관리 | `createCustomField`·`updateCustomField`·`archiveCustomField`·`restoreCustomField`·`createCustomFieldOption`·`updateCustomFieldOption`·`archiveCustomFieldOption` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-20 | 댓글 목록 | `listComments` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-21 | 댓글 작성 (답글 포함) | `createComment` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-22 | 댓글 수정 — 본인 것 | `updateComment` | 401 | — | 404² | 2xx | 2xx | 2xx |
+| M-23 | 댓글 수정 — 타인 것 | `updateComment` | 401 | 404 | 404 | 403 | 403 | **403** |
+| M-24 | 댓글 삭제 — 본인 것 | `deleteComment` | 401 | — | 404² | 2xx | 2xx | 2xx |
+| M-25 | 댓글 삭제 — 타인 것 | `deleteComment` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-26 | 첨부 목록 | `listTaskAttachments` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-27 | 첨부 미리보기 (래스터 이미지) | `previewAttachment` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-28 | 첨부 다운로드 | `downloadAttachment` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-29 | 첨부 업로드 — Task | `uploadTaskAttachment` | 401 | 404 | 404 | 403 | 2xx | 2xx |
+| M-30 | 첨부 업로드 — 본인 댓글 | `uploadCommentAttachment` | 401 | 404 | 404 | 2xx (D-044) | 2xx | 2xx |
+| M-31 | 첨부 업로드 — 타인 댓글 | `uploadCommentAttachment` | 401 | 404 | 404 | 403 | 403 | **403** (D-044) |
+| M-32 | 첨부 삭제 — 본인이 올린 것 | `deleteAttachment` | 401 | — | 404² | 2xx | 2xx | 2xx |
+| M-33 | 첨부 삭제 — 남이 올린 것 | `deleteAttachment` | 401 | 404 | 404 | 403 | 403 | 2xx |
+| M-34 | 마일스톤 목록 | `listMilestones` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-35 | 마일스톤 생성·수정 (완료 처리 포함) | `createMilestone`·`updateMilestone` | 401 | 404 | 404 | 403 | 403 (D-047) | 2xx |
+| M-36 | 마일스톤 보관·복원 | `archiveMilestone`·`restoreMilestone` | 401 | 404 | 404 | 403 | 403 (D-047) | 2xx |
+| M-37 | 마일스톤에 Task 연결·해제 | `linkMilestoneTasks`·`unlinkMilestoneTask` | 401 | 404 | 404 | 403 | 2xx (D-047) | 2xx |
+| M-38 | 보드·타임라인 | `getBoard`·`getTimeline` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-39 | 프로젝트 대시보드 | `getProjectDashboard` | 401 | 404 | 404 | 2xx | 2xx | 2xx |
+| M-40 | 개인 대시보드 | `getDashboardOverview`·`listMyTasks`·`listOverdueTasks` | 401 | 제외 | 제외 | 포함 | 포함 | 포함 |
+
+¹ 참여자로 등록된 VIEWER 도 403 (참여는 권한을 주지 않는다).
+² 예전에 구성원으로서 쓴 댓글·올린 첨부의 주인이 프로젝트에서 제거된 경우 — 주인이어도 접근 권한이 없으면 404.
+³ 프로젝트 소유자면 422 `PROJECT_OWNER_NOT_MANAGER` — 먼저 `updateProject` 의 `ownerId` 로 다른 명시적 MANAGER 에게 넘긴다 (D-019b). 소유자는 항상 명시적 MANAGER 이므로 "마지막 MANAGER" 를 따로 막는 오류 코드는 없다 (D-039 — 계약에서 삭제). 소유자가 아닌 MANAGER 의 탈퇴는 2xx.
+- 보관된 Task·프로젝트에 대한 쓰기는 권한과 별개로 409 (TS-12). 삭제된 댓글에 대한 수정·첨부는 409 `COMMENT_DELETED`.
+
+### 6.3 워크스페이스·알림 (행위자 구성이 다른 리소스)
+
+워크스페이스·팀 (W) — 열은 워크스페이스 역할:
+
+| # | 동작 | 오퍼레이션 | ANON | OTHER | WS MEMBER | WS ADMIN | WS OWNER |
+|---|---|---|---|---|---|---|---|
+| W-01 | 목록 | `listWorkspaces` | 401 | 제외 | 포함 | 포함 | 포함 |
+| W-02 | 단건 읽기 | `getWorkspace` | 401 | 404 | 2xx | 2xx | 2xx |
+| W-03 | 이름·설명 수정 | `updateWorkspace` | 401 | 404 | 403 | 2xx | 2xx |
+| W-04 | 구성원 목록 | `listWorkspaceMembers` | 401 | 404 | 2xx | 2xx | 2xx |
+| W-05 | 구성원 추가 (ADMIN·MEMBER 역할) | `addWorkspaceMember` | 401 | 404 | 403 | 2xx | 2xx |
+| W-06 | 역할 변경 MEMBER↔ADMIN | `updateWorkspaceMember` | 401 | 404 | 403 | 2xx | 2xx |
+| W-07 | OWNER 부여·OWNER 인 구성원의 변경·제거 | `addWorkspaceMember`·`updateWorkspaceMember`·`removeWorkspaceMember` | 401 | 404 | 403 | 403 | 2xx |
+| W-08 | 구성원 제거 (타인, OWNER 아님) | `removeWorkspaceMember` | 401 | 404 | 403 | 2xx | 2xx |
+| W-09 | 본인 탈퇴 | `removeWorkspaceMember` (자기 자신) | 401 | — | 2xx⁴ | 2xx⁴ | 2xx⁴ |
+| W-10 | 마지막 OWNER 강등·제거 | `updateWorkspaceMember`·`removeWorkspaceMember` | — | — | — | — | 422 `LAST_OWNER_REQUIRED` |
+| W-11 | 프로젝트 생성 | `createProject` (본문 `workspaceId`) | 401 | 404 | 2xx (D-039) | 2xx | 2xx |
+| W-12 | 팀·팀 구성원 목록 | `listTeams`·`listTeamMembers` | 401 | 404 | 2xx | 2xx | 2xx |
+| W-13 | 팀 생성·수정·팀 구성원 관리 | `createTeam`·`updateTeam`·`addTeamMember`·`removeTeamMember` | 401 | 404 | 403 | 2xx | 2xx |
+| W-14 | 타인의 PERSONAL 워크스페이스 읽기·그 안에 생성 | `getWorkspace`·`createProject` | 401 | 404 | — | — | — |
+| W-15 | 자기 PERSONAL 워크스페이스에 구성원 추가·역할 변경·제거, 팀 생성 | `addWorkspaceMember`·`updateWorkspaceMember`·`removeWorkspaceMember`·`createTeam` | — | — | — | — | 422 `PERSONAL_WORKSPACE_RESTRICTED` |
+
+⁴ 마지막 OWNER 면 422 `LAST_OWNER_REQUIRED`, 어떤 프로젝트의 소유자면 422 `PROJECT_OWNER_NOT_MANAGER` (먼저 소유권 이전 — D-019b). 탈퇴·제거는 한 트랜잭션이다 (D-019a·D-041 P-03 — E-17 로 원자성 확인): 그 워크스페이스의 모든 프로젝트 (보관된 프로젝트 포함) 에서 **보관된 Task 를 포함해** 담당 해제 → 참여 삭제 → 그 사람을 가리키는 USER 필드 값 삭제 → 프로젝트 멤버십 삭제, 팀 구성원 삭제, 그다음 워크스페이스 멤버십 삭제. 바뀐 Task 마다 `version` 증가·활동 이력 `cause = MEMBER_REMOVED` (`actor` = 제거한 사람, 본인 탈퇴면 본인). 픽스처에 USER 필드 값·보관 Task·보관 프로젝트를 반드시 넣는다 (§13.4·§13.5).
+
+알림 (N) — 알림은 수신자 소유:
+
+| # | 동작 | 오퍼레이션 | ANON | 다른 사용자 | 수신자 |
+|---|---|---|---|---|---|
+| N-01 | 목록 | `listNotifications` | 401 | 타인 알림 제외 | 본인 것만, `createdAt desc, id desc` 고정 (D-048 A-22) |
+| N-02 | 미읽음 수 | `getUnreadNotificationCount` | 401 | 타인 알림 미포함 | 본인 것만 |
+| N-03 | 읽음 처리 | `markNotificationRead` | 401 | 404 | 204 (이미 읽었어도 204) |
+| N-04 | 모두 읽음 | `markAllNotificationsRead` | 401 | 타인 알림 불변 | 요청 시점까지의 본인 것만 |
+| N-05 | 접근을 잃은 프로젝트의 기존 알림 | `listNotifications`·`getUnreadNotificationCount` | — | — | 목록·미읽음 수에서 제외 |
+
+### 6.4 CSRF (C) — D-012, 계약 `csrfHeader`
+
+| # | 요청 | 기대 |
+|---|---|---|
+| C-01 | 세션 있음, `X-XSRF-TOKEN` 헤더 없음 — 계약 보안 요구의 **모든 대안에 `csrfHeader` 가 있는 오퍼레이션 전부** (P-18 교차 검증) | 403 `CSRF_INVALID`, 부작용 없음 |
+| C-02 | 쿠키 `XSRF-TOKEN` 과 헤더 값 불일치 | 403 `CSRF_INVALID` |
+| C-03 | 다른 세션 (사용자 B) 에서 받은 토큰을 A 의 쿠키와 함께 전송 | 403 `CSRF_INVALID` |
+| C-04 | `register`·`login`·`logout`·`requestPasswordReset`·`confirmPasswordReset` — 토큰 없음 | 403 `CSRF_INVALID` (로그인·로그아웃 포함). 로그아웃은 **세션이 없어도** 토큰이 없으면 403, 토큰이 있으면 204 (인증 불필요 공개 경로, CSRF 는 필요 — D-048 A-03) |
+| C-05 | 로그인 전에 받은 토큰을 로그인 후 사용 | 403 `CSRF_INVALID` (토큰 교체). 로그인 후 `getCsrfToken` 으로 받은 새 토큰은 2xx |
+| C-06 | multipart 업로드 — 토큰 없음 | 403 `CSRF_INVALID` |
+| C-07 | GET·HEAD·OPTIONS — 토큰 없음 | CSRF 로 거부되지 않는다 |
+
+### 6.5 세션·계정 (S) — D-012
+
+| # | 검사 | 기대 |
+|---|---|---|
+| S-01 | 로그인 응답의 `TASKFLOW_SESSION` 쿠키 속성 | `HttpOnly`, `SameSite=Lax`, `Path=/`. 개발 기본은 `Secure` 없음, `TASKFLOW_COOKIE_SECURE=true` 컨텍스트에서 `Secure` (별도 컨텍스트 — E-7 예외로 기록, NFR-003) |
+| S-02 | 세션 고정 | 로그인·가입 전 세션 ID ≠ 후 세션 ID, 이전 세션 ID 로 인증 요청 401 `AUTHENTICATION_REQUIRED` (NFR-005) |
+| S-03 | 로그아웃 | 이전 쿠키로 `getCurrentUser` 401, 세션 행 삭제, 세션 쿠키 삭제 응답, 감사 로그 (로그인 상태였을 때만 — D-027a). **세션 없이 (유효 CSRF 토큰만 있는) 로그아웃도 204** (멱등 — 계약 `logout` 의 보안 대안 `[{csrfHeader}]`, D-048 A-03), 만료된 세션 쿠키로도 204. 토큰 없는 로그아웃은 C-04 대로 403 |
+| S-04 | 비밀번호 재설정 확정 후 | 그 사용자의 **모든** 세션 (브라우저 2개) 401, 다른 사용자 세션 유지, 감사 로그, 자동 로그인 없음, 새 비밀번호 로그인 2xx·옛 비밀번호 401 `INVALID_CREDENTIALS` |
+| S-05 | 유휴 만료 설정 | 저장된 세션의 최대 비활성 간격 = `TASKFLOW_SESSION_TIMEOUT` (60m = 3600초) — 60분을 기다리지 않고 저장값을 단언. 화면은 401 수신 시 로그인 화면 + "세션 만료" 안내 (FR-309, RTL) |
+| S-06 | 권한 변경 즉시 반영 | §6.1 규칙 5 |
+| S-07 | 세션 ID·쿠키 값 비노출 | 응답 본문·캡처한 로그에 세션 ID 없음 |
+| S-08 | 재설정 토큰 | 요청은 항상 202 + 같은 본문 (존재·비존재 이메일). DB 에는 원문이 아닌 SHA-256 해시만. 만료 시각이 지난 토큰 행·두 번째 사용·위조 토큰 → 모두 **400** `PASSWORD_RESET_TOKEN_INVALID` (구분하지 않고 같은 본문). **링크의 토큰은 URL fragment** (D-044): 가짜 `EmailSender` 가 받은 링크가 `TASKFLOW_APP_BASE_URL` 로 시작하고 토큰이 `#token=` 뒤에만 있다 — 경로·쿼리 (`?token=`) 에 토큰이 없다. 메일은 **커밋 뒤** 보낸다 (D-044) — 요청 트랜잭션이 실패하면 메일이 없다. 토큰·링크가 로그에 없음 (받은 링크의 토큰으로 캡처 로그를 검색). 메일은 수신자 로케일 (FR-327) |
+| S-09 | 비밀번호 변경 (`changePassword`) | 현재 비밀번호 불일치 → **400** `CURRENT_PASSWORD_MISMATCH` (`fieldErrors[].field = currentPassword`, 401 아님 — 세션은 유효하다). 성공 → **현재 세션을 뺀** 그 사용자의 모든 세션 무효화, 감사 로그. 레이트 리밋 `password-change:account` (R-05) |
+| S-10 | 비밀번호 정책 (`register`·`changePassword`·`confirmPasswordReset`) | 8자 미만·64자 초과 → 400 `VALIDATION_FAILED` (`TOO_SHORT`·`TOO_LONG`). UTF-8 72바이트 초과 (예: 한글 25자 = 75바이트) 또는 이메일과 같음 → **400** `PASSWORD_POLICY_VIOLATION`. 경계: 한글 24자 (72바이트) 는 통과 |
+
+### 6.6 레이트 리밋 (R) — D-012, D-031, D-044, D-047
+
+키와 기본 한도 (D-047 — 모두 **설정값**, 고정 창, 단일 인스턴스 인메모리 — D-031). 초과하면 429 `RATE_LIMITED` + `Retry-After` (양의 정수 초):
+
+| 키 | 오퍼레이션 | 기본 한도 |
+|---|---|---|
+| `login:ip` | `login` | 20회 / 10분 |
+| `login:account` | `login` | 5회 / 15분 |
+| `register:ip` | `register` | 10회 / 1시간 |
+| `reset:ip` | `requestPasswordReset` | 10회 / 1시간 |
+| `reset:account` | `requestPasswordReset` | 3회 / 1시간 |
+| `password-change:account` | `changePassword` | 5회 / 15분 (D-044 추가) |
+| `member-add:actor` | `addWorkspaceMember` | 30회 / 10분 (D-013a 의 가입 여부 노출 완화) |
+
+| # | 검사 | 기대 |
+|---|---|---|
+| R-01 | 로그인 실패 — 계정 키 `login:account` | 한도 (테스트는 설정에서 읽는다 — 숫자 하드코딩 금지) 를 넘긴 다음 요청 429 `RATE_LIMITED` + `Retry-After` (양의 정수 초) |
+| R-02 | 계정 키 정규화 | `User@Example.COM ` 과 `user@example.com` 이 같은 카운터 (우회 방지) |
+| R-03 | 존재하지 않는 계정 | 같은 한도·같은 응답 (계정 열거 방지, NFR-007) |
+| R-04 | IP 키 `login:ip` | 서로 다른 계정, 같은 `remoteAddr` → IP 한도. `X-Forwarded-For` 를 바꿔도 키가 바뀌지 않는다 (신뢰 프록시 설정이 없을 때) |
+| R-05 | 가입·재설정·비밀번호 변경 | `register:ip`, `reset:ip`, `reset:account`, `password-change:account` 각각 한도 초과 → 429. `reset:account` 는 정규화한 **제출 이메일** 기준 (가입 여부와 무관 — D-049, R-11). `password-change:account` 는 계정 (세션 사용자) 기준 — 같은 사용자의 다른 세션에서 보내도 같은 카운터 |
+| R-06 | 창 경계 | 단위 테스트 (`MutableClock`) 로 창 끝에서 초기화·직전까지 유지 — 통합에서 시계를 움직이지 않는다 (NFR-008) |
+| R-07 | 실패 기록의 트랜잭션 | 로그인 실패 감사 로그 (D-027) 가 401 응답 경로에서도 커밋된다 — "보안 조치 + 예외" 롤백 함정 (Forge) |
+| R-08 | 429 응답 형태 | problem+json, 남은 시도 수 같은 내부 정보 미노출 |
+| R-09 | 워크스페이스 구성원 추가 — 행위자 키 `member-add:actor` | 같은 OWNER/ADMIN 이 한도를 넘겨 추가하면 다음 요청 429 (다른 워크스페이스로 바꿔도 같은 카운터 — 키는 행위자). 가입되지 않은 이메일 (422 `USER_NOT_REGISTERED`) 시도도 센다 — 가입 여부 탐색을 막는 것이 목적이다 (D-013a). 다른 행위자의 카운터는 영향 없음 |
+| R-11 | 재설정 요청의 가입 여부 비노출 (D-049 — security-reviewer 검토 항목) | 가입한 이메일과 가입하지 않은 이메일로 같은 수의 `requestPasswordReset` 을 보내면 **같은 번째 요청에서** 429 가 시작되고, 그때까지의 202 응답과 429 응답의 상태·`Retry-After`·본문 (`traceId`·`instance` 제외) 이 서로 같다. 대소문자·공백만 다른 제출 (`User@Example.COM `) 도 같은 카운터. 가입한 쪽에만 메일이 간다 (가짜 `EmailSender`) — 응답으로는 구별되지 않는다 |
+| R-10 | 기본 한도 = D-047 | 설정을 지정하지 않은 컨텍스트에서 7개 키의 한도·창이 위 표와 같은지 단언하는 설정 테스트 1개 (E2E 용 상향 설정 — §3.4 — 이 기본값을 바꾸지 않았는지도 함께) |
+
+### 6.7 파일 업로드 공격 입력 (U) — D-025, 계약 `uploadTaskAttachment`·`uploadCommentAttachment`
+
+| # | 입력 | 기대 |
+|---|---|---|
+| U-01 | 확장자 위조: `photo.png` 인데 내용은 HTML | **415** `FILE_TYPE_NOT_ALLOWED` (바이트 판별) |
+| U-02 | Content-Type 위조: 파트 `image/png` + PDF 바이트 | 저장 형식 = 감지값 PDF (클라이언트 값 무시), `previewable=false`, preview → **422** `PREVIEW_NOT_SUPPORTED` |
+| U-03 | SVG (`<svg onload=…>`) | **415** `FILE_TYPE_NOT_ALLOWED` |
+| U-04 | HTML, JS, 셸 스크립트 (`#!/bin/sh`), 실행 파일 (MZ·ELF 헤더) | **415** `FILE_TYPE_NOT_ALLOWED`. 요청 자체가 multipart 가 아닌 415 `UNSUPPORTED_MEDIA_TYPE` (U-17) 와 코드로 구분된다 |
+| U-05 | 다중 형식 (GIF + JS) | 허용되더라도 preview 응답 `nosniff` + CSP `sandbox; default-src 'none'`, download 는 `attachment` |
+| U-06 | 경로 탐색 파일명: `../../etc/passwd`, `..\..\win.ini`, 절대 경로, `a.png%00.html`, NUL·제어 문자, RTL 문자 (`U+202E`) | 저장 키는 서버 UUID — 저장소 루트 밖에 생긴 파일 0 (임시 저장소 디렉터리 전수 확인). 저장된 `fileName` 에 `/`·`\`·제어 문자 (유니코드 Cc) 가 없다 (U-18), `Content-Disposition` 에 제어 문자·개행 없음. `U+202E` 는 서식 문자 (Cf) 라 계약상 **지우지 않는다** — `fileName` 에 남는 것을 확인하고, 화면에서 확장자를 위장해 보이는지 (예: `invoice<U+202E>fdp.exe`) 는 security-reviewer 검토 항목 (§16.1 Q-19) |
+| U-07 | 파일명 CRLF 헤더 주입 (`a\r\nSet-Cookie: x=y.png`) | 응답 헤더 주입 없음 |
+| U-08 | 크기: 정확히 20MB | 201 — multipart 봉투 때문에 413 이 나면 결함 (D-025). **실제 HTTP** 로 (E-10) |
+| U-09 | 크기: 20MB + 1바이트 | 413 `PAYLOAD_TOO_LARGE` — 실제 HTTP |
+| U-10 | 빈 파일 (0바이트) / `file` 파트 없음 / 깨진 multipart | 빈 파일·파트 없음 → 400 `VALIDATION_FAILED` (`fieldErrors[].field = file`, `REQUIRED` — README §16.1, D-048 A-20), 메타데이터 행·저장 파일 0. 구조가 깨진 multipart → 400 `MALFORMED_REQUEST` — **현재 구현은 500** 이고 Phase 6 에서 고친다 (D-049) — 그 전까지 이 셀은 Phase 6 게이트 항목이다 |
+| U-11 | 이미지 디코드 폭탄 (헤더상 50000×50000 PNG) | 크기 상한 검사를 구현하면 거부. 구현하지 않았으면 "미검증" 으로 보고 (D-025 "검토") |
+| U-12 | 한글 파일명 `보고서 최종.pdf` | 다운로드 `filename*=UTF-8''…` 로 원래 이름 복원 |
+| U-13 | 다른 Task 의 댓글에 첨부 (경로·대상 불일치를 만드는 조작) | 앱이 거부 + DB 복합 FK `(comment_id, task_id)` 최후 방어 |
+| U-14 | 보관된 Task (와 그 댓글) 에 업로드·첨부 삭제 | 409 `TASK_ARCHIVED`. 삭제된 댓글에 업로드 → 409 `COMMENT_DELETED` |
+| U-15 | 저장소 쓰기 실패를 강제 (선택 — 저장소 설계에 따라) | 메타데이터 행과 파일이 어긋나지 않음 (둘 다 없거나 정리 정책대로) — 결과를 기록 |
+| U-16 | 20MB 업로드 중 서버 힙 | 파일 전체를 힙에 올리지 않는 스트리밍 저장 (NFR-125) — 코드 검토 + U-08 실행 |
+| U-17 | multipart 가 아닌 요청 (`application/json`) | 415 `UNSUPPORTED_MEDIA_TYPE` |
+| U-18 | 파일명 정규화 (D-048 A-20, 계약 `uploadTaskAttachment` 의 순서 ①~⑤ — 저장 키와 무관한 표시·다운로드 이름, AC-233) | ① NFC (NFD `한글.pdf` → 응답 `fileName` 이 NFC) ② 경로 구분자 (`/`·`\`) 와 제어 문자 (Cc — U+0000–U+001F·U+007F–U+009F) 제거 ③ 앞뒤 공백 제거 ④ 비면 (`"   "`, `"///"`, `"\u0007"`) 400 `VALIDATION_FAILED` (`field = file`, `INVALID_VALUE`) ⑤ 255자 (코드 포인트) 초과는 **확장자를 보존해** 기본 이름 쪽을 자른다 — 오류 아님: 300자 + `.pdf` → 255자이고 `.pdf` 로 끝남 · 4바이트 문자 (😀) 로 채운 이름도 코드 포인트로 255 · 맨 앞 `.` 은 확장자가 아니다 (`.` + 300자 → 앞에서부터 255자) · 확장자만으로 255자를 넘으면 앞에서부터 255자. 다운로드 `filename*` 도 같은 이름. 경로가 섞인 이름은 구분자 **문자만** 지운다 — `..\..\notes.txt` → `....notes.txt` (마지막 경로 요소만 남기는 것이 아니다 — 계약 ②, AC-233(d)) |
+| U-19 | 첨부 개수 상한 (D-048 A-23 — 계약은 **삭제되지 않은** 첨부를 센다) | Task 첨부는 **그 Task 의 댓글 첨부를 포함해** 100개: 99개 (Task 90 + 댓글 9) 에서 Task 첨부 1개 201, 다음 업로드 (Task·댓글 어느 쪽이든) 422 `LIMIT_EXCEEDED`. 댓글 하나의 첨부 10개째 201, 11개째 422. 댓글 첨부 업로드는 댓글 10개·Task 100개를 모두 검사한다. 거부 뒤 메타데이터 행·저장 파일 증가 없음. 하나를 삭제 (소프트) 하면 다시 201 |
+
+### 6.8 입력 검증·정보 노출 (V)
+
+| # | 입력·검사 | 기대 |
+|---|---|---|
+| V-01 | `size=101` | 400 `VALIDATION_FAILED` (`field = size`, `OUT_OF_RANGE`) |
+| V-02 | `page=-1`, `size=0`, 숫자 아닌 값 | 400 `VALIDATION_FAILED` |
+| V-03 | 허용 목록 밖 `sort` (`password,asc`, `title;DROP TABLE tasks`) | 400 `VALIDATION_FAILED` (`field = sort`, `INVALID_VALUE`) — SQL 에 들어가지 않는다 |
+| V-04 | enum 밖 값 (`priority: "CRITICAL"`) | 400 `VALIDATION_FAILED` (`INVALID_VALUE`) |
+| V-05 | 길이 초과 (제목 상한 + 1, 댓글 10,001자, TEXT 필드 5,001자) | 400 `VALIDATION_FAILED` (`TOO_LONG`) |
+| V-06 | UUID 형식이 아닌 **경로** ID (`/tasks/not-a-uuid`, 하이픈 없는 32자, 중괄호) | 404 `RESOURCE_NOT_FOUND`, 없는 리소스와 같은 본문 (D-045 — 500 아님, 형식 정보 비노출). UUID 는 8-4-4-4-12 형식만 받고 대소문자는 구분하지 않는다 (D-049 — 있음: `RequestValidationTest`). 본문·쿼리의 잘못된 UUID 는 400 `VALIDATION_FAILED` (`INVALID_FORMAT`) |
+| V-07 | 깨진 JSON / 잘못된 Content-Type | 400 `MALFORMED_REQUEST` / 415 `UNSUPPORTED_MEDIA_TYPE` |
+| V-08 | 계약에 없는 필드·서버 소유 필드 위조 (`authorId`, `projectId` 이동, `createdAt`, `archivedAt`, `updateWorkflowStatus` 의 `category`) | 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD` — 요청 본문 `additionalProperties: false`) |
+| V-09 | 500 응답 (E-17 트리거로 유발) | `INTERNAL_ERROR` + `traceId` 만 — 스택 트레이스·예외 클래스·SQL·트리거 메시지 카나리·내부 경로 없음 (D-010, NFR-011) |
+| V-10 | 수신 `traceparent`·`X-Trace-Id` | 응답 `traceId` 는 서버가 만든 값 (수신값과 다름) 이고 같은 요청의 로그 줄에 있다 (D-033, NFR-182) |
+| V-11 | 존재 은닉 | §6.1 규칙 4 |
+| V-12 | 민감정보 | 가입·로그인·재설정·비밀번호 변경·업로드 흐름 동안 캡처한 로그 (`OutputCaptureExtension`) 와 저장된 감사 로그·활동 이력에 비밀번호·토큰·세션 ID·쿠키·재설정 링크·파일 내용 없음 (NFR-010, NFR-163) |
+| V-13 | Actuator | `health`·`info` 외 엔드포인트 404, 익명 health 응답에 내부 정보 (DB URL 등) 없음 (NFR-181) |
+| V-14 | 다른 워크스페이스 ID 를 필터로 넘긴 목록 (`listProjects`·`getDashboardOverview` 의 `workspaceId`) | 404 `RESOURCE_NOT_FOUND` — 존재하지 않는 ID 를 넘긴 경우와 같은 응답 |
+| V-15 | 로그인 후 돌아갈 경로 `returnTo` | `https://evil.example`, `//evil.example`, `javascript:` → 대시보드로 (같은 오리진 상대 경로만, FR-310, NFR-016, A-28) — RTL + E2E-12 |
+| V-16 | CORS | 다른 오리진 `Origin` 헤더 요청에 CORS 허용 헤더 없음 (NFR-017) |
+| V-17 | 시간대 설정 (`updateCurrentUser`) | IANA 지역 ID 가 아닌 값·고정 오프셋 (`+09:00`) → 400 `VALIDATION_FAILED` (`INVALID_FORMAT`) |
+| V-18 | 경로는 있으나 지원하지 않는 메서드 | 405 `METHOD_NOT_ALLOWED` + `Allow` 헤더 — 예: `DELETE /teams/{teamId}` (팀 삭제 오퍼레이션 없음 — D-044, AC-016), 대상 불변 |
+| V-19 | 검사 순서 (README §2.2 + D-049 실측: CSRF 403 → 인증 401 → **경로 변수 형식 404 → 쿼리 400 → 본문 400**/413/415 → 리소스 접근 404 → 역할 403 → 409·422) | 한 요청에 두 문제를 겹쳐 앞 단계 코드가 나오는지 대표 사례로 확인: 토큰 없음 + 세션 없음 → 403 `CSRF_INVALID` · 세션 없음 + UUID 가 아닌 경로 → 401 (인증이 경로 형식보다 먼저 — 있음: `RequestValidationTest`) · UUID 가 아닌 경로 + 잘못된 본문 → **404** (경로 형식이 본문보다 먼저 — D-049, Spring 이 파라미터를 선언 순서로 해석) · 비구성원 (UUID 경로) 의 잘못된 본문 → 400 (본문 형식이 리소스 접근 404 보다 먼저) · 비구성원의 비래스터 preview → 404 (422 아님, TS-10) · VIEWER 의 보관 Task 수정 → 403 (409 아님) · 보관 프로젝트 안 보관 Task 쓰기 → 409 `PROJECT_ARCHIVED` (TS-12) |
+
+### 6.9 구현 위치와 Phase
+
+| 묶음 | 클래스 (`com.taskflow.security`) | Phase |
+|---|---|---|
+| W-01 ~ W-10, W-14 ~ W-15 | `WorkspaceAccessSecurityTest` | 2 (탈퇴·제거 연쇄 W-08·W-09 는 계약상 3) |
+| W-11 ~ W-13 | `ProjectAccessSecurityTest`, `TeamAccessSecurityTest` | 3 |
+| M-01 ~ M-12, M-16 (상태 목록) | `ProjectAccessSecurityTest`, `TaskAccessSecurityTest` | 3 |
+| M-16 (전환 규칙) ~ M-19 | `WorkflowStatusAccessSecurityTest`, `CustomFieldAccessSecurityTest` | 4 |
+| M-13 ~ M-14, M-34 ~ M-38 | `TaskAccessSecurityTest` (확장), `MilestoneAccessSecurityTest`, `ViewAccessSecurityTest` | 5 |
+| M-15, M-20 ~ M-33, N, U | `CommentAccessSecurityTest`, `AttachmentAccessSecurityTest`, `AttachmentUploadAttackSecurityTest` (+ 크기 경계는 `attachment.AttachmentUploadLimitHttpIntegrationTest`), `NotificationAccessSecurityTest` | 6 |
+| M-39 ~ M-40 | `DashboardAccessSecurityTest` | 7 |
+| C | 구현됨: `contract.ContractSecurityCrossCheckTest` (P-18 — 모든 비GET 오퍼레이션의 토큰 없음 403 = C-01, P1-T06)·`identity.infrastructure.security.SecurityChainTest` (C-02·C-06·D-012a 기본형). 예정: `CsrfProtectionSecurityTest` (C-03 ~ C-05·C-07 — 실제 로그인 세션이 생기는 Phase 2) | 1 ~ 2 |
+| S | `SessionLifecycleSecurityTest`, `PasswordPolicySecurityTest` | 2 |
+| R | `RateLimitSecurityTest` + 단위 `identity.application.LoginRateLimiterTest` (이름은 구현에 맞춤) | 2 |
+| V | `InputValidationSecurityTest`, `ErrorResponseLeakSecurityTest`, `SensitiveDataLoggingSecurityTest` | 1 부터 오퍼레이션이 생길 때마다 |
+| L (§6.10) | 상한별 통합 테스트 — 리소스 모듈 패키지 (`workspace.WorkspaceLimitIntegrationTest` 등, 보안 패키지 아님) | 그 오퍼레이션의 Phase (2 ~ 6) |
+
+### 6.10 개수 상한 (L) — D-021a, D-047, D-048 A-04·A-23, D-049
+
+페이지 없는 목록의 크기를 묶는 **앱 강제** 상한이다. 보관된 항목을 포함해 돌려주는 목록 (상태·필드·옵션·마일스톤의 `includeArchived`·`archived=true`) 의 **보관분에는 상한이 없다** — 위험 수용 (D-049, P2 에서 필요하면 페이지네이션) 이므로 보관분이 많아도 거부하지 않는지를 대표 사례로 확인한다 (예: 보관된 상태 31개 + 활성 30개인 프로젝트의 `listWorkflowStatuses?includeArchived=true` 200). 상한까지는 성공, 하나 더는 422 `LIMIT_EXCEEDED` (참여자만 계약 `maxItems` 라 400) 이고, 거부 뒤 행 수가 그대로인지 확인한다. 상한까지 채우는 Given 은 `Fixtures` (application API, HTTP 미경유) 로 만든다 (DI-4) — 1,000 단위도 테스트 BCrypt 강도 (P-07) 덕에 수십 초 안일 것으로 보고, 실제 소요를 처음 실행 때 기록한다.
+
+| # | 상한 | 오퍼레이션 | 경계 기대 | Phase |
+|---|---|---|---|---|
+| L-01 | 사용자당 소속 워크스페이스 100 (PERSONAL 포함 — `listWorkspaces` 항목 수 기준, 요구사항 A-39) | `createWorkspace` (생성자), `addWorkspaceMember` (추가되는 사용자) | 100번째 201, 101번째 422 (AC-015) | 2 |
+| L-02 | 워크스페이스 구성원 1,000 | `addWorkspaceMember` | 1,000명째 201, 1,001명째 422 (AC-015) | 2 |
+| L-03 | 워크스페이스당 팀 200 | `createTeam` | 200번째 201, 201번째 422 (AC-016) | 3 |
+| L-04 | 프로젝트 구성원 1,000 | `addProjectMember`, `addProjectMembersFromTeam` (일괄 — 넘치면 한 명도 추가되지 않음, 한 트랜잭션) | 1,000명째 201·200, 넘으면 422 | 3 |
+| L-05 | Task 참여자 50 | `createTask`, `replaceTaskParticipants` | 50명 2xx, 51명 **400** `VALIDATION_FAILED` (`TOO_LONG`) — TS-03 | 3 |
+| L-06 | 프로젝트당 활성 상태 30 (보관된 상태는 세지 않음) | `createWorkflowStatus` | 30번째 201, 31번째 422 (AC-153) | 4 |
+| L-07 | 프로젝트당 활성 필드 50 (D-021a) | `createCustomField`, `restoreCustomField` | 50번째 201, 51번째·50개일 때 복원 422 — TS-13 | 4 |
+| L-08 | 필드당 활성 옵션 100 | `createCustomFieldOption` / `createCustomField` 의 처음 `options` | 옵션 추가: 100번째 201, 101번째 422 / 필드 생성 본문 `options` 101개: **400** `VALIDATION_FAILED` (`TOO_LONG` — 계약 `maxItems: 100`) | 4 |
+| L-09 | 프로젝트당 활성 마일스톤 500 | `createMilestone`, `restoreMilestone` | 500번째 201, 501번째·500개일 때 복원 422 (AC-128) | 5 |
+| L-10 | Task 첨부 100 (댓글 첨부 포함) · 댓글 첨부 10 — 삭제되지 않은 것만 센다 | `uploadTaskAttachment`, `uploadCommentAttachment` | U-19 (AC-234) | 6 |
+| L-11 | 보드·타임라인 **응답** 상한 2,000 (데이터 상한 아님 — D-048 A-04) | `getBoard`, `getTimeline` / `createTask`·`restoreTask` | 활성 2,001건이면 응답은 2,000건 + `truncated=true`, 보드 열 `taskCount` 는 실제 개수 (D-011). 2,001번째 생성·복원은 **201·200** (`LIMIT_EXCEEDED` 없음) | 5 |
+| L-12 | 부모 Task 당 하위 Task 200 — **보관된 하위 Task 포함** (D-049, `Task.subtasks` 가 보관분도 담는다) | `createTask` (`parentTaskId`), `updateTask` (`parentTaskId` 로 옮기기) | 활성 150 + 보관 50 인 부모에 하위 Task 생성 → 422 (보관분도 센다), 199개일 때 201. 다른 부모로 옮겨 새 부모가 200개를 넘으면 422. 이 오퍼레이션의 `LIMIT_EXCEEDED` 는 이 상한에만 쓰인다 (프로젝트 활성 Task 수는 무제한 — L-11) | 3 |
+| L-13 | 최상위 댓글당 대댓글 500 — **삭제된 대댓글 포함** (D-049, 자리 표시로 `replies` 에 남는다) | `createComment` (`parentCommentId`) | 대댓글 500개 (그중 일부 삭제) 인 최상위 댓글에 답글 → 422, 499개일 때 201 | 6 |
+| L-14 | Task 당 의존성 100 — 선행 + 후행 합계, **보관된 상대 포함** (D-049) | `addTaskDependency` | 선행 60 + 후행 40 인 Task 를 어느 쪽으로든 하나 더 → 422, 상대 (선행) Task 쪽이 100개여도 422 (새 의존성은 양쪽 목록에 나타나므로 둘 다 검사), 99개일 때 201 | 5 |
+
+## 7. 계약 테스트 (D-028)
+
+| 게이트 | 검증 | 권장 구현 | Phase | 위치 |
+|---|---|---|---|---|
+| ① 구현 ⊆ 계약 | 모든 핸들러 매핑 (메서드 + 경로) 이 계약 `paths` 에 있다 (서버 `/api/v1` 접두는 정규화) | `RequestMappingHandlerMapping` 을 열거 → 경로 변수 정규화 → 계약과 비교. 제외 목록 (오류 컨트롤러, actuator) 은 명시적으로 | 1 | 있음: `contract.ContractDriftTest` (`implementedEndpointsAreDeclaredInTheContract`) |
+| ② implemented ⊆ 매핑 | `x-taskflow-status: implemented` 오퍼레이션이 실제로 매핑돼 있다. **역방향 (P-03)**: 매핑돼 있는데 `planned` 면 실패 (표시 갱신 누락). 현재 88개 전부 `planned` | ① 의 열거 재사용 | 1 | 같은 클래스 (`operationsMarkedImplementedAreActuallyMapped`) |
+| ③ 응답 ⊆ 스키마 | 통합 테스트의 **모든** 응답이 그 오퍼레이션·상태 코드의 스키마에 맞다. 계약의 응답 목록에 없는 상태 코드를 돌려주면 실패 | networknt `json-schema-validator` 3.0.8 (D-045 P-16, D-002 추가 — D-047). `TestApi` 가 응답마다 검증 (MockMvc 의 최적 매칭 패턴으로 오퍼레이션 식별). 바이너리 (다운로드·미리보기) 는 헤더만 | **2** (D-047 — Phase 2 첫 작업으로 도입·자기 검증, 이후 매 Phase). 단 problem 응답 (`Problem`·`FieldError`) 의 계약 준수는 Phase 1 에 구현됨 — `ProblemContractConformanceTest` (P1-T06, 상태 코드 계열마다 계약 파일에서 기대값을 읽는다) | `contract.ResponseSchemaValidatorSelfTest` + 공용 래퍼 |
+| ④ 오류 코드 일치 | 백엔드 `ErrorCode` enum 이름 집합 = 계약 `ErrorCode` enum (**54종**), 코드별 HTTP 상태 = 계약 `ErrorCode` 설명 표, `FieldErrorCode` 도 같게 | YAML 파싱 후 양방향 차집합 출력 + 상태 표 대조 | 1 — 구현됨 (P1-T06 에서 백엔드 enum 을 54종으로 동기화. `fieldErrors[].code` 매핑은 `shared.presentation.rest.FieldErrorCodesTest`) | `contract.ContractDriftTest` (`errorCodesMatchTheContract`, `errorCodeHttpStatusesMatchTheContractTable`) |
+| 프런트 소진 | `Record<ErrorCode, …>`·`Record<FieldErrorCode, …>` (tsc) + ko/en 메시지 존재 (NFR-063) | `npm run typecheck`, `apps/web/tests/i18n/error-messages.test.ts` | 2 (서버 오류를 처음 화면에 보이는 인증 화면과 함께 — 현재 `src/api/errors.ts` 는 problem 정규화만) | — |
+| 추가: 오퍼레이션별 허용 코드 (P-20) | 응답 `code` 가 그 오퍼레이션·상태의 계약 설명 (오퍼레이션 응답 설명, 없으면 공통 응답 `BadRequest`·`Forbidden`·`NotFound` 등의 설명) 에 나열된 코드다 — 예: `archiveTask` 의 409 는 `VERSION_CONFLICT`·`PROJECT_ARCHIVED` 만 | 응답 설명의 백틱 코드 파싱 → `TestApi` 가 대조 | **2** (D-047) | 공용 래퍼 |
+| 추가: 오류 코드 커버리지 (P-21) | 계약 `ErrorCode` 중 어떤 테스트에서도 관측되지 않은 코드 목록을 출력 → 테스트 누락 또는 죽은 코드 (부록 A 가 각 코드의 예정 검증 위치) | `TestApi` 가 관측한 `code` 를 모아 실행 끝에 보고 | 2 부터 수집, 8 게이트 (빈 목록) | `contract.ErrorCodeCoverageReport` |
+| 추가: version 필수 | `version` 을 가진 리소스 (D-009 + D-041 C-01) 를 바꾸는 오퍼레이션 (README §5 목록 — 모든 PATCH, `PUT …/participants`·`PUT …/workflow-transitions`, 모든 `…/archive`·`…/restore`) 의 본문 `required` 에 `version` 이 있고 `deleteComment` 는 쿼리 `version` 이 required. **역방향**: README §5 의 "`version` 을 받지 않는 변경" 에는 `version` 이 없다 (TS-09) | 계약 정적 검사 | 2 | `contract.VersionRequiredContractTest` |
+| 추가: 금지 오퍼레이션 없음 | Task·프로젝트·상태·필드·옵션·마일스톤의 물리 삭제 (`DELETE`) 오퍼레이션이 없다 (댓글·첨부·의존성·마일스톤 연결·구성원 제외, NFR-026). 감사 로그를 고치거나 지우는 오퍼레이션이 없다 (NFR-161) | 계약 정적 검사 (허용 목록) | 1 | `contract.ForbiddenOperationContractTest` |
+| 추가: 보안 선언 = 실제 (P-18) | 보안 요구의 **모든 대안에 `sessionCookie`** 가 있는 오퍼레이션: 익명 (유효 CSRF 토큰 보유) → 401 `AUTHENTICATION_REQUIRED`. 세션 없는 대안이 있는 오퍼레이션 (`getCsrfToken`, `register`, `login`, `logout`, `requestPasswordReset`, `confirmPasswordReset`) 은 세션 없이 401 이 아니다. **GET 이 아닌 모든 오퍼레이션** (공개 포함): 토큰 없음 → 403 `CSRF_INVALID` (CSRF 가 인증보다 먼저). 경로 변수는 **존재하지 않는 UUID** — 인가가 뚫려도 아무것도 바뀌지 않게. 아직 구현되지 않은 공개 오퍼레이션의 404 (핸들러 없음) 는 정상으로 본다 | 계약 파일에서 파라미터화 — 오퍼레이션이 늘면 검사도 자동으로 는다 (Forge `SpecAuthorizationCrossCheckTest`) | **1 — 구현됨** (P1-T06) | `contract.ContractSecurityCrossCheckTest` |
+
+게이트 ③ 도구 — **networknt `json-schema-validator` 3.0.8 로 결정** (D-045 P-16 수락, D-002 표 추가 — D-047, 도입 Phase 2):
+
+| 후보 | 버전 (2026-10-25 Maven Central, 확인함) | 라이선스 | 판단 |
+|---|---|---|---|
+| networknt `json-schema-validator` | 3.0.8 (2026-10-02) | Apache-2.0 (POM, 확인함) | **채택**. Jackson 3 (`tools.jackson`) 의존 — Boot 4 와 정렬, JSON Schema 2020-12 (= OpenAPI 3.1 방언). 계약 (`openapi: 3.1.1`) 에서 오퍼레이션별 스키마를 꺼내 `$ref`·판별 유니온 (`CustomFieldValueInput` 의 `discriminator`) 을 해석하는 얇은 어댑터가 필요하다 |
+| atlassian `openapi-request-validator-mockmvc` | 3.0.0 (2026-05) | 미확인 | 채택하지 않음 — swagger-parser v3 기반이라 OpenAPI 3.1 nullable 문법·Jackson 2 동반·Spring 7 호환이 불확실 |
+
+도입 조건 (Phase 2): nullable 3.1 문법·problem+json·판별 유니온·경로 매칭을 **일부러 틀린 응답**으로 시험해 잡는지 `ResponseSchemaValidatorSelfTest` 로 고정한다 (자기 검증 — §14.2 상시 장치). 계약 문서 자체의 유효성 검사 (lint) 는 P0-T05 의 도구 (Redocly — README §13) 로 CI 에 넣는다 (원본 §13 "OpenAPI 계약 검증").
+
+## 8. 마이그레이션 테스트 (소유: database-engineer)
+
+- **빈 DB**: 싱글턴 컨테이너 안에 테스트 클래스마다 새 데이터베이스 `tf_mig_<무작위>` 를 만들고 → 앱과 같은 Flyway 설정 (위치·문자셋) 으로 전체 적용 → 검사 → DROP. 별도 컨테이너를 띄우지 않는다 (NFR-023).
+- 스키마 검사 (information_schema 로 자동화):
+
+| 검사 | 근거 |
+|---|---|
+| 전체 적용 성공, 실패 이력 0, `validate` 통과 | 원본 Phase 1, NFR-023 |
+| 두 번째 `migrate` 는 적용 0건 | 멱등 |
+| 테이블 기본 문자셋·콜레이션 `utf8mb4` / `utf8mb4_uca1400_ai_ci`, **정확 일치 컬럼** (정규화 이메일, `field_key`, 저장 키, dedupe 키, 토큰 해시, enum 코드 — `category`·`priority`·역할·`type`·`cause` 등) 은 **`utf8mb4_nopad_bin`** — 스키마 명세의 목록과 대조 (`utf8mb4_bin` 이면 실패) | D-035, D-041 P-08, NFR-025 |
+| **끝 공백·대소문자** (현재 `migration.NopadCollationTest` 가 같은 범위) — 원시 SQL 로: 상태 `category = 'DONE '` (끝 공백)·`'done'` (소문자) → CHECK `IN (…)` 위반으로 거부 — `utf8mb4_bin` (PAD SPACE) 이었다면 `'DONE '` 이 통과했다 (실측). nopad 이므로 끝 공백만 다른 식별 문자열은 DB 에서 다른 값이다 — 이메일 정규화 (trim·소문자) 와 `field_key` 형식 검사 (`^[a-z][a-z0-9_]{1,49}$`) 는 앱 통합 테스트 (Phase 2 이메일 정규화·R-02, TS-13) 가 맡는다 | D-041 P-08 |
+| 제약·인덱스 이름 규칙 `fk_` / `uq_` / `ck_` / `ix_` | D-008 |
+| 모든 `id`·`*_id` 컬럼 타입 `uuid` | D-006 |
+| `*_at` 컬럼 `datetime(6)`, 날짜 일정 `date` | D-007, NFR-201 |
+| `version BIGINT NOT NULL DEFAULT 0` 이 D-009 대상 테이블 + D-041 C-01 의 `users`·`teams`·`workspace_members`·`project_members`·`project_settings` 에 있다 | D-009, D-041 C-01 |
+| 엔진 InnoDB | CLAUDE.md §6 |
+| Spring Session 테이블 존재, 이름이 세션 설정과 일치 (E-16) | D-012 |
+
+- 제약 부정 테스트 — 앱을 거치지 않는 원시 SQL 로, DB 가 직접 거부해야 한다 (NFR-021, NFR-022). **오류에 기대한 제약 이름이 나오는지까지** 단언한다 (다른 제약 때문에 실패해서 통과하는 착시 방지):
+
+| 제약 | 시나리오 |
+|---|---|
+| `tasks(status_id, project_id) → workflow_statuses(id, project_id)` | TS-04 |
+| `tasks(parent_task_id, project_id) → tasks(id, project_id)` | D-017 |
+| `tasks(project_id, assignee_id) → project_members` | TS-02 |
+| `task_participants` PK `(task_id, user_id)` + `(project_id, user_id) → project_members` | TS-03 |
+| 값 테이블 `(task_id, project_id)`·`(field_id, project_id, field_type)` + `field_type` CHECK | TS-05, TS-13 |
+| `custom_field_options (id, field_id)` — 다른 필드의 옵션 | TS-05 |
+| `task_comments` 부모 = 같은 Task (복합 FK) | TS-11 |
+| 첨부 `(comment_id, task_id)` 복합 FK | TS-10, TS-11 |
+| `milestone_tasks` 같은 프로젝트 + `UNIQUE(task_id)` | D-023 |
+| `task_dependencies` UNIQUE (+ 자기 참조 CHECK 를 두면 그것도) | TS-08 |
+| `notifications UNIQUE(recipient_id, dedupe_key)` | D-026 |
+| `project_members(workspace_id, user_id) → workspace_members` | D-019 |
+| `priority`·`category`·`workspaces.type`·`field_type` CHECK 범위 밖 값 (끝 공백·소문자 포함 — 위 nopad 행) | D-015, D-016, D-021 |
+| 정규화 이메일 UNIQUE, `field_key` 프로젝트 안 UNIQUE (보관 포함) | D-012, D-021 |
+| `task_comments`: `deleted_at IS NULL` 이면 본문 1~10,000자, `deleted_at IS NOT NULL` 이면 `body IS NULL` (CHECK) — 삭제됐는데 본문이 남은 행·삭제 안 됐는데 본문이 NULL 인 행 둘 다 거부 | D-046, D-048 A-01 (TS-11) |
+| `task_activities.cause`: `NOT NULL DEFAULT 'USER'` + CHECK 6값 (`USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`) — NULL·목록 밖 값 거부, 생략하면 `USER`. `field` 는 `type = 'UPDATED'` 일 때만 값 (CHECK) | D-044, D-048 A-02·A-21 |
+| `attachments.size_bytes > 0` (빈 파일 행 거부) | D-048 A-20 (U-10) |
+
+- **값 보존 마이그레이션** (Phase 4 게이트 "기존 값 손상 없이 마이그레이션", 이후 기존 테이블을 바꾸는 모든 마이그레이션): Flyway `target = 직전 버전` 까지 적용 → 대표 데이터 삽입 → 최신까지 적용 → 값·행 수 동일 단언.
+- **커밋된 마이그레이션 수정 탐지**: 앱 기동 시 Flyway 체크섬 검증 (기본값 유지 — 끄지 않는다) + CI 에서 기존 `V*.sql` 변경 감지 (P-13, devops).
+- Phase 8: 빈 DB 신규 설치 전 과정을 다시 검증하고, 컨테이너 이미지로 기동해도 같은지 확인한다 (NFR-184).
+
+## 9. 아키텍처 테스트 (ArchUnit, D-029, NFR-221)
+
+규칙의 정본은 **ADR-002 §3.3 의 AR-01 ~ AR-15** 다 — 이 문서는 번호를 그대로 참조하고 규칙 문장을 복제하지 않는다 (드리프트 방지. 이전 판의 자체 번호 체계는 폐기). 테스트 파일은 **`com.taskflow.architecture.ArchitectureRulesTest`** 하나 (D-047), `@AnalyzeClasses(packages = "com.taskflow", importOptions = DoNotIncludeTests)`. **구현됨 (P1-T06)**: AR-01 ~ AR-15 의 `@ArchTest` 19개 (AR-09 는 번호만 비어 있다 — 아래 표) 가 이식됐다 (P1-T01 시점에는 6개).
+
+| 규칙 (ADR-002) | 지키는 것 | 근거 |
+|---|---|---|
+| AR-01 | 모든 클래스가 `com.taskflow.<모듈>.<계층>..` 안 (`@SpringBootApplication` 만 예외) | D-029 |
+| AR-02 | domain 순수 — Spring·Jakarta·JDBC·Jackson·로깅·드라이버 의존 금지 | D-029 |
+| AR-03 · AR-04 | 계층 방향, application 은 웹·HTTP·JDBC 를 모른다 | D-029 |
+| AR-05 · AR-05b | presentation 은 포트를 쓰지 않고 (권한 검사 우회 차단), domain 은 enum·record 만 본다 | ADR-002 |
+| AR-06 · AR-07 · AR-08 | 모듈 사이는 공개 API 로만, 모듈 의존 허용 목록 (ADR-001 §3.3 과 글자 그대로 같음 — `shared` 는 어떤 모듈에도 의존하지 않음, AR-09 는 여기에 흡수돼 비어 있다), 모듈 순환 금지 | D-029, D-038 D-029a |
+| AR-10 | `@Transactional` 은 application 에만 (클래스·메서드) | D-029 |
+| AR-11 | 이벤트 리스너는 발행자 트랜잭션에 동기로 합류 (`MANDATORY`, `@Async` 금지), 커밋 뒤 리스너는 infrastructure 에만 | ADR-002, D-026 |
+| AR-12 · AR-13 | JDBC 는 infrastructure 에만, `@RestController`·`@RestControllerAdvice` 는 presentation 에만 | D-005, D-029 |
+| AR-14 | 시간·ID 는 주입된 `Clock`·ID 생성기로만 (`now()`·`currentTimeMillis`·`systemDefault`·`randomUUID` 직접 호출 금지) — 이전 제안 P-02 가 이 규칙이 됐다 | D-006, D-007 |
+| AR-15 | 상향 조회 SPI 구현이 SPI 소유 모듈을 되부르지 않고, `application.spi` 에는 인터페이스·record 만 | ADR-002 |
+
+- **보안 설정 위치**: 보안 필터 체인·진입점은 `com.taskflow.identity.infrastructure.security` (D-047 — 실제 코드가 정본, 프레임워크 설정은 infrastructure). AR-01·AR-13 은 이 위치를 통과해야 하고, `identity.infrastructure.security.SecurityChainTest` (있음) 가 체인 동작을 검증한다. ADR-002 §3.1 표는 ADR 작업 (P0-T08-ADR) 에서 이에 맞춰 고친다.
+- **실행 확인**: `archunit-junit5` 1.5.1 은 JUnit 6 환경에서 실제로 실행된다 (D-045 P-17). 게이트마다 실행된 ArchUnit 규칙 수 = `ArchitectureRulesTest` 의 `@ArchTest` 수 (현재 19개 — AR-05b·AR-10a/b·AR-11a/b/c·AR-15a/b 포함, ADR-002 §3.4 와 같음) 인지 Gradle 테스트 보고서로 확인한다 — "실행 0 개인데 성공" 을 막는다.
+- **규칙별 깨뜨려 보기** (P1-T06 완료 조건): 규칙마다 위반 한 건을 일부러 넣어 그 규칙이 실패하는지 확인하고 원복한다 (§14.2 기록 형식). 상시 장치로는 위반 예제 클래스에 규칙을 적용해 **실패**를 단언하는 자기 검증 테스트를 둘 수 있다 (ADR-002 §3.4 의 픽스처 하네스와 같은 방식 — 예제는 운영 분석에서 빠지는 테스트 소스에 둔다).
+- `FreezingArchRule` (위반 동결) 금지 — 위반 0 에서 시작한다.
+
+## 10. i18n 테스트
+
+| # | 검사 | 계층 | 내용 |
+|---|---|---|---|
+| I-1 | 키 집합 일치 (FR-321, NFR-061) | 프런트 단위 | ko/en 의 (중첩 포함) 키 집합 동일. **복수형 접미사** (`_zero` `_one` `_two` `_few` `_many` `_other`) 는 기본 키로 정규화해 비교하고, 언어별 필요한 범주는 `Intl.PluralRules(locale).resolvedOptions().pluralCategories` 로 확인한다 (ko 는 `other` 만, en 은 `one`·`other`). 있음 — `tests/i18n/keys.test.ts` 에 정규화·범주 검사 적용됨 (G-03) |
+| I-2 | 빈 값 없음 | 프런트 단위 | 있음 (`tests/i18n/keys.test.ts`) |
+| I-3 | 보간 변수 일치 | 프런트 단위 | 있음 (`tests/i18n/keys.test.ts`) |
+| I-4 | 오류 코드 메시지 (NFR-063) | 프런트 단위 + tsc | 계약 `ErrorCode` 54종·`FieldErrorCode` 8종 모두에 ko·en 메시지 (D-028 소진 검사와 짝 — Phase 2 부터, §7) |
+| I-5 | 코드 → 표시 이름 (FR-325) | 프런트 단위 | 상태 카테고리 (`NOT_STARTED` 등)·우선순위 (`NONE` ~ `URGENT`)·역할·알림 유형 (`TASK_ASSIGNED` 등)·타임라인 경고 (`DEPENDENCY_SCHEDULE_CONFLICT`) 코드가 두 언어 모두 |
+| I-6 | locale 포맷 (FR-324) | 프런트 단위 | 날짜·시각·숫자 표시를 `ko-KR`/`en-US` 각각 고정 시간대에서 기대 문자열로 단언 (스냅샷 대신) |
+| I-7 | 서버 측 이름 | 백엔드 통합 | 기본 상태 4종 `nameKo`·`nameEn` 존재, 기본 프로젝트 이름이 가입 로케일 기준 (D-043), 계정 `locale` 저장·조회 (`updateCurrentUser`·`getCurrentUser`) |
+| I-8 | 영어 화면 (NFR-062, NFR-064) | E2E | Playwright `en` 프로젝트 + E2E-13 — 화면 크롬 (내비게이션·제목·버튼·라벨·빈 상태·오류) 에 한글·번역 키 원문 없음 |
+| I-9 | 비로그인 언어 (FR-322) | 프런트 단위 (`tests/i18n/language.test.tsx` 확장) + E2E-00 | 비로그인 화면은 브라우저에 기억한 마지막 선택, 없으면 ko. 가입 시 현재 화면 언어가 계정 로케일이 된다 |
+| I-10 | 매핑에 없는 응답 (FR-326) | 프런트 단위 (`tests/api/`) | 알 수 없는 오류 코드·형식 → 일반 오류 메시지 + `traceId` 표시 |
+| I-11 | 메일 로케일 (FR-327) | 백엔드 통합 | 가짜 `EmailSender` 가 받은 재설정 메일 제목·본문이 수신자 계정 로케일 (ko/en 각각) |
+
+- E2E 의 한글 검사는 사용자 입력을 빼야 한다: en 실행의 시드 데이터는 ASCII 로 만들고, 검사 범위는 랜드마크 (`banner`, `navigation`, `main` 의 제목·버튼·라벨) 로 한정한다. 기본 프로젝트 이름은 가입 로케일로 저장되므로 (D-043) ko 로 가입한 사용자의 그 이름은 예외로 둔다.
+
+## 11. 접근성 점검 (목표 WCAG 2.1 AA — NFR-081, A-32)
+
+- **정적**: `eslint-plugin-jsx-a11y` 6.10.2 — `npm run lint` 에서 경고 0 (`--max-warnings 0`, `package.json` 확인함, NFR-088).
+- **컴포넌트 (RTL)**: 역할·이름 기반 쿼리로 쓰므로 접근성 이름이 없으면 테스트를 쓸 수 없다.
+  - 상태·우선순위·지연/임박·경고·필수 표시는 텍스트·아이콘이 함께 있는지 단언 (색만으로 구분 금지 — D-004, NFR-084).
+  - 입력 라벨·오류 연결: `getByLabelText`, `toHaveAccessibleDescription` (NFR-086).
+  - 포커스: 모달 닫힘 후 연 요소로 복귀, 폼 제출 오류 시 첫 오류 필드로 — `document.activeElement` 확인 (NFR-083). `src/components/SkipLink.tsx` 가 있다 (확인함) — 건너뛰기 링크의 첫 Tab 포커스·이동 대상도 확인한다.
+  - 비동기 결과 (저장 성공·실패, 보드 이동 결과) 를 알리는 `aria-live` 영역과 문구 (NFR-087).
+  - 명도 대비: 디자인 토큰의 전경·배경 쌍을 WCAG 대비 공식으로 계산하는 단위 테스트 — 본문 4.5:1, 큰 텍스트·UI·포커스 표시 3:1 (NFR-085).
+- **키보드 흐름 (E2E, 마우스를 쓰지 않는 변형 — NFR-082)**:
+
+| # | 흐름 | 단언 |
+|---|---|---|
+| K-1 | 로그인·가입 폼 | Tab 순서, Enter 제출, 오류 시 포커스가 첫 오류 필드로 |
+| K-2 | Task 생성 모달 | 포커스 가둠, Esc 로 닫힘, 닫힌 뒤 포커스가 연 버튼으로 복귀 |
+| K-3 | 칸반 상태 변경 | 카드 포커스 → "상태 변경" 메뉴 → 상태 선택 (FR-064) |
+| K-4 | 간트 일정 변경 | 막대 포커스 → Enter → 날짜 대화상자 → 저장 (FR-104) |
+| K-5 | 댓글 작성·답글·첨부 | 키보드만으로 작성·제출·파일 선택 |
+| K-6 | 메뉴·콤보박스 (담당자 선택)·알림 읽음·언어 전환 | 화살표·Enter·Esc |
+| K-7 | 포커스 표시 | 주요 컨트롤에서 포커스 링이 보인다 (`:focus-visible` 스타일 존재 수준) |
+| K-8 | 화면 전환·건너뛰기 링크 | 라우트가 바뀌면 포커스가 페이지 제목 (h1) 으로 이동 (NFR-083), 첫 Tab 은 건너뛰기 링크 |
+
+- **자동 점검 도구 (D-045 P-11 채택, D-002 표 추가 — D-047)**: `@axe-core/playwright` **4.14.0** — 라이선스 **MPL-2.0** (의존하는 `axe-core` 4.14.0 도 MPL-2.0), peer `playwright-core >= 1.0.0` 이라 1.64.1 과 호환된다 (2026-10-25 npm 레지스트리 확인함). MPL-2.0 은 파일 단위의 약한 copyleft 다 — 테스트 전용 devDependency (제품 번들에 들어가지 않음) 로 쓰고 axe 파일을 수정·배포하지 않으면 우리 코드에 의무가 생기지 않는다. 설치는 frontend 가 **Phase 5** (보드·리스트 등 주요 화면이 생기는 시점) 에 하고 E2E 에 연결한다. 4.14.0 은 2026-10-15 공개로 아주 최근이라 설치할 때 버전·라이선스를 다시 확인하고, 문제가 있으면 4.13.0 (2026-08-11) 으로 바꾸되 D-002 갱신을 Queen 에 요청한다.
+  - 기준: 대상 화면 (로그인·대시보드·프로젝트 상세·Task 리스트·칸반·Task 상세·필드 설정·알림·계정 설정) 에서 WCAG 2.1 A/AA 태그 위반 중 `critical`·`serious` 0건 — Phase 5 부터 그때 있는 화면에, Phase 8 게이트에서 전 화면에 적용. 예외는 규칙 ID·화면·사유를 기록한다.
+- **Phase 8 점검**: 17개 화면 ko/en 점검표 (NFR-064), 360px 폭에서 긴 영어 문구가 겹치거나 넘치지 않음 (NFR-065), 뷰포트 스모크·터치 대상 (§3.4, NFR-101 ~ NFR-104), 200% 확대에서 핵심 흐름, 스크린 리더 스모크 (VoiceOver, 선택). 결과를 기록한다.
+
+## 12. 성능 점검 (대표 데이터 규모 — NFR-121 ~ NFR-124)
+
+> 기준은 요구사항 NFR-121 ~ NFR-124 와 가정 A-34 를 따른다. **로컬 개발 장비 (Docker MariaDB) 기준이며 운영 용량 계획이 아니다.**
+
+대표 규모 (NFR-121):
+
+| 항목 | 값 |
+|---|---|
+| 사용자 | 100 |
+| 워크스페이스 | TEAM 10 + PERSONAL 100 |
+| 프로젝트 | 50 — 활성 Task 프로젝트당 평균 약 400. 그중 1개는 활성 2,000 (NFR-123 측정용), 1개는 활성 2,500 (응답 상한 2,000 초과 — D-048 A-04, Phase 7) |
+| Task | 20,000 |
+| 댓글 | 40,000 |
+| 첨부 메타데이터 | 5,000 |
+| 사용자 정의 필드 | 프로젝트당 10개, 값 100,000 |
+| 알림 | 50,000 |
+
+- **측정 사용자 배치 (이 문서의 추가 조건)**: 측정 사용자는 TEAM 워크스페이스 2개 + 개인 1개에 속하고 프로젝트 약 12개 (Task 약 5,000) 에 접근한다. 나머지 약 15,000 Task 는 그 사용자에게 **보이지 않는 소음**이다 — 접근 필터가 SQL 앞단에서 걸리지 않으면 소음이 응답 시간과 결과에 드러난다 (D-013). 분포: NOT_STARTED·IN_PROGRESS 50%, DONE 35%, CANCELLED 5%, 보관 10%. 미완료 중 지연 10%, 임박 5%. 측정 사용자 담당 20%, 하위 Task 10%.
+- **시드**: 생성기는 `database/seed/` (NFR-121, database-engineer 소유) — 고정 시드로 결정적이고, DB 제약 (복합 FK 포함) 을 모두 통과해야 한다 (통과하지 못하면 시드 결함). 성능 테스트는 같은 컨테이너 안의 **새 데이터베이스**에 마이그레이션을 적용하고 시드를 적재한 뒤 측정한다 (형식은 database-engineer 가 정하고, `perfTest` 가 실행할 수 있어야 한다). 시드 소요 시간도 기록한다.
+- **측정 (NFR-122 방식)**: `HttpIntegrationTestBase` (실제 HTTP) + JDK `HttpClient`, 측정 사용자 세션, 오퍼레이션마다 예열 후 **순차 200회**, p50·p95·최대 기록.
+
+| 대상 | 기준 (p95) | Phase |
+|---|---|---|
+| `getDashboardOverview`, `listMyTasks`, `listOverdueTasks`, `getProjectDashboard` | < 500 ms (NFR-122) | 7, 8 |
+| `listTasks` (`size` 20·100, 필터·정렬 포함), `getTask`, `listProjects`, `listNotifications` | < 500 ms (NFR-122) | 7, 8 |
+| 활성 2,000 Task 프로젝트의 `getBoard`·`getTimeline` | < 1,000 ms (NFR-123) | 5, 8 |
+| 활성 2,500 Task 프로젝트 (상한 초과) 의 `getBoard`·`getTimeline` — 응답은 2,000건 + `truncated=true`, 열 `taskCount` 는 실제 개수 (L-11) | < 1,000 ms (NFR-123 과 같은 기준 — 초과분을 세는 집계가 응답을 늦추지 않는지) | 7, 8 (D-048 A-04) |
+| 활성 2,500 Task 프로젝트에서 `listTasks`·`getProjectDashboard` | < 500 ms (NFR-122) | 7, 8 |
+
+- **N+1 (NFR-124)**: 결과 20행·100행 요청의 SQL 실행 수가 같다 (E-19 카운터). 기계와 무관한 결정적 검사라 **일반 통합 테스트로 Phase 3 ~ 7 게이트에 넣는다** — 목록·집계 오퍼레이션이 생길 때마다 (계약 `listTasks` 설명: "항목마다 담당자·상태·마일스톤·활성 필드 값이 들어 있어 N+1 호출이 필요 없다").
+- **EXPLAIN**: 대시보드·목록 SQL 의 `EXPLAIN` 을 기록해 `tasks` 전체 스캔 (`type=ALL`) 여부를 본다.
+- **실행**: `@Tag("performance")` — 기본 `./gradlew test` 에서 빼고 별도 태스크 `./gradlew perfTest` 로 돌린다 (P-14) [미검증·P5]. 수치는 기계에 따라 달라지므로 CI 게이트가 아니라 Phase 5·7·8 게이트의 **기록된 확인**이다: 수치·하드웨어·Docker 자원 (CPU 10 / RAM 8GB)·실행 시각을 `current-status.md` 에 남기고, 기준 미달은 결함으로 기록한다.
+
+## 13. 단계별 품질 게이트
+
+### 13.1 공통 판정 규칙
+
+1. 아래 명령이 모두 종료 코드 0 으로 끝난다.
+2. 필수 묶음의 실패 0·건너뜀 0. `@Disabled`·`assumeTrue` 로 꺼진 테스트, Playwright `skip`·`fixme` 는 건너뜀으로 센다. Queen 이 승인한 격리 (§14.3) 는 목록으로 보고하고, 그 테스트가 덮는 TS·E2E 는 **미충족**으로 표시한다.
+3. 이전 Phase 의 모든 묶음을 다시 실행해 통과한다 (누적 회귀).
+4. 이번 Phase 에 새로 생긴 보안·무결성 테스트마다 가드 부수기 기록이 있다 (§14.2).
+5. 계약 게이트 ②: 이번 Phase 에 구현한 오퍼레이션 (계약 `x-taskflow-phase`) 은 `implemented`, 나머지는 `planned` 로 정확히 표시돼 있다.
+6. 결과 (명령·실행/통과/실패/건너뜀 수·소요 시간·환경, §14.5) 를 작업자가 보고하고 Queen 이 `current-status.md` 에 기록한다. 실행하지 못한 것은 사유와 미검증 범위를 적는다.
+7. 제안 P-01 ~ P-21 은 모두 수락됐다 (D-045, P-01 은 D-047 배치표로 구체화) — 아래 게이트 항목에 "채택 시" 조건은 없다.
+8. E2E 는 §5.3 의 배치표 (= `implementation-plan.md` §4 "E2E 도입 단계", D-047) 대로 그 Phase 에 처음 들어가고, 이후 Phase 는 누적 회귀로 모두 다시 돈다.
+
+명령은 실제 스크립트 이름을 쓴다: 백엔드 `./gradlew test`·`./gradlew build`, 프런트 `npm run lint`·`typecheck`·`test`·`build`·`e2e` (`pre` 스크립트가 `gen:api` 자동 실행), 의존 서비스 `docker compose up -d --wait`. CLAUDE.md §3 표가 "검증됨" 으로 바뀌기 전까지는 미검증으로 표시한다 (Phase 1 게이트 6).
+
+### 13.2 Phase 1 — 기반
+
+원본 통과 기준: Frontend 빌드 성공 · Backend 빌드 성공 · DB 실행 · 마이그레이션 적용 · 테스트 명령과 실행 방법 문서화.
+
+**게이트 = `implementation-plan.md` §4 "Phase 1 게이트 목록" (D-047 확정) 과 같다 — Queen 이 직접 재실행해 판정한다.** 이 문서는 목록을 바꾸거나 늘리지 않고, 각 항목에 들어가는 테스트만 적는다. 계약 게이트 ③ (응답 스키마 검증) 과 P-20 (오퍼레이션별 오류 코드 검사) 은 **Phase 2** 다 (D-045·D-047).
+
+| # | 게이트 (implementation-plan §4 그대로) | 이 문서의 대응 |
+|---|---|---|
+| 1 | `docker compose up -d --wait` → mariadb·mailpit healthy, DB 설정 실측 (utf8mb4·uca1400·`+00:00`·READ-COMMITTED) | E-2, E-3, D-042 |
+| 2 | `cd apps/api && ./gradlew build` **전체 녹색**: 단위 + Testcontainers 통합 + 마이그레이션 V1~V9·제약 부정 테스트 + ArchUnit AR-01~15 + 계약 드리프트 ①②④. (③ 응답 스키마 검증·오퍼레이션별 오류 코드 검사는 Phase 2) | 아래 "게이트 2 에 들어가는 테스트" |
+| 3 | 앱 기동 시 compose DB 에 Flyway V1~V9 적용 (`flyway_schema_history` 확인) | §8 |
+| 4 | `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` 통과 + `npm run e2e` 스모크 통과 | 아래 "게이트 4 에 들어가는 테스트", E2E-00 |
+| 5 | 실제 배선: 백엔드 (8090, compose DB) 기동 → `/actuator/health` UP, Vite dev 서버 프록시 경유 `/api/v1/**` 무인증 요청이 401 problem+json | 수동 확인 결과를 기록 (§14.5) |
+| 6 | 실행 명령이 README·CLAUDE.md 에 "검증됨" 으로 문서화 (실제 실행한 것만) | — |
+| 7 | CI 워크플로 정의 + actionlint 통과 (GitHub 실행은 원격 없음 — 미실행으로 기록) | §13.10 |
+| 8 | `.env.example`: 사용자 전역 권한 규칙 때문에 에이전트가 쓸 수 없음 — 완성본을 사용자가 복사 (게이트 위험으로 기록) | — |
+
+- 수락된 설정 보정 (D-045): G-04 의 시간대 `Asia/Seoul` 은 적용됨 (P1-T06 — 성능 태그 분리는 Phase 5), G-01 (Playwright 재시도 0·`trace`·`E2E_BASE_URL`·ko/en 프로젝트)·G-02 (`tests/` 밖 테스트 가드)·G-03 (i18n 복수형 정규화) 은 **적용됨** (§15.2).
+
+```bash
+docker compose up -d --wait                                            # [미검증·P1] 게이트 1
+cd apps/api && ./gradlew build                                         # [미검증·P1] 게이트 2
+cd apps/api && ./gradlew test --tests 'com.taskflow.migration.*'       # [미검증·P1] 게이트 2 중 마이그레이션 단독 확인
+cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build   # [미검증·P1] 게이트 4
+cd apps/web && npm run e2e                                             # [미검증·P1] 게이트 4 — E2E-00 스모크 (백엔드 불필요)
+```
+
+게이트 2 에 들어가는 테스트 (P1-T01·P1-T02 에 있음 / P1-T06 이 더함):
+- 환경: E-4, E-5, `Instant ↔ DATETIME(6)`·`LocalDate ↔ DATE`·UUID 왕복 (JVM 기본 시간대 비UTC — 있음: `shared.infrastructure.persistence.TimeAndUuidRoundTripTest`), 헬스 `UP` (DB 포함)·`health`·`info` 외 Actuator 거부 (있음: `ApplicationHealthTest`), 앱 커넥션 격리 수준 READ COMMITTED — 서버 기본을 REPEATABLE-READ 로 바꿔도 새 연결이 READ-COMMITTED, MariaDB 1020 → 409 변환 (D-042·D-049 — 구현됨: `shared.infrastructure.persistence.TransactionIsolationTest`·`MariaDbSqlExceptionTranslatorTest`, P1-T06), 테스트 JVM `Asia/Seoul` (G-04 — 구현됨: `support.TestJvmDefaultTimeZoneTest`, P1-T06).
+- 공통 오류 (구현됨: `shared.presentation.rest.ProblemResponseTest`·`RequestValidationTest`·`ApiProblemTest`·`FieldErrorCodesTest` (제약 → `FieldErrorCode` 매핑 표), `shared.domain.DomainExceptionTest`, `shared.presentation.ServletContainerBehaviorTest`, `contract.ProblemContractConformanceTest` (Problem 응답 ⊆ 계약 스키마) — P1-T06): 검증 실패 → 400 `VALIDATION_FAILED` + `fieldErrors[].code` = 계약 `FieldErrorCode`, 깨진 JSON → 400 `MALFORMED_REQUEST`, 알 수 없는 JSON 필드 → 400 `UNKNOWN_FIELD`, UUID 가 아닌 경로 ID → 404 `RESOURCE_NOT_FOUND` (V-06), `type` URN 규칙, `currentVersion` 은 항상 존재하고 `VERSION_CONFLICT` 외에는 `null`, `traceId` 는 서버 생성값 (수신 헤더 무시 — V-10).
+- 설정: `prod` 프로필에서 필수 환경 변수가 없으면 기동 실패 (있음: `ProductionSettingsInitializerTest`, NFR-183).
+- 보안 기본 (구현됨: `identity.infrastructure.security.SecurityChainTest`, `contract.ContractSecurityCrossCheckTest` — P-18, 계약의 보안 선언과 실제 체인 대조, P1-T06): 토큰 없는 비GET 403 (C-01 — 계약의 모든 비GET 오퍼레이션), 헤더 전용 CSRF — `_csrf` 폼·multipart 필드 무시 (D-012a), `XSRF-TOKEN` 쿠키 발급, CORS 사전 요청 불승인 (V-16), 공개 인증 경로도 CSRF 필요, 세션 없는 로그아웃 + 토큰 → 인증 거부 아님·토큰 없는 로그아웃 → 거부 (D-048 A-03).
+- ArchUnit AR-01 ~ AR-15 (`ArchitectureRulesTest` — 구현됨, `@ArchTest` 19개, P1-T06. 규칙별 깨뜨려 보기 결과는 P1-T06 보고, §9).
+- 계약 드리프트 ①②④ (`contract.ContractDriftTest` + 판정 로직 자기 검증 `ContractDriftGateTest`). ④ 의 백엔드 `ErrorCode` 는 P1-T06 에서 계약 54종에 맞췄다. D-049 로 계약의 `CUSTOM_FIELD_ARCHIVED` 가 409 가 됐으므로 백엔드 enum 의 HTTP 상태도 함께 바꿔야 `errorCodeHttpStatusesMatchTheContractTable` 이 녹색이다 (backend 후속).
+- 마이그레이션 §8 (P1-T02 — `com.taskflow.migration.*`).
+
+게이트 4 에 들어가는 테스트 (P1-T03 + 프런트 보정 — 있음): I-1 ~ I-3 (`tests/i18n/keys.test.ts`), I-9 일부 (`tests/i18n/language.test.tsx`), `tests/api/client.test.ts` (상대 경로 `/api/v1`·변경 요청의 `X-XSRF-TOKEN`·403 `CSRF_INVALID` 시 토큰 재발급 후 **1회만** 재시도·401 처리), `tests/app/routes.test.tsx` (라우트 뼈대), `tests/app/test-location.test.ts` (G-02), E2E-00 (`smoke.spec.ts`).
+
+Phase 1 게이트 조건이 아니라 **Phase 2 첫 작업으로 넘기는 것** (이전 판에서 Phase 1 에 적었던 항목): 게이트 ③ 도구 도입·자기 검증과 P-20 (§7), I-4·I-10 오류 메시지 소진 (§10), E-17 트리거 생성 권한 실측, E-18 readiness DOWN, V-07 의 415·V-18 405·V-09 강제 500 의 전용 테스트, 명도 대비 토큰 테스트 (NFR-085, §11). 이미 있는 테스트가 이들 일부를 덮으면 그대로 둔다.
+
+- 가드 부수기 기록 (게이트 2·4 의 새 보안·무결성 테스트): CSRF 끄기 → CSRF 테스트 실패 / domain 에 Spring 의존 추가 → ArchUnit 실패 (AR 규칙마다 — P1-T06) / 백엔드 `ErrorCode` 하나 추가 → 게이트 ④ 실패 / 복합 FK 하나 제거 → 제약 부정 테스트 실패 / `src/` 에 테스트 파일 두기 → G-02 가드 실패.
+- 증거: 위 명령의 실제 출력 요약 — Queen 이 CLAUDE.md §3 명령 표를 "검증됨" 으로 바꾸는 근거.
+
+### 13.3 Phase 2 — 인증·워크스페이스
+
+원본 통과 기준: 인증·인가 테스트 통과 · 다른 워크스페이스 데이터 접근 차단 · 세션 보안 및 CSRF 검증 · DB 통합 테스트 통과.
+
+```bash
+cd apps/api && ./gradlew build                                         # [미검증·P2]
+cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'        # [미검증·P2]
+cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build   # [미검증·P2]
+cd apps/web && npm run e2e                                             # [미검증·P2] E2E-00·01·03 (ko + @en 흐름은 en 프로젝트)
+```
+
+- **Phase 2 첫 작업 (D-047 로 Phase 1 에서 넘어온 것)**: 계약 게이트 ③ — networknt `json-schema-validator` 3.0.8 도입 + `ResponseSchemaValidatorSelfTest` (일부러 틀린 응답을 잡는지), `TestApi` 공용 래퍼 (E-8) 로 모든 통합 응답 검증, P-20 오퍼레이션별 허용 코드 대조, P-21 관측 코드 수집 시작, E-17 트리거 권한 실측, E-18 readiness DOWN, V-09·V-18, 프런트 I-4·I-10 (`Record<ErrorCode, …>` 소진 매핑 — 54종), Playwright API `webServer` (G-01 남은 항목).
+- identity 통합 (계약 Phase 2 오퍼레이션: `getCsrfToken`, `register`, `login`, `logout`, `getCurrentUser`, `updateCurrentUser`, `changePassword`, `requestPasswordReset`, `confirmPasswordReset`): 가입 시 PERSONAL 워크스페이스 + 기본 프로젝트 + 기본 상태 4종이 **한 트랜잭션** (마지막 단계 실패 주입 E-17 로 전부 원복 + 500 `INTERNAL_ERROR` 확인), 가입 = 자동 로그인, 이메일 정규화·중복 409 `EMAIL_ALREADY_REGISTERED`, 같은 이메일 동시 가입 → 201 1건 + 409 1건 (500 없음, NFR-043), 비밀번호 정책 S-10 (400), 저장 값이 `{bcrypt}$2` 로 시작 (NFR-006), 로그인 실패 401 `INVALID_CREDENTIALS` (계정 존재·비존재 같은 응답), 로그아웃 S-03 (세션 없는 204 — D-048 A-03), `getCurrentUser` 미인증 401, 재설정 S-08 (400·fragment 링크·커밋 뒤 발송), 비밀번호 변경 S-09 (400), 시간대·로케일 변경 (V-17), `updateCurrentUser` 의 `version` 충돌 409 (TS-09, D-041 C-01), 감사 로그 (로그인 성공·실패·로그아웃·재설정·비밀번호 변경 — 민감정보 없음, D-027a).
+- workspace 통합 (`createWorkspace`, `listWorkspaces`, `getWorkspace`, `updateWorkspace`, `listWorkspaceMembers`, `addWorkspaceMember`, `updateWorkspaceMember`): 구성원 추가는 가입된 이메일로만 (미가입 422 `USER_NOT_REGISTERED`, 이미 구성원 409 `MEMBER_ALREADY_EXISTS`), 추가 레이트 리밋 R-09 (`member-add:actor`), OWNER 부여·OWNER 대상 변경은 OWNER 만 (W-07), 마지막 OWNER 강등 422 `LAST_OWNER_REQUIRED` — 마지막 두 OWNER 를 동시에 강등해도 1명 이상 남음 (NFR-044), PERSONAL 제약 (W-15), `updateWorkspace`·`updateWorkspaceMember` 의 `version` 충돌 409 (TS-09 시작 — `updateWorkspaceMember` 는 D-041 C-01), 개수 상한 L-01·L-02 (D-048 A-23), 목록 정렬 동률 `id` (D-048 A-22).
+- 계약 정적 검사: `VersionRequiredContractTest` (양방향 — TS-09). P-18 (`ContractSecurityCrossCheckTest`) 은 Phase 1 에 구현됐고 오퍼레이션이 구현될 때마다 대상이 자동으로 는다 — Phase 2 오퍼레이션의 401·403 이 여기서 확인된다.
+- 보안: W-01 ~ W-07·W-10·W-14·W-15, C-01 ~ C-07, S-01 ~ S-10, R-01 ~ R-11, V 중 인증·오류 관련 (V-15·V-19 포함), V-12 민감정보.
+- TS-01 (워크스페이스 수준), TS-15 (인증 화면의 ko/en, I-11 메일 로케일).
+- 프런트 RTL: 로그인·가입·재설정·비밀번호 변경 폼 검증 메시지, 오류 코드 메시지 (`INVALID_CREDENTIALS`, `RATE_LIMITED` 의 `Retry-After` 안내, `EMAIL_ALREADY_REGISTERED`, `PASSWORD_POLICY_VIOLATION`, `PASSWORD_RESET_TOKEN_INVALID`, `CURRENT_PASSWORD_MISMATCH` — 이 세 코드는 400 이므로 400 응답도 `code` 로 메시지를 고른다), 재설정 화면이 URL fragment `#token=` 에서 토큰을 읽어 본문으로 보내는지 (쿼리로 보내지 않음 — D-044), 인증 가드 리다이렉트 (원래 URL 복귀, 외부 `returnTo` 거부), 세션 만료 안내 (FR-309), 언어 전환·저장 (FR-322, FR-323).
+- E2E-01, E2E-03 (D-047).
+
+### 13.4 Phase 3 — 프로젝트·Task
+
+원본 통과 기준: 도메인 규칙 테스트 통과 · 잘못된 프로젝트 참조 차단 · 담당자 및 참여자 검증 · 동시 수정 충돌 테스트 통과.
+
+명령: Phase 2 와 같음 [미검증·P3] (E2E 는 누적 + 아래 흐름).
+
+- TS-01 (완결), TS-02, TS-03, TS-04 (생성·수정의 상태 — `INVALID_STATUS`), TS-07 (`completedAt`, `listProjects` 의 `taskCounts.progress`), TS-09 (프로젝트·Task·팀·프로젝트 구성원), TS-12 (보관 연쇄·`cause`, 계약에서 생성한 보관 Task·보관 프로젝트 쓰기 표 중 Phase 3 오퍼레이션, 보관·복원 권한 MEMBER 이상).
+- 도메인: 하위 Task 깊이 1·자기 부모 금지·하위 Task 를 부모로·다른 프로젝트·없는 부모 → 422 `INVALID_PARENT_TASK` (D-017 — 부모 규칙은 모두 이 코드), 일정 `startDate ≤ dueDate` (같은 날 허용) → 422 `INVALID_SCHEDULE`, 우선순위 허용 값·정렬 랭크 (D-016).
+- 프로젝트 (`createProject` ~ `removeProjectMember`, 팀 오퍼레이션): 생성자가 명시적 MANAGER·소유자 + 기본 상태 4종 + `enforceTransitions=false`, 다른 워크스페이스 팀 → 422 `TEAM_NOT_IN_WORKSPACE`, 접근 불가 `workspaceId` → 404, 목록은 유효 권한 있는 것만·보관 제외 (`archived=true` 는 보관만), 구성원 추가는 워크스페이스 구성원만 (422 `NOT_WORKSPACE_MEMBER`, 이미 구성원 409 `MEMBER_ALREADY_EXISTS`), 팀 구성원 추가도 같은 두 코드, VIEWER 강등 시 담당 해제 (보관 Task 포함, `cause = ROLE_CHANGED`), 보관·복원 멱등, 개수 상한 L-03·L-04·L-05·L-12 (부모당 하위 Task 200 — D-049).
+- **소유권 이전 (D-019b — B-09, AC-035)**: `updateProject` 의 `ownerId` 를 다른 명시적 MANAGER 로 → 200, 소유자 변경·이전 소유자의 역할은 그대로. MANAGER 가 아닌 구성원·비구성원·암묵적 MANAGER (WS OWNER/ADMIN) 에게 이전 → 422 `PROJECT_OWNER_NOT_MANAGER`, 소유자 불변. 현재 소유자의 강등 (`updateProjectMember`)·제거·탈퇴 (`removeProjectMember`, `removeWorkspaceMember`) → 422 `PROJECT_OWNER_NOT_MANAGER`, 이전한 뒤에는 2xx. **불변식 경쟁** (NFR-044, D-042): "E 에게 소유권 이전" 과 "E 를 MEMBER 로 강등" 을 배리어로 동시에 20회 → 매회 끝 상태에서 소유자가 명시적 MANAGER (SQL), 하나는 422 `PROJECT_OWNER_NOT_MANAGER` 또는 둘 다 순서대로 성공, 500 없음.
+- 구성원 제거 (`removeProjectMember`, 그리고 연쇄가 필요한 `removeWorkspaceMember` — 계약상 Phase 3, D-019a·D-041 P-03): 픽스처에 **보관된 Task** 의 담당·참여를 반드시 넣는다 — 담당 해제 → 참여 행 삭제 → 멤버십 삭제 (+ 팀 소속) 가 **한 트랜잭션**, 보관 Task 포함 전부 처리, 바뀐 Task 마다 `version` 증가·활동 이력 `cause = MEMBER_REMOVED` (SQL 확인 — 조회 API 는 Phase 6)·감사 로그. 마지막 단계 실패 주입 (E-17) 으로 전부 원복 확인 (NFR-024). USER 필드 값 삭제는 필드가 생기는 Phase 4 에 같은 테스트로 확장한다 (§13.5). W-08·W-09 매트릭스.
+- 활동 이력 (D-027): 생성·상태·담당자·참여자·일정·부모·보관 변경이 같은 트랜잭션에 기록 — 본 변경이 실패하면 이력도 없다 (NFR-162). `cause` 는 항상 6종 중 하나 (NULL 없음 — D-048 A-02), 직접 변경은 `USER`. `description` 변경은 `oldValue`·`newValue` 가 **둘 다 null** (D-044 — 본문 두 벌 저장 금지), 제목 등 다른 텍스트는 값 기록. 조회 API 는 Phase 6.
+- N+1: `listProjects`·`listTasks` 의 SQL 수가 20행·100행에서 같다 (E-19, NFR-124).
+- 보안: M-01 ~ M-12, M-16 (상태 목록), W-08 ~ W-09, W-11 ~ W-13 (+ WS-ADMIN 암묵적 MANAGER 행).
+- 프런트 RTL: 프로젝트 목록·상세, Task 상세·편집, 409 충돌 화면 (TS-09), 404·403 화면 (FR-347), 소유권 이전 안내 (`PROJECT_OWNER_NOT_MANAGER`), 진행률 표시 포맷 (TS-07), 로딩·빈 상태·오류.
+- E2E-02, E2E-04, E2E-06 (필드 단계 제외), E2E-12 (프로젝트·Task 부분) — D-047.
+
+### 13.5 Phase 4 — 워크플로·사용자 정의 필드
+
+원본 통과 기준: 타입 불일치 차단 · 다른 프로젝트 필드 참조 차단 · 필수 필드 검증 · 기존 값 손상 없이 마이그레이션 및 필드 보관.
+
+명령: Phase 2 와 같음 [미검증·P4].
+
+- TS-04 (보관된 상태 **지정** → 422 `INVALID_STATUS`, 보관 ↔ 지정 경쟁 — D-048 A-07), TS-05, TS-06, TS-13 (NUMBER·DATETIME 경계 포함), TS-09 (상태·전환 규칙·필드·옵션 version), TS-12 (필드·상태 오퍼레이션의 보관 프로젝트 표).
+- 상태 (D-015, 계약 `createWorkflowStatus`·`updateWorkflowStatus`·`archiveWorkflowStatus`):
+  - 기본 상태 규칙 (오류 경계 D-048 A-16): **생성** 요청 안의 `isDefault=true` + DONE·CANCELLED 카테고리 → 400 `VALIDATION_FAILED` (`fieldErrors[].field = isDefault`, `INVALID_VALUE` — 본문만으로 판정), 저장된 DONE·CANCELLED 상태를 **수정**으로 기본 지정 → 422 `INVALID_DEFAULT_STATUS` (저장된 불변 카테고리와 비교). `isDefault=true` 로 바꾸면 이전 기본 상태의 `isDefault=false`·`version` 증가, 기본 상태 지정 경쟁 → 끝에 기본 상태 정확히 1개 (NFR-044).
+  - 보관 **검사 순서** (계약 `archiveWorkflowStatus`): 활성 상태가 하나뿐인 프로젝트 (다른 3종을 먼저 보관해 만든다 — 남은 하나는 기본 상태) 에서 그 상태 보관 → 422 **`LAST_ACTIVE_STATUS`** (`INVALID_DEFAULT_STATUS` 가 아님 — 마지막 활성 상태 검사가 먼저). 다른 활성 상태가 있는데 기본 상태를 보관 → 422 `INVALID_DEFAULT_STATUS`. 결과적으로 활성 상태는 항상 1개 이상 (AC-148·AC-152).
+  - 보관되지 않은 Task 가 남은 상태를 대체 없이 보관 → 422 `STATUS_REPLACEMENT_REQUIRED` + 대체 지정 시 이동 (전환 규칙 미적용, **보관되지 않은 Task 만** — 보관된 Task 는 원래 상태 유지 (D-046), Task 마다 `version` 증가·활동 이력 `cause = STATUS_ARCHIVED`·`completedAt` 갱신) + 실패 주입 원복 (E-17).
+  - 대체 상태가 없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`, 자기 자신 → 400 `VALIDATION_FAILED`.
+  - **보관된 상태 자체를 수정** (`updateWorkflowStatus`) → 409 `STATUS_ARCHIVED` (지정은 422 `INVALID_STATUS` — 같은 보관 상태라도 코드가 다르다, D-048 A-16).
+  - 카테고리 변경 시도 → 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD`), 보관 멱등, 보관한 상태가 들어간 전환 규칙 행 삭제, 활성 상태 30개 상한 L-06.
+- 전환 규칙 (P1 기능, `replaceWorkflowTransitions`): 전체 교체·멱등, `version` 필수 (project_settings — D-041 C-01, 다른 MANAGER 가 먼저 바꿨으면 409 `VERSION_CONFLICT`), `fromStatusId = toStatusId`·목록 중복 → 400 `VALIDATION_FAILED`, 없음·다른 프로젝트·보관된 상태 → 422 `INVALID_STATUS`, `enforceTransitions=true` 면 `updateTask` 의 상태 변경에서 등록되지 않은 전환 → 422 `TRANSITION_NOT_ALLOWED` (`changeTaskStatus` 는 Phase 5), 생성·보관 대체 이동에는 적용 안 됨.
+- 필드: TS-13 의 정의 오류 경계 (생성 400 / 수정 422 — D-048 A-16), `fieldKey` 형식·보관 포함 유일 (409 `CUSTOM_FIELD_KEY_DUPLICATE`), 활성 50개·옵션 100개 L-07·L-08, 보관된 필드 자신의 수정·그 필드의 옵션 추가·수정·보관 → 409 `CUSTOM_FIELD_ARCHIVED`, 보관된 필드에 값 쓰기 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT` (D-049), 보관된 옵션의 라벨·색 수정 허용, 필드 보관·복원 멱등·감사 로그.
+- **구성원 제거 확장 (B-10, D-041 P-03)**: §13.4 의 구성원 제거 테스트 픽스처에 USER 필드 값 (보관된 Task 의 값 포함) 을 추가 — 제거 뒤 그 사람을 가리키는 USER 값 행이 0 (SQL), 바뀐 Task 마다 활동 이력 `UPDATED`(field `CUSTOM_FIELD`) + `cause = MEMBER_REMOVED`, 다른 사람을 가리키는 값은 그대로.
+- 값 보존 마이그레이션 테스트 (§8) — 이 Phase 에 기존 테이블을 바꾸는 마이그레이션이 있으면 필수.
+- 보안: M-16 (전환 규칙) ~ M-19.
+- 프런트 RTL: 필드 설정 화면, 유형별 입력이 올바른 `{fieldId, fieldType, value}` 를 만드는지 (FR-170), 서버 422·400 의 `fieldErrors[].field = customFieldValues.<fieldKey>` 를 해당 입력에 표시, 필수 오류, 보관 필드 숨김, 상태 이름 한쪽 입력 시 다른 쪽 제안 (FR-145).
+- E2E-05, E2E-06 확장 (필수 필드 단계) — D-047.
+
+### 13.6 Phase 5 — 업무 뷰
+
+원본 통과 기준: 리스트·칸반·간트 간 데이터 일관성 · 순환 의존성 차단 · 일정 검증 · 주요 사용자 동선 E2E 통과.
+
+```bash
+cd apps/web && npm run e2e                                             # [미검증·P5] ko 전체 + en 프로젝트의 @en 흐름
+cd apps/web && npm run e2e -- --project=en                             # [미검증·P5] @en 흐름만 다시 볼 때
+cd apps/web && E2E_BASE_URL=http://localhost:4173 npm run e2e          # [미검증·P5] preview 모드 1회
+cd apps/api && ./gradlew perfTest                                      # [미검증·P5] NFR-123 기록 (P-14) — CI 게이트 아님
+```
+
+- 리스트 (`listTasks` 완성): 필터 AND·같은 필터 반복은 OR (`unassigned=true` 는 담당자 필터와 OR — AC-091), 정렬 허용 목록 (밖이면 400 `VALIDATION_FAILED`), 정렬 마지막 키 `id` (D-048 A-22), 페이지 응답 형태 (D-011), `size` 상한 (V-01), 하위 Task 평평하게 포함, 필터·정렬이 URL 에 유지 (프런트).
+- 상태 변경 `changeTaskStatus`: TS-04 완결 (없음·다른 프로젝트·보관된 상태 → 422 `INVALID_STATUS`), TS-07, 전환 규칙 422 `TRANSITION_NOT_ALLOWED`, 같은 상태면 200.
+- 보드·타임라인 (`getBoard`·`getTimeline`): 열 = 활성 상태. **응답 상한 L-11** (D-048 A-04): 활성 2,001건 (Given 은 `Fixtures` 로) → 응답 2,000건 + `truncated=true`, 보드는 열 순서 → 열 안 정렬 순서로 앞에서부터 채우고 열 `taskCount` 는 실제 개수, 2,000건 이하면 `truncated=false`. 2,001번째 생성·복원은 201·200 (데이터 상한 아님).
+- 일정 `changeTaskSchedule`: 두 날짜 모두 전송, 422 `INVALID_SCHEDULE`, 의존 관계와 어긋나는 일정은 거부하지 않고 타임라인 `warnings` 에 `DEPENDENCY_SCHEDULE_CONFLICT`.
+- TS-08 (잠금 검증 포함, 중복 409 `DEPENDENCY_ALREADY_EXISTS`), Task 당 의존성 100 상한 L-14 (D-049).
+- **마일스톤 (D-047 — B-01·B-02)**:
+  - 권한: 생성·수정 (완료 처리 포함)·보관·복원 = **MANAGER** (MEMBER·VIEWER 403 — M-35·M-36), Task 연결·해제 = **MEMBER 이상** (VIEWER 403 — M-37). WS-ADMIN (암묵적 MANAGER) 은 MANAGER 와 같다.
+  - 생성: 응답 `status = OPEN`, `version = 0`. 요청에 `status` 를 넣으면 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD` — 생성 요청에서 `status` 제거, D-048 A-18). 활성 마일스톤 500개 상한 L-09.
+  - **이미 다른 마일스톤에 연결된 Task 를 연결 → 409 `TASK_ALREADY_IN_MILESTONE`**, 자동으로 옮기지 않는다 — 원래 마일스톤 연결이 그대로인지 재조회로 확인. 여러 `taskIds` 중 하나라도 걸리면 **아무것도 연결되지 않는다** (전부 성공 또는 전부 실패 — 계약 `linkMilestoneTasks`). 먼저 해제 (`unlinkMilestoneTask`) 하면 연결된다. 이미 **이 마일스톤**에 연결된 Task 는 그대로 200 (멱등).
+  - 보관된 마일스톤 수정·연결 → 409 `MILESTONE_ARCHIVED` (해제는 허용), 보관된 Task → 409 `TASK_ARCHIVED`, 다른 프로젝트·없는 Task → 422 `TASK_NOT_IN_PROJECT`, 목록 안 중복 400, 연결 안 된 Task 해제 → 404, `taskCounts.progress` (TS-07). 연결·해제는 `version` 을 받지 않는다 (증분 연산).
+  - 동시성: 같은 Task 를 서로 다른 마일스톤 둘에 동시에 연결 (배리어, 20회) → 매회 하나만 200, 다른 하나 409 `TASK_ALREADY_IN_MILESTONE` (DB `UNIQUE(task_id)` 경쟁이 500 이 되지 않는다 — NFR-043).
+- **뷰 일관성** `task.TaskViewConsistencyIntegrationTest`: 같은 시드에서 `listTasks` (전 페이지) 의 비보관 Task ID 집합 = `getBoard` 열의 합집합 = `getTimeline` 항목 (일정 없는 Task 포함), Task 별 상태·날짜 동일, 보관 Task 는 셋 다 제외 (TS-12).
+- N+1: 리스트·보드·타임라인 (E-19, NFR-124). 성능: NFR-123 기록 (§12).
+- 보안: M-13 ~ M-14, M-34 ~ M-38.
+- 프런트 RTL: 리스트 (URL 상태), 칸반 키보드 대안 (K-3), 간트 키보드 대안 (K-4, ADR-009 확정 후), 즉시 반영 동작 실패 시 원위치 + 안내 (FR-348), 지연·임박 라벨 (FR-262), `truncated=true` 일 때 "일부만 표시" 안내, 마일스톤 연결 409 를 받으면 해제→연결을 한 번에 안내 (D-047).
+- E2E-07·08·09 신규 (D-047) + 누적 회귀 (E2E-00 ~ 06, 12) — ko 전체 + `@en` 흐름, preview 모드 1회. 접근성 자동 점검 (axe) 을 이때 E2E 에 연결한다 (§11).
+
+### 13.7 Phase 6 — 협업
+
+원본 통과 기준: 리소스 권한에 따른 파일 접근 제한 · 업로드 검증 · 댓글 및 파일 연결 무결성 · 알림 중복 생성 방지.
+
+명령: Phase 5 와 같음 [미검증·P6].
+
+- TS-10 (비래스터 preview 422 `PREVIEW_NOT_SUPPORTED`, 삭제된 첨부 DELETE 404 — D-048 A-17), TS-11 (삭제된 댓글에 답글 409 `COMMENT_DELETED`, 이미 삭제된 댓글 DELETE 204 — D-048 A-17, 삭제 뒤 DB 본문 NULL — D-048 A-01), TS-09 (댓글 version — 삭제는 쿼리), TS-12 (댓글·첨부 오퍼레이션의 보관 표).
+- 업로드 U-01 ~ U-19 (형식 거부 415 `FILE_TYPE_NOT_ALLOWED`, 빈 파일 400·파일명 정규화 — D-048 A-20, 첨부 개수 상한 — D-048 A-23, 깨진 multipart 400 — 현재 500 을 이 Phase 에서 고친다, D-049. 최상위 댓글당 대댓글 500 상한 L-13 — D-049. 크기 경계 U-08·U-09 는 실제 HTTP, U-15 는 저장소 설계에 따라).
+- 댓글 첨부의 `(comment_id, task_id)` 무결성 (앱 + DB), 댓글 첨부 업로드는 그 댓글 작성자만 (VIEWER 작성자 포함 — D-044, M-30·M-31), 댓글 삭제 시 그 첨부도 소프트 삭제, 첨부 삭제 감사 로그.
+- 알림 (D-026, 계약 Phase 6): 수신자 규칙 (`TASK_ASSIGNED` 새 담당자, `TASK_COMMENTED` 담당자 + 참여자, `COMMENT_REPLIED` 부모 작성자, 한 사건에서 같은 수신자 1건·`COMMENT_REPLIED` 우선, 행위자 제외 — A-26), 같은 이벤트 두 번 → 1건 (`UNIQUE(recipient_id, dedupe_key)`, 동시 생성 경쟁 포함 — NFR-043), 원 변경과 같은 트랜잭션 (원 변경이 실패하면 알림 없음 — E-17), 마감 임박·지연 작업을 두 번 실행 → 1건, 마감일이 바뀌면 새 dedupe 키 (`due_soon:<taskId>:<dueDate>`) 로 새 알림, 목록·미읽음 수·읽음·모두 읽음 (N 표).
+- 활동 이력 조회 (`listTaskActivities`, M-15): Phase 3·4 에서 SQL 로 확인한 `cause` (`USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`) 가 API 응답에 그대로 나오고 `null` 이 없다 (D-048 A-02), `description` 변경 이력의 `oldValue`·`newValue` 가 null (D-044), 삭제된 댓글 본문이 이력에 없다.
+- 보안: M-15, M-20 ~ M-33, N 표.
+- 프런트 RTL: 댓글 스레드 (일반 텍스트 렌더링, 한 단계, 삭제 자리표시), 첨부 업로드·미리보기 (`previewable` 일 때만)·다운로드 화면, 업로드 거부 메시지 (`FILE_TYPE_NOT_ALLOWED` 415·`PAYLOAD_TOO_LARGE` 413·`LIMIT_EXCEEDED`), 알림 폴링 60초 + 탭이 백그라운드면 멈춤 (가짜 타이머 + `visibilitychange`, FR-287, NFR-126).
+- E2E-10 (D-047), E2E-12 확장 (첨부 다운로드 URL).
+
+### 13.8 Phase 7 — 통합 대시보드
+
+원본 통과 기준: 권한이 있는 데이터만 집계 · 완료와 취소 구분 · 집계 결과의 정확성 · 대표 데이터 규모에서 조회 성능 확인.
+
+```bash
+cd apps/api && ./gradlew perfTest                                      # [미검증·P7] NFR-121 ~ NFR-123 기록 (2,000 초과 프로젝트 포함 — D-048 A-04, P-14) — CI 게이트 아님
+```
+
+- TS-14, TS-07 (완결), TS-12 (완결 — 대시보드 제외).
+- **집계 정확성 오라클**: 시드 정의로부터 테스트가 직접 계산한 기대값 (같은 SQL 재사용 금지) 과 응답 수치 일치 — `TaskCounts` (`total`·`notStarted`·`inProgress`·`done`·`cancelled`·`overdue`·`dueSoon`·**`progress`** — 서버 값, 분모 0 이면 `null`), 상태별·담당자별 집계 (`getProjectDashboard`), 지연·임박 (사용자 시간대 경계 `today`·`today + dueSoonDays`·그 다음 날 — §3.2, 응답의 `today`·`dueSoonDays` 확인), 내 업무 기본 정렬 `dueDate,asc` (null 마지막), 지연 목록 `assigneeId` 필터.
+- N+1: 대시보드 오퍼레이션 (E-19). 성능 §12 — 활성 Task 2,000 초과 프로젝트 시나리오 포함 (D-048 A-04), 결과 기록.
+- 보안: M-39 ~ M-40, V-14.
+- 프런트: 진행률 **표시** (`tests/lib/progress.test.ts` — 서버 `progress` 를 정수 % 로 반올림, `null` 이면 "—", 화면이 다시 계산하지 않음 — TS-07).
+- E2E-11 (D-047), E2E-02 확장 ("내 업무").
+
+### 13.9 Phase 8 — 안정화·배포 준비
+
+원본 통과 기준: 전체 빌드 성공 · 필수 테스트 성공 · 중요 보안 결함 미해결 아님 · 신규 DB 설치 및 마이그레이션 검증 · 실제 실행 방법 문서화 · 미완성 기능과 운영상 한계 명시.
+
+```bash
+# 이전 Phase 의 명령 전부 +
+cd apps/web && npm run e2e                                             # [미검증·P8] ko + en 전체 (en 프로젝트 grep 해제)
+cd apps/web && npm run e2e -- --project=firefox-smoke --project=webkit-smoke   # [미검증·P8] NFR-142 (프로젝트는 Phase 8 에 추가)
+cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e          # [미검증·P8] compose 풀스택 (기동 명령은 devops 정의)
+cd apps/api && ./gradlew perfTest                                      # [미검증·P8] NFR-122·123 재측정 기록
+```
+
+- TS-01 ~ TS-15 전부 (TS-15 완결), §6 매트릭스·§6.10 상한 전부. 남은 `❓Q-nn` (§16.1) 은 답이 나와 해당 행이 고정돼 있어야 한다.
+- 오류 코드 커버리지 (P-21): 계약 `ErrorCode` 54종 중 관측되지 않은 코드 0 (부록 A 대조).
+- E2E-13 신규 (D-047) + E2E-00 ~ E2E-12 를 ko·en 모두로 전체 재실행, Firefox·WebKit 스모크 (NFR-142), 키보드 흐름 K-1 ~ K-8, 접근성 자동 점검 전 화면 critical·serious 0 (D-045 P-11), 뷰포트 스모크 1024×768·360×740 + 가로 스크롤 없음 + 터치 대상 44px (NFR-102 ~ NFR-104), 17개 화면 ko/en 점검표 (NFR-064), 긴 영어 문구 360px (NFR-065).
+- 신규 설치: E2E 전용 DB 를 새로 만든 뒤 앱 기동 → 전체 마이그레이션 → E2E 통과 (§8, NFR-184). 컨테이너 이미지로 기동해도 같은 결과.
+- CI 워크플로의 명령을 같은 순서로 로컬 실행 (원격 실행은 push 가 필요 — "미실행" 으로 보고). 의존성 취약점 검사 결과 (NFR-018).
+- security-reviewer 보고서에 미해결 치명·중요 0.
+- 추적성 점검 (P-12): 모든 TS·E2E ID 와 그 AC (§5.1·§5.3) 에 태그된 테스트 1개 이상, 각 ID 의 최신 실행 결과 기록.
+- 불안정 테스트 0 (격리 목록 비어 있음), 모든 보안 테스트에 가드 부수기 기록.
+
+### 13.10 CI 에서 돌릴 묶음 (devops 참고 — 원본 §13)
+
+| 단계 | 명령 | 비고 |
+|---|---|---|
+| web | `npm ci` → `npm run lint` → `npm run typecheck` → `npm run test` → `npm run build` | `pre` 스크립트가 `gen:api` 를 돌리므로 계약 파일이 체크아웃돼 있어야 한다 [미검증·P1] |
+| api | `./gradlew build` | 러너에 Docker 필요 (Testcontainers) [미검증·P1] |
+| 계약 | 계약 문서 유효성 검사 (Redocly — README §13) + 게이트 ①②④ (api 빌드에 포함, ③·P-20 은 Phase 2 부터 같은 빌드에 포함) | |
+| e2e | Phase 1: Web 기동 → `npm run e2e` (E2E-00 스모크, 백엔드 불필요). Phase 2 부터: compose DB → API·Web 기동 → `npm run e2e` (`retries` 0, `failOnFlakyTests`) | **현재 `ci.yml` 에 e2e 잡이 없다** (web·api·contract 3잡 — P0-T08 시점 확인함). Phase 1 게이트 4 의 스모크는 로컬 실행으로 판정하고, 잡 추가 (§5.3 배치표 — D-047) 는 devops 에 넘긴다 |
+| 의존성·보안 | 의존성 취약점 검사 (도구는 security-reviewer·devops 선정, NFR-018) | 실행하지 못하면 "미검증" |
+| 성능 | 수동 `perfTest` | CI 게이트 아님 |
+
+## 14. 결함·검증 운영
+
+### 14.1 결함 기록 형식과 위치
+
+- **위치**: `docs/development/current-status.md` 의 "실패한 테스트" 절 — **Queen 이 갱신한다.** 작업자는 아래 형식을 보고에 넣는다.
+- **ID**: `DEF-YYYYMMDD-NN`.
+- **원인 분류** (원본 §16 실패 처리 — 코드 문제와 환경 문제를 구분): `코드` / `환경` / `테스트 자체` / `계약·문서`.
+- **심각도**: `치명` (데이터 손상·권한 우회·보안 취약) · `중요` (핵심 흐름 불가) · `보통` (우회 가능) · `경미` (표시 문제).
+
+```markdown
+### DEF-20261025-01 <한 줄 요약>
+| 항목 | 내용 |
+|---|---|
+| 발견 | 2026-10-25 · Phase N · <TS/E2E/AC ID> · <클래스#메서드 또는 spec 파일> · <발견 작업자> |
+| 원인 분류 | 코드 / 환경 / 테스트 자체 / 계약·문서 |
+| 심각도 | 치명 / 중요 / 보통 / 경미 |
+| 재현 절차 | 1) 전제 (커밋 또는 "미커밋 작업 트리", 환경) 2) 명령 3) 기대 vs 실제 (계약 operationId·오류 code 포함) |
+| 실패 출력 요약 | 핵심 3~10줄 (비밀번호·토큰·쿠키·세션 ID 제거) |
+| 원인 | |
+| 조치 | 수정 파일 · 담당 작업자 (프로덕션 결함은 재현 테스트와 함께 소유 작업자에게 되돌린다) |
+| 재실행 결과 | 명령 + 실행·통과·실패·건너뜀 수 |
+| 상태 | 열림 / 수정됨 (검증 대기) / 닫힘 / 보류 (사유) |
+```
+
+### 14.2 가드를 일부러 부숴 실패를 확인하는 절차
+
+대상: 새로 쓴 보안·무결성 테스트 — 권한, CSRF, 세션, 레이트 리밋, 업로드 검증, 복합 FK, 낙관적 잠금, 순환 차단, 보관 정책, 트랜잭션 원자성, 계약 게이트, ArchUnit.
+
+1. **가드 식별**: 테스트가 지키는 코드 지점 (파일:줄) 과 "무엇을 막는가" 한 줄.
+2. **격리된 곳에서 부순다**: 기본은 작업 트리 **사본** (스크래치 디렉터리로 복사, `build/`·`node_modules/` 제외) 에서 한다 — 병렬 작업자의 작업 트리를 건드리지 않는다. 원본에서 해야 하면 Queen 이 그 파일 소유자의 작업과 겹치지 않는 시간을 정한다. 커밋하지 않는다.
+3. **최소 변경**: 조건 반전, 검사 호출 한 줄 제거, `FOR UPDATE` 제거, 제약 한 줄 주석 처리. 컴파일 오류로 실패시키는 것은 무효다.
+4. **해당 테스트만 실행**: `./gradlew test --tests '<클래스>'` · `npx vitest run <파일>` · `npx playwright test <파일>`.
+5. **판정**: 기대한 테스트가 **기대한 단언에서** 실패해야 한다. 다른 이유의 실패는 무효 — 테스트를 다시 설계한다.
+6. **원복 후 재실행**해 통과를 확인한다. 원본에서 했다면 `git diff -- <파일>` (읽기 전용) 이 비어 있는지 확인한다.
+7. **기록**:
+
+| 일시 | 가드 (파일:줄 — 무엇을 막는가) | 부순 방법 | 실패한 테스트 (수·이름) | 실패 지점이 기대와 일치? | 원복 확인 |
+|---|---|---|---|---|---|
+
+- 상시 장치: ArchUnit 자기 검증 (§9), 응답 스키마 검증기 자기 검증 (§7) 은 "부순 상태" 를 테스트로 고정해 둔 것이다.
+- 선택 (Phase 8): 핵심 모듈 (권한·보관·필드 검증) 에 변이 테스트 (Java PIT, JS Stryker) — 도입하려면 버전·라이선스를 실측하고 D-002 에 추가한다.
+
+### 14.3 불안정 (간헐 실패) 테스트 정책
+
+- **재시도로 덮지 않는다**: JUnit 재실행 플러그인 금지, Playwright `retries: 0`, CI `failOnFlakyTests: true`.
+- 간헐 실패를 한 번이라도 보면 결함으로 기록한다 (원인에 따라 분류, 제목에 "간헐").
+- **결정적 재현 먼저**: 반복 실행으로 실패율 측정 (`npx playwright test <파일> --repeat-each=20`, JUnit 은 로컬에서 임시 `@RepeatedTest`), Playwright 트레이스로 타임라인 확인, 실패 당시 시드·시각·시간대·실행 순서를 기록.
+- 흔한 원인 점검표: 고정 대기·빠진 `await`, 공유 데이터, 실행 순서 의존, 정렬 동률, 시간 (자정·시간대·`Clock` 미주입), 비동기 갱신 대기 누락 (TanStack Query 재조회), 개발 서버 재사용 (`reuseExistingServer`) 오염, 레이트 리밋 누적, 컨테이너 자원 부족.
+- 원인을 고친 뒤 같은 반복 실행 (예: 20회) 을 연속 통과해야 닫는다.
+- **격리 (quarantine)** 는 Queen 승인으로만: `@Disabled("DEF-…")`·`test.fixme` + 결함 ID, 게이트에서 "건너뜀" 으로 센다. **필수 TS·E2E 를 덮는 유일한 테스트는 격리할 수 없다** — 고칠 때까지 해당 게이트는 실패다.
+- 선택 (P-19): JUnit 메서드 순서 무작위화 (`MethodOrderer.Random`, 시드를 로그에 남김) 로 순서 의존을 드러낸다.
+
+### 14.4 테스트 이름과 픽스처 일치 점검
+
+- **전제 단언**: 이름이 말하는 전제를 행동 전에 단언한다. 예: `rejectsAssigneeWhoIsViewer` 는 행동 전에 대상 사용자의 역할이 VIEWER 임을 단언한다 — "REACT 가 아닌 모듈" 테스트가 실제로는 REACT 픽스처를 쓰는 식의 어긋남이 즉시 실패로 드러난다.
+- **픽스처 빌더는 핵심 속성을 명시 인자로** 받는다 (예: `Fixtures.projectMember(project, ProjectRole.VIEWER)`) — 기본값 안에 이름과 다른 상태가 숨지 않게.
+- 부정 테스트는 **대조군**을 같은 테스트 안에 둔다 (§6.1 규칙 2).
+- 리뷰 점검표 (작업자 자체 점검 + Queen 검토): ① 이름의 조건 = 픽스처의 실제 상태 ② 이름의 기대 = 단언 ③ 상태 코드만이 아니라 계약 오류 `code` 까지 단언 ④ 태그 (`TS-nn`·`AC-nnn`) 가 실제로 그 시나리오를 검증 ⑤ 거부 뒤 부작용 없음을 확인 ⑥ 결정·계약 규칙에 기댄 단언에는 그 ID (`D-nnn`, `D-048 A-nn`, README §n) 주석이 있다 ⑦ 기대 코드 문자열은 생성된 `ErrorCode` 상수 (백엔드 enum·프런트 생성 타입) 로 쓴다 — 오타가 컴파일 오류가 되게.
+
+### 14.5 테스트 실행 기록 형식
+
+| 일시 | Phase · 작업 | 명령 | 결과 (실행·통과·실패·건너뜀) | 소요 | 환경 | 미검증 범위 |
+|---|---|---|---|---|---|---|
+
+환경: OS, Docker 버전·자원, JDK (toolchain), Node, Playwright 브라우저 버전, 계약 버전 (`info.version`), 커밋 해시 또는 "미커밋 작업 트리".
+
+## 15. 결정 로그와 다르거나 새로 제안하는 것
+
+### 15.1 제안과 결정 — P-01 ~ P-21 모두 수락 (D-045, D-047)
+
+| ID | 제안 | 결정 | 반영 위치 · 소유자 |
+|---|---|---|---|
+| P-01 | **E2E 조기 도입** — 화면이 생긴 Phase 에 작성하고 그 Phase 게이트에 포함 | 수락 (D-045) → 배치표 확정 (D-047, `implementation-plan.md` §4 "E2E 도입 단계") | §5.3 · Queen (계획), frontend (설정), qa |
+| P-02 | 시간·ID 직접 호출 금지 (`now()`·`randomUUID()` 등) | 수락 (D-045) → ADR-002 **AR-14** — 구현됨 (P1-T06) | §9 · backend |
+| P-03 | 계약 게이트 ② 양방향: 매핑돼 있는데 `planned` 면 실패 | 수락 (D-045) | §7 · backend, solution-architect |
+| P-04 | 통합 테스트에 `@Transactional` 롤백 격리를 쓰지 않음 (커밋 + 고유 데이터) | 수락 (D-045) | §3.3 DI-5 · backend, security-reviewer, database |
+| P-05 | 테스트 JVM 기본 시간대 `Asia/Seoul` 고정 (Gradle `Test` 태스크) | 수락 (D-045) — 적용됨 (`build.gradle`, `TestJvmDefaultTimeZoneTest` — P1-T06) | §3.2 · backend |
+| P-06 | 통합 컨텍스트 `Clock` = 기준 시각 `2026-10-25T03:00:00Z` 에서 흐르는 offset 시계 | 수락 (D-045) | §3.2 · backend |
+| P-07 | BCrypt 강도를 설정값으로 (운영 기본 12, 테스트 프로필 낮게) + "설정이 없으면 12" 설정 테스트 | 수락 (D-045) | §3.1 E-12, §6.10 · backend |
+| P-08 | 시간 컬럼 값은 앱이 `Clock` 으로 채운다 | 수락 (D-045) | §3.1 E-15 · database, backend |
+| P-09 | 모든 목록 정렬의 마지막 키 `id` | 수락 (D-045) → 계약 일반 규칙 (D-048 A-22) | §3.2 · solution-architect, backend |
+| P-10 | E2E 전용 DB `taskflow_e2e` + E2E 서버는 레이트 리밋 한도를 높인 설정으로 기동 | 수락 (D-045) | §3.4 · devops, backend |
+| P-11 | `@axe-core/playwright` 4.14.0 (MPL-2.0) 테스트 전용 도입 | 수락 (D-045), D-002 표 추가 (D-047) | §2.1, §11 (Phase 5 연결) · frontend |
+| P-12 | 추적성 태그 (`@Tag("TS-nn")`·`@Tag("AC-nnn")`, Playwright `@E2E-nn`) + Phase 8 추적성 점검 | 수락 (D-045) | §4.1, §13.9 · 전 작업자 |
+| P-13 | CI 에서 기존 마이그레이션 파일 변경 감지 | 수락 (D-045) | §8 · devops |
+| P-14 | 성능 테스트 태그 `performance` + 별도 태스크 `./gradlew perfTest` | 수락 (D-045) — 첫 성능 테스트 (Phase 5) 와 함께 `build.gradle` 에 넣는다 (G-04 나머지) | §12 · backend (build), qa |
+| P-15 | D-002 표에 `@testing-library/dom` 10.4.2 추가 | 반영됨 (D-002 프런트 버전 보정) | §2.1 · Queen |
+| P-16 | 응답 스키마 검증 도구 networknt `json-schema-validator` 3.0.8 | 수락 (D-045), D-002 추가·**Phase 2** 도입 (D-047) | §7 · backend |
+| P-17 | `archunit-junit5` 1.5.1 ↔ JUnit 6 호환 실측 | **해소** (D-045 — P1-T01 빌드에서 실제 실행) | §9 · backend |
+| P-18 | 계약 기반 보안 교차 검증 | 수락 (D-045) — **구현됨** (P1-T06, `contract.ContractSecurityCrossCheckTest`) | §7 · backend, security-reviewer |
+| P-19 | (선택) JUnit 메서드 순서 무작위화 (시드 기록) | 수락 (D-045, 선택) | §14.3 · backend |
+| P-20 | **오퍼레이션별 허용 오류 코드 검사** — 응답 `code` 가 그 오퍼레이션·상태의 계약 설명에 나열된 코드인지 | 수락 (D-045) — **Phase 2** (D-047). 계약 설명의 백틱 코드 나열 형식을 유지해야 한다 | §7 · backend, solution-architect |
+| P-21 | **오류 코드 커버리지 보고** — Phase 8 게이트는 관측되지 않은 코드 0 | 수락 (D-045) — Phase 2 부터 수집 | §7, 부록 A · backend, qa |
+
+### 15.2 실제 설정과 이 전략의 차이 (P0-T08 시점 확인 — 소유 작업자에게 전달)
+
+| ID | 파일 (소유) | 상태 | 남은 것 |
+|---|---|---|---|
+| G-01 | `apps/web/playwright.config.ts` (frontend) | **적용됨** (Queen, 2026-10-25 — 가드 깨뜨려 보기 확인): `retries: 0`, `trace: 'retain-on-failure'`, `baseURL = E2E_BASE_URL ?? 'http://localhost:5173'`, 프로젝트 `ko`·`en` (en 은 `grep: /@en\b/`) | CI `failOnFlakyTests`, `screenshot`·`video`, `timezoneId: 'Asia/Seoul'` (Phase 3 전), API `webServer` (Phase 2 첫 E2E 전), Phase 8 `firefox-smoke`·`webkit-smoke` (§3.4) |
+| G-02 | `apps/web/vite.config.ts`·`tests/app/test-location.test.ts` (frontend) | **적용됨**: Vitest 는 `tests/**` 만 수집하고, `src/` 안의 테스트 파일은 가드 테스트가 실패시킨다 | — |
+| G-03 | `apps/web/tests/i18n/keys.test.ts` (frontend) | **적용됨**: 복수형 접미사를 기본 키로 정규화해 비교 + 언어별 복수 범주 검사 (§10 I-1) | — |
+| G-04 | `apps/api/build.gradle` (backend) | 시간대 **적용됨** (P1-T06): test 태스크의 `user.timezone=Asia/Seoul` (P-05) + `support.TestJvmDefaultTimeZoneTest` | `performance` 태그 분리·`perfTest` (P-14) 는 첫 성능 테스트 (Phase 5) 와 함께. 필요 시 `DOCKER_API_VERSION` (E-11) — 지금까지 Docker 29 연결 문제 없음 |
+
+## 16. 미해결 질문과 매핑 상태
+
+### 16.1 질문 목록 — 답과 남은 것
+
+처음 열려 있던 질문 17개는 계약 (`contracts/openapi.yaml`)·요구사항과 결정 D-039·D-043·D-044·D-045·D-047·D-048 로 대부분 정해졌다. 남은 것은 **Q-09·Q-18 (열림)** 과 요구사항 가정에 기대는 Q-10·Q-16 이다 (이번 갱신 중 새로 생긴 Q-19 ~ Q-22 는 계약·D-049·AC 정정으로 같은 날 해소). 열린 질문의 기대값은 테스트에 추측으로 고정하지 않는다.
+
+| ID | 질문 | 영향 | 답 (근거) | 상태 |
+|---|---|---|---|---|
+| Q-01 | MEMBER 가 Task 를 보관·복원할 수 있는가 | M-12, TS-12 | **가능** — MEMBER 이상, VIEWER 403 (D-039 D-013a, 계약 `archiveTask`·`restoreTask`) | 해소 |
+| Q-02 | 마일스톤 생성·수정 권한 | M-35, E2E-09 | **MANAGER** (완료 처리 포함), 보관·복원도 MANAGER, Task 연결·해제는 MEMBER 이상 (D-047 — D-045 의 해당 항목을 대체) | 해소 |
+| Q-03 | 댓글 첨부 업로드·첨부 삭제 주체 | M-30 ~ M-33 | 댓글 첨부 = 그 댓글 작성자 (VIEWER 작성자 포함), 삭제 = 업로더 또는 MANAGER (D-044) | 해소 |
+| Q-04 | 진행률 분모가 0 일 때 | TS-07 | `TaskCounts.progress = null`, 화면 "—" (계약 `TaskCounts.progress`, A-08) | 해소 |
+| Q-05 | `size > 100` | V-01 | 400 `VALIDATION_FAILED` (`OUT_OF_RANGE`) (계약 `maximum: 100`) | 해소 |
+| Q-06 | 이미 보관된 Task 의 보관 / 보관 안 된 Task 의 복원 | TS-12 | 변경 없이 200 (멱등, `version` 검사 생략 — README §5) | 해소 |
+| Q-07 | 접근을 잃은 프로젝트의 기존 알림 | N-05, TS-14 | 삭제하지 않고 목록·미읽음 수에서 제외 (D-046, A-27) | 해소 |
+| Q-08 | 이미 다른 마일스톤에 연결된 Task 의 연결 | E2E-09, §13.6 | 409 `TASK_ALREADY_IN_MILESTONE` — 자동으로 옮기지 않는다 (D-047, AC-124) | 해소 |
+| Q-09 | ZIP 허용 시 JAR·APK 등 실행 가능한 아카이브 | U 표 | 계약은 ZIP 허용만 명시 (FR-223 도 같음) | **열림** — security-reviewer 검토 필요 |
+| Q-10 | 개인 Todo 의 담당자 기본값 | E2E-02 | 화면이 본인을 채워 보낸다 (요구사항 FR-042·A-18 — 프런트 동작이라 계약 영향 없음) | 요구사항 가정 — E2E-02 가 따른다 |
+| Q-11 | 기본 프로젝트 이름의 언어 | E2E-01·13, I-7, I-8 | 가입 로케일 기준 한 언어 (D-043) | 해소 |
+| Q-12 | 서버 소유·알 수 없는 JSON 속성 | V-08, TS-11 | 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD`, `additionalProperties: false`) | 해소 |
+| Q-13 | 워크스페이스 ADMIN 이 OWNER 를 강등·제거할 수 있는가 | W-07 | 불가 — OWNER 관련 변경은 OWNER 만 (403, A-02) | 해소 |
+| Q-14 | 팀 워크스페이스 MEMBER 의 프로젝트 생성 | W-11 | 가능 — 만든 사람이 소유자 + MANAGER (D-039 D-013a) | 해소 |
+| Q-15 | 보드·타임라인 상한 초과 시 응답 | §6.10 L-11 | 상한 2,000 까지 + `truncated=true` — 응답 상한이지 데이터 상한이 아니다 (D-048 A-04) | 해소 |
+| Q-16 | 성능 NFR (대표 규모·기준) | §12 | NFR-121 ~ NFR-124 (A-34) | 요구사항 가정 — §12 를 맞춤 |
+| Q-17 | "마감 임박" 기준 | TS-07, TS-14, E2E-11 | `today ≤ dueDate ≤ today + dueSoonDays` (기본 3 — D-026a), `overdue` 와 동시에 참이 아님 | 해소 |
+| Q-18 | `CUSTOM_FIELD_NOT_IN_PROJECT` (없음·다른 프로젝트 필드) 의 `fieldErrors[].field` — 이 프로젝트에 `fieldKey` 가 없는데 계약은 "필드 오류는 항상 `customFieldValues.<fieldKey>`" 라고 한다 | TS-05 | 계약에 없음. 다른 프로젝트 `fieldKey` 를 내보내면 존재가 드러난다 — `fieldErrors` 를 비우거나 `field = null` 로 할지 계약 명시 필요 | **열림** — solution-architect (API) |
+| Q-19 | 첨부 파일명 정규화 세부 (D-048 A-20): ① 정규화 뒤 빈 이름의 `fieldErrors[].code` ② "제어 문자" 에 서식 문자 (Cf — `U+202E` RTL override 등) 가 들어가는지 | U-06, U-18 | ① `INVALID_VALUE` (빈 파일은 `REQUIRED`) ② 제어 문자 = 유니코드 **Cc 만** — Cf 는 남는다 (계약 `uploadTaskAttachment`, README §17.4-14, D-049 승인) | 해소 (D-049). 남은 위험: Cf 로 확장자를 위장한 표시 — security-reviewer 검토 항목 (U-06) |
+| Q-20 | 첨부 개수 상한 (Task 100·댓글 10 — D-048 A-23) 에 소프트 삭제된 첨부를 세는가 | U-19, L-10 | 세지 않는다 — **삭제되지 않은** 첨부만 (계약 `uploadTaskAttachment`·`uploadCommentAttachment`), Task 100 은 그 Task 의 **댓글 첨부 포함** (D-049 승인) | 해소 (D-049·계약) |
+| Q-21 | `CUSTOM_FIELD_ARCHIVED` 의 상태 — 보관된 필드 자신·그 옵션의 수정 (원칙 ③) 은 원칙상 409 인데 계약은 422 였다 | TS-05, TS-13, §13.5, 부록 A | **D-049 (README §17.2 의 A안)**: `CUSTOM_FIELD_ARCHIVED` = 409 (보관된 필드 자신·옵션 수정·추가·보관), 보관된 필드에 값 쓰기 = 422 `CUSTOM_FIELD_NOT_IN_PROJECT` | 해소 (D-049) — 계약 반영됨 (P0-T08-API, `ErrorCode` 표 409) |
+| Q-22 | 경로가 섞인 첨부 파일명 (`..\..\notes.txt`) 의 정규화 결과 | U-18 | 구분자 문자만 제거 → `....notes.txt` (계약 ②) — AC-233(d) 도 같은 날 이 값으로 맞춰졌다 | 해소 (계약·AC) |
+
+### 16.2 계약 정렬 기록 — 이전 판의 불일치 21건과 이번 갱신의 정정 (현재 계약 기준으로 다시 만듦)
+
+이전 판은 첫 계약 초안과 요구사항 초안의 차이 21건을 적어 두었다. 지금 계약 (`ErrorCode` 54종) 과 결정으로 모두 정리됐고, 아래는 **현재 정본 값**과 이 문서의 반영 위치다. 옛 코드 이름은 이 문서에 남기지 않는다 — 이름 대응은 `docs/api/README.md` §16 이 정본이다.
+
+| # | 주제 | 현재 정본 (계약·결정) | 이 문서의 반영 위치 |
+|---|---|---|---|
+| 1 | Task 보관·복원 권한 | MEMBER 이상, VIEWER 403 (D-039) | M-12, TS-12 |
+| 2 | 마일스톤 생성·수정 권한 | MANAGER (보관·복원도), 연결·해제 MEMBER 이상 (D-047) | M-35 ~ M-37, §13.6, E2E-09 |
+| 3 | 다른 마일스톤에 연결된 Task 연결 | 409 `TASK_ALREADY_IN_MILESTONE`, 옮기지 않음, 요청 전체 실패 (D-047) | §13.6, E2E-09 |
+| 4 | 담당자가 비구성원·VIEWER·암묵적 MANAGER | 422 `ASSIGNEE_NOT_ALLOWED` | TS-02, §6.1 WS-ADMIN |
+| 5 | 참여자가 비구성원 | 422 `PARTICIPANT_NOT_ALLOWED` | TS-03 |
+| 6 | 없음·다른 프로젝트·보관된 상태 지정 / 보관된 상태 자체 수정 | 422 `INVALID_STATUS` / 409 `STATUS_ARCHIVED` (D-048 A-16) | TS-04, §13.5 |
+| 7 | 비래스터 첨부 미리보기 | 422 `PREVIEW_NOT_SUPPORTED` (읽을 권한이 없으면 먼저 404) | TS-10, U-02 |
+| 8 | 파일 형식·크기 | 415 `FILE_TYPE_NOT_ALLOWED`, 413 `PAYLOAD_TOO_LARGE` | U-01 ~ U-04, U-09 |
+| 9 | 재설정 토큰 무효 | 400 `PASSWORD_RESET_TOKEN_INVALID` | S-08 |
+| 10 | CSRF 실패 | 403 `CSRF_INVALID` (D-012a) | §6.4 |
+| 11 | 필드 값 범위·길이·개수·중복 / USER 값이 비구성원 | 400 `VALIDATION_FAILED` (`FieldErrorCode`) / 422 `CUSTOM_FIELD_VALUE_INVALID` | TS-13 |
+| 12 | 필드 키·유형·상태 카테고리 변경 | 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD` — 수정 스키마에 없음) | TS-13, §13.5 |
+| 13 | 보관된 필드에 값 쓰기 / 보관된 필드 자신·그 옵션의 수정·추가·보관 | 422 `CUSTOM_FIELD_NOT_IN_PROJECT` / **409** `CUSTOM_FIELD_ARCHIVED` (D-049) | TS-05, TS-13, §13.5 |
+| 14 | 중복·상한 | 409 `MEMBER_ALREADY_EXISTS`·`DEPENDENCY_ALREADY_EXISTS`·`CUSTOM_FIELD_KEY_DUPLICATE`, 422 `LIMIT_EXCEEDED` (상한 목록 D-048 A-23) | §6.10, TS-08, TS-13, §13.3 ~ §13.7 |
+| 15 | 상태 규칙 | 422 `INVALID_DEFAULT_STATUS`·`STATUS_REPLACEMENT_REQUIRED`·`LAST_ACTIVE_STATUS` (기본 상태 검사보다 먼저) | §13.5 |
+| 16 | 구성원 추가 대상 | 422 `USER_NOT_REGISTERED` (워크스페이스)·`NOT_WORKSPACE_MEMBER` (프로젝트·팀) | §13.3, §13.4, E2E-04 |
+| 17 | 삭제된 댓글에 답글 | 409 `COMMENT_DELETED` (없음·다른 Task·답글을 부모로 → 422 `INVALID_PARENT_COMMENT`) | TS-11 |
+| 18 | UUID 형식이 아닌 경로 ID | **404** `RESOURCE_NOT_FOUND` (D-045 — NFR-015 도 이에 맞춘다) | V-06 |
+| 19 | 진행률 | 서버 `TaskCounts.progress` (0~1, 분모 0 이면 `null`) | TS-07, §2.2 |
+| 20 | 워크스페이스 보관 | 범위 밖 (P2 — D-018a), 오류 코드 없음 | (테스트 없음) |
+| 21 | 비밀번호 변경 | Phase 2 오퍼레이션, 레이트 리밋 `password-change:account` 5회/15분 (D-044·D-047), 현재 비밀번호 불일치 400 `CURRENT_PASSWORD_MISMATCH` | S-09, R-05 |
+| 22 | 프로젝트 소유자 강등·제거, MANAGER 가 아닌 사람에게 이전 | 422 `PROJECT_OWNER_NOT_MANAGER` — "마지막 MANAGER" 전용 코드는 없다 (D-039 D-019b) | M-07, W-09, §13.4, E2E-04 |
+| 23 | 비밀번호 정책 위반 | 400 `PASSWORD_POLICY_VIOLATION` (8~64자 위반은 400 `VALIDATION_FAILED`) | S-10 |
+| 24 | 사용자 정의 필드 오류의 `fieldErrors[].field` | `customFieldValues.<fieldKey>` (값 오류·빠진 필수 필드 모두) | TS-05, TS-06, TS-13 |
+| 25 | 활동 이력 `cause` | NOT NULL 6종 enum, 직접 변경 = `USER` (D-044·D-048 A-02), 설명 변경의 값은 null | TS-02, TS-12, §8, §13.4, §13.7 |
+| 26 | `version` 필수 대상 | D-009 + D-041 C-01 (users·teams·workspace_members·project_members·project_settings) | TS-09, §7 |
+| 27 | 빈 파일 | 400 `VALIDATION_FAILED` (`field = file`, `REQUIRED` — README §16.1, D-048 A-20) | U-10 |
+| 28 | 오류 경계 원칙의 예외 (D-049 승인) | E-2: 비밀번호·재설정 토큰 입력 오류는 서버 값과 비교해도 400. E-3: `INVALID_SCHEDULE`·자기 자신을 선행으로 (`DEPENDENCY_CYCLE`)·자기 자신을 부모로 (`INVALID_PARENT_TASK`) 는 요청만으로 판정돼도 422. 상태 생성의 `isDefault=true` + DONE/CANCELLED 는 400 | S-08 ~ S-10, TS-08, §13.4, §13.5 |
+| 29 | 검사 순서 | CSRF → 인증 → 경로 변수 형식 (404) → 쿼리 → 본문 (400) → 리소스 접근 → 역할 → 409·422 (D-049 실측 — 경로 형식이 본문보다 먼저) | V-19 |
+| 30 | 추가 개수 상한 | 부모 Task 당 하위 Task 200 (보관 포함), 최상위 댓글당 대댓글 500 (삭제 포함), Task 당 의존성 (선행 + 후행, 보관된 상대 포함) 100 → 422 `LIMIT_EXCEEDED`. 보관분을 포함하는 설정·마일스톤 목록의 보관분은 상한 없음 (위험 수용) (D-049) | §6.10 L-12 ~ L-14 |
+
+### 16.3 AC 매핑 상태
+
+- 대조 대상: `docs/requirements/acceptance-criteria.md` (AC 193개 정의 — P0-T08 시점). §5.1 의 AC 열 = 그 문서에서 "필수 시나리오 #n" 태그가 붙은 AC (+ 이 문서가 함께 검증하는 AC), §5.3 의 AC 열 = "E2E #n" 태그가 붙은 AC (+ 괄호). 이전 판의 "잠정" 표시는 해제했다.
+- 대조 방법 (스크립트, 저장소 밖 스크래치에서 실행): ① 이 문서가 참조하는 모든 `AC-nnn` ⊆ AC 문서에 정의된 ID ② AC 문서의 태그 집합과 §5.1·§5.3 의 대표 AC 가 일치. P0-T08 시점 결과는 부록 B 변경 이력과 작업 보고에 남긴다.
+- 요구사항 작업자 (P0-T08-REQ) 가 AC 본문의 옛 오류 코드·권한 (마일스톤 이동 등) 을 계약·결정에 맞게 고치는 중이다. 그 작업이 태그를 바꾸면 위 대조를 다시 돌려 §5.1·§5.3 을 맞춘다.
+- AC 에는 있지만 TS·E2E·매트릭스 어디에도 없는 항목을 찾으면 테스트를 추가하거나 범위 밖인 이유를 적는다. 확정된 AC 는 `@Tag("AC-nnn")` 로 단다 (P-12).
+
+### 16.4 NFR → 테스트 위치 (`requirements-v1.md` 기준)
+
+| NFR | 이 문서의 위치 |
+|---|---|
+| NFR-001 · 002 | §6 매트릭스 전체, §6.1 규칙 4 |
+| NFR-003 · 005 | S-01, S-02, S-05, C-05 |
+| NFR-004 | C-01 ~ C-07, P-18 |
+| NFR-006 | Phase 2 identity (`{bcrypt}$2` 접두), P-07 설정 테스트 |
+| NFR-007 · 009 | R-03, S-08 |
+| NFR-008 | R-01 ~ R-08 |
+| NFR-010 · 163 | V-12 |
+| NFR-011 · 015 | V-01 ~ V-09, V-17 ~ V-19 (UUID 형식이 아닌 경로 ID 는 404 — D-045, NFR-015 도 404 로 맞춘다, §16.2 #18) |
+| NFR-012 · 013 · 125 | U-01 ~ U-17, TS-10 |
+| NFR-014 | TS-11 (RTL), E2E-10 |
+| NFR-016 · 017 | V-15, V-16, E2E 자동 감시 |
+| NFR-018 | §13.10 의존성 검사 단계, Phase 8 |
+| NFR-021 ~ 027 | §8, E-5, E-17, §7 금지 오퍼레이션 검사, TS-13 |
+| NFR-041 ~ 044 | TS-09, TS-08, 동시 가입·중복 생성 (Phase 2·3·6), 불변식 경쟁 — 마지막 OWNER (Phase 2)·소유권 이전 ↔ 강등 (Phase 3)·기본 상태·상태 보관 ↔ 지정 (Phase 4, D-048 A-07)·마일스톤 동시 연결 (Phase 5) |
+| NFR-061 ~ 065 | §10 I-1 ~ I-11, Phase 8 점검 |
+| NFR-081 ~ 088 | §11 |
+| NFR-101 ~ 104 | §3.4 뷰포트, Phase 8 |
+| NFR-121 ~ 124 | §12 (2,000 초과 시나리오 포함 — D-048 A-04), §6.10 L-11, E-19 |
+| NFR-126 | Phase 6 RTL (가짜 타이머 + `visibilitychange`) |
+| NFR-141 · 142 | §3.4 브라우저, Phase 8 |
+| NFR-161 · 162 | 감사 로그 이벤트별 1행 (Phase 2 ~ 6), §7 감사 로그 변경 오퍼레이션 없음, E-17 |
+| NFR-181 ~ 185 | E-18, V-10, V-13, Phase 1 운영 프로필 기동 실패 검사, Phase 8 신규 설치·운영 문서 |
+| NFR-201 · 202 | §3.2 (P-05, 사용자 시간대 경계) |
+| NFR-221 ~ 223 | §9, §7, `npm run typecheck` |
+
+## 부록 A. 계약 `ErrorCode` 54종 → 검증 위치
+
+**현재 계약에서 다시 생성했다** (P0-T08 — 코드 순서·HTTP·주요 발생 열은 `contracts/openapi.yaml` 의 `components.schemas.ErrorCode` enum 과 설명 표를 스크립트로 그대로 옮겼고, 검증 위치·첫 Phase 만 이 문서가 정한다). 54종 모두 적어도 한 곳에서 실제로 발생하도록 계획했다 — Phase 8 의 오류 코드 커버리지 (P-21) 가 이 표를 대조한다. 계약이 바뀌면 이 표를 같은 방식으로 다시 생성한다 (손으로 고치지 않는다). 결정 로그가 계약보다 앞서 있으면 그 행만 결정을 따르고 "계약 반영 대기" 로 표시한다 — P0-T08 끝 시점에는 해당 행이 없다 (D-049 의 `CUSTOM_FIELD_ARCHIVED` 409·`CUSTOM_FIELD_NOT_IN_PROJECT` 확장이 계약에 반영됨). `fieldErrors[].code` 는 `FieldErrorCode` 8종 (`REQUIRED`, `INVALID_FORMAT`, `TOO_SHORT`, `TOO_LONG`, `OUT_OF_RANGE`, `INVALID_VALUE`, `DUPLICATE`, `UNKNOWN_FIELD`).
+
+| 코드 | HTTP | 주요 발생 (계약 `ErrorCode` 표) | 검증 위치 (이 문서) | 첫 Phase |
+|---|---|---|---|---|
+| `VALIDATION_FAILED` | 400 | 본문·쿼리를 받는 모든 오퍼레이션 | V-01 ~ V-05, V-08, V-17, V-19, TS-02·03·05·06·09·13 (NUMBER·DATETIME 경계, 필드 생성 조합), §13.5 (상태 생성 `isDefault` 조합·자기 자신 대체), S-10 (길이), U-10·U-18, L-05·L-08, §13.6 (마일스톤 생성 `status` — D-048 A-18) | 1 |
+| `MALFORMED_REQUEST` | 400 | 본문을 받는 모든 오퍼레이션 | V-07, U-10 (깨진 multipart) | 1 |
+| `PASSWORD_POLICY_VIOLATION` | 400 | `register`, `changePassword`, `confirmPasswordReset` | S-10 | 2 |
+| `PASSWORD_RESET_TOKEN_INVALID` | 400 | `confirmPasswordReset` | S-08 | 2 |
+| `CURRENT_PASSWORD_MISMATCH` | 400 | `changePassword` | S-09 | 2 |
+| `AUTHENTICATION_REQUIRED` | 401 | 인증이 필요한 모든 오퍼레이션 | §6 의 ANON 셀, P-18, S-02·S-03, E2E-01, Phase 1 게이트 5 (프록시 경유 무인증 401) | 1 |
+| `INVALID_CREDENTIALS` | 401 | `login` | Phase 2 identity, S-04, R-03, E2E-01 | 2 |
+| `ACCESS_DENIED` | 403 | 쓰기 오퍼레이션 | §6 의 403 셀 (M-12 VIEWER, M-35·M-36 MEMBER 포함), W-07, V-19 | 2 |
+| `CSRF_INVALID` | 403 | GET·HEAD·OPTIONS 외 모든 오퍼레이션 | C-01 ~ C-06 (C-04 세션 없는 로그아웃 — D-048 A-03), P-18 | 1 |
+| `RESOURCE_NOT_FOUND` | 404 | 경로 ID·범위 ID 를 받는 오퍼레이션 | §6 의 404 셀, V-06, V-14, TS-01·08·10 (삭제된 첨부 DELETE — D-048 A-17), U-02 와 대비되는 비구성원 preview | 1 |
+| `METHOD_NOT_ALLOWED` | 405 | 모든 경로(`default`) | V-18 | 2 |
+| `VERSION_CONFLICT` | 409 | `version` 을 받는 오퍼레이션 | TS-09 (D-041 C-01 대상 포함), 동시 PATCH (NFR-041) | 2 |
+| `EMAIL_ALREADY_REGISTERED` | 409 | `register` | Phase 2 identity (동시 가입 포함), E2E-01 | 2 |
+| `MEMBER_ALREADY_EXISTS` | 409 | `addWorkspaceMember`, `addProjectMember`, `addTeamMember` | §13.3 (워크스페이스 구성원), §13.4 (프로젝트·팀 구성원) | 2 |
+| `DEPENDENCY_ALREADY_EXISTS` | 409 | `addTaskDependency` | TS-08 | 5 |
+| `CUSTOM_FIELD_KEY_DUPLICATE` | 409 | `createCustomField` | TS-13, E2E-05 | 4 |
+| `TASK_ALREADY_IN_MILESTONE` | 409 | `linkMilestoneTasks` | §13.6 (원자성·동시 연결 포함), E2E-09 | 5 |
+| `PROJECT_ARCHIVED` | 409 | 프로젝트 하위 쓰기 전부 | TS-12 (계약에서 생성한 37개 오퍼레이션 표), V-19 | 3 |
+| `TASK_ARCHIVED` | 409 | Task 와 그 하위의 쓰기 전부 | TS-12 (계약에서 생성한 14개 오퍼레이션 표), TS-03·08·11, U-14, §13.6 | 3 |
+| `PARENT_ARCHIVED` | 409 | `restoreTask`, `createTask`, `updateTask` | TS-12 | 3 |
+| `STATUS_ARCHIVED` | 409 | `updateWorkflowStatus` | §13.5 (보관된 상태 자체 수정 — 지정은 `INVALID_STATUS`) | 4 |
+| `MILESTONE_ARCHIVED` | 409 | `updateMilestone`, `linkMilestoneTasks` | §13.6 | 5 |
+| `COMMENT_DELETED` | 409 | `updateComment`, `createComment`, `uploadCommentAttachment` | TS-11 (삭제된 댓글에 답글·수정), U-14 (첨부) | 6 |
+| `PAYLOAD_TOO_LARGE` | 413 | 첨부 업로드 | U-09 | 6 |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | 본문을 받는 모든 오퍼레이션 | V-07, U-17 | 2 |
+| `FILE_TYPE_NOT_ALLOWED` | 415 | 첨부 업로드 | U-01·U-03·U-04, E2E-10 | 6 |
+| `USER_NOT_REGISTERED` | 422 | `addWorkspaceMember` | §13.3 (워크스페이스 구성원 추가), R-09 | 2 |
+| `NOT_WORKSPACE_MEMBER` | 422 | `addProjectMember`, `addTeamMember` | §13.4 (프로젝트·팀 구성원 추가), E2E-04 | 3 |
+| `LAST_OWNER_REQUIRED` | 422 | `updateWorkspaceMember`, `removeWorkspaceMember` | W-09·W-10, §13.3 (마지막 두 OWNER 동시 강등) | 2 |
+| `PROJECT_OWNER_NOT_MANAGER` | 422 | `updateProject`, `updateProjectMember`, `removeProjectMember`, `removeWorkspaceMember` | M-07, W-09, §13.4 (소유권 이전·불변식 경쟁), E2E-04 | 3 |
+| `PERSONAL_WORKSPACE_RESTRICTED` | 422 | 워크스페이스·프로젝트 구성원, `createTeam`, `addProjectMembersFromTeam` | W-15, §13.4 (프로젝트 구성원·팀 일괄 추가) | 2 |
+| `TEAM_NOT_IN_WORKSPACE` | 422 | `createProject`, `updateProject`, `addProjectMembersFromTeam` | §13.4 | 3 |
+| `LIMIT_EXCEEDED` | 422 | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption` | §6.10 L-01 ~ L-04·L-06 ~ L-10·L-12 ~ L-14 (D-048 A-23·D-021a·D-049), TS-13, U-19 | 2 |
+| `INVALID_STATUS` | 422 | Task 생성·수정·상태 변경, `archiveWorkflowStatus`(대체 상태), `replaceWorkflowTransitions` | TS-04 (보관 ↔ 지정 경쟁 — D-048 A-07), §13.5 (대체 상태·전환 규칙), §13.6 | 3 |
+| `INVALID_DEFAULT_STATUS` | 422 | `updateWorkflowStatus`, `archiveWorkflowStatus` | §13.5 (상태 수정·기본 상태 보관) | 4 |
+| `STATUS_REPLACEMENT_REQUIRED` | 422 | `archiveWorkflowStatus` | §13.5 | 4 |
+| `LAST_ACTIVE_STATUS` | 422 | `archiveWorkflowStatus` | §13.5 (검사 순서 — `INVALID_DEFAULT_STATUS` 보다 먼저) | 4 |
+| `TRANSITION_NOT_ALLOWED` | 422 | `changeTaskStatus`, `updateTask` | §13.5 (`updateTask`), §13.6 (`changeTaskStatus`), E2E-07 | 4 |
+| `INVALID_PARENT_TASK` | 422 | `createTask`, `updateTask` | §13.4 | 3 |
+| `ASSIGNEE_NOT_ALLOWED` | 422 | Task 생성·수정 | TS-02, §6.1 WS-ADMIN | 3 |
+| `PARTICIPANT_NOT_ALLOWED` | 422 | `createTask`, `replaceTaskParticipants` | TS-03 | 3 |
+| `INVALID_SCHEDULE` | 422 | Task·프로젝트 생성·수정, `changeTaskSchedule` | §13.4·§13.6, E2E-08·13 | 3 |
+| `DEPENDENCY_CYCLE` | 422 | `addTaskDependency` | TS-08, E2E-09 | 5 |
+| `TASK_NOT_IN_PROJECT` | 422 | `addTaskDependency`, `linkMilestoneTasks` | TS-08, §13.6 (마일스톤 연결) | 5 |
+| `CUSTOM_FIELD_NOT_IN_PROJECT` | 422 | Task 생성·수정 | TS-05 (보관된 필드에 값 쓰기 포함 — D-049), TS-13 | 4 |
+| `CUSTOM_FIELD_TYPE_MISMATCH` | 422 | Task 생성·수정, `updateCustomField`, `createCustomFieldOption` | TS-13 | 4 |
+| `CUSTOM_FIELD_OPTION_INVALID` | 422 | Task 생성·수정 | TS-05·13 | 4 |
+| `CUSTOM_FIELD_ARCHIVED` | 409 | `updateCustomField`, `createCustomFieldOption`, `updateCustomFieldOption`, `archiveCustomFieldOption` | TS-13 (계약에서 생성한 보관 필드 쓰기 표), §13.5 | 4 |
+| `CUSTOM_FIELD_REQUIRED` | 422 | `createTask`, 필드 값을 제출한 `updateTask` | TS-06 | 4 |
+| `CUSTOM_FIELD_VALUE_INVALID` | 422 | Task 생성·수정 | TS-13 (USER 값이 비구성원) | 4 |
+| `INVALID_PARENT_COMMENT` | 422 | `createComment` | TS-11 | 6 |
+| `PREVIEW_NOT_SUPPORTED` | 422 | `previewAttachment` | TS-10, U-02 | 6 |
+| `RATE_LIMITED` | 429 | `login`, `register`, `requestPasswordReset`, `changePassword`, `addWorkspaceMember` | R-01 ~ R-11 | 2 |
+| `INTERNAL_ERROR` | 500 | 모든 오퍼레이션(`default`) | V-09, E-17 실패 주입 | 2 |
+
+## 부록 B. 변경 이력
+
+| 날짜 | 변경 | 작성 |
+|---|---|---|
+| 2026-10-25 | 최초 작성 (P0-T06): 피라미드·환경·명명·TS 15 / E2E 13 (+ 스모크) 카탈로그·보안 매트릭스·계약·마이그레이션·ArchUnit·i18n·접근성·성능·단계별 게이트·결함 운영. 실행된 테스트 없음 | qa-engineer |
+| 2026-10-25 | 요구사항 초안 (`requirements-v1.md`, 작성 중) 과 정렬: AC 잠정 매핑, 성능 기준을 NFR-121 ~ NFR-124 로 교체, NFR → 테스트 위치 표 추가 | qa-engineer |
+| 2026-10-25 | **계약 (`contracts/openapi.yaml` 0.1.0-draft) 과 정렬**: 기대 오류 코드를 계약 `ErrorCode`·`FieldErrorCode` 이름·HTTP 상태와 정확히 일치시킴 (계약에 없는 가칭 코드 제거), 매트릭스를 계약 오퍼레이션 단위로 재구성 (M-01 ~ M-40, W-01 ~ W-15, N-01 ~ N-05), 보관 정책 표를 계약에서 생성하도록 변경, P-18 을 계약 보안 대안 기준으로 구체화, P-20·P-21 추가, 부록 A 를 "계약 코드 → 검증 위치" 로 교체, 계약 ↔ 요구사항 초안 불일치 21건 기록 (§16.2). 프런트 위치 규칙을 실제 구조 (`apps/web/tests/{app,api,i18n,forms}`, `e2e/smoke.spec.ts`) 에 맞춤 | qa-engineer |
+| 2026-10-25 | **P0-T08-QA — P0-T07 일관성 검토·D-045 ~ D-049 반영**: 계약 0.1.0-draft (오퍼레이션 88·`ErrorCode` 54) 기준으로 옛 오류 코드 이름 8종 제거 (README §16 대응표, 문맥별 판단), 부록 A·§16.1·§16.2 를 현재 계약에서 다시 생성 (54종 전부 검증 위치), 상태 코드 정정 (비밀번호 3종·재설정 토큰 400, `FILE_TYPE_NOT_ALLOWED` 415, `CUSTOM_FIELD_ARCHIVED` 422, 비래스터 preview 422), 같은 상황의 정본 코드 (보관된 상태 지정 `INVALID_STATUS`, 삭제된 댓글 답글 `COMMENT_DELETED`, `LAST_ACTIVE_STATUS` 검사 순서, MANAGER 아닌 `ownerId`), 필드 오류 경로 `customFieldValues.<fieldKey>`, 권한 확정 (Task 보관 MEMBER 이상 — D-039, 마일스톤 생성·수정 MANAGER·다른 마일스톤 연결 409 — D-047), 소유권 이전 테스트, 구성원 제거 픽스처 (USER 필드 값·보관 Task, `cause = MEMBER_REMOVED`), `cause` NOT NULL 6종·설명 변경 값 null, `version` 필수 대상 확대 (D-041 C-01) 와 `VersionRequiredContractTest` 양방향, 참여자 상한 50, NUMBER 16자리·소수 10자리·DATETIME 소수 7자리 경계, `utf8mb4_nopad_bin`·끝 공백 사례, 레이트 리밋 키·한도 표 (D-047), 재설정 링크 fragment, 진행률 = 서버 `TaskCounts.progress` (프런트는 표시만), E2E 를 D-047 배치표대로 Phase 별 게이트에 배치, Phase 1 게이트를 `implementation-plan.md` §4 목록과 동일하게 (③·P-20 은 Phase 2), G-01 ~ G-03 적용·G-04 진행 중 반영, ArchUnit 은 ADR-002 AR-01 ~ AR-15 참조·`ArchitectureRulesTest`·보안 설정 위치 `identity.infrastructure.security`, AC 매핑 잠정 해제, P-01 ~ P-21 결정 상태, D-048 신규 항목 (댓글 본문 DB NULL, 로그아웃 무세션 204·토큰 없음 403, 응답 상한 `truncated`·2,000 초과 성능, 상태 보관 ↔ 지정 경쟁, 삭제된 댓글 204·첨부 404, 마일스톤 생성 `status` 없음, 빈 파일·파일명 정규화, 상한별 `LIMIT_EXCEEDED` — §6.10). **D-049 반영**: `CUSTOM_FIELD_ARCHIVED` 409 (보관된 필드 자신·옵션 수정·추가·보관 — 보관 필드 쓰기 표를 계약에서 생성)·보관된 필드에 값 422 `CUSTOM_FIELD_NOT_IN_PROJECT`, 상태 생성 `isDefault` + DONE/CANCELLED 400, 추가 상한 L-12 ~ L-14 (하위 Task 200 보관 포함·대댓글 500 삭제 포함·의존성 100), `reset:account` 비구별 R-11, 검사 순서 (경로 형식 404 → 본문 400) V-19, 원칙 예외 E-2·E-3, P1-T06 이 구현한 테스트 (`ContractSecurityCrossCheckTest`·`ProblemContractConformanceTest`·`FieldErrorCodesTest`·`TransactionIsolationTest`·`TestJvmDefaultTimeZoneTest`·`RequestValidationTest`·ArchUnit 19규칙) 를 "구현됨" 으로. 새 AC (AC-014 ~ 016·035·091·128·152·153·175·176·233·234) 연결. 질문 Q-18 ~ Q-22 (Q-19 ~ Q-22 는 같은 날 계약·D-049·AC 정정으로 해소, Q-18 열림). 이 작업에서 실행한 테스트 없음 (문서 갱신 — 검증 스크립트만 실행) | qa-engineer |

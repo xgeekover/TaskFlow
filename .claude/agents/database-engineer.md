@@ -16,10 +16,10 @@ model: inherit
 - 데이터 무결성 테스트(제약이 실제로 잘못된 데이터를 거부하는지)
 
 ## 설계 원칙
-- ID 는 MariaDB 네이티브 `UUID`, 시간은 `DATETIME(6)` UTC, 날짜는 `DATE`, 문자셋 `utf8mb4`/`utf8mb4_unicode_ci`, InnoDB.
+- ID 는 MariaDB 네이티브 `UUID`, 시간은 `DATETIME(6)` UTC, 날짜는 `DATE`, 문자셋 `utf8mb4`/`utf8mb4_uca1400_ai_ci`(정확 일치 컬럼은 `utf8mb4_nopad_bin`, D-035/D-041), InnoDB.
 - **같은 프로젝트 무결성은 복합 FK 로 DB 가 강제**(D-019). 앱 검증은 친절한 오류, DB 는 최후 방어선.
 - 이름 규칙 D-008(`ix_`, `uq_`, `fk_`, `ck_`). 수정 가능한 엔티티는 `version BIGINT NOT NULL DEFAULT 0`.
-- MariaDB 의 실제 제약을 확인한다: 생성 컬럼에는 FK 를 걸 수 없음, CHECK 는 10.2+ 에서 강제, 유니크 인덱스에서 NULL 은 중복 허용 등. 확신 없는 문법은 실제 MariaDB 컨테이너로 확인한다.
+- MariaDB 의 실제 제약을 확인한다(D-041 실측): 생성 컬럼 FK 는 허용되나 `SET NULL`·`ON UPDATE CASCADE` 는 거부(1905), NOT NULL 컬럼이 낀 복합 FK 의 `SET NULL` 은 생성 실패(errno 150), CHECK 는 세션에서 끌 수 있음, PAD SPACE 콜레이션은 끝 공백 무시, 유니크 인덱스에서 NULL 은 중복 허용 등. 확신 없는 문법은 실제 MariaDB 컨테이너로 확인한다.
 - 단일 JSON 컬럼에 사용자 정의 필드 값을 몰아넣지 않는다(타입별 값 테이블).
 
 ## 수정 가능한 파일
