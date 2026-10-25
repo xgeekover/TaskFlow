@@ -1,0 +1,88 @@
+# TaskFlow API 기본 설정 — 환경 변수 이름과 개발 기본값은 D-036 을 따른다.
+# 여기 기본값은 로컬 개발 전용이다. 운영(prod 프로필)은 application-prod.yml 이 기본값 없이 주입을 요구한다.
+
+spring:
+  application:
+    name: taskflow-api
+  datasource:
+    # 시간대(D-007) — 서버 기본 시간대에 기대지 않고 연결마다 명시한다:
+    #  connectionTimeZone=UTC                  드라이버가 쓰는 세션 시간대를 UTC 로 고정
+    #  forceConnectionTimeZoneToSession=true   연결 시 SET time_zone='+00:00' → NOW()/CURRENT_TIMESTAMP 가 UTC
+    #  preserveInstants=true                   java.sql.Timestamp 를 JVM 기본 시간대가 아니라 UTC 로 변환
+    # Instant 는 드라이버(3.5.10)가 위 옵션을 무시하므로 JdbcValues 헬퍼로 바인딩한다.
+    # 격리 수준(D-042) — 서버 설정(cnf)에 기대지 않고 연결마다 READ COMMITTED 를 명시한다:
+    #  transactionIsolation=READ_COMMITTED     드라이버가 물리 연결을 열 때마다 SET transaction_isolation 을 보낸다
+    url: "jdbc:mariadb://${TASKFLOW_DB_HOST:localhost}:${TASKFLOW_DB_PORT:3306}/${TASKFLOW_DB_NAME:taskflow}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED"
+    username: ${TASKFLOW_DB_USERNAME:taskflow}
+    password: ${TASKFLOW_DB_PASSWORD:taskflow-dev-password}
+    hikari:
+      # 풀의 기본 격리 수준(D-042). 다른 격리 수준으로 쓴 연결은 풀에 돌아올 때 이 값으로 되돌린다.
+      # ⚠ HikariCP 7.0.2 는 이 값이 첫 연결에서 읽은 서버 기본값과 같으면 SET 을 생략한다 — 서버 기본이 이미
+      #   READ-COMMITTED(cnf)면 이후 서버 기본이 바뀌어도 새 연결에 적용하지 않는다. 그래서 위 URL 옵션을 함께 둔다.
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    enabled: true
+    # 마이그레이션은 database-engineer 소유(P1-T02). 폴더가 아직 없어도 기동된다(fail-on-missing-locations 기본 false).
+    locations: classpath:db/migration
+  jackson:
+    datatype:
+      datetime:
+        # 날짜는 ISO 문자열: LocalDate → "2026-10-25", Instant → "2026-10-25T08:00:00Z" (Jackson 3 기본값을 명시)
+        write-dates-as-timestamps: false
+    deserialization:
+      # 요청 본문의 알 수 없는 속성은 거부한다 — 계약 요청 스키마 additionalProperties: false → 400 VALIDATION_FAILED
+      # (UNKNOWN_FIELD). Boot 기본값은 false 라 명시적으로 켠다(README §7).
+      fail-on-unknown-properties: true
+  mail:
+    host: ${TASKFLOW_MAIL_HOST:localhost}
+    port: ${TASKFLOW_MAIL_PORT:1025}
+  web:
+    resources:
+      # API 서버는 정적 리소스를 서빙하지 않는다 — 없는 경로는 405 가 아니라 404 problem 이 되게 한다.
+      add-mappings: false
+
+server:
+  port: ${SERVER_PORT:8090}
+  servlet:
+    session:
+      timeout: ${TASKFLOW_SESSION_TIMEOUT:60m}
+      tracking-modes: cookie
+      cookie:
+        name: TASKFLOW_SESSION
+        http-only: true
+        same-site: lax
+        secure: ${TASKFLOW_COOKIE_SECURE:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-components: always
+      show-details: never
+      group:
+        readiness:
+          include: readinessState,db
+  health:
+    # 메일 서버(Mailpit/SMTP) 장애가 API 의 헬스·준비 상태를 떨어뜨리지 않게 한다.
+    mail:
+      enabled: false
+
+logging:
+  pattern:
+    # TraceIdFilter 가 MDC 에 넣는 traceId 를 모든 로그 줄에 붙인다 (D-033).
+    correlation: "[%X{traceId:-}] "
+
+taskflow:
+  app:
+    base-url: ${TASKFLOW_APP_BASE_URL:http://localhost:5173}
+  mail:
+    from: ${TASKFLOW_MAIL_FROM:no-reply@taskflow.local}
+  storage:
+    dir: ${TASKFLOW_STORAGE_DIR:./data/attachments}
+  attachment:
+    max-file-size: ${TASKFLOW_ATTACHMENT_MAX_FILE_SIZE:20MB}

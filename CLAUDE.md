@@ -32,21 +32,25 @@
 - Task 는 하나의 정식 모델이다. 리스트·칸반·간트는 같은 Task 를 다르게 보여 줄 뿐이다. 개인 Todo 도 개인 워크스페이스의 Task 다.
 
 ## 3. 명령어
-> ⚠️ 아래 명령은 **Phase 1 에서 실제로 정의·검증된 뒤에** "검증됨"으로 바뀐다. 검증되지 않은 명령을 되는 것처럼 안내하지 않는다.
+> 검증되지 않은 명령을 되는 것처럼 안내하지 않는다. 표준 검증 절차는 `.claude/skills/taskflow-test/SKILL.md`.
 
 | 목적 | 명령 | 상태 |
 |---|---|---|
-| DB·메일 기동/중지 | `docker compose up -d` / `docker compose down` | 미검증 (Phase 1) |
-| 백엔드 테스트 / 빌드 | `cd apps/api && ./gradlew test` / `./gradlew build` | 미검증 (Phase 1) |
-| 프런트 개발 서버 | `cd apps/web && npm run dev` | 미검증 (Phase 1) |
-| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 미검증 (Phase 1) |
-| E2E | `cd apps/web && npm run e2e` | 미검증 (Phase 5) |
+| DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 269 테스트 |
+| 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
+| 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
+| 프런트 개발 서버 | `cd apps/web && npm run dev` (5173, `/api` → 8090) | 검증됨 |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 58 테스트 |
+| E2E | `cd apps/web && npm run e2e` (ko 프로젝트 기본, `@en` 태그는 en 프로젝트) | 검증됨 — 스모크 1개 |
 
 - 전역 `gradle` 을 쓰지 않는다 — 항상 `./gradlew` (래퍼 버전 고정).
 - 로컬 JDK 는 17 이다. Java 21 은 Gradle toolchain 이 내려받는다 — `JAVA_HOME` 을 바꾸지 않는다.
 
 ## 4. 코딩 규칙
 - 백엔드: 영속성은 `JdbcClient` + 명시적 SQL. 스키마는 Flyway 만 만든다. ID 는 UUIDv7(앱 생성), 컬럼 타입 MariaDB `UUID`. 시간은 `Instant`(UTC, `DATETIME(6)`), 날짜는 `LocalDate`(`DATE`). `Clock` 주입.
+- ⚠ `Instant` 는 반드시 `JdbcValues.utc()`(shared.infrastructure.persistence)로 바인딩한다 — MariaDB Connector/J 3.5 의 `InstantCodec` 은 URL 시간대 옵션을 무시하고 **JVM 기본 시간대**로 저장한다(이 Mac 은 Asia/Seoul). 시간은 주입된 `Clock` 빈만 쓴다.
+- ⚠ 백엔드 테스트에서 spring-security-test 의 `csrf()` 를 쓰지 않는다 — 캐시된 Spring 컨텍스트의 CSRF 저장소를 세션 저장소로 **영구 교체**해 다른 테스트를 오염시킨다. 테스트 지원의 `SpaCsrf` 헬퍼(쿠키+헤더)를 쓴다.
 - 수정 가능한 엔티티는 `version` 으로 낙관적 잠금 — 불일치는 409 `VERSION_CONFLICT`, **절대 조용히 덮어쓰지 않는다.**
 - 오류는 RFC 9457 problem + `code`/`fieldErrors`/`traceId`. 읽을 수 없는 리소스는 404, 읽을 수는 있으나 권한 없는 동작은 403.
 - 프런트: 서버 상태는 TanStack Query, 필터·정렬·페이지는 URL, 로컬 UI 는 React state, 폼은 RHF + Zod. API 타입은 `contracts/openapi.yaml` 에서 **생성**한다(손으로 쓰지 않는다). API 호출은 **상대 경로 `/api/v1`** 만.
@@ -64,7 +68,8 @@
 
 ## 6. DB 마이그레이션 규칙
 - 위치: `apps/api/src/main/resources/db/migration/`, 이름 `V<번호>__<설명>.sql`. **커밋된 마이그레이션은 수정하지 않는다** — 고칠 것은 새 버전으로.
-- `utf8mb4` / `utf8mb4_unicode_ci`, InnoDB. 같은 프로젝트 무결성은 **복합 FK** 로 DB 가 강제한다(D-019). 제약 이름 규칙은 D-008.
+- `utf8mb4` / `utf8mb4_uca1400_ai_ci`(정확 일치 식별 문자열·enum 코드는 `utf8mb4_nopad_bin`, D-035/D-041), InnoDB. 트랜잭션 격리는 READ COMMITTED(D-042). 같은 프로젝트 무결성은 **복합 FK** 로 DB 가 강제한다(D-019). 제약 이름 규칙은 D-008.
+- 서버 설정의 정본은 `deploy/docker/mariadb/conf.d/taskflow.cnf` — compose 와 Testcontainers 가 같은 파일을 쓴다.
 - 모든 마이그레이션은 빈 MariaDB(Testcontainers)에 처음부터 적용하는 테스트를 통과해야 한다. H2 금지.
 
 ## 7. API 계약 변경 규칙

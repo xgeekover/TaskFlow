@@ -1,0 +1,17 @@
+{
+  "appName": "TaskFlow",
+  "skipToContent": "Skip to main content",
+  "loading": "Loading…",
+  "language": {
+    "label": "Language"
+  },
+  "header": {
+    "notifications": "Notifications",
+    "userMenu": "User menu",
+    "accountSettings": "Account & language settings"
+  },
+  "placeholder": {
+    "status": "Coming soon (Phase {{phase}})",
+    "description": "This screen is not implemented yet. It is planned for Phase {{phase}}."
+  }
+}

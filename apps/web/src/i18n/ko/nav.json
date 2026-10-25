@@ -1,0 +1,13 @@
+{
+  "label": "주 메뉴",
+  "open": "메뉴 열기",
+  "close": "메뉴 닫기",
+  "items": {
+    "dashboard": "대시보드",
+    "myTasks": "내 업무",
+    "workspaces": "워크스페이스",
+    "projects": "프로젝트",
+    "notifications": "알림",
+    "settings": "설정"
+  }
+}

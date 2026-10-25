@@ -1,0 +1,13 @@
+{
+  "label": "Main menu",
+  "open": "Open menu",
+  "close": "Close menu",
+  "items": {
+    "dashboard": "Dashboard",
+    "myTasks": "My tasks",
+    "workspaces": "Workspaces",
+    "projects": "Projects",
+    "notifications": "Notifications",
+    "settings": "Settings"
+  }
+}

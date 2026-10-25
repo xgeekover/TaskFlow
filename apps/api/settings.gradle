@@ -1,0 +1,6 @@
+plugins {
+    // 로컬에는 JDK 17 만 있다. Java 21 toolchain 이 없으면 foojay 로 Temurin 21 을 내려받는다 (D-002).
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'taskflow-api'

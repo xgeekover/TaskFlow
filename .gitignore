@@ -33,9 +33,9 @@ apps/api/bin/
 hs_err_pid*
 
 # Local runtime data (attachments, logs)
-data/
+/data/
 apps/api/data/
-logs/
+/logs/
 *.log
 
 # Claude Code local settings

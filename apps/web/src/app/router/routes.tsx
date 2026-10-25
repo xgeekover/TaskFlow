@@ -1,0 +1,133 @@
+import type { RouteObject } from 'react-router';
+
+import { AppLayout } from '@/app/layouts/AppLayout';
+import { AuthLayout } from '@/app/layouts/AuthLayout';
+import { FullPageLoader } from '@/components/FullPageLoader';
+import { NotFoundPage } from '@/pages/errors/NotFoundPage';
+import { RouteErrorPage } from '@/pages/errors/RouteErrorPage';
+
+/**
+ * All screens of the product (requirements §10) are registered here.
+ * Pages are code-split with `lazy`; layouts and error screens load eagerly so
+ * they still render when a page chunk cannot be fetched.
+ */
+export const routes: RouteObject[] = [
+  {
+    id: 'root',
+    path: '/',
+    errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <FullPageLoader />,
+    children: [
+      {
+        Component: AuthLayout,
+        children: [
+          {
+            path: 'login',
+            lazy: async () => ({ Component: (await import('@/pages/auth/LoginPage')).LoginPage }),
+          },
+          {
+            path: 'register',
+            lazy: async () => ({ Component: (await import('@/pages/auth/RegisterPage')).RegisterPage }),
+          },
+          {
+            path: 'password-reset',
+            lazy: async () => ({
+              Component: (await import('@/pages/auth/PasswordResetRequestPage')).PasswordResetRequestPage,
+            }),
+          },
+          {
+            path: 'password-reset/confirm',
+            lazy: async () => ({
+              Component: (await import('@/pages/auth/PasswordResetConfirmPage')).PasswordResetConfirmPage,
+            }),
+          },
+        ],
+      },
+      {
+        Component: AppLayout,
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('@/pages/dashboard/DashboardPage')).DashboardPage }),
+          },
+          {
+            path: 'my-tasks',
+            lazy: async () => ({ Component: (await import('@/pages/my-tasks/MyTasksPage')).MyTasksPage }),
+          },
+          {
+            path: 'workspaces',
+            lazy: async () => ({
+              Component: (await import('@/pages/workspaces/WorkspaceListPage')).WorkspaceListPage,
+            }),
+          },
+          {
+            path: 'workspaces/:workspaceId',
+            lazy: async () => ({
+              Component: (await import('@/pages/workspaces/WorkspaceDetailPage')).WorkspaceDetailPage,
+            }),
+          },
+          {
+            path: 'projects',
+            lazy: async () => ({ Component: (await import('@/pages/projects/ProjectListPage')).ProjectListPage }),
+          },
+          {
+            path: 'projects/:projectId',
+            children: [
+              {
+                index: true,
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectOverviewPage')).ProjectOverviewPage,
+                }),
+              },
+              {
+                path: 'list',
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectTaskListPage')).ProjectTaskListPage,
+                }),
+              },
+              {
+                path: 'board',
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectBoardPage')).ProjectBoardPage,
+                }),
+              },
+              {
+                path: 'timeline',
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectTimelinePage')).ProjectTimelinePage,
+                }),
+              },
+              {
+                path: 'milestones',
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectMilestonesPage')).ProjectMilestonesPage,
+                }),
+              },
+              {
+                path: 'settings/fields',
+                lazy: async () => ({
+                  Component: (await import('@/pages/projects/ProjectFieldSettingsPage')).ProjectFieldSettingsPage,
+                }),
+              },
+            ],
+          },
+          {
+            path: 'tasks/:taskId',
+            lazy: async () => ({ Component: (await import('@/pages/tasks/TaskDetailPage')).TaskDetailPage }),
+          },
+          {
+            path: 'notifications',
+            lazy: async () => ({
+              Component: (await import('@/pages/notifications/NotificationsPage')).NotificationsPage,
+            }),
+          },
+          {
+            path: 'settings',
+            lazy: async () => ({ Component: (await import('@/pages/settings/SettingsPage')).SettingsPage }),
+          },
+        ],
+      },
+      { path: '*', Component: NotFoundPage },
+    ],
+  },
+];

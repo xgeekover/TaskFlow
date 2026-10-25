@@ -1,0 +1,85 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.2'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.taskflow'
+version = '0.0.1-SNAPSHOT'
+description = 'TaskFlow API'
+
+java {
+    toolchain {
+        // 로컬 JDK 는 17 이다. JAVA_HOME 을 바꾸지 않고 toolchain 이 21 을 찾거나 내려받는다 (D-002).
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    // Mockito inline mock maker 를 JVM 에이전트로 붙인다 — 실행 중 자기 부착(self-attach)은 JDK 경고 대상이고
+    // 이후 JDK 에서 막힌다 (Mockito 문서 권장 설정).
+    mockitoAgent
+}
+
+// Boot BOM(spring-boot-dependencies 4.1.2)이 관리하는 버전은 덮어쓰지 않는다 (D-002).
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'
+    implementation 'org.flywaydb:flyway-mysql'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-mail'
+    runtimeOnly 'org.mariadb.jdbc:mariadb-java-client'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-jdbc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-flyway-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-mail-test'
+    testImplementation 'org.springframework.security:spring-security-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-mariadb'
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'
+    // 계약 드리프트 테스트가 contracts/openapi.yaml 을 읽는다 (D-028).
+    testImplementation 'org.yaml:snakeyaml'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    mockitoAgent('org.mockito:mockito-core') {
+        transitive = false
+    }
+}
+
+// 테스트가 읽는 다른 작업자 소유의 정본 파일 (저장소 루트 기준).
+def openApiContract = file('../../contracts/openapi.yaml')                          // D-028 계약 드리프트 테스트
+def mariaDbServerConfig = file('../../deploy/docker/mariadb/conf.d/taskflow.cnf')    // D-035 Testcontainers MariaDB 설정
+
+tasks.named('test') {
+    useJUnitPlatform()
+    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
+    systemProperty 'taskflow.contract.path', openApiContract.absolutePath
+    systemProperty 'taskflow.mariadb.config', mariaDbServerConfig.absolutePath
+    // D-045 P-05: 테스트 JVM 기본 시간대를 Asia/Seoul 로 고정한다 — 서버 기본(UTC)과 달라 기본 시간대 오용이 9시간 차이로
+    // 드러나고, CI(UTC)와 로컬의 결과가 같아진다. 시간대에 민감한 테스트는 대상 시간대를 테스트 안에서 명시한다.
+    systemProperty 'user.timezone', 'Asia/Seoul'
+    // 정본 파일이 바뀌면 테스트를 다시 실행한다 (UP-TO-DATE 로 드리프트 검사를 건너뛰지 않게). 없는 파일은 '없음'으로 기록된다.
+    inputs.files(openApiContract, mariaDbServerConfig)
+        .withPropertyName('externalSourcesOfTruth')
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}
+
+tasks.named('bootTestRun') {
+    systemProperty 'taskflow.mariadb.config', mariaDbServerConfig.absolutePath
+}

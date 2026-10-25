@@ -1,0 +1,56 @@
+{
+  "login": {
+    "title": "로그인"
+  },
+  "register": {
+    "title": "회원가입"
+  },
+  "passwordReset": {
+    "title": "비밀번호 재설정"
+  },
+  "passwordResetConfirm": {
+    "title": "새 비밀번호 설정"
+  },
+  "dashboard": {
+    "title": "대시보드"
+  },
+  "myTasks": {
+    "title": "내 업무"
+  },
+  "workspaces": {
+    "title": "워크스페이스"
+  },
+  "workspaceDetail": {
+    "title": "워크스페이스 관리"
+  },
+  "projects": {
+    "title": "프로젝트"
+  },
+  "projectOverview": {
+    "title": "프로젝트 개요"
+  },
+  "projectTaskList": {
+    "title": "업무 리스트"
+  },
+  "projectBoard": {
+    "title": "칸반 보드"
+  },
+  "projectTimeline": {
+    "title": "타임라인(간트 차트)"
+  },
+  "projectMilestones": {
+    "title": "마일스톤"
+  },
+  "projectFieldSettings": {
+    "title": "사용자 정의 필드 설정"
+  },
+  "taskDetail": {
+    "title": "업무 상세"
+  },
+  "notifications": {
+    "title": "알림"
+  },
+  "settings": {
+    "title": "계정 및 언어 설정"
+  }
+}

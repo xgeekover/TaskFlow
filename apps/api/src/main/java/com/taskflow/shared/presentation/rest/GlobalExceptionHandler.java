@@ -1,0 +1,110 @@
+package com.taskflow.shared.presentation.rest;
+
+import com.taskflow.shared.domain.DomainException;
+import com.taskflow.shared.domain.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.util.WebUtils;
+
+/**
+ * 모든 오류를 RFC 9457 problem+json(계약 {@code Problem}) 으로 바꾼다 (D-010).
+ *
+ * <ul>
+ *   <li>Spring MVC 표준 예외: {@link ResponseEntityExceptionHandler} 가 상태·헤더(Allow 등)를 정하고, 코드·필드 오류는
+ *       {@link RequestErrors} 가 계약 규칙(README §2.2·§17, D-045)으로 분류한다.</li>
+ *   <li>보안 예외(401/403/CSRF): 보안 필터 체인의 진입점·거부 처리기가 이 클래스로 위임한다.</li>
+ *   <li>동시 수정 경쟁이 DB 오류로 올라온 것(MariaDB 1020 → {@link OptimisticLockingFailureException}): 409
+ *       VERSION_CONFLICT (D-042 방어).</li>
+ *   <li>그 밖의 예외: 500 INTERNAL_ERROR. 예외 메시지·스택·SQL 은 응답에 넣지 않고 서버 로그에만 남긴다(traceId 포함).</li>
+ * </ul>
+ * {@code detail} 은 코드별 고정 문장이거나 {@link DomainException} 이 클라이언트용으로 준 문장뿐이다.
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(DomainException.class)
+    ResponseEntity<Object> handleDomainException(DomainException ex, HttpServletRequest request) {
+        if (ex.errorCode().httpStatus() >= 500) {
+            log.error("Domain exception {} on {} {}", ex.errorCode(), request.getMethod(), request.getRequestURI(), ex);
+        } else {
+            log.debug("Domain exception {}: {}", ex.errorCode(), ex.detail());
+        }
+        List<ApiFieldError> fieldErrors = ex.fieldViolations().stream()
+                .map(ApiFieldError::from)
+                .sorted(RequestErrors.FIELD_ORDER)
+                .toList();
+        Long currentVersion = ex.currentVersion().isPresent() ? ex.currentVersion().getAsLong() : null;
+        return Problems.response(ex.errorCode(), ex.detail(), fieldErrors, currentVersion, HttpHeaders.EMPTY, request);
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    ResponseEntity<Object> handleAuthenticationException(AuthenticationException ex, HttpServletRequest request) {
+        return Problems.response(ErrorCode.AUTHENTICATION_REQUIRED, request);
+    }
+
+    @ExceptionHandler(CsrfException.class)
+    ResponseEntity<Object> handleCsrfException(CsrfException ex, HttpServletRequest request) {
+        return Problems.response(ErrorCode.CSRF_INVALID, request);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    ResponseEntity<Object> handleAccessDeniedException(AccessDeniedException ex, HttpServletRequest request) {
+        return Problems.response(ErrorCode.ACCESS_DENIED, request);
+    }
+
+    /**
+     * D-042 방어: 앱 연결은 READ COMMITTED 라 정상 흐름에서는 생기지 않지만, 누군가 더 높은 격리 수준으로 "읽은 뒤 버전 조건
+     * UPDATE" 를 하면 MariaDB 가 1020 을 낸다 — 500 이 아니라 409 VERSION_CONFLICT 로 알린다(DB 메시지는 노출하지 않음).
+     * 어느 행인지 모르므로 {@code currentVersion} 은 null 이다. 저장소가 직접 재조회해 알 수 있으면
+     * {@link DomainException#versionConflict} 를 던진다.
+     */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<Object> handleOptimisticLockingFailure(OptimisticLockingFailureException ex,
+            HttpServletRequest request) {
+        log.warn("Concurrent modification surfaced as a database error on {} {} — answering 409 VERSION_CONFLICT",
+                request.getMethod(), request.getRequestURI(), ex);
+        return Problems.response(ErrorCode.VERSION_CONFLICT, ErrorCode.VERSION_CONFLICT.defaultDetail(), List.of(), null,
+                HttpHeaders.EMPTY, request);
+    }
+
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<Object> handleUnexpected(Exception ex, HttpServletRequest request) {
+        // 쿼리 문자열에는 토큰이 실릴 수 있어 경로만 남긴다.
+        log.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, ex);
+        return Problems.response(ErrorCode.INTERNAL_ERROR, request);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+            HttpStatusCode statusCode, WebRequest request) {
+        ResponseEntity<Object> base = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        if (base == null || !(request instanceof ServletWebRequest servletWebRequest)) {
+            return base; // 응답이 이미 커밋됨
+        }
+        RequestErrors.Classified classified = RequestErrors.classify(ex, statusCode);
+        if (classified.code() == ErrorCode.INTERNAL_ERROR) {
+            log.error("Request failed with {}", statusCode, ex);
+        } else {
+            log.debug("Request rejected with {}: {}", classified.code(), ex.getClass().getSimpleName());
+        }
+        return Problems.response(classified.code(), classified.code().defaultDetail(), classified.fieldErrors(), null,
+                base.getHeaders(), servletWebRequest.getRequest());
+    }
+}

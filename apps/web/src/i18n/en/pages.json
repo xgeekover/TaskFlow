@@ -1,0 +1,56 @@
+{
+  "login": {
+    "title": "Sign in"
+  },
+  "register": {
+    "title": "Create account"
+  },
+  "passwordReset": {
+    "title": "Reset password"
+  },
+  "passwordResetConfirm": {
+    "title": "Set a new password"
+  },
+  "dashboard": {
+    "title": "Dashboard"
+  },
+  "myTasks": {
+    "title": "My tasks"
+  },
+  "workspaces": {
+    "title": "Workspaces"
+  },
+  "workspaceDetail": {
+    "title": "Manage workspace"
+  },
+  "projects": {
+    "title": "Projects"
+  },
+  "projectOverview": {
+    "title": "Project overview"
+  },
+  "projectTaskList": {
+    "title": "Task list"
+  },
+  "projectBoard": {
+    "title": "Kanban board"
+  },
+  "projectTimeline": {
+    "title": "Timeline (Gantt chart)"
+  },
+  "projectMilestones": {
+    "title": "Milestones"
+  },
+  "projectFieldSettings": {
+    "title": "Custom field settings"
+  },
+  "taskDetail": {
+    "title": "Task details"
+  },
+  "notifications": {
+    "title": "Notifications"
+  },
+  "settings": {
+    "title": "Account & language settings"
+  }
+}

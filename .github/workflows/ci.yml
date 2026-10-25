@@ -1,0 +1,164 @@
+# =============================================================================
+# TaskFlow CI
+#
+# 서로 독립인 잡 3개가 병렬로 돈다.
+#   web      — apps/web : npm ci → lint → typecheck → test → build (+ npm audit 의존성 점검)
+#   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용)
+#   contract — contracts/openapi.yaml 린트 (Redocly CLI)
+#
+# 액션 버전: 2026-10-25 GitHub API(releases/latest)로 최신 메이저를 확인해 메이저 태그로 고정했다.
+#   actions/checkout v7 (7.0.1) · actions/setup-node v7 (7.1.0) · actions/setup-java v6 (6.1.0)
+#   gradle/actions v6 (6.4.0) · actions/upload-artifact v7 (7.0.2)
+# 러너: ubuntu-24.04 를 명시한다(ubuntu-latest 가 26.04 로 넘어갈 때 조용히 바뀌지 않게).
+#
+# ⚠ 이 워크플로는 아직 GitHub 에서 실행된 적이 없다(원격 저장소 없음). 첫 실행 결과로 검증할 것.
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 모든 잡은 저장소 읽기만 한다. 쓰기가 필요한 잡이 생기면 그 잡에만 권한을 준다.
+permissions:
+  contents: read
+
+concurrency:
+  # PR 은 새 커밋이 오면 이전 실행을 취소한다. main 은 커밋마다 결과가 남도록 취소하지 않는다.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # 명시하면 bash -eo pipefail 로 실행된다(파이프 중간 실패도 잡는다).
+    shell: bash
+
+jobs:
+  web:
+    name: web (lint · typecheck · test · build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@v7
+        with:
+          # 이후 단계(의존성 설치 스크립트 등)가 .git/config 의 토큰을 읽지 못하게 한다. push 하지 않는다.
+          persist-credentials: false
+
+      - name: Node 24 설치 (npm 캐시)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: 의존성 설치
+        run: npm ci
+
+      # lint·typecheck·test·build 는 각각 pre 스크립트로 gen:api 를 먼저 실행한다
+      # (../../contracts/openapi.yaml → src/api/generated, 생성물은 커밋하지 않음 — D-028).
+      - name: 린트
+        run: npm run lint
+
+      - name: 타입 검사
+        run: npm run typecheck
+
+      - name: 단위·컴포넌트 테스트
+        run: npm run test
+
+      - name: 빌드
+        run: npm run build
+
+      # ── 의존성 취약점 점검 (npm audit — 무료, 계정 불필요) ─────────────────────────
+      # 실패 정책:
+      #   1) 개발 의존성 포함 전체에 high 이상 → 경고만 남긴다(차단하지 않음).
+      #      빌드·테스트 도구의 취약점은 수정판이 없는 경우가 많아 무관한 변경을 막지 않게 한다.
+      #   2) 런타임 의존성(dependencies — 사용자 브라우저로 배포되는 코드)에 high 이상 → 잡 실패(차단).
+      #   3) 2) 로 막혔는데 수정판이 없으면: Queen 이 decision-log 에 예외(대상·사유·기한)를 기록한 뒤
+      #      해당 단계를 일시적으로 경고로 내린다. 조용히 끄지 않는다.
+      # 앞 단계가 실패해도 점검 결과는 보이도록 !cancelled() 로 돌린다(npm audit 은 lockfile 만 있으면 된다).
+      - name: 의존성 점검 — 전체 (high 이상 경고, 차단 안 함)
+        if: ${{ !cancelled() }}
+        run: |
+          if ! npm audit --audit-level=high; then
+            echo "::warning title=npm audit (전체)::개발 의존성을 포함해 high 이상 취약점이 있습니다. 차단하지 않으며 위 로그를 확인해 별도 작업으로 정리합니다."
+          fi
+
+      - name: 의존성 점검 — 런타임 (high 이상이면 실패)
+        if: ${{ !cancelled() }}
+        run: npm audit --omit=dev --audit-level=high
+
+  api:
+    name: api (./gradlew build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Gradle 을 실행할 JDK. build.gradle 의 toolchain(languageVersion 21)과 같은 21 을 깔아 두면
+      # toolchain 이 이 JDK 를 그대로 쓰고 foojay 로 다시 내려받지 않는다.
+      - name: Temurin 21 설치
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Gradle 캐시(~/.gradle/caches, ~/.gradle/wrapper) + gradle-wrapper.jar 체크섬 검증(자동).
+      # cache-provider: basic 을 명시한다 — v6 의 기본값(Enhanced Caching)은 독점 컴포넌트로
+      # Gradle Terms of Use 동의가 필요하고 비공개 저장소에서는 Free Preview(향후 과금 예정)다.
+      # basic 은 MIT 이며 모든 저장소에서 무료다(gradle/actions v6.4.0 DISTRIBUTION.md).
+      - name: Gradle 설정 (basic 캐시)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      # Testcontainers 는 러너의 Docker 를 쓴다. 실패 원인 파악용으로 엔진·API 버전을 남긴다.
+      - name: Docker 확인 (Testcontainers 전제)
+        run: docker version --format 'Docker Engine {{.Server.Version}} (API {{.Server.APIVersion}})'
+
+      # 러너 시간대는 UTC 로 둔다(TZ 를 바꾸지 않는다). 로컬 개발 머신(Asia/Seoul)과 다른 시간대에서
+      # 같은 테스트가 돌아 D-007 의 시간대 함정을 서로 보완해 잡는다. 특정 시간대가 필요한 테스트는
+      # 실행 환경에 기대지 말고 테스트 안에서 시간대를 고정해야 한다.
+      - name: 빌드·테스트
+        run: ./gradlew build
+
+      - name: 테스트 리포트 업로드 (실패 시)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-test-reports
+          path: apps/api/build/reports/tests/
+          retention-days: 7
+
+  contract:
+    name: contract (OpenAPI lint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # @redocly/cli 2.71.0 은 Node >=22.12 를 요구한다.
+      - name: Node 24 설치
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Redocly CLI lint
+        env:
+          REDOCLY_TELEMETRY: "off"
+        run: npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml

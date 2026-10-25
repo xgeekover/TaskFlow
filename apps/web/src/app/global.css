@@ -1,0 +1,25 @@
+/* App-wide styles that Mantine does not cover. Mantine CSS variables keep them on-theme. */
+
+.skip-link {
+  position: fixed;
+  top: var(--mantine-spacing-xs);
+  inset-inline-start: var(--mantine-spacing-xs);
+  z-index: 1000;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border: 2px solid var(--mantine-primary-color-filled);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(calc(-100% - var(--mantine-spacing-md)));
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* The main region receives programmatic focus from the skip link; keep the focus ring off the whole page area. */
+main[tabindex='-1']:focus {
+  outline: none;
+}
