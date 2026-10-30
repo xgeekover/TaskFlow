@@ -102,3 +102,111 @@ CRITICAL/HIGH 결함은 없음.
 | (D-053) | 미가입 이메일 구성원 추가 시도 감사 `WORKSPACE_MEMBER_ADD_REJECTED` 추가 — 별도 트랜잭션, 이메일 미기록 | 같은 트랜잭션으로 바꾸면 테스트 실패 확인 |
 
 Phase 2 게이트 시점 결과: 백엔드 `./gradlew build` 390 테스트 통과, 프런트 203 테스트·E2E 10 통과(axe serious/critical 0). Java 의존성 취약점 점검은 여전히 **미검증**.
+
+---
+
+# Phase 3 (P3-T05) — 프로젝트·팀·Task·구성원 제거 연쇄 (반증형)
+
+> 작성: security-reviewer (P3-T05) · 2026-10-31 · 기준 커밋 `593ff3d`(P3-T01·T02·T03 포함) · 방식: 반증("뚫어 보자") — `.claude/skills/taskflow-security-review`.
+> 근거 결정: D-010, D-013·D-013a·D-044, D-018·D-019a·D-019b, D-020, D-039, D-042, D-047, D-052, D-053, D-055, D-057, ADR-011 §3.4.
+> 프로덕션 코드는 고치지 않았다(가드 깨뜨려 보기의 임시 변경은 모두 원복 — `git diff -- apps/api/src/main` 비어 있음). 결함은 재현 테스트와 함께 소유 작업자에게 되돌린다.
+> 위 Phase 2 절(S-01~S-03)은 그대로 둔다 — S-02·S-03 은 수용된 위험이라 다시 보고하지 않는다.
+
+## P3-1. 검토 범위 — Phase 3 의 26개 오퍼레이션
+
+| 묶음 | 오퍼레이션 (필요한 역할 — 계약 설명·D-013a·D-039·D-044·D-047) |
+|---|---|
+| project (11) | `listProjects`(읽을 수 있는 것만, `workspaceId` 접근 불가 → 404) · `createProject`(워크스페이스 구성원 누구나) · `getProject`(읽기) · `updateProject`·`archiveProject`·`restoreProject`(유효 MANAGER) · `listProjectMembers`(읽기) · `addProjectMember`·`addProjectMembersFromTeam`·`updateProjectMember`(유효 MANAGER) · `removeProjectMember`(유효 MANAGER 또는 본인 — 소유자는 422) |
+| task (7) | `listTasks`·`getTask`(읽기, VIEWER 포함) · `createTask`·`updateTask`·`archiveTask`·`restoreTask`·`replaceTaskParticipants`(MEMBER 이상 — VIEWER 403) |
+| team (6) | `listTeams`·`listTeamMembers`(워크스페이스 구성원) · `createTeam`·`updateTeam`·`addTeamMember`·`removeTeamMember`(OWNER·ADMIN) |
+| 기타 (2) | `listWorkflowStatuses`(읽기) · `removeWorkspaceMember`(OWNER·ADMIN, OWNER 대상은 OWNER 만, 본인 탈퇴 — 프로젝트·팀 연쇄) |
+
+코드 검토: `apps/api/src/main/java/com/taskflow/{project,team,workflow,task,customfield,workspace}/**` 의 접근 판정(`ProjectAccessService`·`ProjectPolicies`·`TeamAccess`·`WorkspaceAccessService`), 서비스(`ProjectService`·`ProjectMemberService`·`ProjectCreator`·`TaskService`·`TaskQueryService`·`TaskMembershipCleanup`·`TeamService`·`TeamMemberService`·`WorkspaceMemberService.remove`), JDBC 저장소의 접근 SQL·정렬·LIKE·잠금(`JdbcProjectRepository`·`JdbcTaskQueryRepository`·`JdbcTaskRepository`·`JdbcProjectMemberRepository`·`JdbcTeamMemberRepository`·`JdbcWorkflowStatusRepository`), 요청 DTO(`ProjectRequests`·`TaskRequests`·`TeamRequests`)와 전역 바인딩(`RequestErrors`·`UuidFormatConfiguration`·`application.yml` 의 `fail-on-unknown-properties`), 오류 처리(`GlobalExceptionHandler`·`MariaDbSqlExceptionTranslator`).
+
+## P3-2. 가설별 판정
+
+| # | 가설 (반증 시도) | 판정 | 근거(테스트) |
+|---|---|---|---|
+| 1 | IDOR: 다른 워크스페이스 사용자(OTHER)·같은 워크스페이스 비구성원(NONMEM)이 26개 모두 404, 본문 = 무작위 UUID 의 404, 목록이 접근 불가 항목을 섞지 않음 | **결함 없음** | 세 매트릭스의 OTHER·NONMEM 셀 전부(404 + 본문 동일 + 부작용 없음 + MANAGER 대조군 성공). `listProjects`·`listTasks`·`listTeams`·`listProjectMembers` 는 항목·`totalElements` 모두 제외(`listsAndAggregatesNeverIncludeInaccessibleOrArchivedData`, 매트릭스 `onSuccess`). 본문은 같지만 응답 시간 차이는 재지 않음 → P3-S-02(PLAUSIBLE) |
+| 2 | 역할: VIEWER 쓰기 403, MEMBER 의 설정·구성원 관리 403, MANAGER·암묵 MANAGER 허용 범위, 암묵 MANAGER 는 담당자·참여자·소유자가 될 수 없음(D-057) | **결함 없음** | 매트릭스 VIEWER·MEMBER·MANAGER·WS_ADMIN·WS_OWNER 열(암묵 MANAGER 는 MEMBER 이상 동작 전부 허용, 구성원 목록에 없음), 권한 상승 행 `updateProjectMember(self→MANAGER)`(VIEWER·MEMBER 403), `foreignReferencesFailExactlyLikeMissingOnes`(암묵 MANAGER 담당자 422 `ASSIGNEE_NOT_ALLOWED`·참여자 422 `PARTICIPANT_NOT_ALLOWED`·소유자 422 `PROJECT_OWNER_NOT_MANAGER` — 없는 사용자와 같은 본문) |
+| 3 | 참여자 ≠ 권한(D-020) | **결함 없음** | Task 매트릭스의 `PARTICIPANT_VIEWER` 열 — 그 Task 의 참여자인 VIEWER 도 쓰기 5개 모두 403(전제 단언: 참여자로 등록됨). 비구성원은 참여자가 될 수 없음(422, 없는 사용자와 같은 본문) |
+| 4 | 구성원 제거·강등 직후 같은 세션의 다음 요청부터 차단(캐시 없음) | **결함 없음** | `revocationAppliesFromTheVeryNextRequestOfTheSameSession`: (a) 프로젝트 구성원 제거 → 프로젝트·Task·목록 404/제외 (b) VIEWER 강등 → 다음 쓰기 403 (c) 명시 멤버십 없는 워크스페이스 ADMIN → MEMBER 강등 → 암묵 MANAGER 와 함께 접근 상실(404) (d) 명시 VIEWER 인 ADMIN 강등 → 유효 역할 VIEWER(403) (e) 워크스페이스 구성원 제거 → 보관 프로젝트 포함 그 워크스페이스 전부 404·팀 404, 자기 PERSONAL 은 유지 |
+| 5 | 보관 읽기 전용, 판정 순서 404 → 403 → 409(비구성원에게 보관 여부·존재가 새지 않음) | **결함 없음** | `archivedProjectsAnswerHiddenThenForbiddenThenConflict`(프로젝트 쓰기 5종 + 본인 탈퇴: OTHER·NONMEM 404 = 없는 ID, VIEWER·MEMBER 403, MANAGER·암묵 MANAGER 409 `PROJECT_ARCHIVED`, 소유자 본인 탈퇴도 보관 409 가 422 보다 먼저), `archivedTasksParentsAndProjectsAnswerHiddenThenForbiddenThenConflict`(보관 Task 409 `TASK_ARCHIVED` — 옛 version 이어도, 보관 부모 아래 생성·하위 단독 복원 409 `PARENT_ARCHIVED`, 보관 프로젝트 안 Task 쓰기 7종 409 `PROJECT_ARCHIVED` — 멱등 보관도) |
+| 6 | 잘못된 참조 차단 + 존재 비노출 | **결함 없음** | 다른 프로젝트(요청자가 읽을 수 있는 것 포함)·다른 워크스페이스의 상태·부모 Task, 비구성원·VIEWER·암묵 MANAGER 담당자, 다른 워크스페이스 팀(`createProject`·`updateProject`·`addProjectMembersFromTeam`), 비구성원 소유자, 다른 워크스페이스 사용자(구성원·팀 구성원 추가, 구성원 경로) — 모두 계약의 422/404 이고 **없는 ID 와 같은 본문**, 500 없음, 상태 불변. 목록 필터의 남의 상태·담당자·마일스톤은 빈 결과 |
+| 7 | 대량 할당 | **결함 없음** | 서버 소유 필드(`ownerId`·`projectId`·`workspaceId`·`createdBy`·`completedAt`·`archivedAt`·`version`(생성)·`position`·집계 등), DTO 내부 "보냄" 표시(`nameSent`·`titleSent`·`assigneeIdSent` 등 — private 필드가 바인딩되지 않음), 대소문자만 다른 이름 → 400 `UNKNOWN_FIELD`, 아무것도 생성·변경되지 않음(세 클래스의 `serverOwnedAndUnknownFieldsAreRejectedNotBound`). 생성자가 소유자·MANAGER 가 되는 것을 본문으로 바꿀 수 없음(`createProject` 셀 `onSuccess`) |
+| 8 | 집계 SPI 누출 | **결함 없음** | `taskCounts`(목록 = 상세), 상태별 `taskCount` 가 그 프로젝트의 보관되지 않은 Task 만 셈, 같은 워크스페이스의 접근 불가 프로젝트(Task 4개)·보관된 접근 불가 프로젝트·다른 워크스페이스 프로젝트는 항목·전체 수·`archived=true` 목록 어디에도 없음. 대조군: 워크스페이스 OWNER(암묵 MANAGER)에게는 숨겨진 프로젝트와 그 집계가 보임 |
+| 9 | 경쟁에서 불변식·500 없음 | **결함 1건 (P3-S-01, CONFIRMED)** | Task 두 개의 부모를 서로 맞바꾸는 동시 요청이 MariaDB 교착(1213)으로 **500**. 나머지는 결함 없음: 워크스페이스 구성원 제거 ↔ 그 사람에게 프로젝트 멤버십·담당·참여·팀 소속 부여·팀 일괄 추가·그 사람의 프로젝트 생성(6종 × 3라운드 — 500 없음, 제거된 사람을 가리키는 행 0, 먼저 소유자가 됐으면 제거 422), 같은 사람의 팀 구성원 동시 추가(201 + 409, 1명). 소유권 이전 ↔ 강등·제거와 구성원 제거 ↔ 담당 지정은 기존 테스트가 덮음(`ProjectOwnershipConcurrencyIntegrationTest`·`TaskConcurrencyIntegrationTest`) |
+| 10 | CSRF: 새 쓰기 오퍼레이션 전부 토큰 없으면 403 `CSRF_INVALID` | **결함 없음**(기존 테스트가 이미 덮음) | `contract.ContractSecurityCrossCheckTest` 가 계약의 **모든** 비GET 오퍼레이션(26개 포함)을 없는 ID 로, `ProjectTeamSecurityIntegrationTest`(19개)·`TaskAccessIntegrationTest`(Task 쓰기)가 **실재 ID** 로 토큰 없음 403 + 부작용 없음을 확인 — 중복이라 새 테스트를 더하지 않았다(최종 `clean build` 에서 함께 실행·통과) |
+| 11 | 입력·주입 | **결함 없음** | 정렬은 허용 목록 → enum switch 로만 SQL(주입 시도 `name;DROP TABLE projects`·`p.name`·`(select 1)`·대문자 방향 등 400), LIKE `% _ \` 는 글자 그대로(`listProjects` — Task 는 기존 테스트), 페이지 int32 끝(2147483647)은 빈 결과(OFFSET 은 long — 500 없음)·넘으면 400, 크기 1~100, enum·UUID(24자 Base64·짧은 형식)·불리언·날짜 엄격 400 |
+| 12 | 민감정보 | **결함 없음** | 매트릭스·시나리오의 모든 problem 응답에 예외·SQL·스택·패키지 이름 없음(교착 500 도 `INTERNAL_ERROR` + 고정 문장 + traceId 만), `UserSummary` 만 쓰는 표현(Project·Task·Team·목록)에 이메일 없음 — 이메일은 계약이 허용한 `ProjectMember`·`TeamMember` 에만. Phase 3 모듈에 로그 출력 없음, 감사 `details` 는 역할·팀 ID·`selfRemoval` 뿐 |
+
+## P3-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P3-S-01 | LOW | **CONFIRMED** (결정적 재현 3/3, 서버 로그 `Error: 1213-40001: Deadlock found when trying to get lock` → `CannotAcquireLockException` → 500) | `apps/api/src/main/java/com/taskflow/task/application/TaskService.java:173-180`(부모가 바뀌면 `lockNewParent` = **새 부모** 행 `FOR UPDATE` → 그다음 **자기** 행 `lockById`), `:384-385`(`lockNewParent`) | `security.TaskAccessSecurityTest#swappingTwoTasksParentsConcurrentlyNeverAnswers500` (빨강 — 올바른 동작 "성공 1 + 계약 4xx 1, 500 없음" 을 단언한 채 둔다) | 같은 프로젝트의 최상위 Task A·B 에 MEMBER 둘이 동시에 `PATCH /tasks/A {parentTaskId: B}`·`PATCH /tasks/B {parentTaskId: A}` → 요청 ①은 B→A, ②는 A→B 순서로 Task 행을 잠가 서로를 기다림 → 교착 피해자가 500 `INTERNAL_ERROR`. 테스트는 별도 연결로 B 행을 잡아 두고 두 요청이 모두 잠금 대기에 들어간 것을 root 연결(`INNODB_TRX`)로 확인한 뒤 놓는다(타이밍 운 없음). 3개 이상의 순환 지정(A→B, B→C, C→A)도 같은 원인 | ADR-011 §3.4 "같은 종류는 id 오름차순" 을 지킨다 — 부모가 바뀌는 수정은 **자기 행과 새 부모 행을 한 번에 id 오름차순으로** 잠근 뒤(`TaskRepository.lockByIds` 가 이미 `ORDER BY id FOR UPDATE`) 잠긴 값으로 부모 규칙(하위 아님·보관 아님·하위 200·자기 하위 없음)을 판정한다. 영향: 무결성은 지켜진다(생존 요청 1건만 반영, 깊이 1 유지 — 테스트가 확인), 가용성·계약("동시 수정 경쟁은 DB 오류를 노출하지 않는다" — README §2.2) 위반. 1213 을 409 로 바꾸는 안전망은 ADR-011("교착은 500, 반복되면 잠금 순서 위반을 찾는다")과 달라 하려면 Queen 결정 | backend (task, P3-T02) |
+| P3-S-02 | LOW | PLAUSIBLE / UNVERIFIED | `apps/api/src/main/java/com/taskflow/task/application/TaskService.java:358-359`·`TaskQueryService.java:36-37`(`findProjectId` → `access`), `apps/api/src/main/java/com/taskflow/team/application/TeamAccess.java:32-33`(`findById` → `membership`) | 없음 — 응답 시간은 MockMvc 로 신뢰성 있게 잴 수 없다 | 존재 은닉 404 의 **본문**은 없는 ID 와 같다(검증됨). 그러나 "있지만 읽을 수 없는" Task·팀은 SQL 2회, "없는" ID 는 1회라 응답 시간 차이로 존재 여부를 추정할 수 있을 수 있다. 공격자가 그 UUIDv7(무작위 74비트)을 이미 알아야 하고, 얻는 것은 "그 ID 가 어딘가에 있다" 뿐이다. 프로젝트·워크스페이스 경로는 1회 조회라 해당 없음 | 수용 가능(Phase 2 S-02 — D-054 와 같은 성격). 필요하면 접근 판정을 한 번의 조인 조회(Task ID → 프로젝트 → 요청자 멤버십)로 합쳐 균일화 | backend (task, team) |
+
+CRITICAL·HIGH·MEDIUM 결함은 없다.
+
+### 관찰 (결함 아님 — 계약·결정대로지만 알아 둘 것)
+- **소유자는 권한 경계가 아니다**: 유효 MANAGER 면(암묵 MANAGER 가 자신을 명시적 MANAGER 로 추가한 경우 포함) `updateProject.ownerId` 로 소유권을 가져온 뒤 이전 소유자를 강등·제거할 수 있다 — 계약 `updateProject`(권한 유효 MANAGER)·D-019b(소유자는 "명시적 MANAGER 최소 1명" 불변식을 위한 장치) 그대로다. 생성자 보호가 필요하면 제품 결정이 필요하다.
+- 이메일은 `listProjectMembers`(프로젝트 VIEWER 포함)·`listTeamMembers`(워크스페이스 구성원)에 보인다 — 계약 `ProjectMember`·`TeamMember` 가 허용하고, 같은 사람들이 Phase 2 의 `listWorkspaceMembers` 로 이미 볼 수 있다.
+- **다층 방어가 실제로 동작**함을 가드 깨뜨려 보기에서 확인했다: 접근 판정을 부숴도 `getProject` 는 `JdbcProjectRepository.findRow` 의 SQL 접근 조건 때문에 404 를 유지했고, 목록 SQL 을 부숴도 `ProjectService.toView` 가 행마다 유효 역할을 다시 계산해 **닫힌 쪽(404)** 으로 실패했다(데이터 누출 없음).
+
+## P3-4. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. 매트릭스는 "행 = operationId(+ 대상 변형), 열 = 행위자, 셀 = 기대값" 데이터이고 오퍼레이션이 늘면 행만 추가한다. 셀마다 테스트 전략 §6.1 규칙 1~4(상태 + 코드, MANAGER 대조군의 **같은 요청**은 성공, 거부 뒤 DB 상태 불변, 404 본문 = 무작위 UUID 의 404)를 적용하고, 모든 응답이 `Client` 의 계약 검증(스키마·오퍼레이션별 오류 코드 — 게이트 ③·P-20)을 거친다. 셀마다 대상(프로젝트·Task·팀·구성원)을 새로 만들어 셀끼리 상태를 주고받지 않는다. 클래스마다 가드 테스트가 ① 계약의 Phase 3 오퍼레이션(태그 project·workflow / task / team + `removeWorkspaceMember`)이 빠짐없이 행으로 있고 ② 각 행의 요청이 그 operationId 에 닿는지(경로 오타로 다른 오퍼레이션을 시험하는 거짓 녹색 방지)를 본다.
+
+| 클래스 | 내용 | 수 | 결과 |
+|---|---|---|---|
+| `SecurityWorld` | 공용 기준 데이터(W1·W2·공유 프로젝트·팀, 행위자 → 브라우저), 응답 공통 점검(내부 정보·이메일), 계약 대조(operationId·단계별 구현 오퍼레이션) | — | — |
+| `ProjectAccessSecurityTest` | 매트릭스 16행 × 8열(M-01~M-07·M-16·W-11·W-14 + 권한 상승 행) + 가드 + 시나리오 7(권한 회수, 보관 판정 순서, 남의 참조, 대량 할당, 목록·집계 누출, 목록 입력, 워크스페이스 구성원 제거 경쟁 6종 × 3) | 136 | 136 통과 |
+| `TaskAccessSecurityTest` | 매트릭스 7행 × 9열(M-08~M-12, + `PARTICIPANT_VIEWER`) + 가드 + 시나리오 5(보관 판정 순서, 남의 참조, 대량 할당, 목록 입력, 부모 맞바꾸기 경쟁) | 69 | 68 통과 · **1 실패 = P3-S-01**(의도된 빨강) |
+| `TeamAccessSecurityTest` | 매트릭스 9행 × 5열(W-07·W-08·W-09·W-12·W-13 — 열은 워크스페이스 역할) + 가드 + 시나리오 3(남의 사용자, 대량 할당, 팀 구성원 동시 추가) | 49 | 49 통과 |
+
+기존 테스트와의 관계: OTHER 의 404 동일 본문(19개)·무인증·CSRF 는 `ProjectTeamSecurityIntegrationTest`, Task 의 OTHER·NONMEM·VIEWER 는 `TaskAccessIntegrationTest` 가 이미 덮는다 — 이번 매트릭스는 그것을 §6 형식(전 행위자·대조군·부작용·본문 동일성)으로 한곳에 모으고, 빈 곳(NONMEM 본문 동일성, 암묵 MANAGER 열, 참여자 VIEWER 열, 권한 상승, 회수의 즉시 반영, 보관 판정 순서의 전 행위자, 남의 참조의 본문 동일성, DTO 내부 필드 대량 할당, 집계 누출, 워크스페이스 제거 경쟁, 교착)을 채웠다.
+
+경쟁 시나리오의 실측 분포(비결정적): `assign`·`participate` 는 두 순서 모두(422 = 제거 먼저, 200 = 부여 먼저 → 제거 연쇄가 정리), 나머지는 "부여 요청이 잠금 전 판정을 통과한 뒤 워크스페이스 행에서 기다리다 잠금 뒤 재판정으로 422/404" — 사전 판정과 잠금 사이의 TOCTOU 를 막는 경로가 실제로 쓰였다.
+
+테스트 하네스 메모(재사용 가치): `information_schema.INNODB_TRX` 는 InnoDB 캐시에서 나오며 **마지막 조회 뒤 100ms 가 지나야 다시 채워진다** — 25ms 간격으로 폴링하면 첫 조회 때의 상태가 계속 돌아와 잠금 대기를 영원히 못 본다(실측: 60초 동안 못 봄). 그래서 200ms 간격으로 폴링한다(`TaskAccessSecurityTest.awaitLockWaits`). 같은 방식의 기존 헬퍼 `migration/DepthGuardConcurrencyTest.awaitLockWait`(50ms 간격)는 첫 조회 때 이미 대기 중이어야만 동작한다 — 지금은 root 연결을 여는 시간 덕에 통과하지만 간헐 실패 위험이 있어 소유 작업자(database-engineer)가 간격을 100ms 넘게 늘리는 것을 권한다(보안 결함 아님).
+
+## P3-5. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+worktree 안에서 한 번에 하나씩 최소 변경 → 해당 클래스만 실행 → 기대한 단언에서 빨강 확인 → 즉시 원복. 끝에 `git diff --stat -- apps/api/src/main` 비어 있음, `TEMP-BREAK` 표식 0, 최종 검증은 `./gradlew clean build`(같은 길이 패치 원복의 mtime 함정 회피). 각 실행에서 원래 빨강인 P3-S-01 테스트는 셈에서 뺐다.
+
+| # | 가드 (파일 — 무엇을 막는가) | 부순 방법 | 빨강이 된 테스트 | 실패 지점 = 기대? | 원복 |
+|---|---|---|---|---|---|
+| G1 | `project/domain/ProjectPolicies.java` `effectiveRole` — 비구성원(워크스페이스 MEMBER)은 프로젝트 역할 없음 | `Optional.ofNullable(explicitRole)` → 없으면 VIEWER | 21건: 프로젝트 매트릭스 NONMEM 셀 11(예: `listProjectMembers × NONMEM` 기대 404 → 실제 200 — 구성원 이메일 노출), Task 매트릭스 NONMEM 셀 7, 시나리오 3(권한 회수·보관 순서 2) | 예 — 상태 단언. `getProject × NONMEM`·`listProjects × NONMEM` 은 SQL 접근 조건(`findRow`·목록) 덕분에 녹색 유지(다층 방어) | 원복, diff 0 |
+| G2 | `task/application/TaskService.java` `update` — VIEWER 쓰기 차단(최소 MEMBER) | `ProjectRole.MEMBER` → `VIEWER` | 3건: `updateTask × VIEWER`·`× PARTICIPANT_VIEWER`(기대 403 → 200, 제목이 실제로 바뀜), 보관 순서 시나리오(VIEWER 가 403 대신 409) | 예 | 원복, diff 0 |
+| G3 | `project/application/ProjectAccessService.java` `requireWritable` — 보관된 프로젝트의 하위 쓰기 409 | 보관 검사 무력화 | 1건(단언 31개 실패): 보관 프로젝트 안 `createTask × MEMBER` 등이 409 대신 201·200·`TASK_ARCHIVED`·`VERSION_CONFLICT` | 예 | 원복, diff 0 |
+| G4 | `project/infrastructure/persistence/JdbcProjectRepository.java` `ACCESSIBLE` — 목록 SQL 의 접근 조건 | `vm.role IN ('OWNER','ADMIN')` → `('OWNER','ADMIN','MEMBER')` | 4건: `listProjects(workspaceId)·(q) × NONMEM`, 목록·집계 누출 시나리오, 권한 회수 시나리오 — 목록이 404 로 실패(`toView` 가 닫힌 쪽으로 실패, 누출 없음) | 예(목록 셀은 200 대신 404) | 원복, diff 0 |
+| G5 | `src/main/resources/application.yml` `spring.jackson.deserialization.fail-on-unknown-properties: true` — 대량 할당 차단 | `false` | 3건: 세 클래스의 `serverOwnedAndUnknownFieldsAreRejectedNotBound`(위조 본문이 201 로 받아들여짐) | 예 | 원복, diff 0 |
+
+## P3-6. 실행 결과
+
+| 명령 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'` | 256 tests, 1 failure(P3-S-01 — 의도된 빨강), 기존 보안 테스트 2개 포함 |
+| `cd apps/api && ./gradlew clean build` (원복 뒤 최종) | **803 tests, 1 failure(P3-S-01), 0 errors, 0 skipped**(77 스위트, 약 47초) — 기준 549 + 새 254. P3-S-01 외 실패 없음 → `BUILD FAILED`(의도된 빨강 1건 때문). ArchUnit·계약 드리프트·마이그레이션 테스트 포함 |
+| `cd apps/web && npm audit --omit=dev --audit-level=high` | found 0 vulnerabilities(전체 `npm audit` 도 0) |
+
+## P3-7. 의존성
+
+- Phase 3 는 의존성을 바꾸지 않았다(`e892428..593ff3d` 에서 `apps/web/package.json`·`package-lock.json`·`apps/api/build.gradle` 변경 0).
+- 프런트: `npm audit` 0건(2026-10-31). 프런트 원시 HTML 싱크(`dangerouslySetInnerHTML`·`innerHTML`·`eval`·`new Function`) 0건(`apps/web/src` 검색) — 제목·설명은 텍스트로만 렌더링.
+- 백엔드(Java): 무료 SCA 도구를 실행하지 않음 → **미검증**(Phase 2 와 같음).
+
+## P3-8. 검증하지 못한 범위·남은 위험
+
+- **P3-S-02 타이밍**: 측정하지 않음(PLAUSIBLE).
+- **요청 본문 크기 상한**: JSON 요청에는 서버 차원의 본문 상한이 없다 — 설명 20,000자 같은 제한은 Jackson 이 문자열을 다 읽은 뒤 판정된다(대용량 본문의 메모리 압박). 이번 오퍼레이션 고유 문제가 아니어서 시험하지 않음 → Phase 8 운영 강화(리버스 프록시·Tomcat 상한) 항목.
+- **쓰기 남용 한도 없음**: Task·프로젝트·팀 생성 등 Phase 3 쓰기에는 레이트 리밋이 없다(MVP 범위 — D-031 은 인증·구성원 추가만). 권한 있는 사용자만 가능.
+- **3개 이상 Task 의 순환 부모 지정 교착**: P3-S-01 과 같은 원인으로 보지만 따로 재현하지 않음.
+- **사용자 정의 필드(USER 값) 정리·필드 참조 비노출**: Phase 3 은 필드가 없어 `CustomFieldValueService` 가 자리만 있다(값을 보내면 422) — Phase 4 검토 항목.
+- 다중 인스턴스·세션 쿠키 심기(D-012a)·Java 의존성 CVE 는 Phase 2 와 같이 범위 밖/미검증.
+
+### Phase 4 이후 검토 제안
+1. P3-S-01 수정 뒤 같은 테스트로 회귀 확인. Phase 5 의 의존성 추가(D-022 — 프로젝트 행 배타 잠금 먼저)도 "두 Task 행은 id 순으로" 원칙을 지키는지 같은 결정적 재현 방식(행 하나를 잡아 두고 `INNODB_TRX` 로 대기 확인)으로 시험한다.
+2. Phase 4: 상태 보관 ↔ 상태 지정·복원 경쟁(D-048 A-07 — ADR-011 의 체크리스트), 다른 프로젝트 필드 ID 의 오류 경로가 `fieldKey` 를 드러내지 않는지(D-050), 구성원 제거 시 USER 필드 값 삭제(D-041 P-03), 워크플로·필드 관리 오퍼레이션은 테스트 전략 §6.9 대로 `WorkflowStatusAccessSecurityTest`·`CustomFieldAccessSecurityTest` 에 같은 행 구조로(`ProjectAccessSecurityTest` 의 가드는 Phase 3 오퍼레이션만 강제한다).
+3. Phase 6 첨부·댓글은 §6.7(U) 표 전체 + 미리보기 헤더, Phase 7 대시보드는 TS-14(접근 불가 프로젝트 집계 비노출) — 이번 `listsAndAggregatesNeverIncludeInaccessibleOrArchivedData` 를 확장한다.
