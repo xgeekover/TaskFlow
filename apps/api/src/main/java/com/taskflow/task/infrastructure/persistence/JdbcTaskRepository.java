@@ -1,0 +1,333 @@
+package com.taskflow.task.infrastructure.persistence;
+
+import com.taskflow.shared.infrastructure.persistence.JdbcValues;
+import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.port.TaskRepository;
+import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.Task;
+import com.taskflow.workflow.domain.StatusCategory;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * {@code tasks}·{@code task_participants} JDBC 어댑터 (스키마 명세 §2.16·§2.17). 쓰기는 이 두 테이블만 한다(W1). 활동 이력 스냅샷에
+ * 필요한 사용자 이름·상태 이름은 하위 모듈 테이블({@code users}·{@code workflow_statuses})을 읽기만 한다(overview §3.4 R1).
+ *
+ * <p>잠금은 {@code SELECT … FOR UPDATE}(행 배타 잠금) — 여러 행이면 {@code ORDER BY id} 로 같은 순서로 잠근다. 하위 Task 를 셀 때는
+ * {@code parent_depth = 0} 까지 넣어 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_parent_depth})를 그대로 쓴다.
+ */
+@Repository
+public class JdbcTaskRepository implements TaskRepository {
+
+    private static final String COLUMNS = """
+            id, project_id, parent_task_id, status_id, status_category, title, description, assignee_id, priority,
+            start_date, due_date, position, completed_at, archived_at, archived_by, archived_via_parent, created_by,
+            version, created_at, updated_at""";
+
+    private final JdbcClient jdbc;
+
+    public JdbcTaskRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public Optional<UUID> findProjectId(UUID taskId) {
+        return jdbc.sql("SELECT project_id FROM tasks WHERE id = :id")
+                .param("id", taskId)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "project_id"))
+                .optional();
+    }
+
+    @Override
+    public Optional<Task> findById(UUID taskId) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM tasks WHERE id = :id")
+                .param("id", taskId)
+                .query((rs, rowNum) -> map(rs))
+                .optional();
+    }
+
+    @Override
+    public Optional<Task> lockById(UUID projectId, UUID taskId) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM tasks WHERE project_id = :projectId AND id = :id FOR UPDATE")
+                .param("projectId", projectId)
+                .param("id", taskId)
+                .query((rs, rowNum) -> map(rs))
+                .optional();
+    }
+
+    @Override
+    public List<Task> lockByIds(UUID projectId, Collection<UUID> taskIds) {
+        if (taskIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + COLUMNS
+                        + " FROM tasks WHERE project_id = :projectId AND id IN (:ids) ORDER BY id FOR UPDATE")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .query((rs, rowNum) -> map(rs))
+                .list();
+    }
+
+    @Override
+    public List<Task> findChildren(UUID projectId, UUID parentTaskId, ChildScope scope) {
+        return jdbc.sql("SELECT " + COLUMNS + childrenWhere(scope) + " ORDER BY created_at, id")
+                .param("projectId", projectId)
+                .param("parentId", parentTaskId)
+                .query((rs, rowNum) -> map(rs))
+                .list();
+    }
+
+    @Override
+    public List<Task> lockChildren(UUID projectId, UUID parentTaskId, ChildScope scope) {
+        return jdbc.sql("SELECT " + COLUMNS + childrenWhere(scope) + " ORDER BY id FOR UPDATE")
+                .param("projectId", projectId)
+                .param("parentId", parentTaskId)
+                .query((rs, rowNum) -> map(rs))
+                .list();
+    }
+
+    private static String childrenWhere(ChildScope scope) {
+        String base = " FROM tasks WHERE project_id = :projectId AND parent_task_id = :parentId AND parent_depth = 0";
+        return switch (scope) {
+            case ACTIVE -> base + " AND archived_at IS NULL";
+            case ARCHIVED_VIA_PARENT -> base + " AND archived_at IS NOT NULL AND archived_via_parent = 1";
+        };
+    }
+
+    @Override
+    public int countChildren(UUID projectId, UUID parentTaskId) {
+        return jdbc.sql("""
+                SELECT COUNT(*) FROM tasks
+                 WHERE project_id = :projectId AND parent_task_id = :parentId AND parent_depth = 0
+                """)
+                .param("projectId", projectId)
+                .param("parentId", parentTaskId)
+                .query(Integer.class)
+                .single();
+    }
+
+    @Override
+    public OptionalLong maxPosition(UUID projectId, UUID statusId) {
+        // 집계 행은 항상 하나다(빈 열이면 MAX 가 NULL) — single() 은 NULL 값을 거부하므로 목록으로 받는다.
+        List<Long> max = jdbc.sql("""
+                SELECT MAX(position) FROM tasks
+                 WHERE project_id = :projectId AND archived_at IS NULL AND status_id = :statusId
+                """)
+                .param("projectId", projectId)
+                .param("statusId", statusId)
+                .query((rs, rowNum) -> rs.getObject(1, Long.class))
+                .list();
+        return max.isEmpty() || max.getFirst() == null ? OptionalLong.empty() : OptionalLong.of(max.getFirst());
+    }
+
+    @Override
+    public void insert(Task task) {
+        jdbc.sql("""
+                INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, description,
+                                   assignee_id, priority, start_date, due_date, position, completed_at, archived_at,
+                                   archived_by, archived_via_parent, created_by, version, created_at, updated_at)
+                VALUES (:id, :projectId, :parentTaskId, :depth, :statusId, :statusCategory, :title, :description,
+                        :assigneeId, :priority, :startDate, :dueDate, :position, :completedAt, :archivedAt,
+                        :archivedBy, :archivedViaParent, :createdBy, :version, :createdAt, :updatedAt)
+                """)
+                .param("id", task.id())
+                .param("projectId", task.projectId())
+                .param("parentTaskId", task.parentTaskId())
+                .param("depth", task.depth())
+                .param("statusId", task.statusId())
+                .param("statusCategory", task.statusCategory().name())
+                .param("title", task.title())
+                .param("description", task.description())
+                .param("assigneeId", task.assigneeId())
+                .param("priority", task.priority().name())
+                .param("startDate", task.startDate())
+                .param("dueDate", task.dueDate())
+                .param("position", task.position())
+                .param("completedAt", JdbcValues.utc(task.completedAt()))
+                .param("archivedAt", JdbcValues.utc(task.archivedAt()))
+                .param("archivedBy", task.archivedBy())
+                .param("archivedViaParent", task.archivedViaParent())
+                .param("createdBy", task.createdBy())
+                .param("version", task.version())
+                .param("createdAt", JdbcValues.utc(task.createdAt()))
+                .param("updatedAt", JdbcValues.utc(task.updatedAt()))
+                .update();
+    }
+
+    @Override
+    public boolean update(Task task, long expectedVersion, Instant updatedAt) {
+        return jdbc.sql("""
+                UPDATE tasks
+                   SET parent_task_id = :parentTaskId, depth = :depth, status_id = :statusId,
+                       status_category = :statusCategory, title = :title, description = :description,
+                       assignee_id = :assigneeId, priority = :priority, start_date = :startDate, due_date = :dueDate,
+                       position = :position, completed_at = :completedAt, archived_at = :archivedAt,
+                       archived_by = :archivedBy, archived_via_parent = :archivedViaParent,
+                       version = version + 1, updated_at = :updatedAt
+                 WHERE id = :id AND version = :version
+                """)
+                .param("parentTaskId", task.parentTaskId())
+                .param("depth", task.depth())
+                .param("statusId", task.statusId())
+                .param("statusCategory", task.statusCategory().name())
+                .param("title", task.title())
+                .param("description", task.description())
+                .param("assigneeId", task.assigneeId())
+                .param("priority", task.priority().name())
+                .param("startDate", task.startDate())
+                .param("dueDate", task.dueDate())
+                .param("position", task.position())
+                .param("completedAt", JdbcValues.utc(task.completedAt()))
+                .param("archivedAt", JdbcValues.utc(task.archivedAt()))
+                .param("archivedBy", task.archivedBy())
+                .param("archivedViaParent", task.archivedViaParent())
+                .param("updatedAt", JdbcValues.utc(updatedAt))
+                .param("id", task.id())
+                .param("version", expectedVersion)
+                .update() == 1;
+    }
+
+    @Override
+    public List<UUID> taskIdsAssignedTo(UUID projectId, UUID userId) {
+        return jdbc.sql("SELECT id FROM tasks WHERE project_id = :projectId AND assignee_id = :userId ORDER BY id")
+                .param("projectId", projectId)
+                .param("userId", userId)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
+                .list();
+    }
+
+    @Override
+    public List<UUID> taskIdsParticipatedBy(UUID projectId, UUID userId) {
+        return jdbc.sql("""
+                SELECT task_id FROM task_participants WHERE project_id = :projectId AND user_id = :userId ORDER BY task_id
+                """)
+                .param("projectId", projectId)
+                .param("userId", userId)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "task_id"))
+                .list();
+    }
+
+    @Override
+    public List<UserRef> participants(UUID projectId, UUID taskId) {
+        return jdbc.sql("""
+                SELECT u.id, u.display_name
+                  FROM task_participants tp
+                  JOIN users u ON u.id = tp.user_id
+                 WHERE tp.project_id = :projectId AND tp.task_id = :taskId
+                 ORDER BY u.display_name, u.id
+                """)
+                .param("projectId", projectId)
+                .param("taskId", taskId)
+                .query((rs, rowNum) -> new UserRef(JdbcValues.getUuid(rs, "id"), rs.getString("display_name")))
+                .list();
+    }
+
+    @Override
+    public void addParticipants(UUID projectId, UUID taskId, Collection<UUID> userIds, Instant addedAt) {
+        for (UUID userId : userIds) {
+            jdbc.sql("""
+                    INSERT INTO task_participants (task_id, user_id, project_id, created_at)
+                    VALUES (:taskId, :userId, :projectId, :createdAt)
+                    """)
+                    .param("taskId", taskId)
+                    .param("userId", userId)
+                    .param("projectId", projectId)
+                    .param("createdAt", JdbcValues.utc(addedAt))
+                    .update();
+        }
+    }
+
+    @Override
+    public void removeParticipants(UUID projectId, UUID taskId, Collection<UUID> userIds) {
+        if (userIds.isEmpty()) {
+            return;
+        }
+        jdbc.sql("DELETE FROM task_participants WHERE project_id = :projectId AND task_id = :taskId AND user_id IN (:ids)")
+                .param("projectId", projectId)
+                .param("taskId", taskId)
+                .param("ids", List.copyOf(userIds))
+                .update();
+    }
+
+    @Override
+    public Map<UUID, String> displayNames(Collection<UUID> userIds) {
+        Map<UUID, String> names = new HashMap<>();
+        if (userIds.isEmpty()) {
+            return names;
+        }
+        jdbc.sql("SELECT id, display_name FROM users WHERE id IN (:ids)")
+                .param("ids", List.copyOf(userIds))
+                .query((ResultSet rs) -> {
+                    names.put(JdbcValues.getUuid(rs, "id"), rs.getString("display_name"));
+                });
+        return names;
+    }
+
+    @Override
+    public Map<UUID, StatusSnapshot> statuses(UUID projectId, Collection<UUID> statusIds) {
+        return readStatuses(projectId, statusIds, "");
+    }
+
+    @Override
+    public Map<UUID, StatusSnapshot> lockStatusesForShare(UUID projectId, Collection<UUID> statusIds) {
+        return readStatuses(projectId, statusIds, " ORDER BY id LOCK IN SHARE MODE");
+    }
+
+    /** 상태 행 읽기 — 공유 잠금은 MariaDB 문법 {@code LOCK IN SHARE MODE}({@code FOR SHARE} 는 12.3 에서 1064 — D-052). */
+    private Map<UUID, StatusSnapshot> readStatuses(UUID projectId, Collection<UUID> statusIds, String suffix) {
+        Map<UUID, StatusSnapshot> statuses = new HashMap<>();
+        if (statusIds.isEmpty()) {
+            return statuses;
+        }
+        jdbc.sql("""
+                SELECT id, category, name_ko, name_en, archived_at FROM workflow_statuses
+                 WHERE project_id = :projectId AND id IN (:ids)""" + suffix)
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(statusIds))
+                .query((ResultSet rs) -> {
+                    UUID id = JdbcValues.getUuid(rs, "id");
+                    statuses.put(id, new StatusSnapshot(id, StatusCategory.valueOf(rs.getString("category")),
+                            rs.getString("name_ko"), rs.getString("name_en"),
+                            JdbcValues.getInstant(rs, "archived_at") != null));
+                });
+        return statuses;
+    }
+
+    @Override
+    public Map<UUID, String> titles(UUID projectId, Collection<UUID> taskIds) {
+        Map<UUID, String> titles = new HashMap<>();
+        if (taskIds.isEmpty()) {
+            return titles;
+        }
+        jdbc.sql("SELECT id, title FROM tasks WHERE project_id = :projectId AND id IN (:ids)")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .query((ResultSet rs) -> {
+                    titles.put(JdbcValues.getUuid(rs, "id"), rs.getString("title"));
+                });
+        return titles;
+    }
+
+    static Task map(ResultSet rs) throws SQLException {
+        return new Task(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "project_id"),
+                JdbcValues.getUuid(rs, "parent_task_id"), JdbcValues.getUuid(rs, "status_id"),
+                StatusCategory.valueOf(rs.getString("status_category")), rs.getString("title"),
+                rs.getString("description"), JdbcValues.getUuid(rs, "assignee_id"),
+                Priority.valueOf(rs.getString("priority")), JdbcValues.getLocalDate(rs, "start_date"),
+                JdbcValues.getLocalDate(rs, "due_date"), rs.getLong("position"),
+                JdbcValues.getInstant(rs, "completed_at"), JdbcValues.getInstant(rs, "archived_at"),
+                JdbcValues.getUuid(rs, "archived_by"), rs.getBoolean("archived_via_parent"),
+                JdbcValues.getUuid(rs, "created_by"), rs.getLong("version"), JdbcValues.getInstant(rs, "created_at"),
+                JdbcValues.getInstant(rs, "updated_at"));
+    }
+}

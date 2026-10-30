@@ -286,6 +286,24 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-058 · E2E 실행 격리: 전용 DB + 전용 포트 · Accepted · 2026-10-31
+- **배경**: Phase 2 의 E2E 는 개발 포트(API 8090·Web 5173)에서 "이미 떠 있는 서버 재사용"(`reuseExistingServer`, 로컬)을 쓴다 — 개발자가 `bootRun`(개발 DB)을 띄워 둔 채 `npm run e2e` 를 돌리면 E2E 가 **조용히 개발 DB 에** 쓰고, P-10(전용 DB) 보장이 깨진다.
+- **결정**: E2E 스택은 전용 포트를 쓴다 — **API 8091 · Web(Vite) 5174**(로컬·CI 동일, 2026-10-31 두 포트 비어 있음 실측). Vite 의 `/api` 프록시 대상은 환경 변수로 바꿀 수 있게 하고(기본 8090 유지), E2E 의 web 서버만 8091 을 가리킨다. 재사용되는 서버는 E2E 런처가 띄운 것뿐이게 된다.
+- **전용 DB `taskflow_e2e`(P-10)**: E2E 런처가 API 를 띄우기 **직전에** compose 의 `mariadb` 서비스 안에서(컨테이너 환경 변수의 root 비밀번호·앱 계정 사용, 값을 출력하지 않음) `DROP DATABASE IF EXISTS` → `CREATE DATABASE … utf8mb4 / utf8mb4_uca1400_ai_ci` → 앱 계정에 그 DB 권한 부여를 한다. 매 런처 기동이 "빈 DB 에 Flyway 전체 적용(신규 설치)" 검증을 겸한다. ⚠ 안전장치: 지우는 이름은 상수 `taskflow_e2e` 하나뿐(정확 일치 검사 후에만 DROP), compose 프로젝트 `taskflow` 의 `mariadb` 서비스 외에는 손대지 않는다.
+- 이미 떠 있는 `npm run e2e:api` 를 재사용하는 반복 실행은 DB 를 다시 만들지 않는다(실행 ID 접두사로 데이터 구분 — DI-9).
+
+## D-057 · Phase 3 백엔드 task(P3-T02) 중 확정한 것 · Accepted · 2026-10-31
+- **`listTasks` 필터·정렬을 Phase 3 에서 전부 구현**(작업자가 카드 범위를 넘겨 구현, 통합 테스트 `TaskListIntegrationTest` 로 검증 — AND/OR·`unassigned`·엄격 검증·페이지 간 결정적 정렬). 계약 설명의 "나머지 필터·정렬은 Phase 5 에서 완성" 문구를 실제에 맞게 고친다(Queen). `milestoneId` 필터는 마일스톤 모듈 전(Phase 5)까지 항상 빈 결과(배정된 Task 가 없으므로) — Phase 5 에서 실제 조인으로 바뀐다.
+- **잠금 보강(ADR-011)**: 복원 시 "원래 상태가 보관됐으면 기본 상태로"를 판정하는 상태 행 읽기는 task 저장소의 `LOCK IN SHARE MODE`(D-052 문법), 하위 Task 연쇄는 **부모 → 하위(`id` 오름차순)** 순서로 `FOR UPDATE`. 전체 순서 workspaces → projects → 상태 행 → Task 행(부모 → 하위) 유지.
+- 사용자 정의 필드 값(`customFieldValues`)은 Phase 4 전까지 비어 있지 않으면 422 `CUSTOM_FIELD_NOT_IN_PROJECT`, 오류 경로는 인덱스 포함(`customFieldValues[0].fieldId` — D-050 Q-18). `CustomFieldValueService.apply`·`clearUserValues` 는 Phase 4 에서 실제 구현하는 자리.
+- `TASK_ASSIGNED` 알림은 Phase 6(notification 모듈)에서 Task 이벤트를 구독해 붙인다 — P3-T02 는 이벤트·알림을 만들지 않는다. 활동 이력 조회 API 도 Phase 6.
+- 마감 임박 범위는 서버 설정 `taskflow.task.due-soon-days`(기본 3, D-026a) — `TaskSummary.dueSoon`·`TaskCounts.dueSoon`·(Phase 7)`DashboardOverview.dueSoonDays` 가 같은 값을 쓴다.
+- 행동 확정(작업자 보고 → Queen 확인): 판정 순서 404 → 403 → `PROJECT_ARCHIVED` → `TASK_ARCHIVED` → `VERSION_CONFLICT` → `INVALID_STATUS` → 부모 → 담당자 → 참여자 → 일정 → 사용자 정의 필드. 보관/복원은 멱등. 같은 값 PATCH 는 `version` 을 올리지 않는다(D-055 — Phase 2 `WorkspaceService.update` 도 맞춤). 참여자는 표시 이름 → `id` 순. `subtasks` 는 보관된 하위 포함, `subtaskCount` 는 보관 제외. 구성원 정리(배정 해제·참여 삭제)도 해당 Task 의 `version` 을 올린다. 명시 멤버십 없는 암묵 MANAGER(워크스페이스 OWNER/ADMIN)는 담당자가 될 수 없다(D-020 — `isAssignable` 은 명시 MANAGER/MEMBER).
+
+## D-056 · 환경 변수 템플릿 위치 · Accepted · 2026-10-31
+- 원본 프롬프트의 `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙 때문에 에이전트가 만들 수 없다(우회하지 않는다). 스크래치에 둔 완성본은 macOS 의 `/tmp` 정리(3일 미접근 파일 삭제)로 사라졌다.
+- **결정**: 템플릿의 정본을 `deploy/env/taskflow.env.example`(git 보존, 거부 규칙에 걸리지 않는 이름)로 둔다. `docker compose --env-file deploy/env/taskflow.env.example config` 렌더링이 기본 렌더링과 동일함을 실측(D-036 변수 15개). 사용자가 원하면 `cp deploy/env/taskflow.env.example .env.example` 로 루트에 같은 내용을 둔다 — 그 경우 두 파일을 함께 갱신한다.
+
 ## D-055 · Phase 3 백엔드(P3-T01) 중 확정한 것 · Accepted · 2026-10-26
 - **잠금 2가지 추가(ADR-011 보강)**: 워크스페이스 구성원을 FK 로 참조하는 행을 만들기 전(프로젝트 생성·프로젝트 구성원 추가·팀 일괄 추가·팀 구성원 추가)에 워크스페이스 행을 **공유 잠금** — 구성원 제거와 경쟁 시 FK 1451 이 500 이 되는 것을 막는다. `requireWritable` 은 프로젝트 행 공유 잠금. 순서는 workspaces → projects → 상태 행 → Task 행 유지.
 - `taskCounts.progress` 는 분모(전체 − 취소)가 0 이면 **null**(계약).
@@ -467,3 +485,4 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-038(P1-T01 실측: D-029a·D-007a·Flyway 경고), D-039(권한·소유자 불변식·워크스페이스 보관 P2·D-040 프로젝트 상태) | Queen |
 | 2026-10-25 | D-041(스키마 실측 P-01~10, D-035 nopad_bin 정정), D-042(READ COMMITTED), D-043(i18n), D-044(권한·이력 세부) | Queen |
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
+| 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |

@@ -17,6 +17,7 @@ import com.taskflow.workspace.domain.WorkspaceType;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -84,7 +85,10 @@ public class WorkspaceService {
         return workspaces.findForMember(workspaceId, actorId).orElseThrow(WorkspaceAccessService::notFound);
     }
 
-    /** 이름·설명 수정 — OWNER·ADMIN(MEMBER 403, 비구성원 404), {@code version} 불일치 409(D-009). */
+    /**
+     * 이름·설명 수정 — OWNER·ADMIN(MEMBER 403, 비구성원 404), {@code version} 불일치 409(D-009). 바뀌는 값이 없으면 변경 없이 200
+     * ({@code version}·{@code updatedAt} 유지 — D-053·D-055, 프로젝트·팀·구성원 역할과 같은 규칙).
+     */
     @Transactional
     public WorkspaceView update(UUID actorId, UUID workspaceId, WorkspaceChange change) {
         access.requireRole(actorId, workspaceId, WorkspaceRole.ADMIN);
@@ -95,6 +99,9 @@ public class WorkspaceService {
         String name = change.name() != null ? Texts.strip(change.name()) : current.name();
         String description = change.descriptionChanged() ? Texts.stripToNull(change.description())
                 : current.description();
+        if (name.equals(current.name()) && Objects.equals(description, current.description())) {
+            return workspaces.findForMember(workspaceId, actorId).orElseThrow(WorkspaceAccessService::notFound);
+        }
         if (!workspaces.update(workspaceId, name, description, change.version(), clock.instant())) {
             long latest = workspaces.findVersion(workspaceId).orElseThrow(WorkspaceAccessService::notFound);
             throw DomainException.versionConflict("The workspace was modified by another request.", latest);

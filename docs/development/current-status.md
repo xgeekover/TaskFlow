@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-25 — **Phase 0·1·2 게이트 통과**, 다음은 Phase 3(프로젝트·Task).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-31 — **Phase 0·1·2 게이트 통과**, Phase 3(프로젝트·Task) 진행 중(P3-T01·T02·T03 완료).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-052) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-057) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -11,7 +11,7 @@
 
 ## 현재 단계
 - **Phase 0 (환경 점검·실행 계획)** — ✅ 통과 (2026-10-25)
-- **Phase 1 (기반 구성)** — ✅ 통과 (2026-10-25, 게이트 8개 중 7개 실측 + `.env.example` 은 사용자 조치 대기)
+- **Phase 1 (기반 구성)** — ✅ 통과 (2026-10-25, 게이트 8개 실측 — 환경 변수 템플릿은 D-056 으로 `deploy/env/taskflow.env.example`)
 - **Phase 2 (인증·워크스페이스)** — ✅ 통과 (2026-10-25)
   - P2-T01 백엔드: 16 오퍼레이션 `implemented`(계약 게이트 ③ 응답 스키마 검증·P-20 오류 코드 검사 도입). ⚠ `register` 는 PERSONAL 워크스페이스까지 — **기본 프로젝트·상태 4종은 Phase 3 에서 완성**(D-053)
   - P2-T02 프런트: 인증·재설정·설정·워크스페이스 화면, CSRF 부트스트랩·1회 재시도, 401·returnTo, 오류 코드 소진 매핑
@@ -23,13 +23,14 @@
   - ✅ **P3-T03 프런트**(미커밋): 프로젝트 목록(`/workspaces/:id/projects`)·생성·상세 탭(개요/구성원/설정 — 소유권 이전·보관/복원·팀 일괄 추가·VIEWER 강등 확인), Task 상세(`/tasks/:taskId`, 변경 필드만 `version` 과 PATCH·409 `ConflictDialog`·참여자 PUT·하위 업무·보관/복원), 워크스페이스 구성원 제거·탈퇴·팀 섹션, 개인 "내 할 일" 빠른 추가. 작업자 보고: lint 0·typecheck 0·**test 318**·build 성공(**Queen 미재실행**, 실제 백엔드 미연동 — task API 는 P3-T02).
     - E2E 작업자(P3-T04) 메모: 접근 이름 목록은 작업자 보고 기준(예: "새 프로젝트", "새 업무", "내 할 일"→"할 일 추가", 탭 "개요/구성원/설정"). E2E-04 의 세 단계(비구성원 D 추가·소유자 강등·비MANAGER 에게 이전)는 UI 가 선택지를 주지 않으므로 API 헬퍼로 보내거나 "UI 가 제공하지 않음"을 단언.
     - 계약 공백(제안): 개인 기본 프로젝트 표지가 없어 "개인 워크스페이스의 가장 오래된 활성 프로젝트"로 판정 중 → `CurrentUser.defaultProjectId` 또는 `Project.isDefault` 추가 검토. 부모 Task 선택기 없음(최상위 필터·검색이 Phase 5). 화면 전환 시 h1 초점(NFR-083) 미구현.
-  - ⏭ **P3-T02 백엔드 task** — 다음. P3-T01 이 내놓은 공개 API(정확한 시그니처는 코드가 정본):
+  - ✅ **P3-T02 백엔드 task**(미커밋): task 7 오퍼레이션 `implemented`(계약 누적 **42/88**) — 생성·조회·수정·보관/복원(하위 연쇄)·참여자 교체·목록(필터·정렬 전부, D-057), 구성원 제거/VIEWER 강등 구독(배정 해제·참여 삭제, 보관 Task 포함), `taskCounts` 실제 집계, 같은 값 PATCH 는 version 유지(워크스페이스 이름 수정도 맞춤). Queen 재실행 `./gradlew clean build` **549 테스트 통과**(2026-10-31, +76). 가드 깨뜨려 보기 6건 모두 빨강 확인(작업자). 결정은 D-057.
+  - P3-T01 이 내놓은 공개 API(정확한 시그니처는 코드가 정본 — Phase 4 이후 작업자 참고):
     - `project.application.ProjectAccessService`: `requireRead`(404) · `requireRole(user, project, ProjectRole)`(404/403) · `requireWritable(…)`(MANDATORY: 404→403→프로젝트 행 공유 잠금→재판정→409 `PROJECT_ARCHIVED`; 같은 트랜잭션에서 배타 잠금이 필요하면 **먼저** `lockForUpdate`) · `accessibleProjectIds` · `explicitRole` · `isAssignable`(명시 MANAGER/MEMBER) · `explicitMemberIds`(참여 자격). `ProjectAccess`·`ProjectRole`(`canBeAssignee()`)
     - 이벤트(동기·같은 트랜잭션): `ProjectMemberRemoving(projectId, userId, actorId)` — 멤버십 삭제 **직전**, 보관 프로젝트 포함 → task 가 배정 해제·참여 삭제(보관 Task 포함, `cause=MEMBER_REMOVED`); `ProjectMemberRoleChanged(projectId, userId, oldRole, newRole, actorId)` — VIEWER 로 바뀌면 task 가 배정 해제(`cause=ROLE_CHANGED`); `ProjectCreated`
     - 조회 SPI(task 가 구현): `project.application.spi.ProjectTaskStatistics#countsByProject(ids, today)`, `workflow.application.spi.StatusUsageLookup#activeTaskCountsByStatus(projectId)`
     - `workflow.application.WorkflowQueryService`: `defaultStatus(projectId)`, `requireActiveStatus(projectId, statusId)`(422 `INVALID_STATUS`, 상태 행 공유 잠금 — Task 행보다 먼저)
-    - ⚠ P3-T02 전까지는 담당·참여 Task 가 있는 구성원 제거가 FK 1451 로 500 — task 모듈의 Removing 구독으로 해소. 같은 값 PATCH 의 version 처리 불일치(Phase 2 `WorkspaceService.update` 는 올림)도 P3-T02 에서 맞춘다(D-055)
-  - 이후 P3-T04 E2E(E2E-02·04·06·12, 전용 DB `taskflow_e2e`) ∥ P3-T05 보안 → P3-T06 게이트·커밋
+    - (해소됨, P3-T02) 담당·참여 Task 가 있는 구성원 제거의 FK 1451 → task 모듈의 Removing 구독으로 정리. 같은 값 PATCH 의 version 처리도 통일(D-055·D-057)
+  - ▶ **진행 중(2026-10-31)**: P3-T04 E2E(E2E-02·04·06·12, 전용 DB `taskflow_e2e`) ∥ P3-T05 보안 → 수정 라운드 → P3-T06 게이트·커밋
 
 ### Phase 2 게이트 (원본 §11 + 카드) — Queen 직접 재실행
 | 기준 | 결과 |
@@ -62,7 +63,7 @@
 | 5 | 실제 배선 | `/actuator/health` UP(db 포함), Vite 5173 프록시 경유 무인증 `GET /api/v1/projects` → 401 problem+json(9필드), CSRF 없는 POST → 403 `CSRF_INVALID` |
 | 6 | 명령 문서화 | README·CLAUDE.md 의 명령을 실행한 것만 "검증됨" |
 | 7 | CI | `.github/workflows/ci.yml` 3잡, actionlint 1.7.12 오류 0 — **GitHub 미실행**(원격 없음) |
-| 8 | `.env.example` | ⚠ 사용자 전역 설정 `Read(.env.*)` 거부 규칙으로 에이전트가 쓸 수 없음 — 완성본을 사용자가 복사해야 함(아래) |
+| 8 | 환경 변수 템플릿 | `deploy/env/taskflow.env.example`(D-056 — 루트 `.env.example` 은 사용자 전역 거부 규칙 때문에 에이전트가 못 만듦), compose 기본 렌더링과 동일 실측 |
 
 ## 완료 작업 요약
 | 작업 | 결과 |
@@ -99,7 +100,7 @@
 ## 미해결 위험·이슈
 | 항목 | 상태 / 대응 |
 |---|---|
-| `.env.example` 미작성 | 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙 때문에 에이전트가 쓸 수 없음(우회하지 않음). 완성본: `/private/tmp/claude-501/-Volumes-myDisk-workspace-ai-claude-projects-TaskFlow/b2e2d6c2-90ad-4f1a-ac8f-7336f79b5a44/scratchpad/proposed/env.example` — 스크래치는 세션 임시 폴더라 사라질 수 있다. 사라졌다면 D-036 표로 다시 만든다 |
+| 루트 `.env.example` 없음 | 템플릿 정본은 `deploy/env/taskflow.env.example`(D-056). 루트에도 원하면 사용자가 `cp deploy/env/taskflow.env.example .env.example` |
 | Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만, 실제 적용·테스트 정상(D-038) |
 | Java 의존성 취약점 점검이 CI 에 없음 | 무료·무계정 도구 부재. 원격 생성 후 Dependabot 또는 Gradle 잠금 + OSV-Scanner 제안 |
 | 보드 기본 정렬(우선순위 랭크)·제목 검색 성능 | 활성 Task 수 상한 없음(2,000 은 응답 상한) — Phase 7 성능 시나리오(스키마 명세 §3 Q13·Q3b, U-06) |

@@ -107,6 +107,10 @@ taskflow:
     max-tracked-keys: 100000
   mail:
     from: ${TASKFLOW_MAIL_FROM:no-reply@taskflow.local}
+  task:
+    # 마감 임박 = 사용자 시간대 기준 "오늘부터 N일 이내"(D-026a): 오늘 ≤ dueDate ≤ 오늘 + N, DONE·CANCELLED 제외.
+    # TaskSummary.dueSoon·Project.taskCounts.dueSoon(·Phase 7 DashboardOverview.dueSoonDays)이 같은 값을 쓴다.
+    due-soon-days: 3
   storage:
     dir: ${TASKFLOW_STORAGE_DIR:./data/attachments}
   attachment:

@@ -1,0 +1,131 @@
+package com.taskflow.task.application;
+
+import com.taskflow.shared.domain.IdGenerator;
+import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.port.TaskActivityRepository;
+import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.Task;
+import com.taskflow.task.domain.TaskActivity;
+import com.taskflow.task.domain.TaskActivityCause;
+import com.taskflow.task.domain.TaskActivityField;
+import com.taskflow.task.domain.TaskActivityType;
+import com.taskflow.workflow.domain.StatusCategory;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+
+/**
+ * Task 활동 이력 기록 (D-027·D-044, ADR-011 §3.6) — 원 변경과 <b>같은 트랜잭션</b>에서 호출자가 부른다(자체 트랜잭션 없음). 값은 그
+ * 시점의 표시용 스냅샷이고 형식은 계약 {@code TaskActivity} 설명 표를 따른다 — 스냅샷을 만드는 정적 메서드가 그 표의 한 줄씩이다.
+ * 비밀번호·토큰·파일 내용은 담지 않는다.
+ */
+@Component
+public class TaskActivityRecorder {
+
+    private final TaskActivityRepository activities;
+    private final IdGenerator idGenerator;
+
+    public TaskActivityRecorder(TaskActivityRepository activities, IdGenerator idGenerator) {
+        this.activities = activities;
+        this.idGenerator = idGenerator;
+    }
+
+    /** {@code CREATED} — 값 없음, 원인은 항상 {@code USER}. */
+    public void created(Task task, UUID actorId, Instant at) {
+        record(task.projectId(), task.id(), actorId, TaskActivityType.CREATED, null, TaskActivityCause.USER, null, null,
+                at);
+    }
+
+    /** {@code ARCHIVED} — 부모 연쇄면 {@code PARENT_ARCHIVED}. */
+    public void archived(Task task, UUID actorId, TaskActivityCause cause, Instant at) {
+        record(task.projectId(), task.id(), actorId, TaskActivityType.ARCHIVED, null, cause, null, null, at);
+    }
+
+    /** {@code RESTORED} — 부모 연쇄면 {@code PARENT_RESTORED}. */
+    public void restored(Task task, UUID actorId, TaskActivityCause cause, Instant at) {
+        record(task.projectId(), task.id(), actorId, TaskActivityType.RESTORED, null, cause, null, null, at);
+    }
+
+    /**
+     * {@code UPDATED} 한 건 — 바뀐 항목 하나. 설명({@code DESCRIPTION})은 값을 남기지 않는다(D-044 — 호출자가 무엇을 넘기든 null 로
+     * 기록).
+     */
+    public void updated(Task task, TaskActivityField field, Object oldValue, Object newValue, UUID actorId,
+            TaskActivityCause cause, Instant at) {
+        Objects.requireNonNull(field, "field");
+        boolean description = field == TaskActivityField.DESCRIPTION;
+        record(task.projectId(), task.id(), actorId, TaskActivityType.UPDATED, field, cause,
+                description ? null : oldValue, description ? null : newValue, at);
+    }
+
+    /**
+     * {@code UPDATED} + {@code CUSTOM_FIELD} 한 건 — 스냅샷({@code {"fieldKey","name","fieldType","value","display"}} 또는 null)은
+     * customfield 가 만든다({@code CustomFieldValueService.ValueChange}). Phase 3 에서는 바뀌는 값이 없어 불리지 않는다.
+     */
+    public void customFieldUpdated(Task task, UUID customFieldId, Object oldValue, Object newValue, UUID actorId,
+            TaskActivityCause cause, Instant at) {
+        Objects.requireNonNull(customFieldId, "customFieldId");
+        activities.insert(new TaskActivity(idGenerator.newId(), task.projectId(), task.id(), actorId,
+                TaskActivityType.UPDATED, TaskActivityField.CUSTOM_FIELD, customFieldId, cause, oldValue, newValue, at));
+    }
+
+    private void record(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
+            TaskActivityCause cause, Object oldValue, Object newValue, Instant at) {
+        activities.insert(new TaskActivity(idGenerator.newId(), projectId, taskId, actorId, type, field, null, cause,
+                oldValue, newValue, at));
+    }
+
+    // ── 스냅샷 (계약 TaskActivity 의 type/field 표) ──────────────────────────────────────
+
+    /** {@code STATUS}: {@code {"id","category","nameKo","nameEn"}}. */
+    public static Map<String, Object> status(UUID id, StatusCategory category, String nameKo, String nameEn) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("id", id.toString());
+        value.put("category", category.name());
+        value.put("nameKo", nameKo);
+        value.put("nameEn", nameEn);
+        return value;
+    }
+
+    /** {@code ASSIGNEE}: {@code {"id","displayName"}} 또는 null(미배정). */
+    public static Map<String, Object> user(UUID id, String displayName) {
+        if (id == null) {
+            return null;
+        }
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("id", id.toString());
+        value.put("displayName", displayName);
+        return value;
+    }
+
+    /** {@code PARTICIPANTS}: {@code [{"id","displayName"}]}(빈 목록 가능). */
+    public static List<Map<String, Object>> users(List<UserRef> users) {
+        return users.stream().map(user -> user(user.id(), user.displayName())).toList();
+    }
+
+    /** {@code PARENT_TASK}: {@code {"id","title"}} 또는 null(최상위). */
+    public static Map<String, Object> parent(UUID id, String title) {
+        if (id == null) {
+            return null;
+        }
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("id", id.toString());
+        value.put("title", title);
+        return value;
+    }
+
+    /** {@code START_DATE}·{@code DUE_DATE}: {@code YYYY-MM-DD} 또는 null. */
+    public static String date(LocalDate date) {
+        return date == null ? null : date.toString();
+    }
+
+    /** {@code PRIORITY}: {@code Priority} 문자열. */
+    public static String priority(Priority priority) {
+        return priority.name();
+    }
+}

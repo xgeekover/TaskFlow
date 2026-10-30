@@ -1,0 +1,78 @@
+package com.taskflow.task.domain;
+
+import com.taskflow.shared.domain.DomainException;
+import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.workflow.domain.StatusCategory;
+import java.time.Instant;
+import java.time.LocalDate;
+
+/**
+ * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 완료 시각(D-015), 지연·마감 임박(D-026a), 칸반 열 안 순서(스키마 명세 §4).
+ * 순수 Java(D-029).
+ */
+public final class TaskPolicies {
+
+    /** 부모 Task 당 하위 Task — <b>보관된 하위 Task 포함</b>(계약 README §4.1, D-049). 넘으면 422 {@code LIMIT_EXCEEDED}. */
+    public static final int MAX_SUBTASKS_PER_PARENT = 200;
+
+    /** Task 참여자 — 요청 목록 길이(본문만으로 판정 → 400 {@code TOO_LONG}, D-047). */
+    public static final int MAX_PARTICIPANTS = 50;
+
+    /** 새 {@code position} 의 간격 — 열 끝 = 그 열의 최댓값 + 65,536(빈 열이면 65,536, 스키마 명세 §4). */
+    public static final long POSITION_STEP = 65_536L;
+
+    private TaskPolicies() {
+    }
+
+    /**
+     * 일정 (D-022, 계약 {@code INVALID_SCHEDULE}): 둘 다 있으면 시작일 ≤ 마감일(같은 날 허용). 두 날짜를 모두 요청에 보낸 경우도 422 다
+     * (승인된 예외 E-3 — D-049). 수정은 변경 후 값(보내지 않은 쪽은 저장된 값)으로 판정한다.
+     *
+     * @throws DomainException 422 {@code INVALID_SCHEDULE}
+     */
+    public static void requireValidSchedule(LocalDate startDate, LocalDate dueDate) {
+        if (!isValidSchedule(startDate, dueDate)) {
+            throw new DomainException(ErrorCode.INVALID_SCHEDULE, ErrorCode.INVALID_SCHEDULE.defaultDetail());
+        }
+    }
+
+    public static boolean isValidSchedule(LocalDate startDate, LocalDate dueDate) {
+        return startDate == null || dueDate == null || !startDate.isAfter(dueDate);
+    }
+
+    /**
+     * 상태가 바뀐 뒤의 {@code completed_at} (D-015, {@code ck_tasks__completed_at_matches_category}): DONE 카테고리로
+     * <b>들어가면</b> {@code now}, DONE 에서 다른 DONE 상태로 옮기면 처음 완료 시각 그대로, DONE 이 아니면 null.
+     */
+    public static Instant completedAt(StatusCategory previousCategory, Instant previousCompletedAt,
+            StatusCategory nextCategory, Instant now) {
+        if (nextCategory != StatusCategory.DONE) {
+            return null;
+        }
+        return previousCategory == StatusCategory.DONE && previousCompletedAt != null ? previousCompletedAt : now;
+    }
+
+    /** 아직 끝나지 않은 카테고리인가 — 지연·마감 임박 판정 대상(DONE·CANCELLED 제외, D-015). */
+    public static boolean isOpen(StatusCategory category) {
+        return category == StatusCategory.NOT_STARTED || category == StatusCategory.IN_PROGRESS;
+    }
+
+    /** 지연 — {@code dueDate < today} 이고 끝나지 않음(계약 {@code TaskSummary.overdue}). */
+    public static boolean isOverdue(LocalDate dueDate, StatusCategory category, LocalDate today) {
+        return dueDate != null && isOpen(category) && dueDate.isBefore(today);
+    }
+
+    /**
+     * 마감 임박 — {@code today ≤ dueDate ≤ today + dueSoonDays}(경계 포함) 이고 끝나지 않음(D-026a, 계약 {@code TaskSummary.dueSoon}).
+     * {@link #isOverdue} 와 동시에 참이 되지 않는다.
+     */
+    public static boolean isDueSoon(LocalDate dueDate, StatusCategory category, LocalDate today, int dueSoonDays) {
+        return dueDate != null && isOpen(category) && !dueDate.isBefore(today)
+                && !dueDate.isAfter(today.plusDays(dueSoonDays));
+    }
+
+    /** 열 끝에 놓을 {@code position} — 그 열(같은 상태)의 현재 최댓값(없으면 null) 다음. */
+    public static long nextPosition(Long currentMax) {
+        return currentMax == null ? POSITION_STEP : Math.addExact(currentMax, POSITION_STEP);
+    }
+}

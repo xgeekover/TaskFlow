@@ -1,0 +1,52 @@
+package com.taskflow.task.application;
+
+import com.taskflow.project.application.ProjectAccessService;
+import com.taskflow.shared.application.PageResult;
+import com.taskflow.task.application.TaskViews.TaskDetailView;
+import com.taskflow.task.application.TaskViews.TaskPageQuery;
+import com.taskflow.task.application.TaskViews.TaskSummaryView;
+import com.taskflow.task.application.port.TaskRepository;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Task 조회 (계약 {@code getTask}·{@code listTasks}) — task 의 공개 조회 API. 읽기 권한은 소속 프로젝트의 것을 상속한다(D-013 —
+ * VIEWER 포함). 참여자 등록은 권한을 주지 않는다(D-020): 판정은 {@link ProjectAccessService} 만 본다.
+ */
+@Service
+public class TaskQueryService {
+
+    private final TaskRepository tasks;
+    private final ProjectAccessService projectAccess;
+    private final TaskViewAssembler assembler;
+
+    TaskQueryService(TaskRepository tasks, ProjectAccessService projectAccess, TaskViewAssembler assembler) {
+        this.tasks = tasks;
+        this.projectAccess = projectAccess;
+        this.assembler = assembler;
+    }
+
+    /**
+     * 상세 — 소속 프로젝트를 읽을 수 있으면(보관된 Task·보관된 프로젝트 포함, 읽기 전용). 없거나 읽을 수 없으면 404 이고 두 경우의 본문이
+     * 같다(다른 워크스페이스의 Task ID 를 알아도 존재를 알 수 없다 — D-010).
+     */
+    @Transactional(readOnly = true)
+    public TaskDetailView get(UUID viewerId, UUID taskId) {
+        UUID projectId = tasks.findProjectId(taskId).orElseThrow(TaskErrors::notFound);
+        if (projectAccess.access(viewerId, projectId).isEmpty()) {
+            throw TaskErrors.notFound();
+        }
+        return assembler.detail(viewerId, taskId);
+    }
+
+    /**
+     * 프로젝트의 Task 페이지 — 프로젝트를 읽을 수 없으면 404(범위 파라미터 — README §3). 하위 Task 도 평평하게 함께 나온다. 필터의
+     * 상태·담당자·마일스톤 ID 는 일치하는 것이 없으면 빈 결과일 뿐이다.
+     */
+    @Transactional(readOnly = true)
+    public PageResult<TaskSummaryView> list(UUID viewerId, TaskPageQuery query) {
+        projectAccess.requireRead(viewerId, query.projectId());
+        return assembler.page(viewerId, query);
+    }
+}

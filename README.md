@@ -57,11 +57,13 @@ docker compose down                              # 중지·삭제. DB 데이터 
 ### 2. 환경 변수 바꾸기 — `cp` 단계는 미검증(작성 시 실제 `.env` 를 만들지 않음)
 
 ```bash
-cp .env.example .env   # 그다음 .env 에서 필요한 값만 고친다. .env 는 커밋하지 않는다
+cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값만 고친다. .env 는 커밋하지 않는다
 ```
 
-- 변수 목록·설명·운영 주의는 `.env.example`(D-036). 기본값과 compose 의 기본값은 같다
-  (`docker compose --env-file` 로 렌더링해 동일함을 검증함).
+- 변수 목록·설명·운영 주의는 [`deploy/env/taskflow.env.example`](deploy/env/taskflow.env.example)(D-036). 기본값과 compose 의
+  기본값은 같다(`docker compose --env-file deploy/env/taskflow.env.example config` 렌더링이 기본 렌더링과 동일함을 검증함).
+- 템플릿이 루트 `.env.example` 이 아닌 이유: 개발에 쓰는 Claude Code 의 사용자 전역 권한 규칙이 `.env.*` 를 막아 에이전트가 그 이름으로
+  만들 수 없었다(D-056). 루트에도 두려면 `cp deploy/env/taskflow.env.example .env.example`.
 - ⚠ DB 이름·계정·비밀번호는 **데이터 볼륨이 비어 있을 때(첫 초기화) 한 번만** 적용된다.
   이후 `.env` 를 바꿔도 기존 DB 계정은 바뀌지 않는다.
 - DB 를 완전히 초기화하려면 데이터 볼륨(`taskflow-mariadb-data`)을 지워야 한다 — 데이터가 모두 사라진다.

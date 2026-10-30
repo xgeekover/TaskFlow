@@ -1,0 +1,553 @@
+package com.taskflow.task.application;
+
+import com.taskflow.customfield.application.CustomFieldValueService;
+import com.taskflow.customfield.application.CustomFieldValueService.ValueChange;
+import com.taskflow.customfield.application.CustomFieldValueService.ValueInput;
+import com.taskflow.customfield.application.CustomFieldValueService.WriteMode;
+import com.taskflow.project.application.ProjectAccess;
+import com.taskflow.project.application.ProjectAccessService;
+import com.taskflow.project.domain.ProjectRole;
+import com.taskflow.shared.application.AuditEntry;
+import com.taskflow.shared.application.AuditLogService;
+import com.taskflow.shared.application.RequestOrigin;
+import com.taskflow.shared.domain.AuditEventType;
+import com.taskflow.shared.domain.AuditTargetType;
+import com.taskflow.shared.domain.IdGenerator;
+import com.taskflow.shared.domain.Texts;
+import com.taskflow.task.application.TaskViews.TaskDetailView;
+import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.port.TaskRepository;
+import com.taskflow.task.application.port.TaskRepository.ChildScope;
+import com.taskflow.task.application.port.TaskRepository.StatusSnapshot;
+import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.Task;
+import com.taskflow.task.domain.TaskActivityCause;
+import com.taskflow.task.domain.TaskActivityField;
+import com.taskflow.task.domain.TaskPolicies;
+import com.taskflow.workflow.application.WorkflowQueryService;
+import com.taskflow.workflow.application.WorkflowViews.StatusRef;
+import com.taskflow.workflow.domain.StatusCategory;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Task 생성·수정·보관·복원·참여자 교체 (계약 {@code createTask}·{@code updateTask}·{@code archiveTask}·{@code restoreTask}·
+ * {@code replaceTaskParticipants}, D-009·D-014~D-018·D-020·D-027·D-044·D-046·D-049).
+ *
+ * <h2>판정 순서 (README §2.2)</h2>
+ * Task 없음·프로젝트를 읽을 수 없음 404(같은 본문) → 역할 403(MEMBER 이상 — VIEWER 불가, D-013a) → 보관된 프로젝트 409
+ * {@code PROJECT_ARCHIVED} → 보관된 Task 409 {@code TASK_ARCHIVED} → {@code version} 409 → 상태 422 → 부모 422/409/422 → 담당자 422 →
+ * 참여자 422 → 일정 422 → 사용자 정의 필드 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다.
+ *
+ * <h2>잠금 (ADR-011 §3.4, D-052·D-055)</h2>
+ * 프로젝트 행 공유 잠금({@code requireWritable} — 보관·구성원 제거·역할 변경과 직렬화) → 상태 행 공유 잠금(지정하는 상태 — 상태 보관과
+ * 직렬화, Task 행보다 먼저) → Task 행 {@code FOR UPDATE}(부모 → 하위, 여럿이면 {@code id} 오름차순). 결정(보관 여부·{@code version})은
+ * Task 행을 잠근 <b>뒤</b> 다시 한다 — READ COMMITTED 라 잠금 뒤 읽기가 최신 커밋을 본다(D-042). 잠그기 전의 같은 판정은 흔한
+ * 경우(오래된 {@code version})를 상태·부모 잠금보다 먼저 409 로 돌려주려는 사전 판정이다.
+ *
+ * <h2>같은 값</h2>
+ * 바뀌는 것이 없으면(같은 값의 PATCH, 같은 참여자 집합) {@code version}·{@code updatedAt} 을 그대로 두고 활동 이력도 남기지 않는다
+ * (D-053·D-055). 시스템 연쇄 변경(하위 Task 보관·복원, 복원 때의 상태 이동)도 {@code version} 을 올린다(ADR-011 §3.1).
+ */
+@Service
+public class TaskService {
+
+    /**
+     * 생성 요청(계약 {@code CreateTaskRequest}) — 형식 검사(400)는 끝났다. {@code statusId}·{@code priority} 가 null 이면 프로젝트 기본
+     * 상태·{@code NONE}. 목록은 null 이면 빈 목록.
+     */
+    public record NewTask(String title, String description, UUID statusId, UUID assigneeId, List<UUID> participantIds,
+            Priority priority, LocalDate startDate, LocalDate dueDate, UUID parentTaskId,
+            List<ValueInput> customFieldValues) {
+
+        public NewTask {
+            Objects.requireNonNull(title, "title");
+            participantIds = participantIds == null ? List.of() : List.copyOf(participantIds);
+            customFieldValues = customFieldValues == null ? List.of() : List.copyOf(customFieldValues);
+        }
+    }
+
+    /**
+     * 수정 요청(계약 {@code UpdateTaskRequest}) — 보낸 필드만 바뀐다. nullable 필드는 "보냄" 표시로 생략과 null(비움)을 가른다.
+     * {@code title}·{@code statusId}·{@code priority} 는 nullable 이 아니라 null 이면 "보내지 않음". {@code customFieldValues} 가 null
+     * 이면 보내지 않음(빈 배열은 "보냄" — 필수 필드 검사가 돈다, D-021).
+     */
+    public record TaskChange(long version, String title, boolean descriptionSent, String description, UUID statusId,
+            boolean assigneeSent, UUID assigneeId, Priority priority, boolean startDateSent, LocalDate startDate,
+            boolean dueDateSent, LocalDate dueDate, boolean parentSent, UUID parentTaskId,
+            List<ValueInput> customFieldValues) {
+    }
+
+    private final TaskRepository tasks;
+    private final TaskActivityRecorder activities;
+    private final TaskViewAssembler assembler;
+    private final ProjectAccessService projectAccess;
+    private final WorkflowQueryService workflow;
+    private final CustomFieldValueService customFields;
+    private final AuditLogService audit;
+    private final IdGenerator idGenerator;
+    private final Clock clock;
+
+    TaskService(TaskRepository tasks, TaskActivityRecorder activities, TaskViewAssembler assembler,
+            ProjectAccessService projectAccess, WorkflowQueryService workflow, CustomFieldValueService customFields,
+            AuditLogService audit, IdGenerator idGenerator, Clock clock) {
+        this.tasks = tasks;
+        this.activities = activities;
+        this.assembler = assembler;
+        this.projectAccess = projectAccess;
+        this.workflow = workflow;
+        this.customFields = customFields;
+        this.audit = audit;
+        this.idGenerator = idGenerator;
+        this.clock = clock;
+    }
+
+    // ── 생성 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: 404 → 403 → 409
+     * {@code PROJECT_ARCHIVED} → 상태 422 {@code INVALID_STATUS}(생략하면 기본 상태) → 부모(잠금) 422 {@code INVALID_PARENT_TASK} →
+     * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT
+     * → 사용자 정의 필드 422 → 활동 이력 {@code CREATED}.
+     */
+    @Transactional
+    public TaskDetailView create(UUID actorId, UUID projectId, NewTask draft) {
+        projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        StatusRef status = draft.statusId() == null ? workflow.defaultStatus(projectId)
+                : workflow.requireActiveStatus(projectId, draft.statusId());
+        if (draft.parentTaskId() != null) {
+            lockNewParent(projectId, draft.parentTaskId());
+        }
+        if (draft.assigneeId() != null) {
+            requireAssignable(projectId, draft.assigneeId());
+        }
+        requireParticipants(projectId, draft.participantIds());
+        TaskPolicies.requireValidSchedule(draft.startDate(), draft.dueDate());
+
+        Instant now = clock.instant();
+        Task task = new Task(idGenerator.newId(), projectId, draft.parentTaskId(), status.id(), status.category(),
+                Texts.strip(draft.title()), Texts.stripToNull(draft.description()), draft.assigneeId(),
+                draft.priority() != null ? draft.priority() : Priority.DEFAULT, draft.startDate(), draft.dueDate(),
+                TaskPolicies.nextPosition(maxPosition(projectId, status.id())),
+                status.category() == StatusCategory.DONE ? now : null, null, null, false, actorId, 0, now, now);
+        tasks.insert(task);
+        if (!draft.participantIds().isEmpty()) {
+            tasks.addParticipants(projectId, task.id(), new LinkedHashSet<>(draft.participantIds()), now);
+        }
+        customFields.apply(projectId, task.id(), draft.customFieldValues(), WriteMode.CREATE);
+        activities.created(task, actorId, now);
+        return assembler.detail(actorId, task.id());
+    }
+
+    // ── 수정 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * 부분 수정 — MEMBER 이상, {@code version} 필수. 판정 순서는 클래스 설명과 같다. {@code statusId} 변경은 활성 상태여야 하고
+     * (전환 규칙은 Phase 4) 카테고리 사본·{@code completedAt}·열 안 위치를 함께 바꾼다. {@code parentTaskId} 는 생성과 같은 규칙 +
+     * 자기 자신·하위를 가진 Task 는 부모를 가질 수 없다(422 {@code INVALID_PARENT_TASK}). 일정은 변경 후 값으로 판정한다. 바뀐 항목마다
+     * 활동 이력 {@code UPDATED}(설명은 값 없이 — D-044).
+     */
+    @Transactional
+    public TaskDetailView update(UUID actorId, UUID taskId, TaskChange change) {
+        UUID projectId = locate(actorId, taskId);
+        projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        Task snapshot = tasks.findById(taskId).orElseThrow(TaskErrors::notFound);
+        requireWritableTask(snapshot, change.version());
+
+        StatusRef newStatus = change.statusId() == null || change.statusId().equals(snapshot.statusId()) ? null
+                : workflow.requireActiveStatus(projectId, change.statusId());
+        boolean parentChanges = change.parentSent() && !Objects.equals(change.parentTaskId(), snapshot.parentTaskId());
+        if (parentChanges && change.parentTaskId() != null) {
+            if (change.parentTaskId().equals(taskId)) {
+                throw TaskErrors.invalidParent(); // 자기 자신 — 요청만으로 판정되지만 422(승인된 예외 E-3)
+            }
+            lockNewParent(projectId, change.parentTaskId());
+        }
+        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        requireWritableTask(current, change.version());
+        if (parentChanges && change.parentTaskId() != null && tasks.countChildren(projectId, taskId) > 0) {
+            throw TaskErrors.invalidParent(); // 하위를 가진 Task 는 하위가 될 수 없다(깊이 1 — D-017)
+        }
+        boolean assigneeChanges = change.assigneeSent() && !Objects.equals(change.assigneeId(), current.assigneeId());
+        if (assigneeChanges && change.assigneeId() != null) {
+            requireAssignable(projectId, change.assigneeId());
+        }
+        LocalDate startDate = change.startDateSent() ? change.startDate() : current.startDate();
+        LocalDate dueDate = change.dueDateSent() ? change.dueDate() : current.dueDate();
+        TaskPolicies.requireValidSchedule(startDate, dueDate);
+        List<ValueChange> fieldChanges = change.customFieldValues() == null ? List.of()
+                : customFields.apply(projectId, taskId, change.customFieldValues(), WriteMode.UPDATE);
+
+        Instant now = clock.instant();
+        Task next = current;
+        if (change.title() != null) {
+            next = next.withTitle(Texts.strip(change.title()));
+        }
+        if (change.descriptionSent()) {
+            next = next.withDescription(Texts.stripToNull(change.description()));
+        }
+        if (newStatus != null) {
+            next = next.movedTo(newStatus.id(), newStatus.category(),
+                    TaskPolicies.nextPosition(maxPosition(projectId, newStatus.id())), now);
+        }
+        if (assigneeChanges) {
+            next = next.withAssignee(change.assigneeId());
+        }
+        if (change.priority() != null) {
+            next = next.withPriority(change.priority());
+        }
+        next = next.withSchedule(startDate, dueDate);
+        if (parentChanges) {
+            next = next.withParent(change.parentTaskId());
+        }
+        if (next.equals(current) && fieldChanges.isEmpty()) {
+            return assembler.detail(actorId, taskId); // 같은 값 — version·updatedAt 유지, 활동 이력 없음(D-055)
+        }
+        if (!tasks.update(next, current.version(), now)) {
+            throw conflictAfterLock(taskId);
+        }
+        recordUpdates(current, next, fieldChanges, actorId, now);
+        return assembler.detail(actorId, taskId);
+    }
+
+    // ── 보관·복원 ──────────────────────────────────────────────────────────────────
+
+    /**
+     * 보관 — MEMBER 이상(VIEWER 403 — D-013a), {@code version} 필수, 이미 보관이면 변경 없이 200(멱등 — version 검사·감사 없음).
+     * 보관되지 않은 하위 Task 를 함께 보관하고 {@code archivedViaParent=true}(D-018). 활동 이력 {@code ARCHIVED}(하위는
+     * {@code PARENT_ARCHIVED}), 감사 {@code TASK_ARCHIVED}(요청한 Task 1건 — 명세 §2.5).
+     */
+    @Transactional
+    public TaskDetailView archive(UUID actorId, UUID taskId, long version, RequestOrigin origin) {
+        UUID projectId = locate(actorId, taskId);
+        ProjectAccess project = projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        if (current.archived()) {
+            return assembler.detail(actorId, taskId);
+        }
+        requireVersion(current, version);
+        Instant now = clock.instant();
+        Task archived = current.archive(actorId, now, false);
+        if (!tasks.update(archived, current.version(), now)) {
+            throw conflictAfterLock(taskId);
+        }
+        activities.archived(archived, actorId, TaskActivityCause.USER, now);
+        if (!current.isSubtask()) {
+            for (Task child : tasks.lockChildren(projectId, taskId, ChildScope.ACTIVE)) {
+                Task archivedChild = child.archive(actorId, now, true);
+                if (!tasks.update(archivedChild, child.version(), now)) {
+                    throw new IllegalStateException("잠근 하위 Task 의 version 이 바뀌었다: " + child.id());
+                }
+                activities.archived(archivedChild, actorId, TaskActivityCause.PARENT_ARCHIVED, now);
+            }
+        }
+        audit.record(taskAudit(AuditEventType.TASK_ARCHIVED, actorId, project, taskId), origin);
+        return assembler.detail(actorId, taskId);
+    }
+
+    /**
+     * 복원 — MEMBER 이상, {@code version} 필수, 보관되지 않았으면 변경 없이 200(멱등). 부모가 보관 상태면 하위 단독 복원 409
+     * {@code PARENT_ARCHIVED}(D-018). 부모 경유로 보관된 하위 Task 를 함께 복원한다({@code PARENT_RESTORED}). 복원하는 Task 의 상태가
+     * 그사이 보관됐으면 프로젝트 기본 상태로 옮긴다(D-046 — 활동 이력 {@code UPDATED}/{@code STATUS}, {@code cause = STATUS_ARCHIVED}).
+     * 감사 {@code TASK_RESTORED}(요청한 Task 1건).
+     */
+    @Transactional
+    public TaskDetailView restore(UUID actorId, UUID taskId, long version, RequestOrigin origin) {
+        UUID projectId = locate(actorId, taskId);
+        ProjectAccess project = projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        Task snapshot = tasks.findById(taskId).orElseThrow(TaskErrors::notFound);
+        if (!snapshot.archived()) {
+            return assembler.detail(actorId, taskId);
+        }
+        if (snapshot.isSubtask()) {
+            // 부모 → 하위 잠금 순서. 부모 보관과 직렬화된다(그 사이 보관되면 409).
+            Task parent = tasks.lockById(projectId, snapshot.parentTaskId())
+                    .orElseThrow(() -> new IllegalStateException("하위 Task 의 부모가 없다: " + taskId));
+            if (parent.archived()) {
+                throw TaskErrors.parentArchived();
+            }
+        }
+        // 상태 행 공유 잠금은 Task 행보다 먼저(ADR-011 §3.4) — 함께 복원될 Task 들의 상태 행을 공유 잠금으로 읽고(보관된 Task 는
+        // 읽기 전용이라 잠그기 전에 읽은 상태 ID 가 그대로다) 잠긴 값으로 "상태가 보관됐는가"를 판정한다. 보관된 상태가 있으면 기본
+        // 상태 행도 잠근다(D-046).
+        List<Task> restoring = new ArrayList<>();
+        restoring.add(snapshot);
+        if (!snapshot.isSubtask()) {
+            restoring.addAll(tasks.findChildren(projectId, taskId, ChildScope.ARCHIVED_VIA_PARENT));
+        }
+        RestoreContext context = new RestoreContext(projectId, tasks.lockStatusesForShare(projectId,
+                restoring.stream().map(Task::statusId).collect(Collectors.toCollection(HashSet::new))));
+        if (restoring.stream().anyMatch(task -> context.isArchivedStatus(task.statusId()))) {
+            context.fallback();
+        }
+
+        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        if (!current.archived()) {
+            return assembler.detail(actorId, taskId); // 그 사이 다른 요청이 복원했다
+        }
+        requireVersion(current, version);
+        Instant now = clock.instant();
+        restoreOne(current, actorId, TaskActivityCause.USER, context, now);
+        if (!current.isSubtask()) {
+            for (Task child : tasks.lockChildren(projectId, taskId, ChildScope.ARCHIVED_VIA_PARENT)) {
+                restoreOne(child, actorId, TaskActivityCause.PARENT_RESTORED, context, now);
+            }
+        }
+        audit.record(taskAudit(AuditEventType.TASK_RESTORED, actorId, project, taskId), origin);
+        return assembler.detail(actorId, taskId);
+    }
+
+    // ── 참여자 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * 참여자 전체 교체(멱등, D-020) — MEMBER 이상, {@code version} 필수. 판정 순서: 404 → 403 → 409 {@code PROJECT_ARCHIVED} → 409
+     * {@code TASK_ARCHIVED} → 409 {@code VERSION_CONFLICT} → 422 {@code PARTICIPANT_NOT_ALLOWED}(명시적 구성원이 아님 — 역할 무관).
+     * 집합이 같으면 변경 없음(version 유지). 바뀌면 {@code version} +1, 활동 이력 {@code UPDATED}/{@code PARTICIPANTS}.
+     */
+    @Transactional
+    public TaskDetailView replaceParticipants(UUID actorId, UUID taskId, long version, List<UUID> participantIds) {
+        UUID projectId = locate(actorId, taskId);
+        projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        Task snapshot = tasks.findById(taskId).orElseThrow(TaskErrors::notFound);
+        requireWritableTask(snapshot, version);
+        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        requireWritableTask(current, version);
+        requireParticipants(projectId, participantIds);
+
+        List<UserRef> before = tasks.participants(projectId, taskId);
+        Set<UUID> beforeIds = new HashSet<>(before.stream().map(UserRef::id).toList());
+        Set<UUID> afterIds = new LinkedHashSet<>(participantIds);
+        if (beforeIds.equals(afterIds)) {
+            return assembler.detail(actorId, taskId);
+        }
+        Instant now = clock.instant();
+        List<UUID> removed = beforeIds.stream().filter(id -> !afterIds.contains(id)).toList();
+        List<UUID> added = afterIds.stream().filter(id -> !beforeIds.contains(id)).toList();
+        if (!removed.isEmpty()) {
+            tasks.removeParticipants(projectId, taskId, removed);
+        }
+        if (!added.isEmpty()) {
+            tasks.addParticipants(projectId, taskId, added, now);
+        }
+        if (!tasks.update(current, current.version(), now)) {
+            throw conflictAfterLock(taskId);
+        }
+        activities.updated(current, TaskActivityField.PARTICIPANTS, TaskActivityRecorder.users(before),
+                TaskActivityRecorder.users(tasks.participants(projectId, taskId)), actorId, TaskActivityCause.USER, now);
+        return assembler.detail(actorId, taskId);
+    }
+
+    // ── 내부 ─────────────────────────────────────────────────────────────────────
+
+    /** Task 의 프로젝트를 찾고 그 프로젝트를 읽을 수 있는지 본다 — 둘 중 하나라도 아니면 같은 404(존재를 숨김). */
+    private UUID locate(UUID actorId, UUID taskId) {
+        UUID projectId = tasks.findProjectId(taskId).orElseThrow(TaskErrors::notFound);
+        if (projectAccess.access(actorId, projectId).isEmpty()) {
+            throw TaskErrors.notFound();
+        }
+        return projectId;
+    }
+
+    /** 보관된 Task 는 읽기 전용(409 {@code TASK_ARCHIVED} — D-018), 그다음 {@code version}(D-009). */
+    private static void requireWritableTask(Task task, long version) {
+        if (task.archived()) {
+            throw TaskErrors.archived();
+        }
+        requireVersion(task, version);
+    }
+
+    private static void requireVersion(Task task, long version) {
+        if (task.version() != version) {
+            throw TaskErrors.versionConflict(task.version());
+        }
+    }
+
+    /**
+     * 새 부모를 {@code FOR UPDATE} 로 잠그고 판정한다(하위 200 상한과 부모 보관의 경쟁 — ADR-011 §3.4): 같은 프로젝트에 없음(다른
+     * 프로젝트·없는 ID 를 구분하지 않는다)·하위 Task 면 422 {@code INVALID_PARENT_TASK} → 보관됨 409 {@code PARENT_ARCHIVED} → 하위
+     * Task 200개(보관 포함 — D-049) 422 {@code LIMIT_EXCEEDED}.
+     */
+    private Task lockNewParent(UUID projectId, UUID parentId) {
+        Task parent = tasks.lockById(projectId, parentId).orElseThrow(TaskErrors::invalidParent);
+        if (parent.isSubtask()) {
+            throw TaskErrors.invalidParent();
+        }
+        if (parent.archived()) {
+            throw TaskErrors.parentArchived();
+        }
+        if (tasks.countChildren(projectId, parentId) >= TaskPolicies.MAX_SUBTASKS_PER_PARENT) {
+            throw TaskErrors.subtaskLimitExceeded();
+        }
+        return parent;
+    }
+
+    /** 담당자 = 명시적 MANAGER·MEMBER 구성원(D-020) — 비구성원·VIEWER·암묵적 MANAGER 는 구분 없이 422. */
+    private void requireAssignable(UUID projectId, UUID assigneeId) {
+        if (!projectAccess.isAssignable(projectId, assigneeId)) {
+            throw TaskErrors.assigneeNotAllowed();
+        }
+    }
+
+    /** 참여자 = 명시적 구성원(역할 무관 — D-020). 참여는 권한을 주지 않는다. */
+    private void requireParticipants(UUID projectId, List<UUID> participantIds) {
+        if (participantIds.isEmpty()) {
+            return;
+        }
+        Set<UUID> requested = new LinkedHashSet<>(participantIds);
+        if (!projectAccess.explicitMemberIds(projectId, requested).containsAll(requested)) {
+            throw TaskErrors.participantNotAllowed();
+        }
+    }
+
+    private Long maxPosition(UUID projectId, UUID statusId) {
+        OptionalLong max = tasks.maxPosition(projectId, statusId);
+        return max.isPresent() ? max.getAsLong() : null;
+    }
+
+    /**
+     * 복원 한 번의 상태 정보 — 함께 복원될 Task 들의 상태(미리 읽음)와, 필요할 때만 잠그는 기본 상태. 미리 읽지 못한 상태가 나오면
+     * (정상 경로에서는 없다 — 보관된 Task 는 바뀌지 않는다) 그때 읽는다.
+     */
+    private final class RestoreContext {
+
+        private final UUID projectId;
+        private final Map<UUID, StatusSnapshot> statuses;
+        private StatusRef fallback;
+
+        RestoreContext(UUID projectId, Map<UUID, StatusSnapshot> statuses) {
+            this.projectId = projectId;
+            this.statuses = new HashMap<>(statuses);
+        }
+
+        StatusSnapshot status(UUID statusId) {
+            if (!statuses.containsKey(statusId)) {
+                statuses.putAll(tasks.statuses(projectId, List.of(statusId)));
+            }
+            return statuses.get(statusId);
+        }
+
+        /** 상태가 보관됐는가(없는 상태도 옮길 대상으로 본다 — FK 가 있어 정상 경로에서는 없다). */
+        boolean isArchivedStatus(UUID statusId) {
+            StatusSnapshot status = status(statusId);
+            return status == null || status.archived();
+        }
+
+        /** 프로젝트 기본 상태 — 처음 부를 때 상태 행을 공유 잠금으로 읽는다. */
+        StatusRef fallback() {
+            if (fallback == null) {
+                fallback = workflow.defaultStatus(projectId);
+            }
+            return fallback;
+        }
+    }
+
+    /** 하나를 복원 — 상태가 보관돼 있으면 기본 상태(열 끝)로 옮긴다(D-046). 위치는 그대로다(스키마 명세 §4). */
+    private void restoreOne(Task task, UUID actorId, TaskActivityCause cause, RestoreContext context, Instant now) {
+        Task restored = task.restore();
+        boolean moved = context.isArchivedStatus(task.statusId());
+        StatusRef fallback = moved ? context.fallback() : null;
+        if (moved) {
+            restored = restored.movedTo(fallback.id(), fallback.category(),
+                    TaskPolicies.nextPosition(maxPosition(task.projectId(), fallback.id())), now);
+        }
+        if (!tasks.update(restored, task.version(), now)) {
+            throw new IllegalStateException("잠근 Task 의 version 이 바뀌었다: " + task.id());
+        }
+        activities.restored(restored, actorId, cause, now);
+        if (moved) {
+            activities.updated(restored, TaskActivityField.STATUS, statusValue(context.status(task.statusId())),
+                    TaskActivityRecorder.status(fallback.id(), fallback.category(), fallback.nameKo(), fallback.nameEn()),
+                    actorId, TaskActivityCause.STATUS_ARCHIVED, now);
+        }
+    }
+
+    /** 바뀐 항목마다 {@code UPDATED} — {@code TaskActivityField} 의 나열 순서로. */
+    private void recordUpdates(Task before, Task after, List<ValueChange> fieldChanges, UUID actorId, Instant now) {
+        TaskActivityCause cause = TaskActivityCause.USER;
+        if (!before.title().equals(after.title())) {
+            activities.updated(after, TaskActivityField.TITLE, before.title(), after.title(), actorId, cause, now);
+        }
+        if (!Objects.equals(before.description(), after.description())) {
+            activities.updated(after, TaskActivityField.DESCRIPTION, null, null, actorId, cause, now);
+        }
+        if (!before.statusId().equals(after.statusId())) {
+            Map<UUID, StatusSnapshot> statuses = tasks.statuses(after.projectId(),
+                    List.of(before.statusId(), after.statusId()));
+            activities.updated(after, TaskActivityField.STATUS, statusValue(statuses.get(before.statusId())),
+                    statusValue(statuses.get(after.statusId())), actorId, cause, now);
+        }
+        if (!Objects.equals(before.assigneeId(), after.assigneeId())) {
+            Map<UUID, String> names = tasks.displayNames(nonNull(before.assigneeId(), after.assigneeId()));
+            activities.updated(after, TaskActivityField.ASSIGNEE,
+                    TaskActivityRecorder.user(before.assigneeId(), names.get(before.assigneeId())),
+                    TaskActivityRecorder.user(after.assigneeId(), names.get(after.assigneeId())), actorId, cause, now);
+        }
+        if (before.priority() != after.priority()) {
+            activities.updated(after, TaskActivityField.PRIORITY, TaskActivityRecorder.priority(before.priority()),
+                    TaskActivityRecorder.priority(after.priority()), actorId, cause, now);
+        }
+        if (!Objects.equals(before.startDate(), after.startDate())) {
+            activities.updated(after, TaskActivityField.START_DATE, TaskActivityRecorder.date(before.startDate()),
+                    TaskActivityRecorder.date(after.startDate()), actorId, cause, now);
+        }
+        if (!Objects.equals(before.dueDate(), after.dueDate())) {
+            activities.updated(after, TaskActivityField.DUE_DATE, TaskActivityRecorder.date(before.dueDate()),
+                    TaskActivityRecorder.date(after.dueDate()), actorId, cause, now);
+        }
+        if (!Objects.equals(before.parentTaskId(), after.parentTaskId())) {
+            Map<UUID, String> titles = tasks.titles(after.projectId(),
+                    nonNull(before.parentTaskId(), after.parentTaskId()));
+            activities.updated(after, TaskActivityField.PARENT_TASK,
+                    TaskActivityRecorder.parent(before.parentTaskId(), titles.get(before.parentTaskId())),
+                    TaskActivityRecorder.parent(after.parentTaskId(), titles.get(after.parentTaskId())), actorId, cause,
+                    now);
+        }
+        for (ValueChange fieldChange : fieldChanges) {
+            activities.customFieldUpdated(after, fieldChange.fieldId(), fieldChange.oldSnapshot(),
+                    fieldChange.newSnapshot(), actorId, cause, now);
+        }
+    }
+
+    private static Object statusValue(StatusSnapshot status) {
+        return status == null ? null
+                : TaskActivityRecorder.status(status.id(), status.category(), status.nameKo(), status.nameEn());
+    }
+
+    private static Set<UUID> nonNull(UUID first, UUID second) {
+        Set<UUID> ids = new HashSet<>();
+        if (first != null) {
+            ids.add(first);
+        }
+        if (second != null) {
+            ids.add(second);
+        }
+        return ids;
+    }
+
+    private static AuditEntry taskAudit(AuditEventType type, UUID actorId, ProjectAccess project, UUID taskId) {
+        return AuditEntry.of(type, actorId)
+                .inWorkspace(project.workspaceId())
+                .inProject(project.projectId())
+                .target(AuditTargetType.TASK, taskId);
+    }
+
+    /** 잠금을 쥔 뒤의 버전 조건 UPDATE 가 0행 — 정상 경로에서는 오지 않는다(방어). 최신 version 으로 409 또는 404. */
+    private RuntimeException conflictAfterLock(UUID taskId) {
+        return tasks.findById(taskId).<RuntimeException>map(latest -> TaskErrors.versionConflict(latest.version()))
+                .orElseGet(TaskErrors::notFound);
+    }
+}

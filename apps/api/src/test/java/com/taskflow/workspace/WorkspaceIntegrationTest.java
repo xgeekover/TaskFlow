@@ -161,6 +161,30 @@ class WorkspaceIntegrationTest extends IntegrationTest {
         assertField(owner.browser().patch("/api/v1/workspaces/" + team, nullName), "name", "REQUIRED");
     }
 
+    /**
+     * D-055(D-053 정렬): 같은 값으로의 수정은 200 이지만 변경이 아니다 — version·updatedAt 유지(앞뒤 공백을 지운 이름·같은 설명).
+     * 프로젝트·팀·구성원 역할·Task 와 같은 규칙. 값이 바뀌면 그때 version +1.
+     */
+    @Test
+    void sameValueUpdatesKeepTheVersion() {
+        RegisteredUser owner = api.register("wssame");
+        String team = owner.browser().post("/api/v1/workspaces", Map.of("name", "같은 값", "description", "설명"))
+                .expectStatus(201).json("$.id");
+        Map<String, Object> before = owner.browser().get("/api/v1/workspaces/" + team).expectStatus(200).jsonMap();
+
+        ApiResponse same = owner.browser().patch("/api/v1/workspaces/" + team,
+                Map.of("name", "  같은 값 ", "description", "설명", "version", 0)).expectStatus(200);
+        assertThat(same.jsonMap()).isEqualTo(before);
+        assertThat(owner.browser().patch("/api/v1/workspaces/" + team, Map.of("description", "설명", "version", 0))
+                .expectStatus(200).<Integer>json("$.version")).isZero();
+
+        assertThat(owner.browser().patch("/api/v1/workspaces/" + team, Map.of("name", "다른 값", "version", 0))
+                .expectStatus(200).<Integer>json("$.version")).isEqualTo(1);
+        // 같은 값이어도 version 은 검사한다(오래된 version → 409)
+        owner.browser().patch("/api/v1/workspaces/" + team, Map.of("name", "다른 값", "version", 0))
+                .expectProblem(409, "VERSION_CONFLICT");
+    }
+
     /** AC-006·W-03: MEMBER 는 403(읽을 수는 있다), 비구성원은 404 — 둘 다 변화 없음. */
     @Test
     @Tag("AC-006")
