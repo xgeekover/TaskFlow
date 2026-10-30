@@ -13,8 +13,8 @@ import java.util.UUID;
 
 /**
  * {@code tasks}·{@code task_participants} 영속성 포트 — 쓰기와 쓰기에 필요한 잠금·조회. 잠금은 {@code SELECT … FOR UPDATE} 이고
- * 호출자 트랜잭션이 끝날 때까지 남는다(잠금 순서: projects → 상태 행 → Task 행, Task 끼리는 부모 → 하위, 여러 개면 {@code id}
- * 오름차순 — ADR-011 §3.4).
+ * 호출자 트랜잭션이 끝날 때까지 남는다(잠금 순서: projects → 상태 행 → Task 행. Task 끼리는 보관·복원 연쇄가 부모 → 하위, 부모 변경은
+ * 자기·새 부모를 {@link #lockByIds} 한 문장으로, 여러 개면 {@code id} 오름차순 — ADR-011 §3.4, 경로별 표는 {@code TaskService}).
  */
 public interface TaskRepository {
 
@@ -27,7 +27,10 @@ public interface TaskRepository {
     /** 그 프로젝트의 Task 행을 {@code FOR UPDATE} 로 잠그고 읽는다. 없거나 다른 프로젝트면 비어 있다. */
     Optional<Task> lockById(UUID projectId, UUID taskId);
 
-    /** 그 프로젝트의 Task 행들을 {@code id} 오름차순으로 {@code FOR UPDATE}. 없는 ID 는 빠진다. */
+    /**
+     * 그 프로젝트의 Task 행들을 {@code id} 오름차순으로 {@code FOR UPDATE} — 한 문장이 그 기본 키들만 오름차순으로 읽으며 잠그므로 잠그는
+     * 순서도 {@code id} 오름차순이고, 같은 프로젝트의 다른 행은 건드리지 않는다. 없는 ID 는 빠진다.
+     */
     List<Task> lockByIds(UUID projectId, Collection<UUID> taskIds);
 
     /** 하위 Task(잠그지 않음) — {@code createdAt} → {@code id} 순. */

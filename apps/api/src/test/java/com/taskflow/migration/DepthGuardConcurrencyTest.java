@@ -3,15 +3,12 @@ package com.taskflow.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
-import com.taskflow.support.MariaDbTestContainer;
+import com.taskflow.support.LockWaits;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,13 +20,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.testcontainers.mariadb.MariaDBContainer;
 
 /**
  * 깊이 1 가드(D-017, D-041 P-01)가 동시 요청 경쟁에서도 깨지지 않음을 READ COMMITTED(D-042)에서 확인한다.
  * 두 세션이 서로 반대 방향의 변경("A 아래 자식 추가" ↔ "A 를 하위로 변경")을 동시에 시도하면 FK 검사 잠금 때문에
  * 뒤쪽이 앞쪽 커밋을 기다렸다가 FK 오류로 실패해야 한다. 뒤쪽 세션이 실제로 잠금 대기(LOCK WAIT)에 들어간 것을
- * root 관찰 연결로 확인한 뒤 앞쪽을 커밋한다 — 타이밍 운으로 통과하지 않게.
+ * root 관찰 연결로 확인한 뒤 앞쪽을 커밋한다 — 타이밍 운으로 통과하지 않게({@link LockWaits} — 관찰 간격이 InnoDB 캐시의 100ms
+ * 최소 유휴 시간보다 길어야 하는 이유도 거기 있다).
  *
  * <p>여러 연결이 서로의 변경을 봐야 하므로 이 테스트만 실제로 커밋하고, 끝나면 만든 행을 모두 지운다.
  */
@@ -91,7 +88,7 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
             new Fixture(first).exec(INSERT_CHILD, child, project, a, status, owner, TS, TS);
 
             Future<SQLException> reparent = executor.submit(() -> attempt(second, MAKE_SUBTASK, b, a));
-            awaitLockWait();
+            LockWaits.awaitAtLeast(1, "A 를 하위로 바꾸는 세션이 FK 검사에서 커밋 안 된 자식 행을 기다려야 한다");
             first.commit();
 
             SQLException error = reparent.get(30, TimeUnit.SECONDS);
@@ -114,7 +111,7 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
             new Fixture(first).exec(MAKE_SUBTASK, b, a);
 
             Future<SQLException> insertChild = executor.submit(() -> attempt(second, INSERT_CHILD, child, project, a, status, owner, TS, TS));
-            awaitLockWait();
+            LockWaits.awaitAtLeast(1, "A 아래 자식을 넣는 세션이 FK 검사에서 하위로 바뀌는 중인 A 를 기다려야 한다");
             first.commit();
 
             SQLException error = insertChild.get(30, TimeUnit.SECONDS);
@@ -158,26 +155,6 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
             connection.rollback();
             return e;
         }
-    }
-
-    /** 다른 세션이 잠금을 기다리는 상태(LOCK WAIT)에 들어갈 때까지 root 로 관찰한다. */
-    private static void awaitLockWait() throws Exception {
-        MariaDBContainer container = MariaDbTestContainer.started();
-        String url = "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT) + "/";
-        Instant deadline = Instant.now().plus(Duration.ofSeconds(15));
-        try (Connection root = DriverManager.getConnection(url, "root", container.getPassword());
-             PreparedStatement waiting = root.prepareStatement("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")) {
-            while (Instant.now().isBefore(deadline)) {
-                try (ResultSet rs = waiting.executeQuery()) {
-                    rs.next();
-                    if (rs.getLong(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("뒤쪽 세션이 잠금 대기에 들어가지 않았다 — FK 검사가 잠금을 잡지 않았거나 이미 끝났다");
     }
 
     private void assertDepth(UUID task, int expected) throws SQLException {

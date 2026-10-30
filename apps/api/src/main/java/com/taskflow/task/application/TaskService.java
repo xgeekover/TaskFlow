@@ -53,11 +53,22 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code PROJECT_ARCHIVED} → 보관된 Task 409 {@code TASK_ARCHIVED} → {@code version} 409 → 상태 422 → 부모 422/409/422 → 담당자 422 →
  * 참여자 422 → 일정 422 → 사용자 정의 필드 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다.
  *
- * <h2>잠금 (ADR-011 §3.4, D-052·D-055)</h2>
- * 프로젝트 행 공유 잠금({@code requireWritable} — 보관·구성원 제거·역할 변경과 직렬화) → 상태 행 공유 잠금(지정하는 상태 — 상태 보관과
- * 직렬화, Task 행보다 먼저) → Task 행 {@code FOR UPDATE}(부모 → 하위, 여럿이면 {@code id} 오름차순). 결정(보관 여부·{@code version})은
- * Task 행을 잠근 <b>뒤</b> 다시 한다 — READ COMMITTED 라 잠금 뒤 읽기가 최신 커밋을 본다(D-042). 잠그기 전의 같은 판정은 흔한
- * 경우(오래된 {@code version})를 상태·부모 잠금보다 먼저 409 로 돌려주려는 사전 판정이다.
+ * <h2>잠금 (ADR-011 §3.4, D-052·D-055·D-057)</h2>
+ * 순서는 프로젝트 행 공유 잠금({@code requireWritable} — 보관·구성원 제거·역할 변경과 직렬화) → 상태 행 공유 잠금(지정하는 상태·복원하는
+ * Task 의 상태 — 상태 보관과 직렬화) → Task 행 {@code FOR UPDATE} 다. 상태 행은 어느 경로에서도 Task 행보다 먼저 잠근다(하위 Task
+ * 복원의 부모 행보다도). Task 행끼리는 경로마다 이렇다.
+ * <ul>
+ *   <li>보관·복원의 하위 연쇄: 부모 → 하위({@code id} 오름차순). 하위 Task 단독 복원: 부모 → 자기.</li>
+ *   <li>부모 변경: 자기 행과 새 부모 행을 <b>한 문장으로 {@code id} 오름차순</b>({@code lockByIds}). "새 부모 → 자기" 순서는 서로를
+ *       (또는 셋 이상이 고리처럼) 새 부모로 지정하는 요청끼리 반대 순서가 되어 교착(MariaDB 1213 → 500)이 났다(P3-S-01). 이전 부모도,
+ *       같은 프로젝트의 다른 Task 도 잠그지 않는다 — 하위가 빠지는 것은 이전 부모의 어떤 판정(하위 200·보관 연쇄)도 깨지 않고, 이전
+ *       부모를 기다리면 그 부모의 보관 연쇄(부모 → 하위 = 자기)와 서로를 기다린다({@code lockByIds} 가 두 행만 잠그는 이유). 새 부모는
+ *       잠그기 전에도 한 번 판정한다 — "자기의 하위를 부모로" 같은 잘못된 요청이 자기(=그 하위의 부모)의 보관 연쇄(부모 → 하위)와 반대
+ *       순서로 기다리지 않고 잠금 없이 끝나게.</li>
+ *   <li>생성: 새 부모 행 하나. 필드 수정·참여자 교체·보관(연쇄 전): 자기 행 하나.</li>
+ * </ul>
+ * 결정(보관 여부·{@code version}·부모 판정)은 Task 행을 잠근 <b>뒤</b> 다시 한다 — READ COMMITTED 라 잠금 뒤 읽기가 최신 커밋을
+ * 본다(D-042). 잠그기 전의 같은 판정은 흔한 경우(오래된 {@code version}·잘못된 부모)를 잠금보다 먼저 4xx 로 돌려주려는 사전 판정이다.
  *
  * <h2>같은 값</h2>
  * 바뀌는 것이 없으면(같은 값의 PATCH, 같은 참여자 집합) {@code version}·{@code updatedAt} 을 그대로 두고 활동 이력도 남기지 않는다
@@ -130,7 +141,7 @@ public class TaskService {
         StatusRef status = draft.statusId() == null ? workflow.defaultStatus(projectId)
                 : workflow.requireActiveStatus(projectId, draft.statusId());
         if (draft.parentTaskId() != null) {
-            lockNewParent(projectId, draft.parentTaskId());
+            requireValidParent(projectId, tasks.lockById(projectId, draft.parentTaskId()).orElse(null));
         }
         if (draft.assigneeId() != null) {
             requireAssignable(projectId, draft.assigneeId());
@@ -171,16 +182,24 @@ public class TaskService {
         StatusRef newStatus = change.statusId() == null || change.statusId().equals(snapshot.statusId()) ? null
                 : workflow.requireActiveStatus(projectId, change.statusId());
         boolean parentChanges = change.parentSent() && !Objects.equals(change.parentTaskId(), snapshot.parentTaskId());
-        if (parentChanges && change.parentTaskId() != null) {
-            if (change.parentTaskId().equals(taskId)) {
+        UUID newParentId = parentChanges ? change.parentTaskId() : null;
+        if (newParentId != null) {
+            if (newParentId.equals(taskId)) {
                 throw TaskErrors.invalidParent(); // 자기 자신 — 요청만으로 판정되지만 422(승인된 예외 E-3)
             }
-            lockNewParent(projectId, change.parentTaskId());
+            requireValidParent(projectId, tasks.findById(newParentId).orElse(null)); // 사전 판정 — 잠그지 않는다
         }
-        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        Map<UUID, Task> locked = lockSelfAndNewParent(projectId, taskId, newParentId);
+        Task current = locked.get(taskId);
+        if (current == null) {
+            throw TaskErrors.notFound();
+        }
         requireWritableTask(current, change.version());
-        if (parentChanges && change.parentTaskId() != null && tasks.countChildren(projectId, taskId) > 0) {
-            throw TaskErrors.invalidParent(); // 하위를 가진 Task 는 하위가 될 수 없다(깊이 1 — D-017)
+        if (newParentId != null) {
+            requireValidParent(projectId, locked.get(newParentId));
+            if (tasks.countChildren(projectId, taskId) > 0) {
+                throw TaskErrors.invalidParent(); // 하위를 가진 Task 는 하위가 될 수 없다(깊이 1 — D-017)
+            }
         }
         boolean assigneeChanges = change.assigneeSent() && !Objects.equals(change.assigneeId(), current.assigneeId());
         if (assigneeChanges && change.assigneeId() != null) {
@@ -273,17 +292,10 @@ public class TaskService {
         if (!snapshot.archived()) {
             return assembler.detail(actorId, taskId);
         }
-        if (snapshot.isSubtask()) {
-            // 부모 → 하위 잠금 순서. 부모 보관과 직렬화된다(그 사이 보관되면 409).
-            Task parent = tasks.lockById(projectId, snapshot.parentTaskId())
-                    .orElseThrow(() -> new IllegalStateException("하위 Task 의 부모가 없다: " + taskId));
-            if (parent.archived()) {
-                throw TaskErrors.parentArchived();
-            }
-        }
-        // 상태 행 공유 잠금은 Task 행보다 먼저(ADR-011 §3.4) — 함께 복원될 Task 들의 상태 행을 공유 잠금으로 읽고(보관된 Task 는
-        // 읽기 전용이라 잠그기 전에 읽은 상태 ID 가 그대로다) 잠긴 값으로 "상태가 보관됐는가"를 판정한다. 보관된 상태가 있으면 기본
-        // 상태 행도 잠근다(D-046).
+        // 상태 행 공유 잠금은 어느 Task 행보다도 먼저(ADR-011 §3.4 — 하위 Task 복원이면 부모 행보다도) — 함께 복원될 Task 들의 상태 행을
+        // 공유 잠금으로 읽고(보관된 Task 는 읽기 전용이라 잠그기 전에 읽은 상태 ID 가 그대로다) 잠긴 값으로 "상태가 보관됐는가"를
+        // 판정한다. 보관된 상태가 있으면 기본 상태 행도 잠근다(D-046). Task 행을 쥔 채 상태 행을 기다리면 상태 보관(상태 행 배타 잠금
+        // → 그 상태의 Task 행)과 서로를 기다린다.
         List<Task> restoring = new ArrayList<>();
         restoring.add(snapshot);
         if (!snapshot.isSubtask()) {
@@ -293,6 +305,14 @@ public class TaskService {
                 restoring.stream().map(Task::statusId).collect(Collectors.toCollection(HashSet::new))));
         if (restoring.stream().anyMatch(task -> context.isArchivedStatus(task.statusId()))) {
             context.fallback();
+        }
+        if (snapshot.isSubtask()) {
+            // Task 행은 부모 → 하위 순서. 부모 보관과 직렬화된다(그 사이 보관되면 409).
+            Task parent = tasks.lockById(projectId, snapshot.parentTaskId())
+                    .orElseThrow(() -> new IllegalStateException("하위 Task 의 부모가 없다: " + taskId));
+            if (parent.archived()) {
+                throw TaskErrors.parentArchived();
+            }
         }
 
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
@@ -377,22 +397,36 @@ public class TaskService {
     }
 
     /**
-     * 새 부모를 {@code FOR UPDATE} 로 잠그고 판정한다(하위 200 상한과 부모 보관의 경쟁 — ADR-011 §3.4): 같은 프로젝트에 없음(다른
-     * 프로젝트·없는 ID 를 구분하지 않는다)·하위 Task 면 422 {@code INVALID_PARENT_TASK} → 보관됨 409 {@code PARENT_ARCHIVED} → 하위
-     * Task 200개(보관 포함 — D-049) 422 {@code LIMIT_EXCEEDED}.
+     * 새 부모 판정: 없음·같은 프로젝트에 없음(다른 프로젝트·없는 ID 를 구분하지 않는다)·하위 Task 면 422 {@code INVALID_PARENT_TASK}
+     * (D-017) → 보관됨 409 {@code PARENT_ARCHIVED}(D-018) → 하위 Task 200개(보관 포함 — D-049) 422 {@code LIMIT_EXCEEDED}. 결정은
+     * 부모 행을 {@code FOR UPDATE} 로 잠근 뒤의 값으로 한다(하위 200 상한·부모 보관과의 경쟁 — ADR-011 §3.4). 부모 변경은 잠그기 전
+     * 값으로 한 번 더 앞서 판정한다(사전 판정 — 클래스 설명 "잠금").
+     *
+     * @param parent 판정할 부모 행 — 없으면 null
      */
-    private Task lockNewParent(UUID projectId, UUID parentId) {
-        Task parent = tasks.lockById(projectId, parentId).orElseThrow(TaskErrors::invalidParent);
-        if (parent.isSubtask()) {
+    private void requireValidParent(UUID projectId, Task parent) {
+        if (parent == null || !parent.projectId().equals(projectId) || parent.isSubtask()) {
             throw TaskErrors.invalidParent();
         }
         if (parent.archived()) {
             throw TaskErrors.parentArchived();
         }
-        if (tasks.countChildren(projectId, parentId) >= TaskPolicies.MAX_SUBTASKS_PER_PARENT) {
+        if (tasks.countChildren(projectId, parent.id()) >= TaskPolicies.MAX_SUBTASKS_PER_PARENT) {
             throw TaskErrors.subtaskLimitExceeded();
         }
-        return parent;
+    }
+
+    /**
+     * 수정할 Task 행과 새 부모 행(있으면)을 <b>한 문장으로</b> {@code id} 오름차순 {@code FOR UPDATE} 하고 {@code id} 로 찾게 돌려준다
+     * (클래스 설명 "잠금" — P3-S-01). 두 요청이 서로를, 또는 셋 이상이 고리처럼 서로를 새 부모로 지정해도 모두 같은 순서로 잠금을
+     * 기다리므로 교착이 생기지 않는다. 행이 없으면(다른 프로젝트 포함) 빠진다.
+     */
+    private Map<UUID, Task> lockSelfAndNewParent(UUID projectId, UUID taskId, UUID newParentId) {
+        List<Task> rows = newParentId == null ? tasks.lockById(projectId, taskId).stream().toList()
+                : tasks.lockByIds(projectId, List.of(taskId, newParentId));
+        Map<UUID, Task> locked = new HashMap<>();
+        rows.forEach(row -> locked.put(row.id(), row));
+        return locked;
     }
 
     /** 담당자 = 명시적 MANAGER·MEMBER 구성원(D-020) — 비구성원·VIEWER·암묵적 MANAGER 는 구분 없이 422. */

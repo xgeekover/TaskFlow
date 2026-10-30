@@ -65,13 +65,22 @@ public class JdbcTaskRepository implements TaskRepository {
                 .optional();
     }
 
+    /**
+     * {@code FORCE INDEX (PRIMARY)} — 기본 키 범위({@code id IN (…)})를 오름차순으로 읽어 <b>그 행들만</b> {@code id} 순서로 잠근다
+     * (P3-S-01 — 부모 변경의 "자기 + 새 부모" 잠금). 같은 조건이라도 {@code project_id} 앞부분만 쓰는 계획은 그 프로젝트의 Task 를
+     * 훑는다 — 인덱스 조건 푸시다운이 없는 계획(덮는 인덱스 {@code ref}·전체 훑기)은 읽는 행마다 잠금을 얻은 뒤 거르므로(READ
+     * COMMITTED 에서도) 다른 요청이 쥔 무관한 행(예: 보관 중인 이전 부모)을 기다리고 잠금 순서가 어긋난다. 실측(MariaDB 12.3.3): 선택
+     * 열이 {@code id} 뿐인 같은 조건은 Task 2~3개 프로젝트에서 {@code uq_tasks__project_id_id} 의 {@code ref}(Using index)를 골라 다른
+     * 연결이 잠근 무관한 행에서 1205 까지 기다렸다. 지금 열 목록은 힌트 없이도 기본 키 범위지만, 잠금 집합이 비용 계산에 따라 바뀌지
+     * 않게 고정한다({@code TaskLockOrderIntegrationTest} 가 잠금 집합을 행동으로 확인한다).
+     */
     @Override
     public List<Task> lockByIds(UUID projectId, Collection<UUID> taskIds) {
         if (taskIds.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + COLUMNS
-                        + " FROM tasks WHERE project_id = :projectId AND id IN (:ids) ORDER BY id FOR UPDATE")
+        return jdbc.sql("SELECT " + COLUMNS + " FROM tasks FORCE INDEX (PRIMARY)"
+                        + " WHERE project_id = :projectId AND id IN (:ids) ORDER BY id FOR UPDATE")
                 .param("projectId", projectId)
                 .param("ids", List.copyOf(taskIds))
                 .query((rs, rowNum) -> map(rs))

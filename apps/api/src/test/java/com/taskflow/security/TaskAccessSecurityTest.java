@@ -21,18 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.security.SecurityWorld.Actor;
 import com.taskflow.support.IntegrationTest;
-import com.taskflow.support.MariaDbTestContainer;
+import com.taskflow.support.LockWaits;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.Client;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -61,7 +57,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.mariadb.MariaDBContainer;
 
 /**
  * Phase 3 Task 오퍼레이션 7개의 보안 부정 테스트 (P3-T05 — 테스트 전략 §6.2 M-08 ~ M-12, 반증 가설 1·2·3·5·6·7·9·11·12).
@@ -557,14 +552,17 @@ class TaskAccessSecurityTest extends IntegrationTest {
     // ── 시나리오: 부모 맞바꾸기 경쟁 (가설 9) ─────────────────────────────────────────
 
     /**
-     * 최상위 Task A·B 에 "A 의 부모 = B" 와 "B 의 부모 = A" 가 동시에 오면 하나는 성공하고 다른 하나는 계약의 4xx(422
-     * {@code INVALID_PARENT_TASK} 또는 409)여야 한다 — 500 이 아니다(README §2.2 "동시 수정 경쟁은 DB 오류를 노출하지 않는다", ADR-011
-     * §3.4 "같은 종류는 id 오름차순으로 잠근다"). {@code TaskService.update} 는 <b>새 부모 → 자기 자신</b> 순서로 Task 행을 잠그므로
-     * 두 요청의 잠금 순서가 서로 반대가 된다.
+     * 최상위 Task A·B 에 "A 의 부모 = B" 와 "B 의 부모 = A" 가 동시에 오면 하나는 성공하고 다른 하나는 422 {@code INVALID_PARENT_TASK}
+     * 여야 한다 — 먼저 커밋된 쪽이 상대의 새 부모를 하위 Task 로 만들었다(상대 자신의 행은 바뀌지 않으므로 409 는 나오지 않는다). 500 이
+     * 아니다(README §2.2 "동시 수정 경쟁은 DB 오류를 노출하지 않는다", ADR-011 §3.4 "같은 종류는 id 오름차순으로 잠근다"). 고치기 전
+     * {@code TaskService.update} 는 <b>새 부모 → 자기 자신</b> 순서로 Task 행을 잠가 두 요청의 잠금 순서가 서로 반대였다(P3-S-01 —
+     * 1213 교착 → 500). 지금은 자기·새 부모를 한 문장으로 {@code id} 오름차순 잠근다. 셋 이상의 고리·보관 연쇄와의 경쟁은
+     * {@code TaskLockOrderIntegrationTest}.
      *
-     * <p>결정적 재현: 별도 연결이 B 행을 잠근 채로 ① "A 아래로"(B 를 기다림) ② "B 아래로"(A 를 잠근 뒤 B 를 기다림)를 차례로 보내고,
-     * 둘 다 잠금 대기(LOCK WAIT)에 들어간 것을 root 관찰 연결로 확인한 뒤 B 를 놓는다 — FIFO 로 ①이 B 를 얻고 A 를 기다리면 ②와
-     * 서로를 기다린다(MariaDB 1213). 타이밍 운에 기대지 않는다(DepthGuardConcurrencyTest 와 같은 방식).
+     * <p>결정적 재현: 별도 연결이 B 행을 잠근 채로 ① "A 아래로" ② "B 아래로"를 차례로 보내고, 둘 다 잠금 대기(LOCK WAIT)에 들어간
+     * 것을 root 관찰 연결로 확인한 뒤 B 를 놓는다. 옛 순서라면 ①은 B 를, ②는 A 를 쥔 뒤 B 를 기다리다가 FIFO 로 ①이 B 를 얻고 A 를
+     * 기다려 ②와 서로를 기다린다(MariaDB 1213). 지금은 둘 다 작은 {@code id} 행부터 잠그므로 ②는 ①이 쥔 그 행에서 기다리고 고리가
+     * 생기지 않는다. 타이밍 운에 기대지 않는다({@link LockWaits}).
      */
     @Test
     void swappingTwoTasksParentsConcurrentlyNeverAnswers500() throws Exception {
@@ -583,10 +581,10 @@ class TaskAccessSecurityTest extends IntegrationTest {
                 }
                 Future<ApiResponse> aUnderB = pool.submit(() -> world.member.browser().patch(taskPath(a),
                         Map.of("version", 0, "parentTaskId", b)));
-                awaitLockWaits(1);
+                LockWaits.awaitAtLeast(1, "\"A 아래로\" 요청이 B 행을 기다려야 한다");
                 Future<ApiResponse> bUnderA = pool.submit(() -> world.manager.browser().patch(taskPath(b),
                         Map.of("version", 0, "parentTaskId", a)));
-                awaitLockWaits(2);
+                LockWaits.awaitAtLeast(2, "\"B 아래로\" 요청도 잠금을 기다려야 한다");
                 blocker.commit();
                 responses.add(aUnderB.get(90, TimeUnit.SECONDS));
                 responses.add(bUnderA.get(90, TimeUnit.SECONDS));
@@ -598,44 +596,19 @@ class TaskAccessSecurityTest extends IntegrationTest {
         }
 
         SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(responses).extracting(ApiResponse::status)
+                .as("500 이 아니라 성공 1 + 422 1 — 본문: %s", responses.stream().map(ApiResponse::body).toList())
+                .containsExactlyInAnyOrder(200, 422);
         for (ApiResponse response : responses) {
-            softly.assertThat(response.status()).as("500 이 아니라 성공 또는 계약의 4xx — 본문: %s", response.body())
-                    .isIn(200, 409, 422);
+            if (response.status() == 422) {
+                softly.assertThat(response.code()).as("본문: %s", response.body()).isEqualTo("INVALID_PARENT_TASK");
+            }
             SecurityWorld.assertNoInternals("부모 맞바꾸기", response);
         }
-        softly.assertThat(responses.stream().filter(response -> response.status() == 200).count())
-                .as("정확히 하나만 성공").isEqualTo(1);
         softly.assertAll();
         String parentOfA = TaskApi.get(world.member, a).json("$.parentTaskId");
         String parentOfB = TaskApi.get(world.member, b).json("$.parentTaskId");
         assertThat(parentOfA == null || parentOfB == null).as("깊이 1(D-017) — 서로의 부모가 되지 않는다").isTrue();
-    }
-
-    /**
-     * 다른 세션이 잠금을 기다리는 상태(LOCK WAIT)에 {@code count} 개 이상 들어갈 때까지 root 로 관찰한다.
-     *
-     * <p>⚠ {@code information_schema.INNODB_TRX} 는 InnoDB 의 캐시에서 나오고, 그 캐시는 <b>마지막으로 읽힌 지 100ms 가 지나야</b> 다시
-     * 채워진다 — 100ms 보다 자주 물으면 첫 조회 때의 상태가 영원히 돌아온다(실측: 25ms 간격 폴링이 60초 동안 대기를 못 봄). 그래서
-     * 200ms 간격으로 묻는다.
-     */
-    private static void awaitLockWaits(int count) throws Exception {
-        MariaDBContainer container = MariaDbTestContainer.started();
-        String url = "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT) + "/";
-        Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
-        try (Connection root = DriverManager.getConnection(url, "root", container.getPassword());
-             PreparedStatement waiting = root.prepareStatement(
-                     "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")) {
-            while (Instant.now().isBefore(deadline)) {
-                Thread.sleep(200);
-                try (ResultSet rs = waiting.executeQuery()) {
-                    rs.next();
-                    if (rs.getLong(1) >= count) {
-                        return;
-                    }
-                }
-            }
-        }
-        throw new AssertionError("요청이 잠금 대기에 들어가지 않았다(기대 " + count + "개) — 잠금 순서 가정이 바뀌었다");
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────
