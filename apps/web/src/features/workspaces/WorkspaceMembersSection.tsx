@@ -17,9 +17,10 @@ import { useDebouncedCallback, useDisclosure } from '@mantine/hooks';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { isApiError } from '@/api/errors';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ConflictDialog } from '@/components/ConflictDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { InfoIcon } from '@/components/icons';
@@ -33,13 +34,15 @@ import { AddMemberModal } from './AddMemberModal';
 import {
   type RoleChange,
   refreshWorkspace,
+  useRemoveWorkspaceMember,
   useUpdateWorkspaceMemberRole,
   type Workspace,
   type WorkspaceMember,
   type WorkspaceRole,
+  workspaceKeys,
   workspaceMembersQuery,
 } from './api';
-import { assignableRoles, canManageMembers } from './permissions';
+import { assignableRoles, canManageMembers, canRemoveMember } from './permissions';
 
 const SEARCH_PARAM = 'q';
 const PAGE_PARAM = 'page';
@@ -52,8 +55,10 @@ function readPage(value: string | null): number {
 
 /**
  * SCR-06 members: search and page live in the URL (`?q=&page=`), so they survive reloads and links. Owners and admins
- * of a TEAM workspace add members and change roles; everyone else sees the list only — the server still checks every
- * request (403 handled), the hidden controls are a convenience.
+ * of a TEAM workspace add members, change roles and remove members; anyone may leave a TEAM workspace. Everyone else
+ * sees the list only — the server still checks every request (403 handled), the hidden controls are a convenience.
+ * Removing (or leaving) clears the person's assignments, participations and teams in every project of the workspace
+ * (D-019a), so it is confirmed first; owning a project blocks it (422 `PROJECT_OWNER_NOT_MANAGER`, explained).
  */
 export function WorkspaceMembersSection({ workspace }: { workspace: Workspace }) {
   const { t } = useTranslation('workspace');
@@ -68,9 +73,15 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
   const [addOpened, { open: openAdd, close: closeAdd }] = useDisclosure(false);
   const [pendingChange, setPendingChange] = useState<RoleChange | null>(null);
   const [conflict, setConflict] = useState<RoleChange | null>(null);
+  // Kept while the dialog closes (focus return); `open` shows it. The dialog body is keyed by the member.
+  const [removal, setRemoval] = useState<{ member: WorkspaceMember; open: boolean } | null>(null);
+  const navigate = useNavigate();
   const members = useQuery(workspaceMembersQuery(workspace.id, { q, page: page - 1 }));
   const updateRole = useUpdateWorkspaceMemberRole(workspace.id);
+  const removeMember = useRemoveWorkspaceMember(workspace.id);
   const manage = canManageMembers(workspace);
+  // Nobody can be removed from (or leave) a PERSONAL workspace, so it has no actions column at all.
+  const withActions = workspace.type === 'TEAM';
 
   const updateListParams = (next: { q?: string; page?: number }) => {
     setSearchParams(
@@ -123,6 +134,31 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
       },
     });
   };
+
+  const confirmRemoval = async (member: WorkspaceMember) => {
+    const leaving = member.userId === me.id;
+    try {
+      await removeMember.mutateAsync(member.userId);
+    } catch (error) {
+      if (isApiError(error, 'ACCESS_DENIED') || isApiError(error, 'RESOURCE_NOT_FOUND')) {
+        await refreshWorkspace(queryClient, workspace.id).catch(() => undefined);
+      }
+      throw error;
+    }
+    setRemoval((current) => (current ? { ...current, open: false } : null));
+    if (leaving) {
+      notifySuccess(t('members.left', { name: workspace.name }));
+      // I can no longer read this workspace: once its page is gone, nothing of it stays in the cache either.
+      void Promise.resolve(navigate('/workspaces', { replace: true })).then(() =>
+        queryClient.removeQueries({ queryKey: workspaceKeys.detail(workspace.id) }),
+      );
+      return;
+    }
+    notifySuccess(t('members.removed', { name: member.displayName }));
+  };
+
+  const removalMember = removal?.member ?? null;
+  const leaving = removalMember?.userId === me.id;
 
   return (
     <Stack gap="md">
@@ -192,7 +228,7 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
       ) : (
         <>
           <Text size="sm">{t('members.total', { count: members.data.totalElements })}</Text>
-          <Table.ScrollContainer minWidth={560}>
+          <Table.ScrollContainer minWidth={withActions ? 640 : 560}>
             <Table striped verticalSpacing="xs">
               <Table.Caption>{t('members.tableCaption')}</Table.Caption>
               <Table.Thead>
@@ -201,6 +237,7 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
                   <Table.Th scope="col">{t('members.columnEmail')}</Table.Th>
                   <Table.Th scope="col">{t('members.columnRole')}</Table.Th>
                   <Table.Th scope="col">{t('members.columnJoinedAt')}</Table.Th>
+                  {withActions ? <Table.Th scope="col">{t('members.columnActions')}</Table.Th> : null}
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -213,6 +250,10 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
                     displayedRole={pendingChange?.userId === member.userId ? pendingChange.role : member.role}
                     busy={updateRole.isPending}
                     onChangeRole={(role) => changeRole({ userId: member.userId, role, version: member.version })}
+                    withActions={withActions}
+                    canRemove={member.userId !== me.id && canRemoveMember(workspace, member.role)}
+                    canLeave={member.userId === me.id}
+                    onRemove={() => setRemoval({ member, open: true })}
                   />
                 ))}
               </Table.Tbody>
@@ -247,6 +288,31 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
           notifySuccess(t('addMember.success', { name: member.displayName }));
         }}
       />
+      <ConfirmDialog
+        opened={removal?.open ?? false}
+        targetKey={removalMember?.userId ?? 'none'}
+        title={leaving ? t('leave.title') : t('removeMember.title')}
+        confirmLabel={leaving ? t('leave.submit') : t('removeMember.submit')}
+        danger
+        errorOverrides={{
+          PROJECT_OWNER_NOT_MANAGER: leaving ? 'workspace:leave.projectOwner' : 'workspace:removeMember.projectOwner',
+        }}
+        onClose={() => setRemoval((current) => (current ? { ...current, open: false } : null))}
+        onConfirm={() => (removalMember ? confirmRemoval(removalMember) : Promise.resolve())}
+        // The removed member's row (with the button that opened this) goes away; the section heading takes the focus.
+        focusAfterSuccess={() => document.getElementById('workspace-members-heading')}
+      >
+        {removalMember ? (
+          <Stack gap="xs">
+            <Text fw={700}>
+              {leaving
+                ? t('leave.confirm', { name: workspace.name })
+                : t('removeMember.confirm', { name: removalMember.displayName })}
+            </Text>
+            <Text size="sm">{leaving ? t('leave.consequences') : t('removeMember.consequences')}</Text>
+          </Stack>
+        ) : null}
+      </ConfirmDialog>
       <ConflictDialog
         opened={conflict !== null}
         reapplying={updateRole.isPending}
@@ -270,9 +336,25 @@ interface MemberRowProps {
   displayedRole: WorkspaceRole;
   busy: boolean;
   onChangeRole: (role: WorkspaceRole) => void;
+  /** Whether the table has the actions column (TEAM workspaces). */
+  withActions: boolean;
+  canRemove: boolean;
+  canLeave: boolean;
+  onRemove: () => void;
 }
 
-function MemberRow({ member, isMe, choices, displayedRole, busy, onChangeRole }: MemberRowProps) {
+function MemberRow({
+  member,
+  isMe,
+  choices,
+  displayedRole,
+  busy,
+  onChangeRole,
+  withActions,
+  canRemove,
+  canLeave,
+  onRemove,
+}: MemberRowProps) {
   const { t } = useTranslation('workspace');
   const { dateTime } = useFormatters();
 
@@ -305,6 +387,24 @@ function MemberRow({ member, isMe, choices, displayedRole, busy, onChangeRole }:
         )}
       </Table.Td>
       <Table.Td>{dateTime(member.joinedAt)}</Table.Td>
+      {withActions ? (
+        <Table.Td>
+          {canRemove ? (
+            <Button
+              size="compact-sm"
+              variant="default"
+              aria-label={t('members.removeFor', { name: member.displayName })}
+              onClick={onRemove}
+            >
+              {t('members.remove')}
+            </Button>
+          ) : canLeave ? (
+            <Button size="compact-sm" variant="default" onClick={onRemove}>
+              {t('members.leave')}
+            </Button>
+          ) : null}
+        </Table.Td>
+      ) : null}
     </Table.Tr>
   );
 }

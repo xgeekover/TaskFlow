@@ -17,5 +17,20 @@
   "timeZoneInvalid": "Choose a time zone from the list.",
   "workspaceNameRequired": "Enter a name.",
   "workspaceNameTooLong": "The name must be at most {{workspaceNameMax}} characters.",
-  "workspaceDescriptionTooLong": "The description must be at most {{workspaceDescriptionMax}} characters."
+  "workspaceDescriptionTooLong": "The description must be at most {{workspaceDescriptionMax}} characters.",
+  "projectNameRequired": "Enter a name.",
+  "projectNameTooLong": "The name must be at most {{projectNameMax}} characters.",
+  "projectDescriptionTooLong": "The description must be at most {{projectDescriptionMax}} characters.",
+  "teamNameRequired": "Enter a name.",
+  "teamNameTooLong": "The name must be at most {{teamNameMax}} characters.",
+  "teamDescriptionTooLong": "The description must be at most {{teamDescriptionMax}} characters.",
+  "taskTitleRequired": "Enter a title.",
+  "taskTitleTooLong": "The title must be at most {{taskTitleMax}} characters.",
+  "taskDescriptionTooLong": "The description must be at most {{taskDescriptionMax}} characters.",
+  "participantsTooMany": "A task can have at most {{taskParticipantsMax}} participants.",
+  "dateInvalid": "Enter a valid date.",
+  "scheduleOrder": "The due date must be on or after the start date.",
+  "memberRequired": "Choose a member.",
+  "teamRequired": "Choose a team.",
+  "ownerRequired": "Choose the new owner."
 }

@@ -20,7 +20,8 @@
     "cancel": "Cancel",
     "close": "Close",
     "retry": "Try again",
-    "goHome": "Go to dashboard"
+    "goHome": "Go to dashboard",
+    "clear": "Clear"
   },
   "conflict": {
     "title": "Changed somewhere else first",

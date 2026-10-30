@@ -680,7 +680,7 @@ paths:
         - 그 사람이 어떤 프로젝트의 소유자면 422 `PROJECT_OWNER_NOT_MANAGER` — 먼저 그 프로젝트의 소유권을 다른 MANAGER 에게
           넘긴다(D-019b). 소유자는 항상 명시적 MANAGER 이므로 이 연쇄 제거로 MANAGER 가 없는 프로젝트가 생기지 않는다.
         Phase 3 에 구현한다 — 프로젝트 연쇄 처리가 필요하기 때문이다(FR-008 "Phase 2, 3").
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -710,7 +710,7 @@ paths:
       description: |
         워크스페이스 구성원 누구나 조회한다. 워크스페이스당 팀은 최대 200개(D-048 A-23)라 페이지 없이 `{items}`(최대 200건).
         정렬(고정): 이름 오름차순 → `id`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -735,7 +735,7 @@ paths:
         권한 `OWNER`·`ADMIN`. PERSONAL 워크스페이스에는 팀을 만들 수 없다(422 `PERSONAL_WORKSPACE_RESTRICTED`).
         팀은 조직·그룹핑 단위일 뿐 접근 권한을 주지 않는다(D-013). 워크스페이스당 팀 최대 200개 → 넘으면 422 `LIMIT_EXCEEDED`
         (D-048 A-23 — 팀은 삭제·보관하지 않으므로 모든 팀이 센다, D-044).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -778,7 +778,7 @@ paths:
       description: |
         이름·설명을 바꾼다. 권한 `OWNER`·`ADMIN`.
         `version` 필수(D-041 C-01). 팀은 MVP 에서 삭제·보관하지 않는다(이름·설명 변경과 구성원 관리만 — D-044).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -821,7 +821,7 @@ paths:
       description: |
         워크스페이스 구성원 누구나 조회한다. 팀 구성원은 같은 워크스페이스의 구성원이므로 워크스페이스 구성원 상한(1,000명 —
         D-048 A-23)에 묶여 페이지 없이 `{items}`(최대 1,000건). 정렬(고정): 표시 이름 오름차순 → 사용자 `id`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -845,7 +845,7 @@ paths:
       description: |
         권한 `OWNER`·`ADMIN`. 대상은 같은 워크스페이스의 구성원이어야 한다(422 `NOT_WORKSPACE_MEMBER`).
         이미 팀 구성원이면 409 `MEMBER_ALREADY_EXISTS`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -890,7 +890,7 @@ paths:
       operationId: removeTeamMember
       summary: 팀 구성원 제거
       description: 권한 `OWNER`·`ADMIN`. 팀 소속만 해제하며 프로젝트 멤버십에는 영향이 없다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -917,7 +917,7 @@ paths:
         접근 제한은 SQL 에서 먼저 건다. 기본은 보관되지 않은 프로젝트(`archived=false`), `archived=true` 면 보관된 것만.
         항목마다 Task 집계(`taskCounts`)가 들어 있어 진행률 표시에 추가 호출이 필요 없다(통합 대시보드의 "프로젝트 진행률"도 이 API).
         `workspaceId` 가 접근할 수 없는 워크스페이스면 404.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -955,7 +955,7 @@ paths:
         프로젝트 설정(`enforceTransitions=false`)을 만든다.
         - `teamId` 는 같은 워크스페이스의 팀이어야 한다 → 422 `TEAM_NOT_IN_WORKSPACE`.
         - `startDate ≤ dueDate` → 위반 시 422 `INVALID_SCHEDULE`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1000,7 +1000,7 @@ paths:
       description: |
         접근할 수 있어야 한다(아니면 404). 보관된 프로젝트도 조회할 수 있다(읽기 전용).
         `myRole` 은 유효 역할(명시적 역할 또는 워크스페이스 `OWNER`·`ADMIN` 의 암묵적 `MANAGER`) — 화면의 버튼 활성화에 쓴다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1026,7 +1026,7 @@ paths:
         - `teamId` → 422 `TEAM_NOT_IN_WORKSPACE`, 일정 → 422 `INVALID_SCHEDULE`(변경 후 값 기준).
         - `ownerId`(소유권 이전): 새 소유자는 이 프로젝트의 명시적 `MANAGER` 구성원이어야 한다 → 아니면 422
           `PROJECT_OWNER_NOT_MANAGER`(D-019b). 이전 소유자의 역할은 그대로다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1072,7 +1072,7 @@ paths:
       description: |
         권한 `MANAGER`. `version` 필수. 보관된 프로젝트는 읽기 전용이 되고(그 아래 모든 쓰기 → 409 `PROJECT_ARCHIVED`)
         기본 목록·보드·대시보드 집계에서 빠진다(D-018). 이미 보관돼 있으면 변경 없이 200(멱등). 감사 로그(D-027).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1113,7 +1113,7 @@ paths:
       operationId: restoreProject
       summary: 프로젝트 복원
       description: 권한 `MANAGER`. `version` 필수. 보관되지 않은 프로젝트면 변경 없이 200(멱등). 감사 로그(D-027).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1158,7 +1158,7 @@ paths:
         암묵적 `MANAGER` 권한은 목록에 나타나지 않는다(그들을 담당자로 지정하려면 명시적으로 추가해야 한다 — D-019·D-020).
         담당자·참여자·USER 필드 선택기의 후보 목록으로 쓴다. 프로젝트 구성원은 최대 1,000명(D-048 A-23)이라 페이지 없이
         `{items}`(최대 1,000건). 정렬(고정): 표시 이름 오름차순 → 사용자 `id`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1184,7 +1184,7 @@ paths:
         PERSONAL 워크스페이스의 프로젝트는 소유자 1인만 구성원이다 → 422 `PERSONAL_WORKSPACE_RESTRICTED`(FR-031).
         이미 구성원이면 409 `MEMBER_ALREADY_EXISTS`. 프로젝트 구성원 최대 1,000명 → 넘으면 422 `LIMIT_EXCEEDED`(D-048 A-23).
         감사 로그(D-027).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1235,7 +1235,7 @@ paths:
         - 프로젝트 구성원 최대 1,000명(D-048 A-23): 새로 추가될 사람까지 더해 1,000명을 넘으면 **아무도 추가하지 않고**
           422 `LIMIT_EXCEEDED`(일부만 추가하지 않는다).
         - 한 트랜잭션. 추가된 사람마다 감사 로그(D-027).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1286,7 +1286,7 @@ paths:
         - `version` 필수(구성원 행의 version — D-041 C-01).
         - `VIEWER` 로 강등하면 그 사람이 담당자인 Task 의 배정을 같은 트랜잭션에서 해제한다(보관된 Task 포함, 활동 이력
           `cause = ROLE_CHANGED` — D-044). 담당자는 `MANAGER`/`MEMBER` 만(D-020).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1332,7 +1332,7 @@ paths:
         ④ 구성원을 삭제한다. 바뀐 Task 마다 `version` 증가·활동 이력(`cause = MEMBER_REMOVED`), 그리고 감사 로그.
         - 프로젝트 소유자는 제거·탈퇴할 수 없다 → 422 `PROJECT_OWNER_NOT_MANAGER`(먼저 `PATCH /projects/{projectId}` 의 `ownerId` 로
           소유권을 다른 MANAGER 에게 넘긴다 — D-019b).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []
@@ -1367,7 +1367,7 @@ paths:
         기본은 활성 상태만, `includeArchived=true` 면 보관된 상태도 포함(보관된 Task·활동 이력 표시용 — 보관된 상태의 개수는 제한하지 않는다).
         정렬(고정): 활성 상태 먼저 → `position` 오름차순 → `id`.
         Phase 3 에서 Task 폼의 상태 선택에 필요해 먼저 구현한다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
         - sessionCookie: []

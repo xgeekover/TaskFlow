@@ -18,7 +18,18 @@
   - P2-T03 E2E-01·03 + 실제 스택 E2E 체계 + CI e2e 잡(GitHub 미실행), 상한 대조 테스트
   - P2-T04 보안 검토: CRITICAL/HIGH 0, LOW 3(S-01 수정, S-02·S-03 수용) — `docs/development/security-review.md`
   - P2-T05 수정 라운드(Queen): 명도 대비 테마 수정(D-054), S-01 수정, 구성원 추가 거부 감사(D-053) — 각각 가드 깨뜨려 보기 확인
-- **Phase 3 (프로젝트·Task)** — 다음
+- **Phase 3 (프로젝트·Task)** — 진행 중 (카드: `implementation-plan.md` §5B)
+  - ✅ **P3-T01 백엔드**(미커밋): project 11·team 6·`listWorkflowStatuses`·`removeWorkspaceMember` = 19 오퍼레이션 `implemented`(계약 누적 35/88), **가입 연쇄 완성**(PERSONAL 워크스페이스 → 기본 프로젝트 "내 할 일"/"My Tasks" → 기본 상태 4종, 한 트랜잭션). Queen 재실행 `./gradlew clean build` **473 테스트 통과**(2026-10-26). ⚠ 가드를 깨뜨려 본 뒤 최종 검증은 반드시 `clean`(같은 길이 패치 원복 시 mtime 이 같아 Gradle 이 옛 클래스를 씀)
+  - ✅ **P3-T03 프런트**(미커밋): 프로젝트 목록(`/workspaces/:id/projects`)·생성·상세 탭(개요/구성원/설정 — 소유권 이전·보관/복원·팀 일괄 추가·VIEWER 강등 확인), Task 상세(`/tasks/:taskId`, 변경 필드만 `version` 과 PATCH·409 `ConflictDialog`·참여자 PUT·하위 업무·보관/복원), 워크스페이스 구성원 제거·탈퇴·팀 섹션, 개인 "내 할 일" 빠른 추가. 작업자 보고: lint 0·typecheck 0·**test 318**·build 성공(**Queen 미재실행**, 실제 백엔드 미연동 — task API 는 P3-T02).
+    - E2E 작업자(P3-T04) 메모: 접근 이름 목록은 작업자 보고 기준(예: "새 프로젝트", "새 업무", "내 할 일"→"할 일 추가", 탭 "개요/구성원/설정"). E2E-04 의 세 단계(비구성원 D 추가·소유자 강등·비MANAGER 에게 이전)는 UI 가 선택지를 주지 않으므로 API 헬퍼로 보내거나 "UI 가 제공하지 않음"을 단언.
+    - 계약 공백(제안): 개인 기본 프로젝트 표지가 없어 "개인 워크스페이스의 가장 오래된 활성 프로젝트"로 판정 중 → `CurrentUser.defaultProjectId` 또는 `Project.isDefault` 추가 검토. 부모 Task 선택기 없음(최상위 필터·검색이 Phase 5). 화면 전환 시 h1 초점(NFR-083) 미구현.
+  - ⏭ **P3-T02 백엔드 task** — 다음. P3-T01 이 내놓은 공개 API(정확한 시그니처는 코드가 정본):
+    - `project.application.ProjectAccessService`: `requireRead`(404) · `requireRole(user, project, ProjectRole)`(404/403) · `requireWritable(…)`(MANDATORY: 404→403→프로젝트 행 공유 잠금→재판정→409 `PROJECT_ARCHIVED`; 같은 트랜잭션에서 배타 잠금이 필요하면 **먼저** `lockForUpdate`) · `accessibleProjectIds` · `explicitRole` · `isAssignable`(명시 MANAGER/MEMBER) · `explicitMemberIds`(참여 자격). `ProjectAccess`·`ProjectRole`(`canBeAssignee()`)
+    - 이벤트(동기·같은 트랜잭션): `ProjectMemberRemoving(projectId, userId, actorId)` — 멤버십 삭제 **직전**, 보관 프로젝트 포함 → task 가 배정 해제·참여 삭제(보관 Task 포함, `cause=MEMBER_REMOVED`); `ProjectMemberRoleChanged(projectId, userId, oldRole, newRole, actorId)` — VIEWER 로 바뀌면 task 가 배정 해제(`cause=ROLE_CHANGED`); `ProjectCreated`
+    - 조회 SPI(task 가 구현): `project.application.spi.ProjectTaskStatistics#countsByProject(ids, today)`, `workflow.application.spi.StatusUsageLookup#activeTaskCountsByStatus(projectId)`
+    - `workflow.application.WorkflowQueryService`: `defaultStatus(projectId)`, `requireActiveStatus(projectId, statusId)`(422 `INVALID_STATUS`, 상태 행 공유 잠금 — Task 행보다 먼저)
+    - ⚠ P3-T02 전까지는 담당·참여 Task 가 있는 구성원 제거가 FK 1451 로 500 — task 모듈의 Removing 구독으로 해소. 같은 값 PATCH 의 version 처리 불일치(Phase 2 `WorkspaceService.update` 는 올림)도 P3-T02 에서 맞춘다(D-055)
+  - 이후 P3-T04 E2E(E2E-02·04·06·12, 전용 DB `taskflow_e2e`) ∥ P3-T05 보안 → P3-T06 게이트·커밋
 
 ### Phase 2 게이트 (원본 §11 + 카드) — Queen 직접 재실행
 | 기준 | 결과 |

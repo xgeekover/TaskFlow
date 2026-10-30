@@ -1,0 +1,42 @@
+{
+  "title": "Teams",
+  "description": "Teams group people. Being in a team grants no access to projects; teams make it quick to add several people to a project at once.",
+  "personalRestricted": "Teams can't be created in a personal workspace.",
+  "create": "Create team",
+  "listLabel": "Team list",
+  "empty": "No teams yet.",
+  "manageHint": "Only owners and admins can create and change teams.",
+  "memberCount_one": "{{count}} team member",
+  "memberCount_other": "{{count}} team members",
+  "noDescription": "No description.",
+  "edit": "Edit",
+  "editFor": "Edit {{name}}",
+  "members": "Team members",
+  "membersFor": "Members of {{name}}",
+  "form": {
+    "createTitle": "Create team",
+    "editTitle": "Edit team",
+    "name": "Name",
+    "description": "Description",
+    "descriptionHint": "Optional (up to {{teamDescriptionMax}} characters).",
+    "submitCreate": "Create",
+    "created": "Team '{{name}}' created.",
+    "saved": "Team details saved.",
+    "limitExceeded": "A workspace can have at most {{teamsPerWorkspaceMax}} teams."
+  },
+  "memberDialog": {
+    "title": "Members of {{name}}",
+    "listLabel": "Team member list",
+    "empty": "This team has no members.",
+    "picker": "Member to add",
+    "pickerHint": "Only members of this workspace can join a team.",
+    "pickerPlaceholder": "Name or email",
+    "nothingFound": "No one left to add",
+    "add": "Add team member",
+    "added": "{{name}} joined the team.",
+    "remove": "Remove",
+    "removeFor": "Remove {{name}} from the team",
+    "removed": "{{name}} left the team.",
+    "readOnly": "Only owners and admins can manage team members."
+  }
+}

@@ -11,6 +11,7 @@ import { LIMITS } from '@/lib/limits';
 interface Schema {
   minLength?: number;
   maxLength?: number;
+  maxItems?: number;
   description?: string;
   properties?: Record<string, Schema>;
 }
@@ -42,7 +43,11 @@ function property(schemaName: string, propertyName: string): Schema {
   return found;
 }
 
-function constraint(schemaName: string, propertyName: string, keyword: 'minLength' | 'maxLength'): number | undefined {
+function constraint(
+  schemaName: string,
+  propertyName: string,
+  keyword: 'minLength' | 'maxLength' | 'maxItems',
+): number | undefined {
   return property(schemaName, propertyName)[keyword];
 }
 
@@ -119,6 +124,43 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | undefined)[]> = {
   ],
   workspaceMembersMax: () => [
     stated(operation('addWorkspaceMember').description, /워크스페이스 구성원 최대 ([\d,]+)명/),
+  ],
+  projectNameMax: () => [
+    constraint('CreateProjectRequest', 'name', 'maxLength'),
+    constraint('UpdateProjectRequest', 'name', 'maxLength'),
+  ],
+  projectDescriptionMax: () => [
+    constraint('CreateProjectRequest', 'description', 'maxLength'),
+    constraint('UpdateProjectRequest', 'description', 'maxLength'),
+  ],
+  projectMembersMax: () => [
+    stated(operation('addProjectMember').description, /프로젝트 구성원 최대 ([\d,]+)명/),
+    stated(operation('addProjectMembersFromTeam').description, /프로젝트 구성원 최대 ([\d,]+)명/),
+  ],
+  teamNameMax: () => [
+    constraint('CreateTeamRequest', 'name', 'maxLength'),
+    constraint('UpdateTeamRequest', 'name', 'maxLength'),
+  ],
+  teamDescriptionMax: () => [
+    constraint('CreateTeamRequest', 'description', 'maxLength'),
+    constraint('UpdateTeamRequest', 'description', 'maxLength'),
+  ],
+  teamsPerWorkspaceMax: () => [stated(operation('createTeam').description, /워크스페이스당 팀 최대 ([\d,]+)개/)],
+  taskTitleMax: () => [
+    constraint('CreateTaskRequest', 'title', 'maxLength'),
+    constraint('UpdateTaskRequest', 'title', 'maxLength'),
+  ],
+  taskDescriptionMax: () => [
+    constraint('CreateTaskRequest', 'description', 'maxLength'),
+    constraint('UpdateTaskRequest', 'description', 'maxLength'),
+  ],
+  taskParticipantsMax: () => [
+    constraint('CreateTaskRequest', 'participantIds', 'maxItems'),
+    constraint('ReplaceTaskParticipantsRequest', 'participantIds', 'maxItems'),
+  ],
+  subtasksPerTaskMax: () => [
+    stated(operation('createTask').description, /하위 Task 는 최대 ([\d,]+)개/),
+    stated(operation('updateTask').description, /하위 Task\(보관된 것 포함\)가 ([\d,]+)개를 넘게/),
   ],
 };
 

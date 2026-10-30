@@ -17,5 +17,20 @@
   "timeZoneInvalid": "목록에 있는 시간대를 선택하세요.",
   "workspaceNameRequired": "이름을 입력하세요.",
   "workspaceNameTooLong": "이름은 {{workspaceNameMax}}자 이하여야 합니다.",
-  "workspaceDescriptionTooLong": "설명은 {{workspaceDescriptionMax}}자 이하여야 합니다."
+  "workspaceDescriptionTooLong": "설명은 {{workspaceDescriptionMax}}자 이하여야 합니다.",
+  "projectNameRequired": "이름을 입력하세요.",
+  "projectNameTooLong": "이름은 {{projectNameMax}}자 이하여야 합니다.",
+  "projectDescriptionTooLong": "설명은 {{projectDescriptionMax}}자 이하여야 합니다.",
+  "teamNameRequired": "이름을 입력하세요.",
+  "teamNameTooLong": "이름은 {{teamNameMax}}자 이하여야 합니다.",
+  "teamDescriptionTooLong": "설명은 {{teamDescriptionMax}}자 이하여야 합니다.",
+  "taskTitleRequired": "제목을 입력하세요.",
+  "taskTitleTooLong": "제목은 {{taskTitleMax}}자 이하여야 합니다.",
+  "taskDescriptionTooLong": "설명은 {{taskDescriptionMax}}자 이하여야 합니다.",
+  "participantsTooMany": "참여자는 최대 {{taskParticipantsMax}}명까지 지정할 수 있습니다.",
+  "dateInvalid": "올바른 날짜를 입력하세요.",
+  "scheduleOrder": "마감일은 시작일과 같거나 그 뒤여야 합니다.",
+  "memberRequired": "구성원을 선택하세요.",
+  "teamRequired": "팀을 선택하세요.",
+  "ownerRequired": "새 소유자를 선택하세요."
 }

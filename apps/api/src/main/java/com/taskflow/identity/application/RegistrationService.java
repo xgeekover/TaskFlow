@@ -27,8 +27,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>이메일 정규화 → 비밀번호 정책(400 {@code PASSWORD_POLICY_VIOLATION}) → 중복(409 {@code EMAIL_ALREADY_REGISTERED} —
  *       BCrypt 를 헛되이 계산하지 않게 미리 본다. 동시 가입 경쟁은 {@code uq_users__email} 이 막고 같은 409 가 된다).</li>
  *   <li>BCrypt 해시는 <b>트랜잭션 밖에서</b> 계산한다(D-044 — 수백 ms 동안 커넥션을 쥐지 않게).</li>
- *   <li>한 트랜잭션: {@code users} INSERT → {@link UserRegistered} 발행(같은 트랜잭션의 동기 리스너 — workspace 가 PERSONAL
- *       워크스페이스 + OWNER 멤버십을 만든다). 어느 단계든 실패하면 전부 롤백된다.</li>
+ *   <li>한 트랜잭션: {@code users} INSERT → {@link UserRegistered} 발행(같은 트랜잭션의 동기 리스너 연쇄 — workspace 가 PERSONAL
+ *       워크스페이스 + OWNER 멤버십 → project 가 기본 프로젝트("내 할 일"/"My Tasks", 소유자 = 명시적 MANAGER) → workflow 가 기본
+ *       상태 4종, D-053). 어느 단계든 실패하면 전부 롤백된다.</li>
  * </ol>
  * 자동 로그인(세션 생성·세션 ID·CSRF 교체)은 커밋 뒤 presentation 이 한다.
  */

@@ -41,6 +41,13 @@ export function formatTime(instant: Date, language: AppLanguage, timeZone?: stri
   return dateTimeFormat(language, { timeStyle: 'medium', timeZone }).format(instant);
 }
 
+/**
+ * A 0–1 ratio as a whole percentage in the UI language — `0.375` → `38%` (AC-325, A-08: rounded to an integer).
+ */
+export function formatPercent(ratio: number, language: AppLanguage): string {
+  return new Intl.NumberFormat(toIntlLocale(language), { style: 'percent', maximumFractionDigits: 0 }).format(ratio);
+}
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**

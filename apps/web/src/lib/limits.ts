@@ -23,6 +23,26 @@ export const LIMITS = {
   workspacesPerUserMax: 100,
   /** Members of one workspace (D-048 A-23). */
   workspaceMembersMax: 1000,
+  /** `CreateProjectRequest.name` / `UpdateProjectRequest.name`. */
+  projectNameMax: 100,
+  /** `CreateProjectRequest.description` / `UpdateProjectRequest.description`. */
+  projectDescriptionMax: 5000,
+  /** Explicit members of one project (D-048 A-23). */
+  projectMembersMax: 1000,
+  /** `CreateTeamRequest.name` / `UpdateTeamRequest.name`. */
+  teamNameMax: 100,
+  /** `CreateTeamRequest.description` / `UpdateTeamRequest.description`. */
+  teamDescriptionMax: 1000,
+  /** Teams of one workspace — teams are never deleted, so every team counts (D-048 A-23, D-044). */
+  teamsPerWorkspaceMax: 200,
+  /** `CreateTaskRequest.title` / `UpdateTaskRequest.title`. */
+  taskTitleMax: 200,
+  /** `CreateTaskRequest.description` / `UpdateTaskRequest.description`. */
+  taskDescriptionMax: 20000,
+  /** `participantIds` of a task (D-047: 50, the contract's `maxItems`). */
+  taskParticipantsMax: 50,
+  /** Subtasks of one parent task, archived ones included (D-049). */
+  subtasksPerTaskMax: 200,
 } as const;
 
 /** Interpolation values available to every validation and error message. */

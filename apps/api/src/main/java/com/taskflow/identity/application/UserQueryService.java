@@ -70,6 +70,6 @@ public class UserQueryService {
     }
 
     private static UserSummary summary(User user) {
-        return new UserSummary(user.id(), user.email(), user.displayName(), user.language());
+        return new UserSummary(user.id(), user.email(), user.displayName(), user.language(), user.timeZone());
     }
 }

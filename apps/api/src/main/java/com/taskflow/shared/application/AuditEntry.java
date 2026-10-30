@@ -35,6 +35,11 @@ public record AuditEntry(AuditEventType eventType, UUID actorId, UUID workspaceI
         return new AuditEntry(eventType, actorId, workspace, projectId, targetType, targetId, details);
     }
 
+    /** 프로젝트 범위 이벤트(구성원·보관 — 스키마 명세 §2.5 "구성원·프로젝트 범위 이벤트는 {@code project_id} 도 채운다"). */
+    public AuditEntry inProject(UUID project) {
+        return new AuditEntry(eventType, actorId, workspaceId, project, targetType, targetId, details);
+    }
+
     public AuditEntry target(AuditTargetType type, UUID id) {
         return new AuditEntry(eventType, actorId, workspaceId, projectId, type, id, details);
     }

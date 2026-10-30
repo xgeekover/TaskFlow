@@ -108,6 +108,22 @@
 - 병렬: P2-T01 ∥ P2-T02(디렉터리 분리). 이어서 P2-T03 ∥ P2-T04. 결함은 원 작업자에게 되돌린다.
 - Phase 2 게이트(원본 §11): 인증·인가 테스트 통과 · 다른 워크스페이스 데이터 접근 차단 · 세션 보안 및 CSRF 검증 · DB 통합 테스트 통과 (+ E2E-01·03, 계약 게이트 ③·P-20).
 
+## 5B. Phase 3 작업 카드 (프로젝트·Task) — 2026-10-25 상세화
+
+대상 오퍼레이션 26개(계약 `x-taskflow-phase: 3`): project 11(`listProjects`, `createProject`, `getProject`, `updateProject`, `archiveProject`, `restoreProject`, `listProjectMembers`, `addProjectMember`, `addProjectMembersFromTeam`, `updateProjectMember`, `removeProjectMember`) · task 7(`listTasks`, `createTask`, `getTask`, `updateTask`, `archiveTask`, `restoreTask`, `replaceTaskParticipants`) · team 6(`listTeams`, `createTeam`, `updateTeam`, `listTeamMembers`, `addTeamMember`, `removeTeamMember`) · workflow 1(`listWorkflowStatuses` — 읽기 전용, 상태 편집은 Phase 4) · workspace 1(`removeWorkspaceMember`).
+
+| ID | 목표 | 담당 | 선행 | 수정 가능 | 완료 조건 |
+|---|---|---|---|---|---|
+| P3-T01 | 백엔드 project·team·workflow(시드·목록)·워크스페이스 구성원 제거: 프로젝트 CRUD·보관/복원·소유권 이전(D-019b), 프로젝트/팀 구성원(상한·역할·VIEWER 강등 시 배정 해제), **가입 연쇄 완성**(`WorkspaceCreated` → 기본 프로젝트 → `ProjectCreated` → 기본 상태 4종, D-053), 구성원 제거 이벤트(`…Removing` — Task 정리는 P3-T02 가 구독), `ProjectAccessService`(유효 역할: 명시 멤버십 + 워크스페이스 OWNER/ADMIN 의 암묵 MANAGER) | backend-engineer | Phase 2 | `apps/api/**`(마이그레이션 제외), 계약의 해당 오퍼레이션 `x-taskflow-status` 만 | `./gradlew build` 녹색, 오퍼레이션별 정상·오류·권한·IDOR 테스트 |
+| P3-T02 | 백엔드 task: 생성·조회·수정·보관/복원(하위 연쇄 D-018)·참여자 교체·목록(필터·정렬·페이지), 하위 Task 깊이 1·상한 200, 담당자/참여자 검증(D-020), 상태 카테고리 사본·`completed_at`(P-02), 활동 이력(`cause`·설명 값 null), 낙관적 잠금, 구성원 제거 이벤트 구독(배정 해제·참여 삭제·보관 Task 포함), 사용자 정의 필드 값은 Phase 4 전까지 "필드 없음"으로 처리(제출 시 `CUSTOM_FIELD_NOT_IN_PROJECT`) | backend-engineer | P3-T01 | 같음 | 같음 + 동시성 테스트(버전 충돌) |
+| P3-T03 | 프런트: 프로젝트 목록·생성·상세(개요 + 간단 Task 목록)·구성원 관리·보관/복원·소유권 이전, 팀 관리, 워크스페이스 구성원 제거, Task 생성·상세·편집(담당자·참여자·우선순위·일정·하위 Task·보관/복원)·409 충돌 UI, 개인 Todo 빠른 추가 | frontend-engineer | Phase 2 | `apps/web/**`(e2e 제외) | 4명령 통과, RTL 테스트 |
+| P3-T04 | E2E-02(개인 Todo)·E2E-04(프로젝트·구성원)·E2E-06(Task·담당자)·E2E-12(권한 없는 접근) + **E2E 전용 DB `taskflow_e2e`**(런처가 멱등 생성, P-10) | qa-engineer | P3-T02, P3-T03 | `apps/web/e2e/**`, `playwright.config.ts`, E2E 스크립트, `ci.yml` e2e 잡 | `npm run e2e` 전체 통과(재시도 0), axe 0 |
+| P3-T05 | 보안 검토: 프로젝트·Task IDOR, 역할(VIEWER/MEMBER/MANAGER·암묵 MANAGER), 참여자 ≠ 권한, 구성원 제거 후 접근 차단, 보관 읽기 전용 | security-reviewer | P3-T02 | `com.taskflow.security`, `security-review.md` | CRITICAL/HIGH 0 |
+| P3-T06 | 통합 검증·게이트·문서·커밋 | Queen | 전부 | Queen 소유 | 원본 §11 Phase 3 기준 |
+
+- 병렬: P3-T01 ∥ P3-T03 → P3-T02(∥ P3-T03 계속) → P3-T04 ∥ P3-T05 → 수정 → P3-T06.
+- Phase 3 게이트(원본 §11): 도메인 규칙 테스트 통과 · 잘못된 프로젝트 참조 차단 · 담당자 및 참여자 검증 · 동시 수정 충돌 테스트 통과 (+ E2E-02·04·06·12, 가입 연쇄 완성).
+
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.
 

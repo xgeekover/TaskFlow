@@ -6,7 +6,20 @@ import koErrors from '@/i18n/ko/errors.json';
 import koPages from '@/i18n/ko/pages.json';
 
 import { installFakeApi, json } from '../support/fake-api';
-import { meAsMember, memberPage, PERSONAL_WORKSPACE, teamWorkspace, USER } from '../support/fixtures';
+import {
+  meAsMember,
+  meAsProjectMember,
+  memberPage,
+  PERSONAL_WORKSPACE,
+  personalProject,
+  project,
+  projectPage,
+  task,
+  taskPage,
+  teamWorkspace,
+  USER,
+  workflowStatuses,
+} from '../support/fixtures';
 import { renderRoute, withRootRoute } from '../test-utils';
 
 const PROJECT = '/projects/0192f5d0-0000-7000-8000-000000000002';
@@ -54,14 +67,11 @@ describe('routing', () => {
   it.each([
     ['/', koPages.dashboard.title, 7],
     ['/my-tasks', koPages.myTasks.title, 7],
-    [`/workspaces/${TEAM.id}/projects`, koPages.projects.title, 3],
-    [PROJECT, koPages.projectOverview.title, 3],
     [`${PROJECT}/list`, koPages.projectTaskList.title, 5],
     [`${PROJECT}/board`, koPages.projectBoard.title, 5],
     [`${PROJECT}/timeline`, koPages.projectTimeline.title, 5],
     [`${PROJECT}/milestones`, koPages.projectMilestones.title, 5],
     [`${PROJECT}/settings/fields`, koPages.projectFieldSettings.title, 4],
-    ['/tasks/0192f5d0-0000-7000-8000-000000000003', koPages.taskDetail.title, 3],
     ['/notifications', koPages.notifications.title, 6],
   ])('registers %s for signed-in users', async (path, title, phase) => {
     installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
@@ -87,13 +97,51 @@ describe('routing', () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/workspaces/:workspaceId', json(TEAM));
     api.on('GET', '/workspaces/:workspaceId/members', json(memberPage([meAsMember()])));
+    api.on('GET', '/workspaces/:workspaceId/teams', json({ items: [] }));
     renderRoute(`/workspaces/${TEAM.id}`);
 
     expect(await screen.findByRole('heading', { level: 1, name: TEAM.name })).toBeInTheDocument();
   });
 
+  // Built in Phase 3: the project list, the project screen and the task screen.
+  it('registers /workspaces/:workspaceId/projects', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    api.on('GET', '/workspaces/:workspaceId', json(TEAM));
+    api.on('GET', '/projects', json(projectPage([])));
+    renderRoute(`/workspaces/${TEAM.id}/projects`);
+
+    expect(await screen.findByRole('heading', { level: 1, name: koPages.projects.title })).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+    expect(document.title).toBe(`${koPages.projects.title} · TaskFlow`);
+  });
+
+  it('registers /projects/:projectId', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/tasks', json(taskPage([])));
+    renderRoute(PROJECT);
+
+    expect(await screen.findByRole('heading', { level: 1, name: project().name })).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+    expect(document.title).toBe(`${project().name} · TaskFlow`);
+  });
+
+  it('registers /tasks/:taskId', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    api.on('GET', '/tasks/:taskId', json(task()));
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
+    api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+    renderRoute('/tasks/0192f5d0-0000-7000-8000-000000000003');
+
+    expect(await screen.findByRole('heading', { level: 1, name: task().title })).toBeInTheDocument();
+    expect(document.title).toBe(`${task().title} · TaskFlow`);
+  });
+
   it('sends /projects to the project list of the current workspace (FR-011)', async () => {
-    installFakeApi();
+    const api = installFakeApi();
+    api.on('GET', '/workspaces/:workspaceId', json(PERSONAL_WORKSPACE));
+    api.on('GET', '/projects', json(projectPage([personalProject()])));
     const { router } = renderRoute('/projects');
 
     expect(await screen.findByRole('heading', { level: 1, name: koPages.projects.title })).toBeInTheDocument();

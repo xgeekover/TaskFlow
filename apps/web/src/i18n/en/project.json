@@ -1,0 +1,196 @@
+{
+  "status": {
+    "PLANNED": "Planned",
+    "ACTIVE": "Active",
+    "ON_HOLD": "On hold",
+    "COMPLETED": "Completed",
+    "CANCELLED": "Cancelled"
+  },
+  "role": {
+    "MANAGER": "Manager",
+    "MEMBER": "Member",
+    "VIEWER": "Viewer"
+  },
+  "statusLabel": "Status: {{status}}",
+  "myRole": "My role: {{role}}",
+  "ownerLabel": "Owner: {{name}}",
+  "teamLabel": "Team: {{name}}",
+  "memberCount_one": "{{count}} member",
+  "memberCount_other": "{{count}} members",
+  "archivedBadge": "Archived",
+  "period": {
+    "label": "Period",
+    "range": "{{start}} – {{due}}",
+    "from": "From {{start}}",
+    "until": "Until {{due}}",
+    "none": "No dates"
+  },
+  "progress": {
+    "label": "Progress",
+    "value": "{{percent}}%",
+    "none": "—",
+    "noneHint": "There are no tasks to measure progress with (cancelled tasks don't count)."
+  },
+  "counts": {
+    "title": "Tasks",
+    "total": "Total",
+    "notStarted": "Not started",
+    "inProgress": "In progress",
+    "done": "Done",
+    "cancelled": "Cancelled",
+    "overdue": "Overdue",
+    "dueSoon": "Due soon",
+    "summary": "Tasks: {{total}} · Done: {{done}}"
+  },
+  "form": {
+    "name": "Name",
+    "description": "Description",
+    "descriptionHint": "Optional (up to {{projectDescriptionMax}} characters).",
+    "status": "Status",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "team": "Team",
+    "teamNone": "No team",
+    "teamHint": "Teams are for grouping only; they grant no access."
+  },
+  "list": {
+    "description": "The projects you can see in {{workspace}}.",
+    "viewLabel": "Projects to show",
+    "viewActive": "Active projects",
+    "viewArchived": "Archived projects",
+    "emptyTitle": "No projects yet",
+    "emptyDescription": "Create a project to start managing your work.",
+    "emptyArchived": "There are no archived projects.",
+    "pagination": "Project list pages",
+    "total_one": "{{count}} project in total",
+    "total_other": "{{count}} projects in total"
+  },
+  "create": {
+    "open": "New project",
+    "title": "New project",
+    "ownerNote": "You will be the owner and a manager of the project.",
+    "submit": "Create",
+    "success": "Project '{{name}}' created."
+  },
+  "detail": {
+    "breadcrumbs": "Project location",
+    "tabsLabel": "Project screens",
+    "tabs": {
+      "overview": "Overview",
+      "members": "Members",
+      "settings": "Settings"
+    },
+    "archivedBanner": "This project is archived (read-only).",
+    "archivedAt": "Archived {{time}}",
+    "restore": "Restore",
+    "restored": "Project restored.",
+    "description": "Description",
+    "noDescription": "No description.",
+    "summaryTitle": "Summary",
+    "views": "Other views",
+    "viewList": "Task list",
+    "viewBoard": "Kanban board",
+    "viewTimeline": "Timeline",
+    "viewMilestones": "Milestones",
+    "viewFields": "Custom fields"
+  },
+  "members": {
+    "title": "Members",
+    "add": "Add member",
+    "addFromTeam": "Add from team",
+    "tableCaption": "Project member list",
+    "columnName": "Name",
+    "columnEmail": "Email",
+    "columnRole": "Role",
+    "columnJoinedAt": "Joined",
+    "columnActions": "Actions",
+    "you": "You",
+    "ownerBadge": "Owner",
+    "roleFor": "Role of {{name}}",
+    "roleChanged": "{{name}} is now '{{role}}'.",
+    "remove": "Remove",
+    "removeFor": "Remove {{name}}",
+    "leave": "Leave",
+    "removed": "{{name}} was removed from the project.",
+    "left": "You left the project.",
+    "ownerHint": "The owner's role can't be changed and the owner can't be removed. First hand ownership to another manager in the Settings tab.",
+    "manageHint": "Only project managers can add members, change roles and remove members.",
+    "implicitHint": "Workspace owners and admins can manage this project without being members, but only members can be assigned tasks.",
+    "personalRestricted": "A project in a personal workspace has only you as its member.",
+    "archivedHint": "The members of an archived project can't be changed.",
+    "total_one": "{{count}} member in total",
+    "total_other": "{{count}} members in total"
+  },
+  "addMember": {
+    "title": "Add member",
+    "member": "Workspace member",
+    "memberHint": "Search by name or email. Only members of this workspace can be added.",
+    "memberPlaceholder": "Name or email",
+    "nothingFound": "No one left to add",
+    "role": "Role",
+    "submit": "Add",
+    "success": "{{name}} was added to the project.",
+    "limitExceeded": "A project can have at most {{projectMembersMax}} members."
+  },
+  "addFromTeam": {
+    "title": "Add members from a team",
+    "team": "Team",
+    "noTeams": "This workspace has no teams. Create one on the workspace management screen.",
+    "role": "Role for the people added",
+    "roleHint": "People who are already members are skipped and keep their role.",
+    "submit": "Add team members",
+    "result": "Added {{added}}. Skipped {{skipped}} who were already members (their roles are unchanged).",
+    "limitExceeded": "Adding them would take the project over {{projectMembersMax}} members, so no one was added."
+  },
+  "roleChange": {
+    "viewerTitle": "Change to viewer",
+    "viewerConfirm": "Make {{name}} a viewer?",
+    "viewerConsequences": "Viewers can't be assignees, so every task assigned to this person (archived tasks included) becomes unassigned. Their participations stay.",
+    "viewerSubmit": "Change to viewer"
+  },
+  "removeMember": {
+    "title": "Remove member",
+    "confirm": "Remove {{name}} from this project?",
+    "consequences": "Tasks assigned to this person (archived tasks included) become unassigned, they are taken off every task's participants, and they can no longer see the project.",
+    "submit": "Remove"
+  },
+  "leave": {
+    "title": "Leave project",
+    "confirm": "Leave the project '{{name}}'?",
+    "consequences": "Your assignments are cleared, you are taken off every task's participants, and you can't see the project until someone adds you again.",
+    "submit": "Leave"
+  },
+  "settings": {
+    "infoTitle": "Project details",
+    "saved": "Project details saved.",
+    "archivedHint": "An archived project can't be changed. Restore it first.",
+    "ownerTitle": "Transfer ownership",
+    "ownerDescription": "The owner is always a manager of the project and can't be demoted or removed. Ownership can only go to another manager.",
+    "currentOwner": "Current owner: {{name}}",
+    "newOwner": "New owner",
+    "newOwnerHint": "Only managers of this project can be chosen.",
+    "noCandidates": "There is no other manager to hand ownership to. First add a manager or change a role in the Members tab.",
+    "transfer": "Transfer ownership",
+    "transferTitle": "Transfer ownership",
+    "transferConfirm": "Make {{name}} the owner?",
+    "transferConsequences": "The current owner stays a manager. The new owner can no longer be demoted or removed.",
+    "transferred": "{{name}} is now the owner.",
+    "archiveTitle": "Archive project",
+    "archiveDescription": "Archiving makes the project and all its tasks read-only and leaves them out of the default lists and dashboard totals. You can restore it at any time.",
+    "archive": "Archive project",
+    "archiveConfirm": "Archive the project '{{name}}'?",
+    "archiveSubmit": "Archive",
+    "archived": "Project archived.",
+    "restoreDescription": "This project is archived. Restore it to edit it again and show it in the default list."
+  },
+  "personalTodo": {
+    "title": "My to-dos",
+    "description": "Write things down as they come to mind. They go into your default project '{{project}}', assigned to you.",
+    "open": "See all to-dos",
+    "missingTitle": "There is no default project for your to-dos",
+    "missingDescription": "Create a default project in your personal workspace to start adding to-dos right away.",
+    "createDefault": "Create default project",
+    "defaultName": "My Tasks",
+    "created": "Default project '{{name}}' created."
+  }
+}

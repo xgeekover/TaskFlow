@@ -5,7 +5,10 @@ import enCommon from './en/common.json';
 import enErrors from './en/errors.json';
 import enNav from './en/nav.json';
 import enPages from './en/pages.json';
+import enProject from './en/project.json';
 import enSettings from './en/settings.json';
+import enTask from './en/task.json';
+import enTeam from './en/team.json';
 import enValidation from './en/validation.json';
 import enWorkspace from './en/workspace.json';
 import koApiErrors from './ko/apiErrors.json';
@@ -14,7 +17,10 @@ import koCommon from './ko/common.json';
 import koErrors from './ko/errors.json';
 import koNav from './ko/nav.json';
 import koPages from './ko/pages.json';
+import koProject from './ko/project.json';
 import koSettings from './ko/settings.json';
+import koTask from './ko/task.json';
+import koTeam from './ko/team.json';
 import koValidation from './ko/validation.json';
 import koWorkspace from './ko/workspace.json';
 
@@ -31,6 +37,9 @@ const ko = {
   auth: koAuth,
   workspace: koWorkspace,
   settings: koSettings,
+  project: koProject,
+  task: koTask,
+  team: koTeam,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -44,6 +53,9 @@ const en = {
   auth: enAuth,
   workspace: enWorkspace,
   settings: enSettings,
+  project: enProject,
+  task: enTask,
+  team: enTeam,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;

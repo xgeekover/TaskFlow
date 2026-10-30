@@ -74,3 +74,130 @@ export function InfoIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+/* Status categories: each has its own shape, so they are told apart without colour (NFR-084). */
+
+export function NotStartedIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="8" strokeDasharray="3 2.5" />
+    </StrokeIcon>
+  );
+}
+
+export function InProgressIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />
+    </StrokeIcon>
+  );
+}
+
+export function DoneIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="m8.5 12.5 2.5 2.5 4.5-5" />
+    </StrokeIcon>
+  );
+}
+
+export function CancelledIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="m9.5 9.5 5 5" />
+      <path d="m14.5 9.5-5 5" />
+    </StrokeIcon>
+  );
+}
+
+/* Priorities: arrow direction and count carry the level next to the text. */
+
+export function PriorityNoneIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 12h10" />
+    </StrokeIcon>
+  );
+}
+
+export function PriorityLowIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 10 5 5 5-5" />
+    </StrokeIcon>
+  );
+}
+
+export function PriorityMediumIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M7 9.5h10" />
+      <path d="M7 14.5h10" />
+    </StrokeIcon>
+  );
+}
+
+export function PriorityHighIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 14 5-5 5 5" />
+    </StrokeIcon>
+  );
+}
+
+export function PriorityUrgentIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 12 5-5 5 5" />
+      <path d="m7 17 5-5 5 5" />
+    </StrokeIcon>
+  );
+}
+
+export function ArchiveIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+      <path d="M5 8.5v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-10" />
+      <path d="M10 12.5h4" />
+    </StrokeIcon>
+  );
+}
+
+export function ClockIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5V12l3 2" />
+    </StrokeIcon>
+  );
+}
+
+export function StarIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z" />
+    </StrokeIcon>
+  );
+}
+
+export function LockIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="1.5" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    </StrokeIcon>
+  );
+}
+
+export function SubtaskIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M6 5v8a3 3 0 0 0 3 3h9" />
+      <path d="m15 13 3 3-3 3" />
+    </StrokeIcon>
+  );
+}

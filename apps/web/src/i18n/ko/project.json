@@ -1,0 +1,193 @@
+{
+  "status": {
+    "PLANNED": "계획",
+    "ACTIVE": "진행 중",
+    "ON_HOLD": "보류",
+    "COMPLETED": "완료",
+    "CANCELLED": "취소"
+  },
+  "role": {
+    "MANAGER": "관리자",
+    "MEMBER": "구성원",
+    "VIEWER": "열람자"
+  },
+  "statusLabel": "상태: {{status}}",
+  "myRole": "내 역할: {{role}}",
+  "ownerLabel": "소유자: {{name}}",
+  "teamLabel": "팀: {{name}}",
+  "memberCount_other": "구성원 {{count}}명",
+  "archivedBadge": "보관됨",
+  "period": {
+    "label": "기간",
+    "range": "{{start}} ~ {{due}}",
+    "from": "{{start}}부터",
+    "until": "{{due}}까지",
+    "none": "기간 미정"
+  },
+  "progress": {
+    "label": "진행률",
+    "value": "{{percent}}%",
+    "none": "—",
+    "noneHint": "진행률을 계산할 업무가 없습니다(취소된 업무는 계산에서 뺍니다)."
+  },
+  "counts": {
+    "title": "업무 현황",
+    "total": "전체",
+    "notStarted": "시작 전",
+    "inProgress": "진행 중",
+    "done": "완료",
+    "cancelled": "취소",
+    "overdue": "지연",
+    "dueSoon": "마감 임박",
+    "summary": "업무 {{total}}개 · 완료 {{done}}개"
+  },
+  "form": {
+    "name": "이름",
+    "description": "설명",
+    "descriptionHint": "선택 사항입니다(최대 {{projectDescriptionMax}}자).",
+    "status": "상태",
+    "startDate": "시작일",
+    "dueDate": "마감일",
+    "team": "팀",
+    "teamNone": "팀 없음",
+    "teamHint": "팀은 분류용이며 접근 권한을 주지 않습니다."
+  },
+  "list": {
+    "description": "{{workspace}}에서 내가 볼 수 있는 프로젝트입니다.",
+    "viewLabel": "표시할 프로젝트",
+    "viewActive": "활성 프로젝트",
+    "viewArchived": "보관된 프로젝트",
+    "emptyTitle": "아직 프로젝트가 없습니다",
+    "emptyDescription": "새 프로젝트를 만들어 업무를 관리해 보세요.",
+    "emptyArchived": "보관된 프로젝트가 없습니다.",
+    "pagination": "프로젝트 목록 페이지",
+    "total_other": "총 {{count}}개"
+  },
+  "create": {
+    "open": "새 프로젝트",
+    "title": "새 프로젝트",
+    "ownerNote": "만든 사람이 이 프로젝트의 소유자이자 관리자가 됩니다.",
+    "submit": "만들기",
+    "success": "'{{name}}' 프로젝트를 만들었습니다."
+  },
+  "detail": {
+    "breadcrumbs": "프로젝트 위치",
+    "tabsLabel": "프로젝트 화면",
+    "tabs": {
+      "overview": "개요",
+      "members": "구성원",
+      "settings": "설정"
+    },
+    "archivedBanner": "보관된 프로젝트입니다(읽기 전용).",
+    "archivedAt": "{{time}}에 보관됨",
+    "restore": "복원",
+    "restored": "프로젝트를 복원했습니다.",
+    "description": "설명",
+    "noDescription": "설명이 없습니다.",
+    "summaryTitle": "요약",
+    "views": "다른 보기",
+    "viewList": "업무 리스트",
+    "viewBoard": "칸반 보드",
+    "viewTimeline": "타임라인",
+    "viewMilestones": "마일스톤",
+    "viewFields": "사용자 정의 필드"
+  },
+  "members": {
+    "title": "구성원",
+    "add": "구성원 추가",
+    "addFromTeam": "팀에서 추가",
+    "tableCaption": "프로젝트 구성원 목록",
+    "columnName": "이름",
+    "columnEmail": "이메일",
+    "columnRole": "역할",
+    "columnJoinedAt": "참여일",
+    "columnActions": "작업",
+    "you": "나",
+    "ownerBadge": "소유자",
+    "roleFor": "{{name}}의 역할",
+    "roleChanged": "{{name}} 님의 역할을 '{{role}}'(으)로 바꿨습니다.",
+    "remove": "제거",
+    "removeFor": "{{name}} 제거",
+    "leave": "탈퇴",
+    "removed": "{{name}} 님을 프로젝트에서 제거했습니다.",
+    "left": "프로젝트에서 탈퇴했습니다.",
+    "ownerHint": "소유자는 역할을 바꾸거나 제거할 수 없습니다. 먼저 설정 탭에서 소유권을 다른 관리자에게 넘기세요.",
+    "manageHint": "구성원 추가·역할 변경·제거는 프로젝트 관리자만 할 수 있습니다.",
+    "implicitHint": "워크스페이스 소유자·관리자는 구성원이 아니어도 이 프로젝트를 관리할 수 있지만, 담당자가 되려면 구성원으로 추가되어야 합니다.",
+    "personalRestricted": "개인 워크스페이스의 프로젝트는 나만 구성원입니다.",
+    "archivedHint": "보관된 프로젝트의 구성원은 바꿀 수 없습니다.",
+    "total_other": "총 {{count}}명"
+  },
+  "addMember": {
+    "title": "구성원 추가",
+    "member": "워크스페이스 구성원",
+    "memberHint": "이름이나 이메일로 찾으세요. 이 워크스페이스의 구성원만 추가할 수 있습니다.",
+    "memberPlaceholder": "이름 또는 이메일",
+    "nothingFound": "추가할 수 있는 구성원이 없습니다",
+    "role": "역할",
+    "submit": "추가",
+    "success": "{{name}} 님을 프로젝트 구성원으로 추가했습니다.",
+    "limitExceeded": "프로젝트 구성원은 최대 {{projectMembersMax}}명까지입니다."
+  },
+  "addFromTeam": {
+    "title": "팀에서 구성원 추가",
+    "team": "팀",
+    "noTeams": "이 워크스페이스에 팀이 없습니다. 워크스페이스 관리 화면에서 팀을 만드세요.",
+    "role": "새로 추가되는 사람의 역할",
+    "roleHint": "이미 구성원인 사람은 건너뛰고 역할도 바꾸지 않습니다.",
+    "submit": "팀 구성원 추가",
+    "result": "{{added}}명을 추가했습니다. 이미 구성원인 {{skipped}}명은 역할을 그대로 두고 건너뛰었습니다.",
+    "limitExceeded": "추가하면 프로젝트 구성원이 {{projectMembersMax}}명을 넘으므로 아무도 추가하지 않았습니다."
+  },
+  "roleChange": {
+    "viewerTitle": "열람자로 변경",
+    "viewerConfirm": "{{name}} 님을 열람자로 바꿀까요?",
+    "viewerConsequences": "열람자는 담당자가 될 수 없어서, 이 사람이 담당한 업무(보관된 업무 포함)의 담당이 모두 해제됩니다. 참여자 지정은 그대로 남습니다.",
+    "viewerSubmit": "열람자로 변경"
+  },
+  "removeMember": {
+    "title": "구성원 제거",
+    "confirm": "{{name}} 님을 이 프로젝트에서 제거할까요?",
+    "consequences": "이 사람이 담당한 업무(보관된 업무 포함)의 담당이 해제되고 모든 업무의 참여자 목록에서 빠지며, 더 이상 이 프로젝트를 볼 수 없습니다.",
+    "submit": "제거"
+  },
+  "leave": {
+    "title": "프로젝트 탈퇴",
+    "confirm": "'{{name}}' 프로젝트에서 탈퇴할까요?",
+    "consequences": "내 담당이 해제되고 모든 업무의 참여자 목록에서 빠지며, 다시 추가되기 전까지 이 프로젝트를 볼 수 없습니다.",
+    "submit": "탈퇴"
+  },
+  "settings": {
+    "infoTitle": "프로젝트 정보",
+    "saved": "프로젝트 정보를 저장했습니다.",
+    "archivedHint": "보관된 프로젝트는 수정할 수 없습니다. 먼저 복원하세요.",
+    "ownerTitle": "소유권 이전",
+    "ownerDescription": "소유자는 항상 이 프로젝트의 관리자이며 강등하거나 제거할 수 없습니다. 소유권은 다른 관리자 구성원에게만 넘길 수 있습니다.",
+    "currentOwner": "현재 소유자: {{name}}",
+    "newOwner": "새 소유자",
+    "newOwnerHint": "이 프로젝트의 관리자 구성원만 고를 수 있습니다.",
+    "noCandidates": "소유권을 넘길 수 있는 다른 관리자가 없습니다. 먼저 구성원 탭에서 관리자를 추가하거나 역할을 바꾸세요.",
+    "transfer": "소유권 넘기기",
+    "transferTitle": "소유권 이전",
+    "transferConfirm": "{{name}} 님에게 소유권을 넘길까요?",
+    "transferConsequences": "넘긴 뒤에도 기존 소유자의 역할은 관리자로 남습니다. 새 소유자는 강등하거나 제거할 수 없게 됩니다.",
+    "transferred": "소유권을 {{name}} 님에게 넘겼습니다.",
+    "archiveTitle": "프로젝트 보관",
+    "archiveDescription": "보관하면 프로젝트와 모든 업무가 읽기 전용이 되고 기본 목록과 대시보드 집계에서 빠집니다. 언제든 복원할 수 있습니다.",
+    "archive": "프로젝트 보관",
+    "archiveConfirm": "'{{name}}' 프로젝트를 보관할까요?",
+    "archiveSubmit": "보관",
+    "archived": "프로젝트를 보관했습니다.",
+    "restoreDescription": "보관된 프로젝트입니다. 복원하면 다시 수정할 수 있고 기본 목록에 나타납니다."
+  },
+  "personalTodo": {
+    "title": "내 할 일",
+    "description": "떠오른 일을 바로 적어 두세요. 기본 프로젝트 '{{project}}'에 추가되고 담당자는 내가 됩니다.",
+    "open": "할 일 모두 보기",
+    "missingTitle": "할 일을 담을 기본 프로젝트가 없습니다",
+    "missingDescription": "개인 워크스페이스에 기본 프로젝트를 만들면 바로 할 일을 추가할 수 있습니다.",
+    "createDefault": "기본 프로젝트 만들기",
+    "defaultName": "내 할 일",
+    "created": "기본 프로젝트 '{{name}}'을(를) 만들었습니다."
+  }
+}

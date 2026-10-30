@@ -20,7 +20,8 @@
     "cancel": "취소",
     "close": "닫기",
     "retry": "다시 시도",
-    "goHome": "대시보드로 이동"
+    "goHome": "대시보드로 이동",
+    "clear": "지우기"
   },
   "conflict": {
     "title": "다른 곳에서 먼저 변경되었습니다",

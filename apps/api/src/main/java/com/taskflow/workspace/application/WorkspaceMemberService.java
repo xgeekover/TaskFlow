@@ -15,6 +15,7 @@ import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.workspace.application.WorkspaceViews.MemberPageQuery;
 import com.taskflow.workspace.application.WorkspaceViews.WorkspaceMemberView;
 import com.taskflow.workspace.application.WorkspaceViews.WorkspaceMembership;
+import com.taskflow.workspace.application.event.WorkspaceMemberRemoving;
 import com.taskflow.workspace.application.port.WorkspaceMemberRepository;
 import com.taskflow.workspace.application.port.WorkspaceRepository;
 import com.taskflow.workspace.domain.WorkspaceMember;
@@ -24,16 +25,17 @@ import com.taskflow.workspace.domain.WorkspaceType;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 워크스페이스 구성원 목록·추가·역할 변경 (계약 {@code listWorkspaceMembers}·{@code addWorkspaceMember}·
- * {@code updateWorkspaceMember}, D-013·D-013a·D-048 A-23).
+ * 워크스페이스 구성원 목록·추가·역할 변경·제거 (계약 {@code listWorkspaceMembers}·{@code addWorkspaceMember}·
+ * {@code updateWorkspaceMember}·{@code removeWorkspaceMember}, D-013·D-013a·D-019a·D-048 A-23).
  *
  * <p>쓰기는 <b>워크스페이스 행을 {@code FOR UPDATE} 로 잠근 뒤</b> 판정한다 — "OWNER 최소 1명"·구성원 1,000 같은 집합 불변식이 동시
- * 요청에서도 깨지지 않게(D-042, ADR-011 §3.4). 잠금 순서는 workspaces → users(추가되는 사용자의 소속 100 상한)다. 역할 판정은
- * 잠금 전(404·403 을 빨리)과 잠금 후(그 사이 행위자의 역할이 바뀌었을 수 있다) 두 번 한다.
+ * 요청에서도 깨지지 않게(D-042, ADR-011 §3.4). 잠금 순서는 workspaces → users(추가되는 사용자의 소속 100 상한) → projects(제거
+ * 연쇄 — overview §4.4)다. 역할 판정은 잠금 전(404·403 을 빨리)과 잠금 후(그 사이 행위자의 역할이 바뀌었을 수 있다) 두 번 한다.
  */
 @Service
 public class WorkspaceMemberService {
@@ -44,17 +46,19 @@ public class WorkspaceMemberService {
     private final UserQueryService users;
     private final RateLimiter rateLimiter;
     private final AuditLogService audit;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public WorkspaceMemberService(WorkspaceMemberRepository members, WorkspaceRepository workspaces,
             WorkspaceAccessService access, UserQueryService users, RateLimiter rateLimiter, AuditLogService audit,
-            Clock clock) {
+            ApplicationEventPublisher events, Clock clock) {
         this.members = members;
         this.workspaces = workspaces;
         this.access = access;
         this.users = users;
         this.rateLimiter = rateLimiter;
         this.audit = audit;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -155,6 +159,46 @@ public class WorkspaceMemberService {
                     .with("newRole", newRole.name()), origin);
         }
         return members.findView(workspaceId, targetUserId).orElseThrow();
+    }
+
+    /**
+     * 구성원 제거 또는 본인 탈퇴 (계약 {@code removeWorkspaceMember}, FR-008, D-019a·D-041 P-03). 판정 순서: 비구성원 404 →
+     * (다른 사람을 제거하면) MEMBER 403 → PERSONAL 422 → (워크스페이스 잠금) 다시 판정 → 대상이 구성원이 아니면 404 → 대상이 OWNER
+     * 인데 행위자가 OWNER 가 아니면 403(본인 탈퇴는 제외 — 요구사항 §4.1) → 마지막 OWNER 422 {@code LAST_OWNER_REQUIRED} →
+     * {@link WorkspaceMemberRemoving} 발행(같은 트랜잭션 — project 가 모든 프로젝트에서 구성원 제거 절차를 밟고, 그 사람이 프로젝트
+     * 소유자면 422 {@code PROJECT_OWNER_NOT_MANAGER} 로 전체를 거부한다. team 은 팀 멤버십을 지운다) → 멤버십 삭제 → 감사
+     * {@code WORKSPACE_MEMBER_REMOVED}. 어느 단계든 예외면 전부 롤백된다(AC-009).
+     */
+    @Transactional
+    public void remove(UUID actorId, UUID workspaceId, UUID targetUserId, RequestOrigin origin) {
+        boolean selfRemoval = actorId.equals(targetUserId);
+        WorkspaceMembership actor = selfRemoval ? access.requireMember(actorId, workspaceId)
+                : access.requireRole(actorId, workspaceId, WorkspaceRole.ADMIN);
+        if (actor.workspaceType() == WorkspaceType.PERSONAL) {
+            throw personalRestricted();
+        }
+        if (!workspaces.lockById(workspaceId)) {
+            throw WorkspaceAccessService.notFound();
+        }
+        actor = selfRemoval ? access.requireMember(actorId, workspaceId)
+                : access.requireRole(actorId, workspaceId, WorkspaceRole.ADMIN);
+        WorkspaceMember target = members.find(workspaceId, targetUserId).orElseThrow(() -> new DomainException(
+                ErrorCode.RESOURCE_NOT_FOUND, "Workspace member was not found."));
+        if (!selfRemoval && target.role() == WorkspaceRole.OWNER && actor.role() != WorkspaceRole.OWNER) {
+            throw new DomainException(ErrorCode.ACCESS_DENIED, "Only an owner can remove an owner.");
+        }
+        if (target.role() == WorkspaceRole.OWNER && members.countOwners(workspaceId) <= 1) {
+            throw new DomainException(ErrorCode.LAST_OWNER_REQUIRED, ErrorCode.LAST_OWNER_REQUIRED.defaultDetail());
+        }
+        events.publishEvent(new WorkspaceMemberRemoving(workspaceId, targetUserId, actorId));
+        if (!members.delete(workspaceId, targetUserId)) {
+            throw new IllegalStateException("워크스페이스 행을 잠근 뒤 확인한 멤버십이 사라졌다: " + workspaceId);
+        }
+        audit.record(AuditEntry.of(AuditEventType.WORKSPACE_MEMBER_REMOVED, actorId)
+                .inWorkspace(workspaceId)
+                .target(AuditTargetType.USER, targetUserId)
+                .with("role", target.role().name())
+                .with("selfRemoval", selfRemoval), origin);
     }
 
     /** 워크스페이스 행을 잠근 뒤 행위자의 역할을 다시 본다(잠금 전 판정과 잠금 사이에 바뀌었을 수 있다). */

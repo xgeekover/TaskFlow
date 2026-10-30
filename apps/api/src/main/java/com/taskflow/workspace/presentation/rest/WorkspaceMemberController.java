@@ -25,6 +25,7 @@ import java.util.UUID;
 import org.hibernate.validator.constraints.CodePointLength;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,7 +36,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 워크스페이스 구성원 (계약 {@code listWorkspaceMembers}·{@code addWorkspaceMember}·{@code updateWorkspaceMember}). */
+/**
+ * 워크스페이스 구성원 (계약 {@code listWorkspaceMembers}·{@code addWorkspaceMember}·{@code updateWorkspaceMember}·
+ * {@code removeWorkspaceMember}).
+ */
 @RestController
 @RequestMapping("/api/v1/workspaces/{workspaceId}/members")
 public class WorkspaceMemberController {
@@ -85,6 +89,17 @@ public class WorkspaceMemberController {
             @Valid @RequestBody UpdateWorkspaceMemberRequest body, HttpServletRequest request) {
         return WorkspaceMemberResponse.from(memberService.changeRole(Actors.require(actor).userId(), workspaceId, userId,
                 body.role(), body.version(), RequestOrigins.of(request)));
+    }
+
+    /**
+     * 구성원 제거(OWNER·ADMIN — OWNER 제거는 OWNER 만) 또는 본인 탈퇴. 그 워크스페이스의 모든 프로젝트·팀에서 함께 빠진다(한
+     * 트랜잭션). 마지막 OWNER·PERSONAL·프로젝트 소유자는 422.
+     */
+    @DeleteMapping("/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeWorkspaceMember(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable UUID workspaceId,
+            @PathVariable UUID userId, HttpServletRequest request) {
+        memberService.remove(Actors.require(actor).userId(), workspaceId, userId, RequestOrigins.of(request));
     }
 
     /** 검증을 통과한 {@code field[,asc|desc]} 목록 → 정렬 키(방향 기본 asc). */

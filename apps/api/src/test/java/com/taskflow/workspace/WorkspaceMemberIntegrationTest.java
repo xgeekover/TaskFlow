@@ -185,7 +185,8 @@ class WorkspaceMemberIntegrationTest extends IntegrationTest {
                 .containsExactly(bob.id().toString());
         assertThat(owner.browser().get(base + "?q=" + carol.email().substring(0, 8)).<List<String>>json("$.items[*].userId"))
                 .contains(carol.id().toString());
-        assertThat(owner.browser().get(base + "?q=%25").expectStatus(200).<List<Object>>json("$.items")).as("LIKE 와일드카드는 글자 그대로")
+        // MockMvc 는 URI 템플릿을 인코딩한다 — 글자 % 를 보내려면 인코딩하지 않은 % 를 쓴다("%25" 는 서버에 "%25" 세 글자로 간다)
+        assertThat(owner.browser().get(base + "?q=%").expectStatus(200).<List<Object>>json("$.items")).as("LIKE 와일드카드는 글자 그대로")
                 .isEmpty();
 
         // 정렬: 이메일 내림차순, 가입 순

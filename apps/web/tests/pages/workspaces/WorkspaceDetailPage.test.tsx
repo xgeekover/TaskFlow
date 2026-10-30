@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { changeLanguage } from '@/i18n/i18n';
 
-import { type FakeApi, installFakeApi, json, problem } from '../../support/fake-api';
+import { type FakeApi, installFakeApi, json, noContent, problem } from '../../support/fake-api';
 import {
   meAsMember,
   member,
@@ -13,6 +13,7 @@ import {
   PERSONAL_WORKSPACE,
   TEAM_WORKSPACE_ID,
   teamWorkspace,
+  USER,
 } from '../../support/fixtures';
 import { normalizeSpaces, renderRoute } from '../../test-utils';
 
@@ -29,6 +30,7 @@ async function openWorkspace({ workspace = teamWorkspace(), members = [meAsMembe
   const api = installFakeApi({ workspaces });
   api.on('GET', '/workspaces/:workspaceId', json(workspace));
   api.on('GET', '/workspaces/:workspaceId/members', json(memberPage(members)));
+  api.on('GET', '/workspaces/:workspaceId/teams', json({ items: [] }));
   const view = renderRoute(`/workspaces/${workspace.id}`);
   await screen.findByRole('heading', { level: 1 });
   await screen.findByRole('table', { name: '구성원 목록' });
@@ -329,6 +331,7 @@ describe('member search and pages live in the URL', () => {
   it('pages with labelled controls; the URL page is 1-based, the API page 0-based', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
     api.on('GET', '/workspaces/:workspaceId', json(teamWorkspace()));
+    api.on('GET', '/workspaces/:workspaceId/teams', json({ items: [] }));
     api.on('GET', '/workspaces/:workspaceId/members', (call) =>
       json(memberPage([meAsMember(), member()], { page: Number(call.query.get('page')), totalElements: 25, totalPages: 2 })),
     );
@@ -343,5 +346,104 @@ describe('member search and pages live in the URL', () => {
       expect(api.callsTo('GET', '/workspaces/:workspaceId/members').at(-1)?.query.get('page')).toBe('1'),
     );
     expect(within(pages).getByRole('button', { name: '이전 페이지' })).toBeInTheDocument();
+  });
+});
+
+describe('removing a member and leaving (FR-008, D-019a)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  it('removes a member after a confirmation that names the consequences', async () => {
+    const { api, user } = await openWorkspace();
+    api.on('DELETE', '/workspaces/:workspaceId/members/:userId', noContent());
+
+    await user.click(within(row('김철수')).getByRole('button', { name: '김철수 제거' }));
+    const dialog = await screen.findByRole('dialog', { name: '구성원 제거' });
+    expect(dialog).toHaveTextContent('김철수 님을 이 워크스페이스에서 제거할까요?');
+    expect(dialog).toHaveTextContent('담당이 해제되고 참여자 목록·프로젝트 구성원·팀에서 빠집니다');
+    expect(within(dialog).getByRole('button', { name: '취소' })).toHaveFocus();
+    await user.click(within(dialog).getByRole('button', { name: '제거' }));
+
+    expect(await screen.findByText('김철수 님을 워크스페이스에서 제거했습니다.')).toBeInTheDocument();
+    expect(api.callsTo('DELETE', '/workspaces/:workspaceId/members/:userId')[0]?.path).toBe(
+      `/workspaces/${TEAM_WORKSPACE_ID}/members/${OTHER_MEMBER_ID}`,
+    );
+    await waitFor(() => expect(screen.getByRole('heading', { name: '구성원' })).toHaveFocus());
+  });
+
+  it('explains that a project owner cannot be removed before handing ownership over (422 PROJECT_OWNER_NOT_MANAGER)', async () => {
+    const { api, user } = await openWorkspace();
+    api.on('DELETE', '/workspaces/:workspaceId/members/:userId', problem(422, 'PROJECT_OWNER_NOT_MANAGER'));
+
+    await user.click(within(row('김철수')).getByRole('button', { name: '김철수 제거' }));
+    const dialog = await screen.findByRole('dialog', { name: '구성원 제거' });
+    await user.click(within(dialog).getByRole('button', { name: '제거' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '이 구성원이 소유자인 프로젝트가 있어 제거할 수 없습니다. 먼저 그 프로젝트의 소유권을 다른 관리자에게 넘기세요.',
+    );
+    expect(row('김철수')).toBeInTheDocument();
+  });
+
+  it('lets a member leave a team workspace, then shows the workspace list', async () => {
+    const { api, router, user } = await openWorkspace({
+      workspace: teamWorkspace({ myRole: 'MEMBER' }),
+      members: [meAsMember({ role: 'MEMBER' }), member()],
+    });
+    api.on('DELETE', '/workspaces/:workspaceId/members/:userId', noContent());
+
+    expect(within(row('김철수')).queryByRole('button')).not.toBeInTheDocument();
+    await user.click(within(row('홍길동')).getByRole('button', { name: '탈퇴' }));
+    const dialog = await screen.findByRole('dialog', { name: '워크스페이스 탈퇴' });
+    expect(dialog).toHaveTextContent("'디자인팀' 워크스페이스에서 탈퇴할까요?");
+    await user.click(within(dialog).getByRole('button', { name: '탈퇴' }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/workspaces'));
+    expect(await screen.findByText("'디자인팀' 워크스페이스에서 탈퇴했습니다.")).toBeInTheDocument();
+    expect(api.callsTo('DELETE', '/workspaces/:workspaceId/members/:userId')[0]?.path).toBe(
+      `/workspaces/${TEAM_WORKSPACE_ID}/members/${USER.id}`,
+    );
+  });
+
+  it('says why I cannot leave when I own a project (422 PROJECT_OWNER_NOT_MANAGER)', async () => {
+    const { api, user } = await openWorkspace();
+    api.on('DELETE', '/workspaces/:workspaceId/members/:userId', problem(422, 'PROJECT_OWNER_NOT_MANAGER'));
+
+    await user.click(within(row('홍길동')).getByRole('button', { name: '탈퇴' }));
+    const dialog = await screen.findByRole('dialog', { name: '워크스페이스 탈퇴' });
+    await user.click(within(dialog).getByRole('button', { name: '탈퇴' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '내가 소유자인 프로젝트가 있어 탈퇴할 수 없습니다. 먼저 그 프로젝트의 소유권을 다른 관리자에게 넘기세요.',
+    );
+  });
+
+  it('does not offer an ADMIN to remove an owner, nor anything in a PERSONAL workspace', async () => {
+    await openWorkspace({
+      workspace: teamWorkspace({ myRole: 'ADMIN' }),
+      members: [
+        meAsMember({ role: 'ADMIN' }),
+        member(),
+        member({ userId: '0192f5d0-0000-7000-8000-0000000000a3', displayName: '오너', role: 'OWNER' }),
+      ],
+    });
+    expect(within(row('오너')).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(row('김철수')).getByRole('button', { name: '김철수 제거' })).toBeInTheDocument();
+  });
+
+  it('offers no leave or remove in a PERSONAL workspace', async () => {
+    await openWorkspace({ workspace: PERSONAL_WORKSPACE, members: [meAsMember()] });
+
+    expect(within(membersRegion()).queryByRole('button', { name: '탈퇴' })).not.toBeInTheDocument();
+    expect(within(membersRegion()).queryByRole('button', { name: /제거$/ })).not.toBeInTheDocument();
+  });
+
+  it('has no actions column in a PERSONAL workspace: the join time stays the last cell (E2E-01 reads it there)', async () => {
+    await openWorkspace({ workspace: PERSONAL_WORKSPACE, members: [meAsMember()] });
+
+    expect(within(membersRegion()).queryByRole('columnheader', { name: '작업' })).not.toBeInTheDocument();
+    const cells = within(row('홍길동')).getAllByRole('cell');
+    expect(normalizeSpaces(cells.at(-1)?.textContent)).toBe('2026. 10. 26. 오전 12:30');
   });
 });

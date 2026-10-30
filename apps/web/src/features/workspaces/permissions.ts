@@ -17,6 +17,14 @@ export function canManageMembers(workspace: Pick<Workspace, 'type' | 'myRole'>):
 }
 
 /**
+ * Removing another member (FR-008, A-02): owners and admins of a TEAM workspace, and only an owner removes an owner.
+ * Leaving (removing myself) is open to every member of a TEAM workspace and is not covered here.
+ */
+export function canRemoveMember(workspace: Pick<Workspace, 'type' | 'myRole'>, targetRole: WorkspaceRole): boolean {
+  return canManageMembers(workspace) && (targetRole !== 'OWNER' || workspace.myRole === 'OWNER');
+}
+
+/**
  * Renaming is offered for TEAM workspaces to owners and admins (FR-005). A PERSONAL workspace is shown with its
  * translated type name rather than its stored name, so renaming it would have no visible effect.
  */

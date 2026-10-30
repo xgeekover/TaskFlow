@@ -18,6 +18,12 @@ public interface WorkspaceRepository {
     /** {@code SELECT … FOR UPDATE} — 집합 불변식(마지막 OWNER)·구성원 상한을 세기 전에(ADR-011 §3.4). 행이 없으면 false. */
     boolean lockById(UUID id);
 
+    /**
+     * {@code SELECT … LOCK IN SHARE MODE} — 워크스페이스 구성원을 FK 로 참조하는 행을 만들기 전에(구성원 제거의 배타 잠금과 직렬화).
+     * MariaDB 12.3 은 {@code FOR SHARE} 를 문법 오류로 거부한다(D-052). 행이 없으면 false.
+     */
+    boolean lockForShareById(UUID id);
+
     /** 이름·설명을 {@code version} 조건으로 바꾸고 version 을 1 올린다. 0행이면 false. */
     boolean update(UUID id, String name, String description, long expectedVersion, Instant updatedAt);
 

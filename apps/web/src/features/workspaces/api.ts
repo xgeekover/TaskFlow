@@ -2,6 +2,9 @@ import { keepPreviousData, queryOptions, useMutation, useQueryClient } from '@ta
 
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/generated/schema';
+import { projectKeys } from '@/features/projects/keys';
+import { taskKeys } from '@/features/tasks/keys';
+import { teamKeys } from '@/features/teams/keys';
 
 export type Workspace = components['schemas']['Workspace'];
 export type WorkspaceType = components['schemas']['WorkspaceType'];
@@ -108,6 +111,27 @@ export interface RoleChange {
   role: WorkspaceRole;
   /** The member row's `version` (D-041 C-01), not the workspace's. */
   version: number;
+}
+
+/**
+ * Removes a member, or — with my own id — leaves the workspace (contract `removeWorkspaceMember`). The server first
+ * clears the person's assignments, participations and team memberships in every project of the workspace (D-019a),
+ * so projects, tasks and teams are refreshed as well.
+ */
+export function useRemoveWorkspaceMember(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) => {
+      await api.DELETE('/workspaces/{workspaceId}/members/{userId}', { params: { path: { workspaceId, userId } } });
+    },
+    onSuccess: () =>
+      Promise.all([
+        refreshWorkspace(queryClient, workspaceId),
+        queryClient.invalidateQueries({ queryKey: teamKeys.list(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: projectKeys.all }),
+        queryClient.invalidateQueries({ queryKey: taskKeys.all }),
+      ]),
+  });
 }
 
 export function useUpdateWorkspaceMemberRole(workspaceId: string) {

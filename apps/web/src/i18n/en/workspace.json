@@ -59,7 +59,27 @@
     "goToWorkspaces": "Go to workspaces",
     "pagination": "Member list pages",
     "total_one": "{{count}} member in total",
-    "total_other": "{{count}} members in total"
+    "total_other": "{{count}} members in total",
+    "columnActions": "Actions",
+    "remove": "Remove",
+    "removeFor": "Remove {{name}}",
+    "leave": "Leave",
+    "removed": "{{name}} was removed from the workspace.",
+    "left": "You left the workspace '{{name}}'."
+  },
+  "removeMember": {
+    "title": "Remove member",
+    "confirm": "Remove {{name}} from this workspace?",
+    "consequences": "In every project of this workspace (archived projects and tasks included) this person's assignments are cleared and they are taken off participants, project members and teams. Adding them again does not bring back their roles or assignments.",
+    "submit": "Remove",
+    "projectOwner": "This member owns a project, so they can't be removed. First hand that project's ownership to another manager."
+  },
+  "leave": {
+    "title": "Leave workspace",
+    "confirm": "Leave the workspace '{{name}}'?",
+    "consequences": "Your assignments in every project are cleared, you are taken off participants, project members and teams, and you lose access to this workspace until someone adds you again.",
+    "submit": "Leave",
+    "projectOwner": "You own a project here, so you can't leave yet. First hand that project's ownership to another manager."
   },
   "addMember": {
     "title": "Add member",

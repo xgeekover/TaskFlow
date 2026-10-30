@@ -76,6 +76,15 @@ public class JdbcWorkspaceRepository implements WorkspaceRepository {
     }
 
     @Override
+    public boolean lockForShareById(UUID id) {
+        return jdbc.sql("SELECT id FROM workspaces WHERE id = :id LOCK IN SHARE MODE")
+                .param("id", id)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
+                .optional()
+                .isPresent();
+    }
+
+    @Override
     public boolean update(UUID id, String name, String description, long expectedVersion, Instant updatedAt) {
         return jdbc.sql("""
                 UPDATE workspaces

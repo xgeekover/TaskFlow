@@ -124,6 +124,13 @@ export const routes: RouteObject[] = [
                   Component: (await import('@/pages/projects/ProjectFieldSettingsPage')).ProjectFieldSettingsPage,
                 }),
               },
+              {
+                // A task address inside its project (AC-344) is the task screen.
+                path: 'tasks/:taskId',
+                lazy: async () => ({
+                  Component: (await import('@/pages/tasks/ProjectTaskRedirect')).ProjectTaskRedirect,
+                }),
+              },
             ],
           },
           {

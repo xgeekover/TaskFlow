@@ -286,6 +286,12 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-055 · Phase 3 백엔드(P3-T01) 중 확정한 것 · Accepted · 2026-10-26
+- **잠금 2가지 추가(ADR-011 보강)**: 워크스페이스 구성원을 FK 로 참조하는 행을 만들기 전(프로젝트 생성·프로젝트 구성원 추가·팀 일괄 추가·팀 구성원 추가)에 워크스페이스 행을 **공유 잠금** — 구성원 제거와 경쟁 시 FK 1451 이 500 이 되는 것을 막는다. `requireWritable` 은 프로젝트 행 공유 잠금. 순서는 workspaces → projects → 상태 행 → Task 행 유지.
+- `taskCounts.progress` 는 분모(전체 − 취소)가 0 이면 **null**(계약).
+- **같은 값 PATCH 는 version 을 올리지 않는다**(D-053) — 프로젝트·팀·구성원 역할은 준수, Phase 2 의 워크스페이스 이름 수정은 올리고 있어 P3-T02 에서 맞춘다.
+- 해석 승인: `status` 쿼리 엄격(중복 400 `DUPLICATE`, 쉼표 분할 없음), 본인 탈퇴는 명시 구성원이면 역할 무관, PERSONAL 워크스페이스에도 프로젝트 추가 생성 가능, 워크스페이스 제거 연쇄는 `WORKSPACE_MEMBER_REMOVED` 만 감사(프로젝트별 기록 생략), 팀 404 `detail` 통일(존재 오라클 제거).
+
 ## D-054 · Phase 2 게이트(P2-T03·P2-T04·수정 라운드) 결정 · Accepted · 2026-10-25
 - **명도 대비(NFR-085)**: Mantine 라이트 모드의 `--mantine-color-dimmed`(gray.6 #868e96, 흰 바탕 3.32:1)를 **gray.7**(8.18:1)로 재정의(`cssVariablesResolver`), 회색 Alert 안 링크는 indigo.8(5.1:1). E2E axe(serious·critical 0)가 잡은 결함 — 단언을 완화하지 않고 테마를 고쳤다. Modal 헤더의 중복 banner 랜드마크(moderate)는 Phase 8 접근성 점검으로 미룬다.
 - **보안 검토 P2-T04**: CRITICAL/HIGH 없음. S-01(returnTo 정화기가 점 세그먼트 정규화 뒤 `//evil` 을 통과 — React Router 8 이 실제 이동은 막음) **수정**(정규화 뒤 `//` 거부 + 회귀 사례 4개, 가드 제거 시 4건 실패 확인). S-02(재설정 요청의 가입/미가입 응답 시간 미세 차이)는 **위험 수용** — `reset:ip` 10회/시간·`reset:account` 3회/시간으로 통계적 측정이 비현실적, 메일은 커밋 뒤 비동기. S-03(레이트 리밋 키 축출)은 D-053 대로 수용. Java 의존성 취약점 점검은 여전히 미검증.

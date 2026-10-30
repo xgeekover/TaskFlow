@@ -6,7 +6,14 @@ import { LAST_WORKSPACE_STORAGE_KEY, switchWorkspacePath } from '@/features/work
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json } from '../../support/fake-api';
-import { meAsMember, memberPage, PERSONAL_WORKSPACE, TEAM_WORKSPACE_ID, teamWorkspace } from '../../support/fixtures';
+import {
+  meAsMember,
+  memberPage,
+  PERSONAL_WORKSPACE,
+  projectPage,
+  TEAM_WORKSPACE_ID,
+  teamWorkspace,
+} from '../../support/fixtures';
 import { renderRoute } from '../../test-utils';
 
 const TEAM = teamWorkspace();
@@ -17,6 +24,9 @@ function setup() {
     json(workspaceId === TEAM.id ? TEAM : PERSONAL_WORKSPACE),
   );
   api.on('GET', '/workspaces/:workspaceId/members', json(memberPage([meAsMember()])));
+  // The workspace screen lists teams; the projects screen lists projects (Phase 3).
+  api.on('GET', '/workspaces/:workspaceId/teams', json({ items: [] }));
+  api.on('GET', '/projects', json(projectPage([])));
   return api;
 }
 

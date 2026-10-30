@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDate, formatDateTime, formatTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatPercent, formatTime } from '@/lib/format';
 
 import { normalizeSpaces } from '../test-utils';
 
@@ -25,5 +25,14 @@ describe('locale and time zone formatting (FR-324, I-6)', () => {
   it('returns unparseable input as it is', () => {
     expect(formatDateTime('not a time', 'ko')).toBe('not a time');
     expect(formatDate('2026/11/03', 'en')).toBe('2026/11/03');
+  });
+});
+
+describe('progress as a percentage (AC-325, A-08)', () => {
+  it('rounds a 0–1 ratio to a whole percent in both languages — 0.375 is 38%', () => {
+    expect(formatPercent(0.375, 'ko')).toBe('38%');
+    expect(formatPercent(0.375, 'en')).toBe('38%');
+    expect(formatPercent(0, 'ko')).toBe('0%');
+    expect(formatPercent(1, 'en')).toBe('100%');
   });
 });

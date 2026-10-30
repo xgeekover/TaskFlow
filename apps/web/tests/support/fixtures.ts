@@ -76,3 +76,250 @@ export function meAsMember(overrides: Partial<WorkspaceMember> = {}): WorkspaceM
 export function memberPage(items: WorkspaceMember[], overrides: Partial<WorkspaceMemberPage> = {}): WorkspaceMemberPage {
   return { items, page: 0, size: 20, totalElements: items.length, totalPages: 1, ...overrides };
 }
+
+// ───────────────────────────── Phase 3: projects, statuses, tasks, teams ─────────────────────────────
+
+type Project = components['schemas']['Project'];
+type ProjectPage = components['schemas']['ProjectPage'];
+type ProjectMember = components['schemas']['ProjectMember'];
+type TaskCounts = components['schemas']['TaskCounts'];
+type WorkflowStatus = components['schemas']['WorkflowStatus'];
+type StatusRef = components['schemas']['StatusRef'];
+type StatusCategory = components['schemas']['StatusCategory'];
+type TaskSummary = components['schemas']['TaskSummary'];
+type TaskListItem = components['schemas']['TaskListItem'];
+type TaskListItemPage = components['schemas']['TaskListItemPage'];
+type Task = components['schemas']['Task'];
+type Team = components['schemas']['Team'];
+type TeamMember = components['schemas']['TeamMember'];
+
+export const PROJECT_ID = '0192f5d0-0000-7000-8000-0000000000d1';
+export const PERSONAL_PROJECT_ID = '0192f5d0-0000-7000-8000-0000000000d2';
+export const THIRD_MEMBER_ID = '0192f5d0-0000-7000-8000-0000000000a3';
+
+const ME_SUMMARY = { id: USER.id, displayName: USER.displayName };
+
+export function taskCounts(overrides: Partial<TaskCounts> = {}): TaskCounts {
+  return {
+    total: 10,
+    notStarted: 3,
+    inProgress: 2,
+    done: 3,
+    cancelled: 2,
+    overdue: 1,
+    dueSoon: 0,
+    // AC-144: 3 ÷ (10 − 2)
+    progress: 0.375,
+    ...overrides,
+  };
+}
+
+/** P1 of the acceptance criteria, as the signed-in user (owner and MANAGER) sees it. */
+export function project(overrides: Partial<Project> = {}): Project {
+  return {
+    id: PROJECT_ID,
+    workspaceId: TEAM_WORKSPACE_ID,
+    workspace: { id: TEAM_WORKSPACE_ID, name: '디자인팀', type: 'TEAM' },
+    teamId: null,
+    team: null,
+    name: '모바일 앱',
+    description: '앱 리뉴얼 프로젝트',
+    status: 'ACTIVE',
+    startDate: '2026-11-01',
+    dueDate: '2026-12-31',
+    ownerId: USER.id,
+    owner: ME_SUMMARY,
+    myRole: 'MANAGER',
+    memberCount: 3,
+    taskCounts: taskCounts(),
+    archived: false,
+    archivedAt: null,
+    version: 2,
+    createdAt: '2026-10-25T03:00:00Z',
+    updatedAt: '2026-10-25T03:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The default project of my personal workspace ("내 할 일", created at sign-up). */
+export function personalProject(overrides: Partial<Project> = {}): Project {
+  return project({
+    id: PERSONAL_PROJECT_ID,
+    workspaceId: PERSONAL_WORKSPACE.id,
+    workspace: { id: PERSONAL_WORKSPACE.id, name: 'Personal', type: 'PERSONAL' },
+    name: '내 할 일',
+    description: null,
+    startDate: null,
+    dueDate: null,
+    memberCount: 1,
+    taskCounts: taskCounts({ total: 0, notStarted: 0, inProgress: 0, done: 0, cancelled: 0, overdue: 0, progress: null }),
+    version: 0,
+    ...overrides,
+  });
+}
+
+export function projectPage(items: Project[], overrides: Partial<ProjectPage> = {}): ProjectPage {
+  return { items, page: 0, size: 20, totalElements: items.length, totalPages: 1, ...overrides };
+}
+
+export function projectMember(overrides: Partial<ProjectMember> = {}): ProjectMember {
+  return {
+    userId: OTHER_MEMBER_ID,
+    email: 'kim@example.com',
+    displayName: '김철수',
+    role: 'MEMBER',
+    joinedAt: '2026-10-25T15:30:00Z',
+    version: 1,
+    ...overrides,
+  };
+}
+
+/** The signed-in user as the project's owner and MANAGER. */
+export function meAsProjectMember(overrides: Partial<ProjectMember> = {}): ProjectMember {
+  return projectMember({
+    userId: USER.id,
+    email: USER.email,
+    displayName: USER.displayName,
+    role: 'MANAGER',
+    version: 0,
+    ...overrides,
+  });
+}
+
+export const VIEWER_MEMBER = projectMember({
+  userId: THIRD_MEMBER_ID,
+  email: 'viewer@example.com',
+  displayName: '이영희',
+  role: 'VIEWER',
+  version: 4,
+});
+
+export const STATUS_IDS = {
+  todo: '0192f5d0-0000-7000-8000-0000000000e1',
+  doing: '0192f5d0-0000-7000-8000-0000000000e2',
+  done: '0192f5d0-0000-7000-8000-0000000000e3',
+  cancelled: '0192f5d0-0000-7000-8000-0000000000e4',
+} as const;
+
+const STATUS_DEFS: { key: keyof typeof STATUS_IDS; category: StatusCategory; nameKo: string; nameEn: string }[] = [
+  { key: 'todo', category: 'NOT_STARTED', nameKo: '할 일', nameEn: 'To Do' },
+  { key: 'doing', category: 'IN_PROGRESS', nameKo: '진행 중', nameEn: 'In Progress' },
+  { key: 'done', category: 'DONE', nameKo: '완료', nameEn: 'Done' },
+  { key: 'cancelled', category: 'CANCELLED', nameKo: '취소', nameEn: 'Cancelled' },
+];
+
+/** The four default statuses of a new project (D-015, AC-141). */
+export function workflowStatuses(projectId = PROJECT_ID): WorkflowStatus[] {
+  return STATUS_DEFS.map((definition, position) => ({
+    id: STATUS_IDS[definition.key],
+    projectId,
+    category: definition.category,
+    nameKo: definition.nameKo,
+    nameEn: definition.nameEn,
+    color: null,
+    position,
+    isDefault: position === 0,
+    taskCount: 0,
+    archived: false,
+    archivedAt: null,
+    version: 0,
+    createdAt: '2026-10-25T03:00:00Z',
+    updatedAt: '2026-10-25T03:00:00Z',
+  }));
+}
+
+export function statusRef(key: keyof typeof STATUS_IDS = 'todo'): StatusRef {
+  const definition = STATUS_DEFS.find((item) => item.key === key) ?? STATUS_DEFS[0];
+  if (!definition) {
+    throw new Error('No status definitions');
+  }
+  return {
+    id: STATUS_IDS[definition.key],
+    category: definition.category,
+    nameKo: definition.nameKo,
+    nameEn: definition.nameEn,
+    color: null,
+  };
+}
+
+export const TASK_ID = '0192f5d0-0000-7000-8000-0000000000f1';
+export const SUBTASK_ID = '0192f5d0-0000-7000-8000-0000000000f2';
+
+export function taskSummary(overrides: Partial<TaskSummary> = {}): TaskSummary {
+  return {
+    id: TASK_ID,
+    projectId: PROJECT_ID,
+    project: { id: PROJECT_ID, name: '모바일 앱', workspaceId: TEAM_WORKSPACE_ID },
+    parentTaskId: null,
+    parentTask: null,
+    statusId: STATUS_IDS.todo,
+    status: statusRef('todo'),
+    title: '로그인 화면 설계',
+    assigneeId: null,
+    assignee: null,
+    priority: 'NONE',
+    startDate: null,
+    dueDate: null,
+    completedAt: null,
+    overdue: false,
+    dueSoon: false,
+    milestone: null,
+    subtaskCount: 0,
+    archived: false,
+    archivedAt: null,
+    version: 3,
+    createdAt: '2026-10-25T03:00:00Z',
+    updatedAt: '2026-10-25T03:00:00Z',
+    ...overrides,
+  };
+}
+
+export function taskListItem(overrides: Partial<TaskListItem> = {}): TaskListItem {
+  return { ...taskSummary(overrides), customFieldValues: [], ...overrides };
+}
+
+export function taskPage(items: TaskListItem[], overrides: Partial<TaskListItemPage> = {}): TaskListItemPage {
+  return { items, page: 0, size: 20, totalElements: items.length, totalPages: 1, ...overrides };
+}
+
+/** T1 of the acceptance criteria: a top-level task in P1, "할 일", unassigned. */
+export function task(overrides: Partial<Task> = {}): Task {
+  return {
+    ...taskSummary(overrides),
+    description: '화면 흐름을 정리한다.',
+    participantIds: [],
+    participants: [],
+    subtasks: [],
+    customFieldValues: [],
+    archivedBy: null,
+    archivedViaParent: false,
+    createdBy: ME_SUMMARY,
+    ...overrides,
+  };
+}
+
+export const TEAM_ID = '0192f5d0-0000-7000-8000-0000000000b9';
+
+export function team(overrides: Partial<Team> = {}): Team {
+  return {
+    id: TEAM_ID,
+    workspaceId: TEAM_WORKSPACE_ID,
+    name: '백엔드',
+    description: '서버 개발',
+    memberCount: 2,
+    version: 0,
+    createdAt: '2026-10-25T03:00:00Z',
+    updatedAt: '2026-10-25T03:00:00Z',
+    ...overrides,
+  };
+}
+
+export function teamMember(overrides: Partial<TeamMember> = {}): TeamMember {
+  return {
+    userId: OTHER_MEMBER_ID,
+    email: 'kim@example.com',
+    displayName: '김철수',
+    joinedAt: '2026-10-25T15:30:00Z',
+    ...overrides,
+  };
+}

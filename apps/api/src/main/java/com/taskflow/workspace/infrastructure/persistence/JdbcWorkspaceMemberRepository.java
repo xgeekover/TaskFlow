@@ -131,6 +131,14 @@ public class JdbcWorkspaceMemberRepository implements WorkspaceMemberRepository 
     }
 
     @Override
+    public boolean delete(UUID workspaceId, UUID userId) {
+        return jdbc.sql("DELETE FROM workspace_members WHERE workspace_id = :workspaceId AND user_id = :userId")
+                .param("workspaceId", workspaceId)
+                .param("userId", userId)
+                .update() == 1;
+    }
+
+    @Override
     public Optional<WorkspaceMemberView> findView(UUID workspaceId, UUID userId) {
         return jdbc.sql(VIEW_SELECT + " WHERE wm.workspace_id = :workspaceId AND wm.user_id = :userId")
                 .param("workspaceId", workspaceId)
