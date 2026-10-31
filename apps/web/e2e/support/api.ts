@@ -26,6 +26,8 @@ export type WorkflowStatus = components['schemas']['WorkflowStatus'];
 export type Task = components['schemas']['Task'];
 export type TaskListItem = components['schemas']['TaskListItem'];
 export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
+export type CustomFieldDefinition = components['schemas']['CustomFieldDefinition'];
+export type CreateCustomFieldRequest = components['schemas']['CreateCustomFieldRequest'];
 
 const API = '/api/v1';
 
@@ -270,5 +272,29 @@ export async function getTask(request: APIRequestContext, taskId: string): Promi
 export async function projectTasks(request: APIRequestContext, projectId: string): Promise<TaskListItem[]> {
   return (await apiGet<components['schemas']['TaskListItemPage']>(request, `/projects/${projectId}/tasks?size=100`))
     .items;
+}
+
+/**
+ * A project's custom field definitions with their options, archived options included (contract `listCustomFields`):
+ * the active fields, or with `includeArchived` the archived ones too — active first, then `position`.
+ */
+export async function customFields(
+  request: APIRequestContext,
+  projectId: string,
+  { includeArchived = false }: { includeArchived?: boolean } = {},
+): Promise<CustomFieldDefinition[]> {
+  const query = includeArchived ? '?includeArchived=true' : '';
+  return (
+    await apiGet<components['schemas']['CustomFieldDefinitionList']>(request, `/projects/${projectId}/custom-fields${query}`)
+  ).items;
+}
+
+/** A custom field of the project, made by one of its managers (contract `createCustomField`). */
+export async function createCustomField(
+  request: APIRequestContext,
+  projectId: string,
+  body: CreateCustomFieldRequest,
+): Promise<CustomFieldDefinition> {
+  return apiPost<CustomFieldDefinition>(request, `/projects/${projectId}/custom-fields`, body, 201);
 }
 

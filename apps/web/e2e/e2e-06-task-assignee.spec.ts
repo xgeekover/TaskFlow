@@ -1,48 +1,54 @@
 /**
- * E2E-06 Task 생성 및 담당자 지정 (testing-strategy §5.4) — AC-043, AC-181 (D-017, D-020, D-009). Korean and, tagged `@en`,
- * English. Phase 3 steps only: the required custom field step (empty → error → filled) is added in Phase 4.
+ * E2E-06 Task 생성 및 담당자 지정 (testing-strategy §5.4) — AC-043, AC-170, AC-181 (D-017, D-020, D-009, D-021, D-060).
+ * Korean and, tagged `@en`, English.
+ *
+ * Phase 4 step (required custom field — empty → error → filled): the project has a required TEXT field and a NUMBER
+ * field. The create form refuses the empty required field at that field and sends nothing (the screen checks first, so
+ * the server's 422 `CUSTOM_FIELD_REQUIRED` is asserted with the API helper, by key path — D-060). Where the server's
+ * refusal does reach the screen — a field made required after the form was opened — it is shown at that field, with
+ * everything typed kept. Filled in, the task is created with both values (AC-043).
  */
-import type { Locator, Page } from '@playwright/test';
-
 import {
   addProjectMember,
   addWorkspaceMember,
+  apiPatch,
   apiWriteProblem,
+  createCustomField,
   createProject,
   createTeamWorkspace,
   getTask,
   newAccount,
+  type Problem,
   projectMembers,
+  projectTasks,
   register,
   type ProjectMember,
   type TestAccount,
   workflowStatuses,
 } from './support/api';
 import { checkScreen, expect, test } from './support/fixtures';
-import { apiResponseTo, statusNameIn } from './support/ui';
+import { apiResponseTo, containing, openOptions, requestsDuring, statusNameIn } from './support/ui';
 
 /** Fixed calendar dates (§3.2). */
 const START_DATE = '2099-06-10';
 const DUE_DATE = '2099-06-15';
+/** AC-043: the task starts with 5 story points. */
+const POINTS = 5;
 
 /** How a person is offered in a member picker (src/features/workspaces/member-label.ts): names are not unique. */
 function optionLabel(member: Pick<ProjectMember, 'displayName' | 'email'> | TestAccount): string {
   return `${member.displayName} (${member.email})`;
 }
 
-/** The options of the combobox's dropdown, opened (Mantine renders it in a portal, one open at a time). */
-async function openOptions(page: Page, combobox: Locator): Promise<Locator> {
-  await combobox.click();
-  await expect(combobox).toHaveAttribute('aria-expanded', 'true');
-  const options = page.getByRole('listbox').getByRole('option');
-  await expect(options.first()).toBeVisible();
-  return options;
+/** `fieldErrors` without the English developer message: what the screen maps (D-060). */
+function placesOf(problem: Problem): { field: string | null; code: string }[] {
+  return problem.fieldErrors.map(({ field, code }) => ({ field, code }));
 }
 
 test.describe('E2E-06 task and assignee', () => {
   test(
-    'E2E-06 creates a task, assigns a member, adds participants, priority, dates and a subtask; a late save conflicts',
-    { tag: ['@E2E-06', '@en', '@AC-043', '@AC-181'] },
+    'E2E-06 creates a task with a required custom field, assigns a member, adds participants, priority, dates and a subtask; a late save conflicts',
+    { tag: ['@E2E-06', '@en', '@AC-043', '@AC-170', '@AC-181'] },
     async ({ page, openPage, newApi, t, lang, watch }, testInfo) => {
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       const manager = newAccount('06', testInfo, lang === 'ko' ? '관리자' : 'Manager');
@@ -78,10 +84,36 @@ test.describe('E2E-06 task and assignee', () => {
       expect(everyone).toContain(optionLabel(viewer));
       const statuses = await workflowStatuses(page.request, project.id);
       const defaultStatus = statusNameIn(lang, statuses.find((status) => status.isDefault));
+      // The project's custom fields (made on the settings screen in E2E-05; here the data only).
+      const noteField = await createCustomField(page.request, project.id, {
+        fieldKey: 'customer_note',
+        name: lang === 'ko' ? '고객 공지 문구' : 'Customer note',
+        fieldType: 'TEXT',
+        required: true,
+      });
+      const pointsField = await createCustomField(page.request, project.id, {
+        fieldKey: 'story_points',
+        name: lang === 'ko' ? '스토리 포인트' : 'Story points',
+        fieldType: 'NUMBER',
+      });
+      expect([noteField.required, pointsField.required], 'the note is required, the points are not (yet)').toEqual([
+        true,
+        false,
+      ]);
 
       const title = lang === 'ko' ? `출시 공지 작성 ${manager.suffix}` : `Write the launch note ${manager.suffix}`;
+      const note = lang === 'ko' ? `금요일 오전에 고객에게 보냅니다 ${manager.suffix}` : `Goes out on Friday morning ${manager.suffix}`;
       const subtaskTitle = lang === 'ko' ? `초안 검토 ${manager.suffix}` : `Review the draft ${manager.suffix}`;
+      const subtaskNote = lang === 'ko' ? `초안은 내부용입니다 ${manager.suffix}` : `The draft is internal ${manager.suffix}`;
       const save = page.getByRole('button', { name: t('common:actions.save'), exact: true });
+      const tasksPath = `/api/v1/projects/${project.id}/tasks`;
+
+      const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
+      const titleInput = dialog.getByRole('textbox', { name: t('task:form.title'), exact: true });
+      const customGroup = dialog.getByRole('group', { name: t('customField:values.legend') });
+      const noteInput = customGroup.getByRole('textbox', { name: noteField.name, exact: true });
+      const pointsInput = customGroup.getByRole('textbox', { name: pointsField.name, exact: true });
+      const create = dialog.getByRole('button', { name: t('task:form.submit'), exact: true });
 
       await test.step('the project offers "new task" to its manager', async () => {
         await page.goto(`/projects/${project.id}`);
@@ -89,9 +121,8 @@ test.describe('E2E-06 task and assignee', () => {
         await checkScreen(page, 'project overview (manager)');
       });
 
-      const taskId = await test.step('the create form offers only managers and members as assignee', async () => {
+      await test.step('the create form offers only managers and members as assignee, and the custom fields apart', async () => {
         await page.getByRole('button', { name: t('task:list.create'), exact: true }).click();
-        const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
         await expect(dialog).toBeVisible();
         await expect(dialog.getByRole('combobox', { name: t('task:form.status'), exact: true })).toHaveValue(
           defaultStatus,
@@ -104,17 +135,98 @@ test.describe('E2E-06 task and assignee', () => {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('listbox')).toBeHidden();
         await expect(dialog, 'Escape closes the dropdown, not the dialog').toBeVisible();
-        await dialog.getByRole('textbox', { name: t('task:form.title'), exact: true }).fill(title);
+        // The project's fields in a group of their own, apart from the basic fields (FR-161, SCR-14).
+        await expect(noteInput).toHaveAttribute('required');
+        await expect(pointsInput).not.toHaveAttribute('required');
+        await expect(customGroup.getByRole('textbox', { name: t('task:form.title'), exact: true })).toHaveCount(0);
+        await titleInput.fill(title);
         await checkScreen(page, 'new task dialog');
+      });
 
-        const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${project.id}/tasks`, () =>
-          dialog.getByRole('button', { name: t('task:form.submit'), exact: true }).click(),
+      await test.step('the required custom field left empty: refused at that field, nothing sent (AC-170)', async () => {
+        const sent = await requestsDuring(
+          page,
+          'POST',
+          tasksPath,
+          () => create.click(),
+          () => expect(noteInput).toHaveAttribute('aria-invalid', 'true'),
         );
+        expect(sent, 'the screen checks before sending').toEqual([]);
+        await expect(noteInput).toHaveAccessibleDescription(containing(t('validation:customFieldRequired')));
+        await expect(noteInput, 'the field with the error takes the focus (NFR-083)').toBeFocused();
+        await expect(pointsInput).not.toHaveAttribute('aria-invalid', 'true');
+        await expect(titleInput, 'what was typed stays').toHaveValue(title);
+        await checkScreen(page, 'new task dialog, a required field left empty');
+      });
+
+      await test.step('the server refuses it as well: 422 CUSTOM_FIELD_REQUIRED at the field key (AC-170, D-060)', async () => {
+        // Left out, and sent as null: both leave the required field without a value. Nothing is created.
+        for (const customFieldValues of [undefined, [{ fieldId: noteField.id, fieldType: 'TEXT', value: null }]]) {
+          const refused = await apiWriteProblem(
+            page.request,
+            'POST',
+            `/projects/${project.id}/tasks`,
+            { title, ...(customFieldValues ? { customFieldValues } : {}) },
+            422,
+          );
+          expect(refused.code).toBe('CUSTOM_FIELD_REQUIRED');
+          expect(placesOf(refused)).toEqual([{ field: 'customFieldValues.customer_note', code: 'REQUIRED' }]);
+        }
+        expect(await projectTasks(page.request, project.id)).toEqual([]);
+      });
+
+      await test.step('a field made required while the form is open: the server refuses, the screen says so at that field', async () => {
+        await noteInput.fill(note);
+        await expect(noteInput).not.toHaveAttribute('aria-invalid', 'true');
+        // Meanwhile a manager makes the points required (the settings screen is E2E-05). The open form does not know yet.
+        await apiPatch(page.request, `/custom-fields/${pointsField.id}`, { version: pointsField.version, required: true });
+        watch.allowApiError('POST', new RegExp(`^${tasksPath}$`), 422);
+        const refused = await apiResponseTo(page, 'POST', tasksPath, () => create.click());
+        expect(refused.status()).toBe(422);
+        const problem = (await refused.json()) as Problem;
+        expect({ code: problem.code, places: placesOf(problem) }).toEqual({
+          code: 'CUSTOM_FIELD_REQUIRED',
+          places: [{ field: 'customFieldValues.story_points', code: 'REQUIRED' }],
+        });
+        await expect(pointsInput).toHaveAttribute('aria-invalid', 'true');
+        await expect(pointsInput).toHaveAccessibleDescription(containing(t('validation:customFieldRequired')));
+        await expect(pointsInput).toBeFocused();
+        // The form loaded the definitions again: the field is now asked for as required (D-060).
+        await expect(pointsInput).toHaveAttribute('required');
+        // Nothing typed is lost (AC-170).
+        await expect(titleInput).toHaveValue(title);
+        await expect(noteInput).toHaveValue(note);
+        await expect(page.getByRole('alert').filter({ hasText: t('customField:values.groupError') })).toHaveCount(0);
+        await checkScreen(page, 'new task dialog, refused by the server');
+        expect(await projectTasks(page.request, project.id)).toEqual([]);
+      });
+
+      const taskId = await test.step('filled in, the task is created with its custom field values (AC-043)', async () => {
+        await pointsInput.fill(String(POINTS));
+        const created = await apiResponseTo(page, 'POST', tasksPath, () => create.click());
         expect(created.status()).toBe(201);
         const id = ((await created.json()) as { id: string }).id;
         await expect(page.getByRole('alert').filter({ hasText: t('task:form.created', { title }) })).toBeVisible();
         await expect(page).toHaveURL(`/tasks/${id}`);
         await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+        // The task page shows them in a region of their own (SCR-14).
+        const region = page.getByRole('region', { name: t('task:detail.customFieldsTitle') });
+        await expect(region.getByRole('textbox', { name: noteField.name, exact: true })).toHaveValue(note);
+        await expect(region.getByRole('textbox', { name: pointsField.name, exact: true })).toHaveValue(String(POINTS));
+
+        const task = await getTask(page.request, id);
+        expect(task).toMatchObject({
+          title,
+          version: 0,
+          customFieldValues: [
+            { fieldId: noteField.id, fieldKey: 'customer_note', fieldType: 'TEXT', value: note },
+            { fieldId: pointsField.id, fieldKey: 'story_points', fieldType: 'NUMBER', value: POINTS },
+          ],
+        });
+        expect([task.createdAt, task.updatedAt], 'UTC instants (AC-043)').toEqual([
+          expect.stringMatching(/Z$/),
+          expect.stringMatching(/Z$/),
+        ]);
         return id;
       });
 
@@ -147,9 +259,9 @@ test.describe('E2E-06 task and assignee', () => {
 
       await test.step('participants: any member, the viewer included, each at most once', async () => {
         await page.getByRole('button', { name: t('task:participants.edit') }).click();
-        const dialog = page.getByRole('dialog', { name: t('task:participants.dialogTitle') });
-        await expect(dialog).toBeVisible();
-        const input = dialog.getByRole('combobox', { name: t('task:form.participants') });
+        const participants = page.getByRole('dialog', { name: t('task:participants.dialogTitle') });
+        await expect(participants).toBeVisible();
+        const input = participants.getByRole('combobox', { name: t('task:form.participants') });
         const options = await openOptions(page, input);
         await expect(options).toHaveText(everyone);
         await page.getByRole('option', { name: optionLabel(member), exact: true }).click();
@@ -160,13 +272,13 @@ test.describe('E2E-06 task and assignee', () => {
           'true',
         );
         await page.keyboard.press('Escape');
-        await expect(dialog).toBeVisible();
+        await expect(participants).toBeVisible();
         await checkScreen(page, 'participants dialog');
         const saved = await apiResponseTo(page, 'PUT', `/api/v1/tasks/${taskId}/participants`, () =>
-          dialog.getByRole('button', { name: t('common:actions.save'), exact: true }).click(),
+          participants.getByRole('button', { name: t('common:actions.save'), exact: true }).click(),
         );
         expect(saved.status()).toBe(200);
-        await expect(dialog).toBeHidden();
+        await expect(participants).toBeHidden();
         await expect(page.getByRole('alert').filter({ hasText: t('task:participants.saved') })).toBeVisible();
         const list = page.getByRole('region', { name: t('task:participants.title') }).getByRole('listitem');
         await expect(list).toHaveText([member.displayName, viewer.displayName].sort((x, y) => x.localeCompare(y)));
@@ -202,14 +314,24 @@ test.describe('E2E-06 task and assignee', () => {
         });
       });
 
+      // Both fields are required now: a subtask asks for them too.
+      const subtaskValues = [
+        { fieldId: noteField.id, fieldType: 'TEXT', value: subtaskNote },
+        { fieldId: pointsField.id, fieldType: 'NUMBER', value: 1 },
+      ] as const;
+
       const subtaskId = await test.step('add a subtask', async () => {
         const subtasks = page.getByRole('region', { name: t('task:subtasks.title') });
         await subtasks.getByRole('button', { name: t('task:subtasks.add') }).click();
-        const dialog = page.getByRole('dialog', { name: t('task:form.createSubtaskTitle') });
-        await expect(dialog).toContainText(t('task:parentLabel', { title }));
-        await dialog.getByRole('textbox', { name: t('task:form.title'), exact: true }).fill(subtaskTitle);
-        const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${project.id}/tasks`, () =>
-          dialog.getByRole('button', { name: t('task:form.submit'), exact: true }).click(),
+        const subtaskDialog = page.getByRole('dialog', { name: t('task:form.createSubtaskTitle') });
+        await expect(subtaskDialog).toContainText(t('task:parentLabel', { title }));
+        await subtaskDialog.getByRole('textbox', { name: t('task:form.title'), exact: true }).fill(subtaskTitle);
+        const fields = subtaskDialog.getByRole('group', { name: t('customField:values.legend') });
+        await expect(fields.getByRole('textbox', { name: pointsField.name, exact: true })).toHaveAttribute('required');
+        await fields.getByRole('textbox', { name: noteField.name, exact: true }).fill(subtaskNote);
+        await fields.getByRole('textbox', { name: pointsField.name, exact: true }).fill('1');
+        const created = await apiResponseTo(page, 'POST', tasksPath, () =>
+          subtaskDialog.getByRole('button', { name: t('task:form.submit'), exact: true }).click(),
         );
         expect(created.status()).toBe(201);
         await expect(
@@ -232,11 +354,12 @@ test.describe('E2E-06 task and assignee', () => {
         await expect(page.getByRole('button', { name: t('task:subtasks.add') })).toHaveCount(0);
         await checkScreen(page, 'subtask details');
 
+        // With the required values, so that the parent is the only thing wrong with the request.
         const nested = await apiWriteProblem(
           page.request,
           'POST',
           `/projects/${project.id}/tasks`,
-          { title: `${subtaskTitle} 2`, parentTaskId: subtaskId },
+          { title: `${subtaskTitle} 2`, parentTaskId: subtaskId, customFieldValues: subtaskValues },
           422,
         );
         expect(nested.code).toBe('INVALID_PARENT_TASK');
@@ -258,7 +381,16 @@ test.describe('E2E-06 task and assignee', () => {
           [subtaskId, subtaskTitle, taskId],
         ]);
         expect(task.participants.map((participant) => participant.id).sort()).toEqual([b.id, c.id].sort());
-        expect((await getTask(page.request, subtaskId)).subtasks).toEqual([]);
+        expect(task.customFieldValues.map((value) => [value.fieldKey, value.value])).toEqual([
+          ['customer_note', note],
+          ['story_points', POINTS],
+        ]);
+        const subtask = await getTask(page.request, subtaskId);
+        expect(subtask.subtasks).toEqual([]);
+        expect(subtask.customFieldValues.map((value) => [value.fieldKey, value.value])).toEqual([
+          ['customer_note', subtaskNote],
+          ['story_points', 1],
+        ]);
       });
 
       await test.step('two people edit at once: the later save is told, and can re-apply on the latest', async () => {
@@ -295,8 +427,13 @@ test.describe('E2E-06 task and assignee', () => {
         await expect(page.getByRole('textbox', { name: t('task:form.title'), exact: true })).toHaveValue(memberTitle);
         await expect(priority).toHaveValue(t('task:priority.URGENT'));
 
-        // Both changes are kept: the member's title and the manager's priority.
-        expect(await getTask(page.request, taskId)).toMatchObject({ title: memberTitle, priority: 'URGENT' });
+        // Both changes are kept: the member's title and the manager's priority — and the field values (D-021: the
+        // basic fields' save never sends them).
+        expect(await getTask(page.request, taskId)).toMatchObject({
+          title: memberTitle,
+          priority: 'URGENT',
+          customFieldValues: [{ fieldKey: 'customer_note', value: note }, { fieldKey: 'story_points', value: POINTS }],
+        });
       });
     },
   );
