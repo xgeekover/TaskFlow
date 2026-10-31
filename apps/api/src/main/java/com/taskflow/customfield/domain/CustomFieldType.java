@@ -23,5 +23,10 @@ public enum CustomFieldType {
     BOOLEAN,
     SINGLE_SELECT,
     MULTI_SELECT,
-    USER
+    USER;
+
+    /** 옵션을 가지는 선택형인가 — 옵션은 이 두 유형에만 만들 수 있다(계약 {@code createCustomField}·{@code createCustomFieldOption}). */
+    public boolean selectable() {
+        return this == SINGLE_SELECT || this == MULTI_SELECT;
+    }
 }

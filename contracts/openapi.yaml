@@ -1628,7 +1628,7 @@ paths:
         최대 100개(D-048 A-23). 기본은 활성 필드만, `includeArchived=true` 면 보관된 필드도 포함(보관된 필드·옵션의 개수는 제한하지 않는다).
         각 필드의 `options` 에는 **보관된 옵션도 포함**된다(기존 값 표시용 — D-021).
         정렬(고정): 활성 필드 먼저 → `position` 오름차순 → `id`(옵션도 같은 규칙).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1661,7 +1661,7 @@ paths:
           조합 오류라 400 `VALIDATION_FAILED`(D-048 A-16 ①). 같은 위반이라도 `updateCustomField` 는 저장된 불변 유형과 비교해야
           판정되므로 422 `CUSTOM_FIELD_TYPE_MISMATCH`(②) — 원칙에 맞는 차이다. 처음 옵션은 최대 100개(스키마 → 400).
         - 이미 있는 Task 에 값이 없어도 `required=true` 로 만들 수 있다 — 필수 검증은 값을 제출할 때만 한다(D-021).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1711,7 +1711,7 @@ paths:
         `settings` 의 키가 이 필드 유형에 해당하지 않으면 422 `CUSTOM_FIELD_TYPE_MISMATCH` — 저장된 불변 유형과 비교해야 판정된다
         (D-048 A-16 ②. 생성 때는 본문 안의 조합이라 400).
         필드 `version` 은 필드 자신의 속성만 보호한다 — 옵션은 각자 `version` 을 가진다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1760,7 +1760,7 @@ paths:
         아님", D-048 A-16 ④·D-049). 보관된 필드 자신과 그 옵션의 수정은 409 `CUSTOM_FIELD_ARCHIVED`(③). Task 응답의
         `customFieldValues` 에서도 빠진다.
         이미 보관돼 있으면 변경 없이 200(멱등). 감사 로그(D-027).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1804,7 +1804,7 @@ paths:
         권한 `MANAGER`. `version` 필수. 보존된 값이 다시 보인다. 활성 필드 50개 상한(D-021a·D-048 A-23)을 넘으면 422 `LIMIT_EXCEEDED`.
         `required=true` 인 필드를 복원해도 기존 Task 는 막지 않는다(값 제출 시에만 필수 검증 — D-021).
         보관되지 않은 필드면 변경 없이 200(멱등).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1851,7 +1851,7 @@ paths:
         권한 `MANAGER`. `SINGLE_SELECT`·`MULTI_SELECT` 필드에만 추가할 수 있다(그 외 422 `CUSTOM_FIELD_TYPE_MISMATCH` — 저장된 유형과 비교).
         `position` 을 생략하면 맨 뒤. 필드당 활성 옵션 최대 100개(D-048 A-23 — 기존 상한 확정) → 422 `LIMIT_EXCEEDED`.
         보관된 필드 → 409 `CUSTOM_FIELD_ARCHIVED`(옵션을 담은 필드가 보관됨 — D-048 A-16 ③, D-049).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1898,7 +1898,7 @@ paths:
         권한 `MANAGER`. `version` 필수. 라벨·색·순서를 바꾼다. 보관된 옵션도 라벨·색은 고칠 수 있다(기존 값 표시용).
         `position` 은 같은 필드의 활성 옵션 사이 목표 위치(0부터)이며 다른 옵션의 `version` 은 바뀌지 않는다.
         옵션이 속한 필드가 보관돼 있으면 409 `CUSTOM_FIELD_ARCHIVED`(D-048 A-16 ③, D-049).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1942,7 +1942,7 @@ paths:
         권한 `MANAGER`. `version` 필수. 보관된 옵션은 새로 선택할 수 없고(422 `CUSTOM_FIELD_OPTION_INVALID` — 다른 쓰기에서
         보관된 옵션을 참조, D-048 A-16 ④) 이미 저장된 값의 표시는 유지된다(D-021). 이미 보관돼 있으면 변경 없이 200(멱등).
         옵션이 속한 필드가 보관돼 있으면 409 `CUSTOM_FIELD_ARCHIVED`(D-048 A-16 ③, D-049).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []

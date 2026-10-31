@@ -263,7 +263,10 @@ class TaskUpdateIntegrationTest extends IntegrationTest {
         assertThat(TaskApi.version(world.pmember1(), t1)).isZero();
     }
 
-    /** 사용자 정의 필드(Phase 4 전): 보낸 값은 422, 빈 배열은 "보냄"이지만 바뀌는 것이 없다(version 유지). */
+    /**
+     * 해석되지 않는 필드(무작위 ID)에 보낸 값은 422, 빈 배열은 "보냄"이지만(필수 검사가 돈다 — 활성 필수 필드가 없으면 통과) 바뀌는 것이
+     * 없다(version 유지). 실제 필드가 있는 경우는 {@code customfield.CustomFieldValueIntegrationTest}.
+     */
     @Test
     void customFieldValuesOnUpdate() {
         ProjectWorld world = ProjectWorld.create(api, "tfield2");

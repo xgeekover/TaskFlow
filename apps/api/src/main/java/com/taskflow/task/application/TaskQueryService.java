@@ -3,8 +3,8 @@ package com.taskflow.task.application;
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.shared.application.PageResult;
 import com.taskflow.task.application.TaskViews.TaskDetailView;
+import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
-import com.taskflow.task.application.TaskViews.TaskSummaryView;
 import com.taskflow.task.application.port.TaskRepository;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -42,10 +42,10 @@ public class TaskQueryService {
 
     /**
      * 프로젝트의 Task 페이지 — 프로젝트를 읽을 수 없으면 404(범위 파라미터 — README §3). 하위 Task 도 평평하게 함께 나온다. 필터의
-     * 상태·담당자·마일스톤 ID 는 일치하는 것이 없으면 빈 결과일 뿐이다.
+     * 상태·담당자·마일스톤 ID 는 일치하는 것이 없으면 빈 결과일 뿐이다. 항목마다 활성 필드 값이 붙는다(계약 {@code TaskListItem}).
      */
     @Transactional(readOnly = true)
-    public PageResult<TaskSummaryView> list(UUID viewerId, TaskPageQuery query) {
+    public PageResult<TaskListItemView> list(UUID viewerId, TaskPageQuery query) {
         projectAccess.requireRead(viewerId, query.projectId());
         return assembler.page(viewerId, query);
     }

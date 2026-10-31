@@ -285,9 +285,9 @@ class TaskCreateIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * 사용자 정의 필드는 Phase 4 — 지금은 어느 프로젝트에도 필드가 없으므로 제출한 값은 해석되지 않는 필드다: 422
-     * {@code CUSTOM_FIELD_NOT_IN_PROJECT}, 위치는 {@code customFieldValues.<제출한 fieldId>}(D-050 — fieldKey 를 드러내지 않는다).
-     * 형식 위반은 그보다 먼저 400 이고 위치는 같다. 빈 배열은 통과한다.
+     * 이 프로젝트에서 해석되지 않는 필드(무작위 ID — 필드가 없는 프로젝트)에 값을 제출하면 422 {@code CUSTOM_FIELD_NOT_IN_PROJECT},
+     * 위치는 {@code customFieldValues.<제출한 fieldId>}(D-050·D-060 — fieldKey 를 드러내지 않는다). 형식 위반은 그보다 먼저 400 이고
+     * 위치는 같다(접근 확인 전 판정). 빈 배열은 통과한다. 실제 필드가 있는 경우는 {@code customfield.CustomFieldValueIntegrationTest}.
      */
     @Test
     void customFieldValuesAreRejectedUntilFieldsExist() {

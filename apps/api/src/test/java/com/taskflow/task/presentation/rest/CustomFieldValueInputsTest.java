@@ -7,6 +7,7 @@ import com.taskflow.customfield.application.CustomFieldValueService.ValueInput;
 import com.taskflow.customfield.domain.CustomFieldType;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.FieldErrorCode;
+import com.taskflow.shared.presentation.web.UuidFormatConfiguration;
 import com.taskflow.task.presentation.rest.TaskRequests.CustomFieldValueInputRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -15,13 +16,15 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.NullNode;
 
 /**
  * 사용자 정의 필드 값의 형식 검사(400)와 변환 — 계약 {@code *CustomFieldValueInput}·D-021b(NUMBER 정밀도)·D-048 A-19(DATETIME
- * 소수 초)·D-050(오류 위치는 {@code customFieldValues.<fieldId>}).
+ * 소수 초)·TS-13 의 400 사례. 오류 위치(D-060): 프로젝트 접근 확인 전의 판정이라 {@code customFieldValues.<제출한 fieldId>},
+ * {@code fieldId} 가 없으면 배열 경로 {@code customFieldValues[<i>].fieldId}.
  */
 class CustomFieldValueInputsTest {
 
@@ -88,6 +91,113 @@ class CustomFieldValueInputsTest {
         assertRejected(input(CustomFieldType.MULTI_SELECT, NODES.arrayNode().add(option).add(option)),
                 FieldErrorCode.DUPLICATE);
         assertRejected(input(CustomFieldType.MULTI_SELECT, NODES.arrayNode()), FieldErrorCode.TOO_SHORT);
+    }
+
+    /** TS-13·AC-175: 유효 15자리·소수 9자리 경계 — 안쪽은 그대로, 바깥은 반올림하지 않고 {@code OUT_OF_RANGE}. */
+    @Test
+    void numberBoundariesFromTheAcceptanceCriteria() {
+        for (String accepted : List.of("123456789012345", "-123456789012345", "123456.123456789", "1234567.12345678",
+                "-0.000000001", "0.123456789", "999999999999999")) {
+            assertThat(number(accepted)).as(accepted).isEqualByComparingTo(accepted);
+        }
+        for (String rejected : List.of("1234567890123456", "1.1234567891", "123456789.1234567", "1234567.123456789",
+                "0.1234567891", "1E+40", "-1000000000000000")) {
+            assertRejected(input(CustomFieldType.NUMBER, NODES.numberNode(new BigDecimal(rejected))),
+                    FieldErrorCode.OUT_OF_RANGE);
+        }
+    }
+
+    /** TS-13·AC-172: 길이·개수 경계 — TEXT 는 코드 포인트로 5,000(이모지 1글자 = 1), MULTI_SELECT 50개까지. */
+    @Test
+    void lengthAndCountBoundaries() {
+        String emojiText = "👍".repeat(5_000);
+        assertThat(emojiText.length()).as("UTF-16 로는 10,000").isEqualTo(10_000);
+        assertThat(single(input(CustomFieldType.TEXT, NODES.stringNode(emojiText)))).isEqualTo(emojiText);
+        assertRejected(input(CustomFieldType.TEXT, NODES.stringNode("가".repeat(5_001))), FieldErrorCode.TOO_LONG);
+        assertThat(single(input(CustomFieldType.MULTI_SELECT, uuids(50)))).asList().hasSize(50);
+        assertRejected(input(CustomFieldType.MULTI_SELECT, uuids(51)), FieldErrorCode.TOO_LONG);
+    }
+
+    /** TS-13·AC-168(b·d): 유형별 형식 위반은 모두 {@code INVALID_FORMAT} — 위치는 제출한 fieldId(D-060). */
+    @Test
+    void typeSpecificFormatViolations() {
+        assertRejected(input(CustomFieldType.NUMBER, NODES.stringNode("abc")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.NUMBER, NODES.stringNode("5")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.DATE, NODES.stringNode("2026/10/25")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.DATE, NODES.stringNode("20261025")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.DATETIME, NODES.stringNode("2026-10-25T15:30:00z")),
+                FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.DATETIME, NODES.stringNode("2026-10-25")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.BOOLEAN, NODES.numberNode(1)), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.SINGLE_SELECT, NODES.numberNode(7)), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.MULTI_SELECT, NODES.stringNode(UUID.randomUUID().toString())),
+                FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.MULTI_SELECT, NODES.arrayNode().add("not-a-uuid")),
+                FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.MULTI_SELECT, NODES.arrayNode().add(5)), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.USER, NODES.stringNode("")), FieldErrorCode.INVALID_FORMAT);
+        assertRejected(input(CustomFieldType.TEXT, NODES.stringNode("　\n")), FieldErrorCode.REQUIRED);
+        assertThat(single(input(CustomFieldType.DATETIME, NODES.stringNode("2026-10-25T15:30:00Z"))))
+                .isEqualTo(Instant.parse("2026-10-25T15:30:00Z"));
+    }
+
+    /**
+     * D-060: 한 요청의 위반을 모두 알리고 각자 제출한 fieldId 를 가리킨다. {@code fieldId} 가 없으면 가리킬 ID 가 없어 배열 경로
+     * {@code customFieldValues[<i>].fieldId}({@code REQUIRED}), {@code fieldType}·{@code value} 누락과 모르는 유형은 fieldId 경로다.
+     */
+    @Test
+    void everyViolationIsReportedAtItsOwnPath() {
+        UUID other = UUID.fromString("0192f1a0-0000-7000-8000-000000000002");
+        UUID third = UUID.fromString("0192f1a0-0000-7000-8000-000000000003");
+        CustomFieldValueInputRequest noFieldId = new CustomFieldValueInputRequest();
+        noFieldId.setFieldType("TEXT");
+        noFieldId.setValue(NODES.stringNode("x"));
+        CustomFieldValueInputRequest noType = new CustomFieldValueInputRequest();
+        noType.setFieldId(other);
+        noType.setValue(NODES.stringNode("x"));
+        CustomFieldValueInputRequest noValue = new CustomFieldValueInputRequest();
+        noValue.setFieldId(third);
+        noValue.setFieldType("TEXT");
+        assertThatThrownBy(() -> CustomFieldValueInputs.toInputs(List.of(input(CustomFieldType.TEXT,
+                NODES.stringNode("가".repeat(5_001))), noFieldId, noType, noValue)))
+                .isInstanceOfSatisfying(DomainException.class, e -> assertThat(e.fieldViolations())
+                        .extracting(violation -> violation.field() + " " + violation.code())
+                        .containsExactly("customFieldValues." + FIELD + " TOO_LONG", "customFieldValues[1].fieldId REQUIRED",
+                                "customFieldValues." + other + " REQUIRED", "customFieldValues." + third + " REQUIRED"));
+        CustomFieldValueInputRequest unknownType = new CustomFieldValueInputRequest();
+        unknownType.setFieldId(FIELD);
+        unknownType.setFieldType("text");
+        unknownType.setValue(NODES.stringNode("x"));
+        assertRejected(unknownType, FieldErrorCode.INVALID_VALUE);
+        assertThat(CustomFieldValueInputs.toInputs(List.of())).isEmpty();
+        assertThat(CustomFieldValueInputs.toInputs(null)).isEmpty();
+    }
+
+    /**
+     * D-060 보완: {@code fieldId} 는 UUID 타입이라 형식이 아니면 이 검사에 오기 전에 Jackson 이 거부한다 — 위치는 그 항목의
+     * {@code fieldId}(전역 처리기가 {@code customFieldValues[<i>].fieldId} + {@code INVALID_FORMAT} 으로 낸다 — 통합 테스트
+     * {@code CustomFieldValueIntegrationTest.malformedOrMissingFieldIdsPointAtTheArrayElement}). 제출 문자열이
+     * {@code customFieldValues.<값>} 경로가 되지 않는다.
+     */
+    @Test
+    void nonUuidFieldIdsNeverReachTheFieldIdPath() {
+        JsonMapper strict = JsonMapper.builder()
+                .addModule(new UuidFormatConfiguration().strictUuidJacksonModule()).build();
+        for (String fieldId : List.of("\"abc\"", "\"1-2-3-4-5\"", "123")) {
+            assertThatThrownBy(() -> strict.readValue("{\"fieldId\":" + fieldId + ",\"fieldType\":\"TEXT\",\"value\":\"x\"}",
+                    CustomFieldValueInputRequest.class))
+                    .isInstanceOfSatisfying(MismatchedInputException.class, e -> assertThat(e.getPath())
+                            .extracting(reference -> reference.getPropertyName()).containsExactly("fieldId"));
+        }
+    }
+
+    private static JsonNode uuids(int count) {
+        var array = NODES.arrayNode();
+        for (int i = 0; i < count; i++) {
+            array.add(UUID.nameUUIDFromBytes(("option-" + i).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    .toString());
+        }
+        return array;
     }
 
     private static BigDecimal number(String value) {

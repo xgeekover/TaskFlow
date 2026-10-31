@@ -1,5 +1,6 @@
 package com.taskflow.task.application;
 
+import com.taskflow.customfield.application.CustomFieldViews.CustomFieldValueView;
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.task.domain.Priority;
 import com.taskflow.workflow.domain.StatusCategory;
@@ -56,18 +57,35 @@ public final class TaskViews {
     }
 
     /**
-     * 계약 {@code Task}(상세) = 요약 + 아래. 사용자 정의 필드 값은 Phase 4 부터(그 전까지 응답은 빈 배열).
+     * 계약 {@code TaskListItem} = 요약 + 사용자 정의 필드 값(리스트의 필드 열 표시용).
      *
-     * @param participants 참여자(표시 이름 → 사용자 {@code id} 순) — 참여자 등록은 권한을 주지 않는다(D-020)
-     * @param subtasks     하위 Task(보관된 것 포함, {@code createdAt} 오름차순 → {@code id}, 최대 200개 — D-049). 하위 Task 의 상세에서는
-     *                     빈 목록
+     * @param customFieldValues 값이 있는 <b>활성</b> 필드만(필드 순서) — 보관된 필드의 값은 보존되지만 나오지 않는다(D-021)
+     */
+    public record TaskListItemView(TaskSummaryView summary, List<CustomFieldValueView> customFieldValues) {
+
+        public TaskListItemView {
+            Objects.requireNonNull(summary, "summary");
+            customFieldValues = List.copyOf(customFieldValues);
+        }
+    }
+
+    /**
+     * 계약 {@code Task}(상세) = 요약 + 아래.
+     *
+     * @param participants      참여자(표시 이름 → 사용자 {@code id} 순) — 참여자 등록은 권한을 주지 않는다(D-020)
+     * @param subtasks          하위 Task(보관된 것 포함, {@code createdAt} 오름차순 → {@code id}, 최대 200개 — D-049). 하위 Task 의
+     *                          상세에서는 빈 목록
+     * @param customFieldValues 값이 있는 <b>활성</b> 필드만(필드 순서) — 보관된 필드의 값은 보존되지만 나오지 않고, 필드를 복원하면
+     *                          다시 나온다(D-021)
      */
     public record TaskDetailView(TaskSummaryView summary, String description, List<UserRef> participants,
-            List<TaskSummaryView> subtasks, UserRef archivedBy, boolean archivedViaParent, UserRef createdBy) {
+            List<TaskSummaryView> subtasks, List<CustomFieldValueView> customFieldValues, UserRef archivedBy,
+            boolean archivedViaParent, UserRef createdBy) {
 
         public TaskDetailView {
             participants = List.copyOf(participants);
             subtasks = List.copyOf(subtasks);
+            customFieldValues = List.copyOf(customFieldValues);
         }
     }
 
