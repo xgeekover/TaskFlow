@@ -190,7 +190,7 @@
 - 프로젝트별 정의: `field_key`(불변, `^[a-z][a-z0-9_]{1,49}$`, 프로젝트 안에서 보관 포함 유니크), `name`, `field_type`(불변), `required`, `position`, `settings`(JSON — 타입별 검증된 설정만), `archived_at`, `version`. 프로젝트당 최대 50개.
 - 유형: `TEXT`(≤5,000자), `NUMBER`(DECIMAL(38,9) 범위, JSON number), `DATE`, `DATETIME`(UTC), `BOOLEAN`, `SINGLE_SELECT`, `MULTI_SELECT`(≤50개), `USER`(단일 사용자, 프로젝트 구성원).
 - **타입 변경 금지**(값 손상 방지) — 바꾸려면 보관 후 새 필드. 삭제 대신 보관: 값은 보존, 폼에서 숨김, 필수 해제 취급, 새 값 쓰기 불가.
-- 옵션(`custom_field_options`): 라벨·색·순서·보관. 쓰기 시 활성 옵션만 허용, 보관된 옵션은 기존 값 표시용으로 유지.
+- 옵션(`custom_field_options`): 라벨·색·순서·보관. 쓰기 시 활성 옵션만 허용, 보관된 옵션은 기존 값 표시용으로 유지. (D-062 로 정밀화: 그 Task 가 **이미 가진** 보관 옵션은 다시 보내도 된다 — 보관 옵션을 새로 지정하는 것만 422.)
 - 저장: 타입별 값 테이블(프롬프트 §6) — 단일 JSON 컬럼 방식 금지.
 - **필수 검증**: Task 생성 시, 그리고 사용자 정의 필드 값을 제출하는 수정 시 "제출 후 상태"에 활성 필수 필드가 모두 있어야 한다(422 `CUSTOM_FIELD_REQUIRED`). 필드 값을 건드리지 않는 수정(제목 등)은 막지 않는다 — 필드가 나중에 필수가 된 기존 Task 때문에 무관한 수정이 막히지 않게.
 - 오류 코드: `CUSTOM_FIELD_NOT_IN_PROJECT`, `CUSTOM_FIELD_TYPE_MISMATCH`, `CUSTOM_FIELD_OPTION_INVALID`, `CUSTOM_FIELD_ARCHIVED`, `CUSTOM_FIELD_REQUIRED`.
@@ -286,6 +286,15 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-062 · Phase 4 백엔드 customfield(P4-T02) 중 확정한 것 · Accepted · 2026-10-31
+- **보관 옵션 판정 = "활성 옵션 + 그 Task 가 이미 가진 옵션"**(SINGLE_SELECT·MULTI_SELECT). 계약 원문("보관된 옵션은 **새로** 선택할 수 없고 이미 저장된 값의 표시는 유지된다" — `archiveCustomFieldOption`·옵션 스키마, ADR-004 "새로 선택 불가")을 따르고 D-021 의 "쓰기 시 활성 옵션만 허용"을 이렇게 정밀화한다. 보관 옵션을 새로 지정하면 그대로 422 `CUSTOM_FIELD_OPTION_INVALID`(AC-165). 이유: 엄격하게 읽으면 보관 옵션 값을 가진 MULTI_SELECT 에 옵션 하나를 더하려 해도 보관 옵션을 먼저 빼야 한다. 판정 근거는 서버에 저장된 값이라 무결성·권한 영향 없음. 프런트(P4-T03)도 같은 규칙(사전 차단 없음, 뺀 보관 옵션은 다시 고를 수 없음).
+- **조회 SPI `customfield.application.spi.CustomFieldUserLookup`**: customfield 는 identity 에 의존할 수 없어(AR-07) USER 값의 표시 이름을 SPI 로 얻고, task 의 `CustomFieldUserLookupProvider` 가 `TaskRepository.displayNames` 로 구현한다(카드 범위 밖 새 파일 1개, Queen 승인 — 의존 방향 task → customfield).
+- **잠금**: 필드 정의 쓰기(생성·수정·보관·복원)는 모두 프로젝트 행 `FOR UPDATE`(형제 위치를 다시 매기므로) → D-052 가 수용했던 "필드 보관 ↔ 값 쓰기" 경쟁은 직렬화로 해소. 옵션 쓰기는 프로젝트 공유 잠금 → 필드 행 `FOR UPDATE`(ADR-011). 옵션 보관 ↔ 그 옵션 선택 경쟁은 잠그지 않는다 — 보관 옵션을 가리키는 값 1건이 생길 수 있으나 무결성 위반이 아니다(D-052 와 같은 판단). 잠금 테스트의 blocker 는 공유 잠금으로 쥔다(배타 잠금이면 FK 검사 때문에 가드를 빼도 기다려 빨강이 나지 않는다 — 실측).
+- **계약이 정하지 않은 세부**: 위치는 목표가 넘치면 끝·복원하면 활성의 끝, 보관된 옵션의 `position` 수정은 형제를 다시 매기지 않는다, 생성 때 처음 옵션은 나열 순서(`position` 이 있으면 그 자리). `settings` PATCH 는 키 단위 병합(`{}` = 변경 없음), 응답 `settings` 는 `multiline`·`decimalPlaces` 두 키를 항상. 선택형이 아닌 필드에 옵션 추가 422 는 `fieldErrors` 빈 배열. NUMBER 응답은 지수 표기 없이 끝의 0 제거(`5.000000000` → `5`). 응답 순서: `options` 활성 먼저 → `position` → `id`, Task `customFieldValues` 는 활성 필드만 필드 위치 순, MULTI_SELECT 값은 옵션 순서. 수정에서 `version` 만 보내면 400(`field: null`, `REQUIRED`).
+- **D-060 보완 확인(테스트로 고정)**: UUID 가 아닌 `fieldId` → Jackson 단계에서 `customFieldValues[<i>].fieldId` + `INVALID_FORMAT`, 422 의 `fieldErrors[].code` 규칙(`REQUIRED`/`INVALID_VALUE`).
+- **N+1**: `listTasks` 값 8종 + USER 이름에서 20·100행 모두 6문장, `listCustomFields` 필드 5·50개 모두 3문장. Task 응답마다 SQL 1문장(USER 값이 있으면 2문장) 증가.
+- **남긴 것**: (1) 전역 Jackson 문자열 강제 변환 — JSON 문자열 `"1"` 이 `Long version` 으로 받아진다(testing-strategy TS-09 의 기대와 다름, 전부터 있던 전역 설정) → P4-T05 보안 검토·Phase 8 에서 판단. (2) Phase 6 활동 이력 API 가 저장된 JSON 을 다시 직렬화하면 NUMBER 가 지수 표기로 돌아간다 → 원문 그대로 내보내기 권장. (3) `TaskActivityRecorder.customFieldUpdated` 의 "Phase 3 에서는 불리지 않는다" 주석은 낡음.
+
 ## D-061 · Phase 4 백엔드 workflow(P4-T01) 중 확정한 것 · Accepted · 2026-10-31
 - **`project_settings` 쓰기는 project 모듈의 공개 API 로**: `project.application.ProjectSettingsService.get / updateEnforceTransitions`(+ `ProjectSettings`·포트·JDBC 저장소 — 카드 범위 밖 새 파일 4개, Queen 승인). `project_settings` 는 project 소유 테이블이라(overview §3.1) workflow 가 직접 UPDATE 하면 W1(쓰기 소유권, §3.4) 위반이다. 의존 방향은 workflow → project 한쪽뿐(순환 없음 — ArchUnit).
 - **D-059 해소**: 기본 상태 조회·잠금은 유일 키 `(project_id, default_marker)` 로 **한 행만**(`findDefaultForShare` 가 프로젝트의 상태 행 전부를 공유 잠금하던 것 제거, 옛 쿼리에서 먼저 실패한 회귀 테스트로 확인).
@@ -311,6 +320,7 @@
 - **보완(같은 날, 문서 정정 작업자 제안 수락)**:
   - `fieldId` 가 UUID 형식이 아니면(예: `"abc"`) 가리킬 필드가 없는 경우와 같게 배열 경로 `customFieldValues[<i>].fieldId` + `INVALID_FORMAT`. 제출 문자열을 그대로 경로에 넣으면 같은 모양의 `fieldKey` 경로와 구별되지 않는다(`"abc"` 는 유효한 `fieldKey`). 반대로 `fieldKey` 패턴(`^[a-z][a-z0-9_]{1,49}$`)에는 `-` 가 없어 UUID 경로와 `fieldKey` 경로는 모양만으로 갈린다. P4-T02 가 테스트로 고정한다.
   - 화면(SCR-14): `fieldKey` 경로인데 폼에 그 입력이 없으면(예: 폼을 연 뒤 새로 생긴 필수 필드의 `CUSTOM_FIELD_REQUIRED`) 필드 묶음 전체 오류로 보이고 필드 정의를 다시 조회한다.
+  - 422 와 함께 오는 `fieldErrors[].code`(P4-T03 제안): `CUSTOM_FIELD_REQUIRED` → `REQUIRED`(TS-06), `CUSTOM_FIELD_NOT_IN_PROJECT`·`CUSTOM_FIELD_TYPE_MISMATCH`·`CUSTOM_FIELD_OPTION_INVALID`·`CUSTOM_FIELD_VALUE_INVALID` → `INVALID_VALUE`(Phase 3 자리 표시 코드와 같음). 프런트 문구는 문제 `code` 로 정하므로 이 값에 기대지 않는다. P4-T02 가 단언한다.
   - 미룬 것: 계약 `CustomFieldValueInput` 설명(400 `DUPLICATE` 바로 뒤의 `fieldKey` 문장이 400 도 `fieldKey` 로 읽힘)·`FieldError.field` 의 배열 경로 예외 문구, `shared.domain.FieldViolation` 주석 — P4-T01·T02 통합 뒤 설명만 고친다(스키마 변화 없음).
 
 ## D-059 · Phase 3 게이트(P3-T04·P3-T05·수정 라운드) 결정 · Accepted · 2026-10-31
@@ -524,4 +534,4 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-041(스키마 실측 P-01~10, D-035 nopad_bin 정정), D-042(READ COMMITTED), D-043(i18n), D-044(권한·이력 세부) | Queen |
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
-| 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항) | Queen |
+| 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완) | Queen |
