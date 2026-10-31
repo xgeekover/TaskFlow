@@ -346,3 +346,16 @@ worktree 안에서 최소 변경(표식 `// GUARD-BREAK Gn`) → 해당 테스�
 2. Phase 5 `changeTaskStatus`·칸반 이동·일괄 처리가 `TransitionPolicy.assertAllowed`(D-061 — 생성·보관 이동 외 우회 경로 없음)와 상태 행 공유 잠금(D-048 A-07)을 같은 순서로 지키는지 — `StatusArchiveRaceIntegrationTest` 의 결정적 방식(행을 잡아 두고 `LockWaits` 로 대기 확인)으로. 마일스톤 쓰기와 의존성 추가(D-022 — 프로젝트 행 배타 잠금)가 옵션·값 쓰기와 교착하지 않는지도.
 3. Phase 5 의 경로에 프로젝트가 없는 엔드포인트(`/milestones/{id}` 등)는 이번 `pathlessSettingsEntities…` 와 같은 "대상 상태 전부 × 무작위 UUID 필드 단위 비교" 로. 보드·타임라인·대시보드(Phase 7)의 사용자 정의 필드·상태 집계가 접근 불가 프로젝트를 섞지 않는지(TS-14).
 4. Phase 6 활동 이력 API(`listTaskActivities`)가 USER 값 스냅샷의 **제거된 구성원 이름**·보관된 필드의 `fieldKey`·이름을 누구에게 보여 주는지(계약·D-046 확인 필요 — 지금은 노출 경로 없음), D-062 남긴 것 (2)(NUMBER 지수 표기 재직렬화).
+
+## P4-9. 조치 결과 (Queen, 2026-11-01 — Phase 4 게이트)
+
+| ID | 조치 | 확인 |
+|---|---|---|
+| P4-S-01 | **수정**(P4-FIX-B1, 커밋 `3cb43f2` — D-063) — 전역 Jackson 에서 스칼라 강제 변환·소수 → 정수·숫자 → enum 을 끄고(`spring.jackson.mapper.allow-coercion-of-scalars: false`·`deserialization.accept-float-as-int: false`·`datatype.enum.fail-on-numbers-for-enums: true`), 속성으로 안 되는 숫자·불리언 → 문자열·공백 문자열 → null 은 `shared.presentation.web.JsonInputConfiguration` 에서 막는다. 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, enum 의 허용 목록 밖 문자열은 `INVALID_VALUE`) | 재현 `ScalarCoercionSecurityTest#p4s01…` 녹색 + Phase 2·3 대표 25 사례, `StrictJsonInputTest` 57. 가드 B1~B6(설정·Textual·공백·enum 규칙 되돌림) 모두 빨강 |
+| P4-S-02 | **수정**(같은 커밋) — 날짜·시각 입력은 `shared.domain.DateTimeTexts` 로 원문을 STRICT 판정, 1000-01-01 ~ 9999-12-31 만(범위 밖 `OUT_OF_RANGE`, 윤초·`24:00`·4자리가 아닌 연도·시각 붙은 날짜 `INVALID_FORMAT`). 사용자 정의 필드 DATE·DATETIME, Task·프로젝트 날짜(엄격 `LocalDate` 역직렬화기) | 재현 `CustomFieldValueAttackSecurityTest#p4s02…` 녹색(`:60.5`·`24:00` 추가), `DateTimeTextsTest` 64, `DateTimeRangeSecurityTest`(DB 저장값까지). 가드 B7~B10 빨강. 부수 효과: 확장 연도·에포크 일 수 날짜가 내던 **500**(MariaDB 1292) → 400 |
+| (관찰) 계약 `UserCustomFieldValue.user` 설명 | **정정**(같은 커밋, 설명만 — 구조 동일 검증) — 구성원이 제거되면 그 사람의 USER 값이 지워져 이름이 남지 않는다(D-041 P-03) | — |
+| (관찰) 응답 시간 존재 오라클 | **위험 수용**(D-063 — P3-S-02 와 같은 판단, Phase 8 재검토) | — |
+| (관찰) 암묵 MANAGER 가 명시 VIEWER 를 이김 | **유지**(D-013 그대로 — 바꾸려면 제품 결정) | G4 가 현 의미를 고정 |
+| (관찰) G19 의미 변화 | 강제 변환이 꺼져 빈 문자열 `""` 은 이제 앞 단계에서 `INVALID_FORMAT` 이다 — G19 의 `@JsonSetter(nulls = FAIL)` 는 명시적 `null` 경로(`multiline: null` → 400 `REQUIRED`, 없으면 500)를 지킨다 | 수정 라운드의 G19 재확인(애너테이션 제거 → 1건 빨강) |
+
+Phase 4 게이트 시점 결과(Queen 재실행, 2026-11-01): 백엔드 `./gradlew clean build` **1175 테스트 통과**(104 스위트 — 이 단계 보안 테스트: 구현 작업자 매트릭스 `WorkflowStatusAccessSecurityTest` 45·`CustomFieldAccessSecurityTest` 69 + 검토자 4클래스 19 + 수정 라운드의 강제 변환·날짜 범위 테스트), 프런트 469, E2E 19 연속 2회(axe serious/critical 0). 운영 의존성 `npm audit --omit=dev --audit-level=high` 0, 개발 의존성 moderate 15(`minimatch` — eslint 계열, Phase 8). Java 의존성 취약점 점검은 여전히 **미검증**. 남은 위험: 요청 본문 크기 상한·쓰기 레이트 리밋 없음(Phase 8), 옵션·값·정의 쓰기 교착 부하 재현 안 함(UNVERIFIED), 쿼리 필터 날짜는 범위 검사 제외(D-063 — 저장하지 않음).

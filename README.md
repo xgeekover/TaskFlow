@@ -8,9 +8,9 @@
 - 프런트엔드: React 19 · TypeScript 6 · Vite 8 · TanStack Query 5 · Mantine 9
 - 정확한 버전과 근거는 [`docs/development/decision-log.md`](docs/development/decision-log.md) D-002
 
-> **상태: Phase 3(프로젝트·Task) 완료** — 인증·워크스페이스(Phase 2)에 더해 프로젝트(생성·구성원·소유권 이전·보관/복원·팀),
-> Task(생성·조회·수정·주 담당자·참여자·상태·우선순위·일정·하위 Task·보관/복원·활동 이력·낙관적 잠금), 개인 "내 할 일"이 동작한다
-> (API 오퍼레이션 88개 중 42개 `implemented`). 워크플로 편집·사용자 정의 필드는 Phase 4. 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
+> **상태: Phase 4(워크플로·사용자 정의 필드) 완료** — 인증·워크스페이스(Phase 2), 프로젝트·Task(Phase 3)에 더해 프로젝트별 워크플로
+> (상태 추가·수정·순서·기본 지정·보관과 대체 상태 이동, 전환 규칙과 강제), 사용자 정의 필드(8개 유형 정의·옵션·보관/복원, Task 의 유형별 값과
+> 필수 검증)가 동작한다(API 오퍼레이션 88개 중 55개 `implemented`). 리스트·칸반·간트 보기는 Phase 5. 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
 > 아래 명령에는 상태를 붙였다. **검증됨** 은 이 저장소에서 실제로 실행해 확인한 명령이고(날짜는 각 행),
 > 그렇지 않은 명령은 실행되는 것처럼 읽지 말 것.
 
@@ -74,7 +74,7 @@ cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값�
 
 | 목적 | 명령 | 상태 |
 |---|---|---|
-| 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트·응답 스키마 검증 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 823개 통과(2026-10-31, Phase 3 — 보안 부정 테스트·실패 주입 원자성·N+1 SQL 수 포함) |
+| 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트·응답 스키마 검증 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 1175개 통과(2026-11-01, Phase 4 — 보안 부정 테스트·실패 주입 원자성·N+1 SQL 수·JSON 타입 엄격 검사 포함) |
 | 테스트만 | `./gradlew test` | **검증됨** |
 | 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V9 적용, http://localhost:8090/actuator/health → `UP`(db 포함) |
 | 실행(compose 없이, Testcontainers 로 DB 자동 기동) | `./gradlew bootTestRun` | 검증됨(P1-T01 작업자 실행) |
@@ -89,8 +89,8 @@ cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값�
 |---|---|---|
 | 의존성 설치 | `cd apps/web && npm ci` | **검증됨** |
 | 개발 서버 | `npm run dev` (http://localhost:5173, `/api` → 8090 프록시) | **검증됨** — 프록시 경유 `/api/v1/**` 무인증 요청이 백엔드의 401 problem+json 으로 돌아옴 |
-| 린트 · 타입 · 테스트 · 빌드 | `npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | **검증됨** — 테스트 333개 통과(2026-10-31, Phase 3) |
-| E2E (실제 스택) | 저장소 루트에서 `docker compose up -d --wait` 후 `npm run e2e` — 전용 포트(API 8091 · Vite 5174)에 API jar(JDK 21 자동 탐색, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 끝나면 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | **검증됨** — 18개 통과(2026-10-31, 연속 2회: ko 12 + 영어 6 — 스모크·E2E-01·02·03·04·06·12·격리 가드), 접근성 axe serious/critical 0. 처음 한 번 `npx playwright install chromium` 필요. 데이터는 매 기동 새로 만드는 전용 DB `taskflow_e2e` 에만 쓴다 — 개발 DB 는 건드리지 않는다(D-058). 8091 이 이미 쓰이면 DB 를 지우지 않고 거부한다 |
+| 린트 · 타입 · 테스트 · 빌드 | `npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | **검증됨** — 테스트 469개 통과(2026-11-01, Phase 4) |
+| E2E (실제 스택) | 저장소 루트에서 `docker compose up -d --wait` 후 `npm run e2e` — 전용 포트(API 8091 · Vite 5174)에 API jar(JDK 21 자동 탐색, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 끝나면 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | **검증됨** — 19개 통과(2026-11-01, 연속 2회: ko 13 + 영어 6 — 스모크·E2E-01·02·03·04·05·06·12·격리 가드), 접근성 axe serious/critical 0. 처음 한 번 `npx playwright install chromium` 필요. 데이터는 매 기동 새로 만드는 전용 DB `taskflow_e2e` 에만 쓴다 — 개발 DB 는 건드리지 않는다(D-058). 8091 이 이미 쓰이면 DB 를 지우지 않고 거부한다 |
 
 API 타입은 `contracts/openapi.yaml` 에서 생성한다(`gen:api` 가 위 명령 전에 자동 실행 — D-028). 생성물(`src/api/generated/`)은 커밋하지 않는다.
 

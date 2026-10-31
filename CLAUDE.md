@@ -37,12 +37,12 @@
 | 목적 | 명령 | 상태 |
 |---|---|---|
 | DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
-| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 823 테스트(Phase 3) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 1175 테스트(Phase 4) |
 | 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
 | 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
 | 프런트 개발 서버 | `cd apps/web && npm run dev` (5173, `/api` → 8090) | 검증됨 |
-| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 333 테스트(Phase 3) |
-| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 18개(ko 12 + `@en` 6), axe serious/critical 0 |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 469 테스트(Phase 4) |
+| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 19개(ko 13 + `@en` 6), axe serious/critical 0 |
 
 - 전역 `gradle` 을 쓰지 않는다 — 항상 `./gradlew` (래퍼 버전 고정).
 - 로컬 JDK 는 17 이다. Java 21 은 Gradle toolchain 이 내려받는다 — `JAVA_HOME` 을 바꾸지 않는다.

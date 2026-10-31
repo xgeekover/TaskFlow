@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-31 — **Phase 0·1·2·3 게이트 통과**, Phase 4(워크플로·사용자 정의 필드) 진행 중(P4-T03 프런트 착수, P4-T01·T02 백엔드 다음).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4 게이트 통과**. 다음은 Phase 5(업무 뷰) 카드화.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-060) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-063) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -19,6 +19,7 @@
   - P2-T04 보안 검토: CRITICAL/HIGH 0, LOW 3(S-01 수정, S-02·S-03 수용) — `docs/development/security-review.md`
   - P2-T05 수정 라운드(Queen): 명도 대비 테마 수정(D-054), S-01 수정, 구성원 추가 거부 감사(D-053) — 각각 가드 깨뜨려 보기 확인
 - **Phase 3 (프로젝트·Task)** — ✅ 통과 (2026-10-31, 아래 "Phase 3 게이트" 표 — 카드: `implementation-plan.md` §5B)
+- **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "다음 작업" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
   - ✅ **P3-T01 백엔드**(미커밋): project 11·team 6·`listWorkflowStatuses`·`removeWorkspaceMember` = 19 오퍼레이션 `implemented`(계약 누적 35/88), **가입 연쇄 완성**(PERSONAL 워크스페이스 → 기본 프로젝트 "내 할 일"/"My Tasks" → 기본 상태 4종, 한 트랜잭션). Queen 재실행 `./gradlew clean build` **473 테스트 통과**(2026-10-26). ⚠ 가드를 깨뜨려 본 뒤 최종 검증은 반드시 `clean`(같은 길이 패치 원복 시 mtime 이 같아 Gradle 이 옛 클래스를 씀)
   - ✅ **P3-T03 프런트**(미커밋): 프로젝트 목록(`/workspaces/:id/projects`)·생성·상세 탭(개요/구성원/설정 — 소유권 이전·보관/복원·팀 일괄 추가·VIEWER 강등 확인), Task 상세(`/tasks/:taskId`, 변경 필드만 `version` 과 PATCH·409 `ConflictDialog`·참여자 PUT·하위 업무·보관/복원), 워크스페이스 구성원 제거·탈퇴·팀 섹션, 개인 "내 할 일" 빠른 추가. 작업자 보고: lint 0·typecheck 0·**test 318**·build 성공(**Queen 미재실행**, 실제 백엔드 미연동 — task API 는 P3-T02).
     - E2E 작업자(P3-T04) 메모: 접근 이름 목록은 작업자 보고 기준(예: "새 프로젝트", "새 업무", "내 할 일"→"할 일 추가", 탭 "개요/구성원/설정"). E2E-04 의 세 단계(비구성원 D 추가·소유자 강등·비MANAGER 에게 이전)는 UI 가 선택지를 주지 않으므로 API 헬퍼로 보내거나 "UI 가 제공하지 않음"을 단언.
@@ -43,6 +44,20 @@
     5. ✅ P3-T06 게이트 판정 = **통과**(아래 표) → 게이트 커밋 → B2 worktree 정리 → Phase 4 백엔드(P4-T01 ∥ P4-T02).
     6. 🔧 **P4-T03 프런트**(frontend-engineer — Phase 3 게이트와 무관해 겹쳐 시작, 백엔드 없이 FakeApi): 워크플로·사용자 정의 필드 설정 화면, Task 폼 유형별 입력. 첫 작업자는 설계만 하고 EPERM 으로 중단(파일 0) → 2026-10-31 19:2x 격리 worktree 에서 재배정(설계 승계 + D-060). 끝나면 worktree 로컬 커밋을 cherry-pick.
     - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
+
+### Phase 4 게이트 (P4-T06 — 원본 §11 Phase 4 + 카드 §5C) — ✅ 통과 (Queen, 2026-11-01)
+| 기준 | 결과 (Queen 재실행 — main `3cb43f2`) |
+|---|---|
+| 타입 불일치 차단 | 422 `CUSTOM_FIELD_TYPE_MISMATCH`(`customfield.CustomFieldValueIntegrationTest`·`security.CustomFieldValueAttackSecurityTest` — 유형 오라클 없음), DB 가 유형 일치 강제(`migration.CustomFieldConstraintsTest` 8 — 값 테이블 복합 FK/CHECK), JSON 타입 자체도 계약대로만(`StrictJsonInputTest` 57·`ScalarCoercionSecurityTest` — D-063), 가드 G1(유형 검사 제거 → 빨강) |
+| 다른 프로젝트의 필드 참조 차단 | 422 `CUSTOM_FIELD_NOT_IN_PROJECT` + `customFieldValues.<제출한 fieldId>`(다른 프로젝트 `fieldKey`·이름 비노출 — D-050·D-060), 경로에 프로젝트가 없는 `/custom-fields/{id}`·`/custom-field-options/{id}` 비구성원 404 = 임의 UUID 와 필드 단위 동일(`WorkflowCustomFieldIdorSecurityTest` 96칸·`CustomFieldAccessSecurityTest` 69), 복합 FK 가 마지막 방어선(앱 판정을 빼면 500 — G2·G6b, 지금 500 경로 0) |
+| 필수 필드 검증 | 422 `CUSTOM_FIELD_REQUIRED`(`customFieldValues.<fieldKey>`·`REQUIRED`, 생성·값을 보내는 수정 — `CustomFieldValueIntegrationTest`), 프런트 화면 검사 + 서버 422 를 입력에 표시(RTL `TaskCreateCustomFields`·`TaskCustomFields`), **E2E-06 확장** ko·en(비우면 막힘 → 열린 폼에서 필수로 바뀐 경우 서버 422 → 채워 저장) |
+| 기존 값 손상 없이 마이그레이션 및 필드 보관 가능 | **새 마이그레이션 없음**(V1~V9 그대로 — V10 값 보존 마이그레이션 테스트 해당 없음). 필드 보관 → 값 행 보존·응답에서 숨김 → 복원 → 같은 값 재노출(`CustomFieldValueIntegrationTest#archivingHidesValuesWithoutLosingThemAndRestoringShowsThemAgain`, **E2E-05** 13~14단계, 가드 G3·GB-6), 옵션 보관 뒤 이미 가진 값 유지(D-062 — E2E-05 11단계) |
+| (카드) E2E-05·06 확장, 누적 회귀 | **19/19 연속 2회**(ko 13 + en 6, unexpected·flaky·skipped 0, axe serious/critical 0, teardown "34 accounts in taskflow_e2e, 0 in taskflow") |
+| (카드) 구성원 제거 시 USER 값 삭제(B-10) | `customfield.CustomFieldMemberCleanupIntegrationTest` 2(보관 Task 포함) |
+| (카드) workflow | 상태 생성·수정·보관(대체 이동·원자성 E-17)·전환 규칙·보관 ↔ 지정 경쟁(결정적) — P4-T01 테스트 90, D-061 |
+| 보안(P4-T05) | CRITICAL/HIGH/MEDIUM 0, LOW 2 CONFIRMED → 둘 다 수정(P4-9) |
+| 전체 | 백엔드 `./gradlew clean build` **1175 통과**(104 스위트, 실패·건너뜀 0 — ArchUnit·계약 드리프트·응답 스키마 검증·마이그레이션 포함), 프런트 lint 0 · typecheck 0 · **test 469** · build, 계약 **55/88 implemented** |
+| 미검증(기록) | Java SCA, CI 의 GitHub 실행, 요청 본문 크기 상한·쓰기 레이트 리밋(Phase 8), 옵션·값·정의 쓰기 교착 부하 재현, 실제 브라우저의 칸별 날짜 타이핑·서머타임·다중 선택 칩 키보드(Chromium 1280×800 만) |
 
 ### Phase 3 게이트 (P3-T06 — 원본 §11 Phase 3 + 카드 §5B) — ✅ 통과 (Queen, 2026-10-31)
 | 기준 | 결과 (Queen 재실행) |
@@ -114,10 +129,11 @@
    - ✅ Phase 4 문서 정리(solution-architect — 사용량 한도로 마지막 검증 단계에서 멈춰 Queen 이 검증을 마침, 커밋 `291e7ce`): 계약 설명 20개(구조 동일 — `description` 문자열을 뺀 파싱 비교, 이름이 `description` 인 속성 스키마는 비교에 포함), README §9·순서·위치, overview §3.1·§3.3·§4.3, ADR-002·004·011, testing-strategy. Queen 검증: 계약 테스트 24 통과, 새로 적은 클래스 이름 전부 존재, 고친 표 열 수 일치.
    - ✅ **E2E-05 가 잡은 axe 결함 수정**(Queen, 커밋 `0a3f0d4`): 공용 `Section` 이 id 를 제목에만 달아 필드 설정 "옵션" 토글의 `aria-controls="field-options"` 가 없는 요소를 가리킴(aria-valid-attr-value critical) → Section 루트에 id(앱의 Section id 17개 유일 확인), RTL 회귀 1(가드 깨뜨려 보기 빨강 확인). 프런트 **469** 통과.
    - (재개 기록) 2026-10-31 저녁 사용량 한도로 P4-T04·P4-T05·문서 작업자가 동시에 멈춤 → 문서는 Queen 이 마무리, P4-T04·P4-T05 는 SendMessage 로 멈춘 지점부터 재개(작업 트리 상태 확인: `GUARD-BREAK` 0, E2E 서버 8091·5174 가동 중).
-3. ⏳ P4-T04 E2E-05 + E2E-06 확장(P4-T03 cherry-pick 뒤, 메인 트리) ∥ 🔧 **P4-T05 보안 검토**(security-reviewer, 2026-10-31 배정 — 격리 worktree `.claude/worktrees/agent-ac7c2f3e6db213008`, 기준 f5b6d8c, 운영 코드 수정 금지·재현 테스트 + `security-review.md` Phase 4 절, 브랜치 로컬 커밋). P4-T02 worktree(`agent-a6ac385b5ed132f9a`)는 병합 완료 — P4-T06 에서 정리.
-   - ✅ **P4-T05 보안 검토**(worktree 커밋 `b22e631` — 아직 main 미병합): **CRITICAL/HIGH/MEDIUM 0**, LOW 2 CONFIRMED — P4-S-01(JSON 스칼라 강제 변환이 계약 타입을 넓힘, 11/11), P4-S-02(DATETIME 연도 0000 → 0001·윤초 :60 → :59 조용히 변경). 반증된 것: 경로에 프로젝트가 없는 쓰기 8종 × 대상 상태 96칸 IDOR(필드 단위 404 동일), 판정 순서, 암묵 MANAGER 강등 즉시 반영, D-062 우회 6경로, 남의 필드 ID 오라클, USER 값, CSRF 13종, FK → 500 경로 없음. 새 테스트 19(의도된 재현 빨강 2), 가드 깨뜨려 보기 20건. 결정 D-063.
-   - 🔧 **P4-FIX-B1**(backend-engineer — 격리 worktree `.claude/worktrees/agent-ac064f4def178a46c`, 기준 6430a7a + `b22e631` cherry-pick): P4-S-01 전역 강제 변환 차단(Phase 2·3 대표 필드까지 테스트), P4-S-02 날짜·시각 범위(사용자 정의 필드 + Task 날짜), 계약 설명. 끝나면 `b22e631` + 수정 커밋을 함께 main 에 병합(중간 빨강 커밋을 남기지 않게).
-4. ⏳ P4-T06 게이트(원본 §11 Phase 4: 타입 불일치 차단·다른 프로젝트 필드 참조 차단·필수 필드 검증·값 손상 없는 보관/복원) — P4-FIX-B1 병합 뒤: main `clean build`, 프런트 4명령, E2E 연속 2회, `security-review.md` P4-9 조치 결과, README·CLAUDE.md 테스트 수, worktree 정리(5개).
+3. ✅ P4-T04 E2E(위 1 의 하위 항목) ∥ P4-T05 보안 검토 → 수정 라운드.
+   - ✅ **P4-T05 보안 검토**(worktree 커밋 `b22e631` → P4-FIX-B1 과 함께 main `3cb43f2` 로 병합): **CRITICAL/HIGH/MEDIUM 0**, LOW 2 CONFIRMED — P4-S-01(JSON 스칼라 강제 변환이 계약 타입을 넓힘, 11/11), P4-S-02(DATETIME 연도 0000 → 0001·윤초 :60 → :59 조용히 변경). 반증된 것: 경로에 프로젝트가 없는 쓰기 8종 × 대상 상태 96칸 IDOR(필드 단위 404 동일), 판정 순서, 암묵 MANAGER 강등 즉시 반영, D-062 우회 6경로, 남의 필드 ID 오라클, USER 값, CSRF 13종, FK → 500 경로 없음. 새 테스트 19(의도된 재현 빨강 2), 가드 깨뜨려 보기 20건. 결정 D-063.
+   - ✅ **P4-FIX-B1**(backend-engineer — worktree 커밋 `c047076`, 검토 커밋과 합쳐 main `3cb43f2` — 중간 빨강 커밋을 남기지 않으려고 하나로): P4-S-01 전역 강제 변환 차단(`application.yml` 속성 3 + `JsonInputConfiguration`), P4-S-02 날짜·시각 범위(`DateTimeTexts`, 사용자 정의 필드 + Task·프로젝트 날짜), 계약 설명 16곳(구조 동일 — Queen 재검증). 새 테스트 126, 가드 깨뜨려 보기 11건 빨강(작업자). Queen 확인: 두 커밋의 18 파일이 브랜치 끝과 main 에서 동일. 확정 사항은 D-063 "수정 라운드" 항목(`1.0` 거부 유지, 쿼리 필터 날짜 범위 제외, 프런트 min/max 는 Phase 5).
+4. ✅ **P4-T06 게이트 = 통과**(아래 "Phase 4 게이트" 표). 문서: `security-review.md` P4-9, README·CLAUDE.md 테스트 수, testing-strategy TS-09 해소, API README §7(JSON 타입·날짜 범위).
+5. ⏳ **다음 = Phase 5(업무 뷰 — 리스트·칸반·간트)**: `taskflow-plan` 으로 카드화(`implementation-plan.md` §5D 신설). 넘겨받을 것: `changeTaskStatus` 는 `TransitionPolicy.assertAllowed` + 상태 행 잠금 순서(D-061·보안 제안 2), 경로에 프로젝트가 없는 `/milestones/{id}` 등은 P4-T05 방식 IDOR, 프런트 날짜 입력 min/max(D-063), 보드 상한 2,000·`truncated`(D-048 A-04), 상태 30개 전환 표 렌더 성능.
 
 ## 실행한 빌드·테스트 (Queen 재실행, 최종)
 | 일시 | 명령 | 결과 |

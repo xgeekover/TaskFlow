@@ -291,6 +291,15 @@
 - **P4-S-02(LOW, CONFIRMED) — 날짜·시각 값을 조용히 바꾸지 않는다**: `0000-01-01T00:00:00Z` → `0001-01-01T00:00:00Z`(Connector/J), `23:59:60Z` → `23:59:59Z` 로 저장됐다. 결정: 모든 날짜(`DATE`)·시각(`DATETIME`) 입력 — 사용자 정의 필드 DATE·DATETIME 과 Task `startDate`·`dueDate`(이후 마일스톤 등도 같은 규칙) — 은 MariaDB 지원 범위 **1000-01-01 ~ 9999-12-31**(시각은 `23:59:59.999999Z` 까지)만 받는다. 범위 밖 → 400 `VALIDATION_FAILED`(`OUT_OF_RANGE`), 윤초 `:60` 등 실재하지 않는 시각 → 400 `INVALID_FORMAT`. 경로는 D-060(사용자 정의 필드는 `customFieldValues.<제출한 fieldId>`). 계약 설명에 범위를 적는다(설명만 — 스키마 변화 없음, Queen 승인).
 - **수용·유지**: 새 엔드포인트의 응답 시간 존재 오라클은 P3-S-02 와 같은 성격이라 같은 판단(D-059). 워크스페이스 ADMIN 은 프로젝트의 명시 역할이 VIEWER 여도 설정을 쓸 수 있다 — D-013 의 암묵 MANAGER 그대로(바꾸려면 제품 결정). 계약 `UserCustomFieldValue.user` 설명의 "빠진 사용자도 이름을 보여 줌"은 D-041 P-03(구성원 제거 시 값 삭제)과 어긋나므로 설명을 정정한다.
 - **기록**: 개발 의존성 `npm audit` moderate 15(모두 `minimatch` GHSA-g3hv-75wg-m249 → eslint 계열, 운영 의존성 0 — `--force` 는 깨지는 변경이라 보류, Phase 8). Java SCA 는 여전히 미검증. 옵션·값·정의 쓰기 사이 교착은 분석상 순환 없음(UNVERIFIED — 부하 재현 안 함).
+- **수정 라운드(P4-FIX-B1)에서 확정한 것**:
+  - 설정: `spring.jackson.mapper.allow-coercion-of-scalars: false`·`deserialization.accept-float-as-int: false`·`datatype.enum.fail-on-numbers-for-enums: true`(Boot 4.1.2 속성 메타데이터·Jackson 3.1.7 실측). 속성으로 안 되는 두 가지 — 숫자·불리언 → 문자열(`LogicalType.Textual` 강제 변환 Fail), 공백 문자열 → null(`setAcceptBlankAsEmpty(false)`) — 와 엄격 `LocalDate` 역직렬화기는 `shared.presentation.web.JsonInputConfiguration`(`JsonMapperBuilderCustomizer`).
+  - enum: 숫자 서수 → `INVALID_FORMAT`, 허용 목록 밖 문자열 → `INVALID_VALUE`. enum 앞뒤 공백(`" DONE"`)은 Jackson 이 다듬어 받는다 — 같은 상수라 수용.
+  - 정수 값인 소수 `1.0` 도 거부한다(JSON 토큰 기준) — 유지. JSON Schema 상 integer 로 유효하지만 JS 직렬화는 `1` 로 보내므로 클라이언트 영향이 없다(계약 설명에 명시).
+  - 빈 문자열 `""` 은 더 이상 null 로 바뀌지 않아 `INVALID_FORMAT` 이다(G19 의 `Nulls.FAIL` 은 이제 명시적 `null` 경로를 지킨다).
+  - 날짜·시각: `shared.domain.DateTimeTexts`(순수 Java) 하나로 원문 문자열을 STRICT ISO 로 판정한다(`Instant.parse` 가 `:60`·`24:00` 을 접던 것 제거). 연도는 4자리만이라 10000 년은 형식 위반, `OUT_OF_RANGE` 는 0000~0999 년. 형식 검사가 범위보다 먼저. 부수 효과로 고친 것: 확장 연도(`+10000-01-01`)·에포크 일 수 날짜가 내던 **500**(MariaDB 1292) → 400, 시각이 붙은 날짜(`2026-10-31T10:00:00`)를 시각만 버리고 저장하던 것 → 400. 프로젝트 날짜·마일스톤(Phase 5) 날짜도 같은 전역 역직렬화기를 쓴다.
+  - **쿼리 필터 `dueBefore`·`dueAfter` 는 범위 검사 제외**: 저장하지 않고, 범위 밖이어도 결과가 논리적으로 맞으며 500 이 없다(실측). D-063 의 "모든 날짜 입력" 은 요청 **본문**의 저장되는 값을 뜻한다.
+  - 앞으로 요청 DTO 에 `Instant` 필드가 생기면 `DateTimeTexts.utcDateTime` 기반 엄격 역직렬화기를 반드시 단다(Jackson 기본은 숫자 epoch 를 받고 윤초를 접는다).
+  - 프런트 후속(Phase 5 — 날짜 입력이 늘어나는 업무 뷰 때): 날짜 입력 `min="1000-01-01" max="9999-12-31"`, DATETIME 은 계정 시간대 → UTC 변환 뒤 연도로 Zod 검사. 지금은 서버 400 `OUT_OF_RANGE` 가 해당 입력에 일반 문구로 보인다(`isIsoDate` 는 0100~0999 년을 통과시킨다).
 
 ## D-062 · Phase 4 백엔드 customfield(P4-T02) 중 확정한 것 · Accepted · 2026-10-31
 - **보관 옵션 판정 = "활성 옵션 + 그 Task 가 이미 가진 옵션"**(SINGLE_SELECT·MULTI_SELECT). 계약 원문("보관된 옵션은 **새로** 선택할 수 없고 이미 저장된 값의 표시는 유지된다" — `archiveCustomFieldOption`·옵션 스키마, ADR-004 "새로 선택 불가")을 따르고 D-021 의 "쓰기 시 활성 옵션만 허용"을 이렇게 정밀화한다. 보관 옵션을 새로 지정하면 그대로 422 `CUSTOM_FIELD_OPTION_INVALID`(AC-165). 이유: 엄격하게 읽으면 보관 옵션 값을 가진 MULTI_SELECT 에 옵션 하나를 더하려 해도 보관 옵션을 먼저 빼야 한다. 판정 근거는 서버에 저장된 값이라 무결성·권한 영향 없음. 프런트(P4-T03)도 같은 규칙(사전 차단 없음, 뺀 보관 옵션은 다시 고를 수 없음).

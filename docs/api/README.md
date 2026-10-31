@@ -235,6 +235,12 @@
 ## 7. 요청 본문 규칙
 - 요청 스키마는 `additionalProperties: false` — 알 수 없는 필드는 400 `VALIDATION_FAILED`(`UNKNOWN_FIELD`).
   Spring Boot 기본(`FAIL_ON_UNKNOWN_PROPERTIES=false`)과 다르므로 백엔드가 켜야 한다.
+- **JSON 타입은 계약 그대로만 받는다(D-063)**: 문자열 ↔ 숫자·불리언(`"0"`, `"true"`), 숫자 → 문자열(`123`), 소수 → 정수(`0.9`, `1.0`),
+  숫자 → enum(서수), 공백 문자열 → null 은 모두 400 `VALIDATION_FAILED`(`INVALID_FORMAT`; enum 의 허용 목록 밖 문자열은 `INVALID_VALUE`).
+  오류 위치는 그 속성 경로(`version`, `settings.decimalPlaces` …). 한 요청의 Jackson 단계 오류는 하나만 알린다.
+- **날짜·시각 범위(D-063)**: 본문의 날짜(`YYYY-MM-DD`)·시각(UTC `Z`) 입력은 **1000-01-01 ~ 9999-12-31**(시각은 `23:59:59.999999Z` 까지)만 받는다 —
+  범위 밖 400 `OUT_OF_RANGE`, 윤초(`:60`)·`24:00`·4자리가 아닌 연도·시각이 붙은 날짜 400 `INVALID_FORMAT`(형식 검사가 범위보다 먼저).
+  값을 조용히 바꾸지 않는다. 쿼리 필터(`dueBefore`·`dueAfter`)는 저장하지 않으므로 범위 검사를 하지 않는다.
 - **불변 필드는 수정 스키마에 없다**: 사용자 정의 필드 `fieldKey`·`fieldType`(D-021), 상태 `category`(D-015a), Task `projectId`. 보내면 400(`UNKNOWN_FIELD`).
 - **생성 때 서버가 정하는 값은 생성 스키마에 없다**: 마일스톤 `status` — 새 마일스톤은 항상 `OPEN` 으로 시작한다(D-048 A-18). 보내면 400(`UNKNOWN_FIELD`),
   완료는 `PATCH /milestones/{milestoneId}` 의 `status`.
