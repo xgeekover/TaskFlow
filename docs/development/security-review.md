@@ -220,4 +220,4 @@ worktree 안에서 한 번에 하나씩 최소 변경 → 해당 클래스만 �
 | (관찰) | 소유자는 권한 경계가 아님 — 계약·D-019b 대로 수용(D-059) | — |
 | (하네스) | `INNODB_TRX` 100ms 캐시 때문에 50ms 폴링은 대기 진입을 놓칠 수 있음 → 공용 `support/LockWaits`(조회 간격 > 100ms)로 통합, `migration.DepthGuardConcurrencyTest` 도 사용 | 0~90ms 간격은 대기를 못 보고 120·200ms 는 첫 조회에서 봄(실측) |
 
-Phase 3 게이트 시점 결과(Queen 재실행): 백엔드 `./gradlew clean build` **808 테스트 통과**(보안 부정 테스트 매트릭스 포함), 프런트 333 테스트, E2E 18 연속 2회 통과(axe serious/critical 0). Java 의존성 취약점 점검은 여전히 **미검증**, `npm audit --omit=dev --audit-level=high` 0.
+Phase 3 게이트 시점 결과(Queen 재실행): 백엔드 `./gradlew clean build` **823 테스트 통과**(보안 부정 테스트 매트릭스 + P3-FIX-B2 의 E-17 실패 주입 원자성 6 — 500 본문에 트리거 카나리·SQL·예외가 없음(V-09) 포함 — 과 E-19 N+1 SQL 수 6), 프런트 333 테스트, E2E 18 연속 2회 통과(axe serious/critical 0). Java 의존성 취약점 점검은 여전히 **미검증**, `npm audit --omit=dev --audit-level=high` 0.

@@ -286,6 +286,16 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-060 · 사용자 정의 필드 오류 위치(`fieldErrors[].field`)의 정본 — 문서 간 불일치 정리 · Accepted · 2026-10-31
+- **문제(P4-T03 작업자 보고)**: AC-168(b·d)·AC-172·AC-175(d~f)·AC-176(b·c), testing-strategy(TS-05·TS-13·§13.5 프런트 RTL·요약표 24), requirements-v1(입력 오류 경로 예·SCR-14 상태)이 400 `VALIDATION_FAILED` 의 위치를 `customFieldValues.<fieldKey>` 로 적었다. 계약(`FieldError.field`·`CustomFieldValueInput`)·README §2.1·ADR-004·D-050·D-057 과 현재 백엔드(`task.presentation.rest.CustomFieldValueInputs`)는 접근 확인 전 오류에 `customFieldValues.<제출한 fieldId>` 를 쓴다.
+- **결정 — 계약과 D-050 이 정본이다.** 파생 문서를 계약에 맞춘다.
+  - **400 `VALIDATION_FAILED`**(값 형식·길이·범위·개수·중복 — `fieldType` 판별 유니온만으로 판정하므로 프로젝트 접근 확인 **전**, 검사 순서 V-19): `customFieldValues.<제출한 fieldId>`. 아직 해석 전이라 이 프로젝트의 필드여도 `fieldKey` 가 아니다.
+  - **422 — 해석 뒤 판정**(`CUSTOM_FIELD_NOT_IN_PROJECT`·`CUSTOM_FIELD_TYPE_MISMATCH`·`CUSTOM_FIELD_OPTION_INVALID`·`CUSTOM_FIELD_VALUE_INVALID`): 이 프로젝트의 필드(보관 포함)면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른 프로젝트) `customFieldValues.<제출한 fieldId>`.
+  - **422 `CUSTOM_FIELD_REQUIRED`**(빠진 필수 필드): 항상 `customFieldValues.<fieldKey>`.
+  - **항목에 `fieldId` 가 없거나 알 수 없는 속성**: 가리킬 `fieldId` 가 없으므로 배열 경로 — `customFieldValues[<i>].fieldId`(`REQUIRED`)·`customFieldValues[<i>].<속성>`(`UNKNOWN_FIELD`) (D-057).
+- **근거**: 400 단계에서 `fieldKey` 를 쓰려면 접근 확인 전에 필드를 조회해야 해 검사 순서(404 → 400)와 존재 은닉(D-050)을 깬다. 계약·README·ADR-004·백엔드는 이미 이 규칙이다. 프런트는 자기가 보낸 `fieldId` 와 정의의 `fieldKey` 를 모두 알므로 두 경로를 같은 입력에 대응시키고, 배열 경로는 필드 묶음 전체 오류로 보인다.
+- **영향**: 위 AC·testing-strategy·requirements-v1 문구 정정(코드·계약 변경 없음). testing-strategy Q-18 은 D-050 으로 해소. P4-T02(customfield 백엔드)·P4-T03(프런트)·P4-T04(E2E)가 이 규칙을 따른다.
+
 ## D-059 · Phase 3 게이트(P3-T04·P3-T05·수정 라운드) 결정 · Accepted · 2026-10-31
 - **명도 대비 토큰 보강(P3-FIX-W1 — D-054 확장, E2E axe 가 잡은 결함 2건)**: 라이트 스킴 `--mantine-color-error` red.6(3.28:1) → **red.9**(5.46 — red.8 은 4.51 로 여유 없음), primary `light` variant 배경 indigo.1/indigo.2 → **indigo.0/indigo.1**(라벨 indigo.9 평상 6.05·hover 5.34, hover 가 여전히 더 어둡다), `placeholder` gray.5(2.07 — axe 는 판정하지 않지만 WCAG 1.4.3 대상) → gray.7, `success` teal.8(3.95) → teal.9(예방). 회귀: `apps/web/tests/app/theme.test.tsx`(병합된 실효 값으로 토큰 쌍마다 4.5 초과 + 배선). **사용 규칙**: `light` variant 는 primary·gray 에만(red·blue·teal light 는 hover 3.76~4.02 로 미달), 색 이름(`c="red"`) 대신 셰이드(`red.9`)나 의미 토큰(`primaryShade` 7 이 모든 색에 적용돼 red.7 = 3.84), Notification 에 `title` 을 넣지 않는다(본문이 Mantine CSS 고정 gray.6). 다크 모드는 노출하지 않는다 — 도입하면 같은 감사.
 - **단위 테스트 시간 예산(P3-FIX-W2)**: RTL `asyncUtilTimeout` 3s, Vitest `testTimeout` 15s(`tests/setup.ts` 의 `vi.setConfig`), lazy 페이지 파일별 선로딩(`tests/test-utils.tsx`). 부하 시 간헐 실패는 계측으로 전부 "늦게 나타남"(각 파일 첫 테스트의 첫 대기 안에 lazy 페이지 첫 import 비용)임을 확인 — 결함은 가려지지 않는다(끝내 안 나타나는 요소는 3초에 "Unable to find…"). guard `tests/app/test-timeouts.test.ts`. 한도를 `vite.config.ts` 의 `test.testTimeout` 으로 옮기는 정리는 Phase 8 로 미룬다.

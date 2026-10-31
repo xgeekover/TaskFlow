@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-31 — **Phase 0·1·2 게이트 통과**, Phase 3(프로젝트·Task) 진행 중(P3-T01·T02·T03 완료).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-10-31 — **Phase 0·1·2·3 게이트 통과**, Phase 4(워크플로·사용자 정의 필드) 진행 중(P4-T03 프런트 착수, P4-T01·T02 백엔드 다음).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-057) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-060) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -18,7 +18,7 @@
   - P2-T03 E2E-01·03 + 실제 스택 E2E 체계 + CI e2e 잡(GitHub 미실행), 상한 대조 테스트
   - P2-T04 보안 검토: CRITICAL/HIGH 0, LOW 3(S-01 수정, S-02·S-03 수용) — `docs/development/security-review.md`
   - P2-T05 수정 라운드(Queen): 명도 대비 테마 수정(D-054), S-01 수정, 구성원 추가 거부 감사(D-053) — 각각 가드 깨뜨려 보기 확인
-- **Phase 3 (프로젝트·Task)** — 진행 중 (카드: `implementation-plan.md` §5B)
+- **Phase 3 (프로젝트·Task)** — ✅ 통과 (2026-10-31, 아래 "Phase 3 게이트" 표 — 카드: `implementation-plan.md` §5B)
   - ✅ **P3-T01 백엔드**(미커밋): project 11·team 6·`listWorkflowStatuses`·`removeWorkspaceMember` = 19 오퍼레이션 `implemented`(계약 누적 35/88), **가입 연쇄 완성**(PERSONAL 워크스페이스 → 기본 프로젝트 "내 할 일"/"My Tasks" → 기본 상태 4종, 한 트랜잭션). Queen 재실행 `./gradlew clean build` **473 테스트 통과**(2026-10-26). ⚠ 가드를 깨뜨려 본 뒤 최종 검증은 반드시 `clean`(같은 길이 패치 원복 시 mtime 이 같아 Gradle 이 옛 클래스를 씀)
   - ✅ **P3-T03 프런트**(미커밋): 프로젝트 목록(`/workspaces/:id/projects`)·생성·상세 탭(개요/구성원/설정 — 소유권 이전·보관/복원·팀 일괄 추가·VIEWER 강등 확인), Task 상세(`/tasks/:taskId`, 변경 필드만 `version` 과 PATCH·409 `ConflictDialog`·참여자 PUT·하위 업무·보관/복원), 워크스페이스 구성원 제거·탈퇴·팀 섹션, 개인 "내 할 일" 빠른 추가. 작업자 보고: lint 0·typecheck 0·**test 318**·build 성공(**Queen 미재실행**, 실제 백엔드 미연동 — task API 는 P3-T02).
     - E2E 작업자(P3-T04) 메모: 접근 이름 목록은 작업자 보고 기준(예: "새 프로젝트", "새 업무", "내 할 일"→"할 일 추가", 탭 "개요/구성원/설정"). E2E-04 의 세 단계(비구성원 D 추가·소유자 강등·비MANAGER 에게 이전)는 UI 가 선택지를 주지 않으므로 API 헬퍼로 보내거나 "UI 가 제공하지 않음"을 단언.
@@ -34,12 +34,29 @@
   - ✅ **P3-T05 보안**(커밋 c655732): CONFIRMED 1(P3-S-01 LOW 부모 맞바꾸기 교착 → 500), PLAUSIBLE 1(P3-S-02 응답 시간 존재 오라클 — Phase 2 S-02 와 같이 수용 예정), 새 부정 테스트 254. `security-review.md` Phase 3 절.
   - ✅ **P3-FIX-W1 프런트 명도 대비**(미커밋): `theme.ts` 토큰(error red.9·primary light 배경 한 단계 밝게·placeholder gray.7·success teal.9) + `tests/app/theme.test.tsx`. Queen 재실행 lint·typecheck 0, **test 331**, build, e2e 18/18.
   - ✅ **P3-FIX-B1 백엔드 교착 수정**(커밋 7e95a23 — worktree 에서 cherry-pick): 부모 변경은 새 부모 사전 판정 → {자기, 새 부모} `lockByIds`(id 순, `FORCE INDEX (PRIMARY)`) → 재판정, 하위 복원은 상태 S → 부모 X. 회귀 `TaskLockOrderIntegrationTest` 5개, 공용 `support/LockWaits`(조회 간격 >100ms — INNODB_TRX 캐시). 작업자 `clean build` **808 통과** — ⚠ **Queen 미재실행**.
-  - ▶ **재개 시 할 일(2026-10-31 사용량 한도로 중단)**:
-    1. `cd apps/api && ./gradlew clean build`(기대 808 통과), `cd apps/web && npm run test`·`npm run e2e`(기대 331·18) 재실행.
-    2. **P3-FIX-W2**(frontend-engineer, 미커밋 — 작업자 보고 도착, ⚠ Queen 미재실행): 간헐 실패는 전부 "늦게 나타남"(각 파일 첫 테스트의 첫 대기 안에 lazy 페이지 첫 import 비용) — `tests/setup.ts` RTL `asyncUtilTimeout` 3s + `vi.setConfig({ testTimeout: 15000 })`, `tests/test-utils.tsx` 파일별 lazy 페이지 선로딩, guard `tests/app/test-timeouts.test.ts`(2개), `tests/support/timeouts.ts`. 작업자 보고: 부하 평균 최대 38 에서 7회 모두 **333/333**, lint·typecheck·build 0. 제안(승인 대기): 테스트 한도를 `vite.config.ts` `test.testTimeout` 으로 이동. D-059 에 "단위 테스트 시간 예산" 기록.
-    3. **P3-FIX-B2**(backend-engineer, 미착수): testing-strategy §13.4 의 빠진 테스트 — E-17 실패 주입(트리거, 고유 ID 조건, 카나리 비노출)으로 프로젝트·워크스페이스 구성원 제거(담당·참여 Task·보관 Task 포함), VIEWER 강등 배정 해제, 보관/복원 연쇄, 변경+활동 이력의 전부 원복(NFR-024) / E-19 SQL 실행 수 측정(공용 테스트 설정의 DataSource 프록시)으로 `listProjects`·`listTasks`·`listProjectMembers`·`listTeams` 20행·100행 SQL 수 동일(NFR-124).
-    4. 문서: D-059(Phase 3 게이트 — 명도 대비 토큰 규칙[light variant 는 primary·gray 만, 색 이름 대신 셰이드], P3-S-01 수정 내용[작업자 제안 ADR-011 §3.4 문구 ①~⑤], P3-S-02 수용, 미검증: JSON 본문 크기 상한·Phase 3 쓰기 레이트 리밋·Java SCA), ADR-011 잠금 순서 보강, `security-review.md` P3-9 조치 결과, README(E2E 포트·DB, "개발 DB 에 e2e 계정이 남는다" 삭제, 테스트 수)·CLAUDE.md §3 테스트 수.
-    5. P3-T06 게이트(원본 §11 Phase 3) 판정 → 커밋 → worktree 정리(`git worktree remove` — `.claude/worktrees/agent-*` 2개, 병합 완료) → Phase 4(카드: `implementation-plan.md` §5C).
+  - ▶ **진행(2026-10-31 재개 후)**:
+    1. ✅ Queen 재실행: 백엔드 `./gradlew clean build` **808 통과**(78 스위트), 프런트 lint·typecheck 0·**test 333**·build, E2E **18/18 연속 2회**(두 번째 부하 평균 14). 체크포인트 커밋 `2845d53`(E2E·명도 대비·테스트 시간 예산·문서).
+    2. ✅ P3-FIX-W2 확인(위 333 에 포함).
+    3. ✅ **P3-FIX-B2**(커밋 `4596902` — worktree `0d99409` 에서 cherry-pick): `task/TaskAtomicityIntegrationTest` 6(E-17 실패 주입 — 프로젝트·워크스페이스 구성원 제거 + 보관 Task, VIEWER 강등, 보관·복원 연쇄, updateTask 이력, 카나리 비노출 — NFR-024), `ListSqlStatementCountIntegrationTest` 6(E-19 — 목록 6종 20행·100행 SQL 수 동일, N+1 없음 — NFR-124), `support/FailureTrigger`·`SqlStatementCounter`(+자체 테스트 3)·`IntegrationTestBoundaries` DataSource 래퍼. 가드 깨뜨려 보기: E-17 6개 빨강(작업자), E-19 행마다 조회 추가 → listProjects·listTasks 빨강(Queen, 원복 sha1 확인). 새 테스트 3회 반복 15/15. **Queen 재실행 main `./gradlew clean build` 823 통과(81 스위트, 실패·건너뜀 0)**. 세션 저장소 문장은 응답 크기에 따라 +1 이라 비교 제외(작업자 실측). 참고 관찰: "오늘" 계산용 `users.findById` 가 `password_hash` 포함 행 전체를 읽음(identity — Phase 8 정리 후보).
+    3a. 🔧 **D-060**(사용자 정의 필드 오류 위치 정본 = 계약·D-050) 기록 완료 → AC-168·172·175·176·requirements-v1·testing-strategy 문구 정정은 product-analyst 진행 중(미커밋).
+    4. ✅ 문서: D-059, D-058 보강, ADR-011 §3.4 "Task 행끼리의 잠금" + §8 항목(감사 이벤트 20개 정정), `security-review.md` P3-9 조치 결과(최종 823), README(Phase 3 상태·테스트 823/333·E2E 18·전용 포트/DB, "개발 DB 에 e2e 계정이 남는다" 삭제)·CLAUDE.md §3 테스트 수.
+    5. ✅ P3-T06 게이트 판정 = **통과**(아래 표) → 게이트 커밋 → B2 worktree 정리 → Phase 4 백엔드(P4-T01 ∥ P4-T02).
+    6. 🔧 **P4-T03 프런트**(frontend-engineer — Phase 3 게이트와 무관해 겹쳐 시작, 백엔드 없이 FakeApi): 워크플로·사용자 정의 필드 설정 화면, Task 폼 유형별 입력. 첫 작업자는 설계만 하고 EPERM 으로 중단(파일 0) → 2026-10-31 19:2x 격리 worktree 에서 재배정(설계 승계 + D-060). 끝나면 worktree 로컬 커밋을 cherry-pick.
+    - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
+
+### Phase 3 게이트 (P3-T06 — 원본 §11 Phase 3 + 카드 §5B) — ✅ 통과 (Queen, 2026-10-31)
+| 기준 | 결과 (Queen 재실행) |
+|---|---|
+| 도메인 규칙 테스트 통과 | main `./gradlew clean build` **823 통과**(81 스위트, 실패·건너뜀 0 — ArchUnit·계약 드리프트·응답 스키마 검증 포함): `project.domain.ProjectDomainTest` 17·`task.domain.TaskDomainTest` 8·`workflow.domain.WorkflowDomainTest` 2 + Task 통합 12 스위트(생성·수정·계층·목록·참여자·통계·정리·원자성·동시성·잠금 순서·접근) |
+| 잘못된 프로젝트 참조 차단 | 복합 FK(D-019) `migration.TaskConstraintsTest` 15·`CollaborationConstraintsTest` 14, 보안 매트릭스 `ProjectAccessSecurityTest` 136·`TaskAccessSecurityTest` 69·`TeamAccessSecurityTest` 49(다른 워크스페이스·프로젝트 ID → 404, 본문 = 임의 UUID 와 동일), E2E-12 |
+| 담당자 및 참여자 검증 | `TaskCreateIntegrationTest`·`TaskParticipantsIntegrationTest`(명시 MANAGER/MEMBER 만 담당, 참여 상한 50, VIEWER 불가), 구성원 제거·VIEWER 강등의 배정 해제(`TaskMemberCleanupIntegrationTest` 4, 원자성 `TaskAtomicityIntegrationTest` 6), E2E-06 |
+| 동시 수정 충돌 테스트 통과 | 409 `VERSION_CONFLICT`(`TaskConcurrencyIntegrationTest` 4·`TaskUpdateIntegrationTest`·`TaskParticipantsIntegrationTest`·`ProjectIntegrationTest`·`ProjectOwnershipConcurrencyIntegrationTest` 3), 교착 없음(`TaskLockOrderIntegrationTest` 5·`DepthGuardConcurrencyTest` 2), 프런트 `ConflictDialog`(`TaskDetailPage.test.tsx`·`ProjectDetailPage.test.tsx`) |
+| (카드) E2E-02·04·06·12 | **18/18 연속 2회**(2845d53, ko 12 + en 6, axe 0, 개발 DB 오염 0) — 그 뒤 런타임 코드(`apps/web`·`apps/api/src/main`·빌드 스크립트) 변경 0(`git diff 2845d53 HEAD` 확인)이라 재실행 생략 |
+| (카드) 가입 연쇄 완성 | `project.SignUpChainIntegrationTest` 5(PERSONAL 워크스페이스 → 기본 프로젝트 → 기본 상태 4종, 한 트랜잭션) |
+| (§13.4) 원자성·N+1 | NFR-024 `TaskAtomicityIntegrationTest` 6, NFR-124 `ListSqlStatementCountIntegrationTest` 6 — 각각 가드 깨뜨려 보기 빨강 확인 |
+| 보안(P3-T05) | CRITICAL/HIGH 0, P3-S-01(LOW) 수정·회귀 5, P3-S-02(LOW) 수용(D-059) |
+| 프런트 | lint 0 · typecheck 0 · **test 333** · build(2845d53, 이후 변경 0) |
+| 미검증(기록) | JSON 요청 본문 크기 상한·Phase 3 쓰기 레이트 리밋(Phase 8), Java 의존성 CVE(SCA), CI 의 GitHub 실행(원격 없음) |
 
 ### Phase 2 게이트 (원본 §11 + 카드) — Queen 직접 재실행
 | 기준 | 결과 |
@@ -87,12 +104,11 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 3 — 프로젝트·Task, `taskflow-plan` 으로 카드화)
-1. 계약에서 `x-taskflow-phase: 3` 오퍼레이션(26개)을 뽑아 카드화 — project(CRUD·구성원·설정·보관/복원·소유권 이전), task(생성·조회·수정·보관/복원·담당자·참여자·우선순위·일정·하위 Task·활동 이력·낙관적 잠금), workspace 구성원 제거·팀(Phase 3 분)
-2. **가입 연쇄 완성**: project 모듈이 `WorkspaceCreated` 를 구독해 기본 프로젝트 + 기본 상태 4종 생성(D-053) — `register` 계약 설명 충족
-3. 구성원 제거 절차(D-019a·D-041 P-03: 배정 해제·참여 삭제·USER 필드 값 삭제·보관 Task 포함·`cause=MEMBER_REMOVED`), 소유자 불변식(D-019b), 잠금 순서(ADR-011)
-4. 프런트: 프로젝트 목록·상세, Task 상세/편집, 충돌(409) UI, 개인 Todo
-5. E2E-02·04·06·12(D-047), E2E 전용 DB(P-10, devops), 보안 검토(IDOR — 프로젝트·Task)
+## 다음 작업 (Phase 4 — 워크플로·사용자 정의 필드, 카드: `implementation-plan.md` §5C)
+1. 🔧 P4-T03 프런트(진행 중, 격리 worktree) → Queen 재실행·검토 → cherry-pick.
+2. ⏳ P4-T01 백엔드 workflow(메인 트리) ∥ P4-T02 백엔드 customfield(git worktree) — 카드 §5C 그대로. D-059 의 "P4-T01 로 넘김"(`findDefaultForShare` 를 기본 상태 단건 조회로)과 D-060(필드 오류 위치) 을 배정에 넣는다.
+3. ⏳ P4-T04 E2E-05 + E2E-06 확장(P4-T01·T02·T03 뒤) ∥ P4-T05 보안 검토(IDOR — 경로에 프로젝트가 없는 `/workflow-statuses/{id}`·`/custom-fields/{id}`·`/custom-field-options/{id}`).
+4. ⏳ P4-T06 게이트(원본 §11 Phase 4: 타입 불일치 차단·다른 프로젝트 필드 참조 차단·필수 필드 검증·값 손상 없는 보관/복원).
 
 ## 실행한 빌드·테스트 (Queen 재실행, 최종)
 | 일시 | 명령 | 결과 |
