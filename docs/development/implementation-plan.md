@@ -141,6 +141,100 @@
 - 병렬: P4-T01(메인 트리) ∥ P4-T02(**git worktree** — 같은 Gradle 프로젝트 동시 빌드 충돌 방지, 끝나면 브랜치 커밋 → Queen 병합) ∥ P4-T03 → P4-T04 ∥ P4-T05 → 수정 → P4-T06. task 모듈 안에서 P4-T01·T02 의 수정 파일이 겹치지 않게 위 표로 나눴다.
 - Phase 4 게이트(원본 §11): 타입 불일치 차단 · 다른 프로젝트 필드 참조 차단 · 필수 필드 검증 · 기존 값 손상 없이 마이그레이션 및 필드 보관 가능(보관 → 값 행 보존·응답에서 숨김 → 복원 → 같은 값 재노출, V10 이 생기면 값 보존 마이그레이션 테스트) (+ E2E-05·06 확장, 구성원 제거 시 USER 값 삭제 B-10).
 
+## 5D. Phase 5 작업 카드 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤) — 2026-11-01 상세화
+
+대상 오퍼레이션 14개(계약 `x-taskflow-phase: 5`): task 7(`getBoard`, `changeTaskStatus`, `getTimeline`, `changeTaskSchedule`, `listTaskDependencies`, `addTaskDependency`, `removeTaskDependency`) · milestone 7(`listMilestones`, `createMilestone`, `updateMilestone`, `archiveMilestone`, `restoreMilestone`, `linkMilestoneTasks`, `unlinkMilestoneTask`) → 계약 누적 **69/88**. 이미 구현된 `listTasks` 는 `milestoneId` 필터(지금은 항상 빈 결과 — D-057)와 `TaskSummary.milestone`(지금은 null)을 실제 값으로 완성한다.
+권한·오류 경계·검사 순서는 계약 오퍼레이션 설명이 정본, 테스트 목록은 `testing-strategy.md` §13.6·TS-08·TS-12·L-09·L-11·L-14·M-13·M-14·M-34~M-38·K-3·K-4. 스키마는 V5(`task_dependencies`)·V7(`milestones`·`milestone_tasks`)에 이미 있다 — 새 마이그레이션이 필요하면 Queen 승인 후 V10 카드로. **모듈 경계(SPI·집계)·잠금 순서·진행 규칙은 D-064.**
+
+| ID | 목표 | 담당 | 선행 | 작업 위치 |
+|---|---|---|---|---|
+| P5-T00 | 간트 렌더링·칸반 드래그 스파이크(ADR-009 §4.2 결정 절차) | frontend-engineer | Phase 4 게이트 | 스크래치만 |
+| P5-T01 | 백엔드 task: 상태·일정 변경, 보드, 타임라인, 의존성 (7) | backend-engineer | Phase 4 게이트 | 메인 트리 |
+| P5-T02 | 백엔드 milestone 모듈 (7) + 마일스톤 배선(SPI) | backend-engineer | Phase 4 게이트 · 2단계는 P5-T01 커밋 뒤 | git worktree |
+| P5-T03 | 프런트: 리스트·칸반·뷰 허브 | frontend-engineer | Phase 4 게이트 · 드래그는 P5-T00 결정 뒤 | git worktree |
+| P5-T04 | 프런트: 간트·마일스톤·Task 상세의 의존성/마일스톤 | frontend-engineer | P5-T00 결정 · P5-T03 공용 선행 커밋 | git worktree |
+| P5-T05 | E2E-07·08·09 + E2E-02 확장 + 누적 회귀 + preview 1회 | qa-engineer | P5-T01~T04 병합 | 메인 트리 |
+| P5-T06 | 보안 검토 | security-reviewer | P5-T01·T02(배선 포함) | git worktree |
+| P5-T07 | 성능 태그 분리·`perfTest`·NFR-123 기록 | qa-engineer | P5-T02 배선 | git worktree |
+| P5-T08 | 통합 검증·게이트·문서·커밋 | Queen | 전부 | — |
+
+**P5-T00 — 간트·드래그 스파이크** (frontend-engineer)
+- 목표: ADR-009 §4.2 의 세 후보(자체 SVG · `@svar-ui/react-gantt` · `frappe-gantt`)를 같은 시나리오 3개 — ① 응답 상한 2,000건 타임라인의 렌더·스크롤·확대 ② 드래그 이동·크기 조절 → `changeTaskSchedule`(+`version`) 호출, 409 면 원위치 ③ 키보드만으로 일정 변경(막대 포커스 → Enter → 날짜 대화상자) — 로 평가표를 채점하고, 칸반 드래그 라이브러리(`@dnd-kit` 계열 — D-002 후보)를 React 19·StrictMode·키보드 센서·스크린 리더 안내(우리 i18n 문구로 교체) 기준으로 확인한다. 후보의 최신 버전·라이선스·peer·게시일·의존성 수는 레지스트리에서 실측한다(D-002 — 확인하지 않은 버전 선언 금지). 필수 통과 기준에서 확실히 탈락하는 후보는 근거와 함께 구현 없이 기각해도 된다.
+- 수정 가능: 스크래치 `p5-t00/` 만(프로토타입은 그 안의 독립 프로젝트) · 수정 금지: 저장소 전부(`package.json`·lock·`apps/web/src` 포함)
+- 입력: ADR-009 §3.6·§4.2, D-002·D-004, ADR-007 §3.6(날짜 전용 의미), FR-061~068·FR-101~107·FR-126, testing-strategy §11 K-3·K-4, 계약 `Timeline`·`Board`·`changeTaskSchedule`·`changeTaskStatus`
+- 산출물: `p5-t00/spike-report.md` — 후보별 평가표(필수 4종 판정 + 실측: 2,000건 렌더 시간·스크롤 프레임·lazy 청크 gzip), 추천 1개와 근거·정확한 버전·라이선스, 기각 이유, D-002·ADR-009 반영 문안 초안, 드래그 라이브러리 추천(버전·키보드·안내 문구), 미측정 항목
+- 테스트: 프로토타입 측정 스크립트(수치는 보고서에) · 완료: 필수 통과 기준 4종(접근성·키보드, 라이선스, React 19, 날짜 밀림 없음)의 판정이 실측 근거와 함께 있다
+- 통합: Queen 결정 → 새 D-번호 + D-002 버전 고정 + ADR-009 §3.6 Accepted·§4.2 기각 이유(Queen 또는 solution-architect) → P5-T03(드래그)·P5-T04 에 전달
+
+**P5-T01 — 백엔드 task** (backend-engineer, 메인 트리)
+- 목표: `changeTaskStatus`·`changeTaskSchedule` 은 `updateTask` 의 상태·일정 변경과 **같은 규칙·같은 코드 경로**(전환 검사 `TransitionPolicy.assertAllowed`, 상태 행 공유 잠금 → Task 행, `completedAt`, 활동 이력, 같은 값이면 `version` 유지 — D-055·D-057·D-061 / 일정은 두 날짜 필수·`INVALID_SCHEDULE`·D-063 범위). `getBoard` 는 열 = 활성 상태(`position` → `id`), 필터는 `listTasks` 와 **같은 조건 빌더**(담당자·미배정·우선순위·마일스톤·검색어), `BoardSort` 허용 목록 + 마지막 `id`, 응답 상한 2,000(열 순서 → 열 안 정렬, 열 `taskCount` 는 실제 개수, `truncated`), `enforceTransitions`·`transitions`. `getTimeline` 은 Task 정렬(`startDate` null 마지막 → `createdAt` → `id`)·상한 2,000, 양끝이 응답에 있는 의존성만, `warnings`(ADR-009 §3.3 판정식), 사용자 시간대 `today`. 의존성 3종은 ADR-009 §3.2 절차 그대로(첫 문장 프로젝트 행 `FOR UPDATE`, 보관 Task 간선 포함 그래프, 순수 함수 `task.domain.DependencyGraph`, 양쪽 100 상한, UNIQUE 위반 = 409 최후 방어선, 422 끼리(상한·순환) 순서를 정해 테스트로 고정하고 보고), 삭제는 잠금 없음·경로 Task 의 간선이 아니면 404, 활동 이력 양쪽, `version` 없음·Task 행 불변(D-064). 마일스톤 자리(`milestoneId` 필터·`TaskSummary.milestone`·`Timeline.milestones`)는 지금처럼(빈 결과·null·`[]`) 두되 조회 조립 **한 곳**에서 바꿀 수 있게 — 배선은 P5-T02 2단계. 계약 7개 `x-taskflow-status`.
+- 수정 가능: `task/**`(main·test — P5-T02 가 만들 task 새 파일 제외), `support/api/TaskApi.java`, `shared/infrastructure/persistence/ListSqlStatementCountIntegrationTest`(보드·타임라인 행), 계약의 위 7개 `x-taskflow-status`
+- 수정 금지: `milestone/**`, `task/application/spi/**`·P5-T02 의 task 공개 API 새 파일, 다른 모듈 main 코드(workflow·project 는 공개 API 사용만 — 바꿔야 하면 보고), 마이그레이션, `security/**`, 기존 공개 시그니처(`TaskRepository.lockByIds`·`TaskActivityRecorder` 기존 메서드 — P5-T02 가 쓴다. 새 메서드 추가는 허용)
+- 입력: 계약 7개 + `Board`·`BoardColumn`·`Timeline`·`TimelineWarning`·`DependencyEdge`·`TaskDependency`·`TaskDependencyList`·`TaskRef`, README §2.2·§5, ADR-009 §3, ADR-011 §3.4·활동 이력 payload 표, D-022·D-049·D-061·D-063·D-064, testing-strategy TS-04·TS-07·TS-08·TS-12·L-11·L-14·§13.6·E-19
+- 산출물: 7 오퍼레이션 + 테스트, 보고(422 순서·계약과 다르게 한 것·미해결)
+- 테스트: `cd apps/api && ./gradlew clean build`
+- 완료: 전체 녹색. 오퍼레이션별 정상·오류·권한(M-13·M-14·M-38)·IDOR(다른 Task 의 의존성 ID → 404 포함)·보관 프로젝트/Task·버전 충돌, TS-08 전부(잠금 결정적 검증 · A→B/B→A 배리어 20회 · 다이아몬드 허용 · 보관 Task 경유 순환), L-11(활성 2,001 → 2,000 + `truncated`, 열 `taskCount` 실제), L-14, TS-04 완결(`changeTaskStatus`), TS-07, `task.TaskViewConsistencyIntegrationTest`(리스트 전 페이지 = 보드 열 합 = 타임라인, 상태·날짜 동일, 보관 제외), E-19(보드·타임라인 20행·100행 SQL 수 동일), 가드 깨뜨려 보기(프로젝트 잠금·순환 검사·상한·전환 강제·`truncated`) 빨강 → 원복 후 `clean`
+- 통합: 메인 트리 → Queen 검토·재실행 → 커밋 → P5-T02 2단계 시작
+
+**P5-T02 — 백엔드 milestone + 배선** (backend-engineer, git worktree)
+- 목표 1단계(P5-T01 과 병렬): 새 모듈 `com.taskflow.milestone`(domain·application·port·infrastructure·presentation.rest) 7 오퍼레이션 — 생성(MANAGER, `status` 없음 → OPEN·`version` 0, 활성 500), 수정(MANAGER, `version`, 보관이면 409 `MILESTONE_ARCHIVED`, 미완료 Task 가 있어도 COMPLETED), 보관·복원(MANAGER, 멱등, 복원도 500 재검사), 목록(`archived` 필터, `dueDate` → `id`, `taskCounts`, N+1 없음), 연결(MEMBER 이상, 전부 성공/전부 실패, 다른 마일스톤에 연결된 Task 는 409 `TASK_ALREADY_IN_MILESTONE` — 자동 이동 금지, 이 마일스톤이면 멱등, 422 `TASK_NOT_IN_PROJECT`, 보관 Task·보관 마일스톤 409, 목록 중복 400, 새 연결마다 활동 이력), 해제(MEMBER 이상, 미연결 404, 보관 마일스톤에서도 허용, 보관 Task 409, 활동 이력). 잠금 순서·동시 연결은 D-064. task 쪽: SPI `task.application.spi.TaskMilestoneLookup`(인터페이스·record — AR-15b) 정의와 milestone 의 구현, milestone 이 쓰는 task 공개 API(Task 검증·잠금·`MILESTONE` 이력·Task ID 묶음별 집계 — **새 파일만**, 기존 `TaskRepository`·`TaskActivityRecorder` 공개 메서드는 시그니처 그대로 사용). 계약 7개 `x-taskflow-status`.
+- 목표 2단계(P5-T01 커밋 뒤 — 브랜치를 main 위로 rebase): 배선 — `listTasks`·`getBoard`·`getTimeline` 의 `milestoneId` 필터(SPI 의 Task ID 집합 — D-064), 모든 Task 투영의 `TaskSummary.milestone`(ID 묶음 한 번), `Timeline.milestones` + `taskCounts`(task 가 센다), 뷰 일관성 테스트에 `milestoneId` 필터, E-19 에 `listMilestones`·마일스톤 필터, `taskCounts` 3곳(`Project`·`Milestone`·`Timeline.milestones`) 일치 테스트.
+- 수정 가능: `milestone/**`(main·test), task 의 새 파일(SPI 패키지 + milestone 용 공개 API 클래스와 필요하면 그 전용 포트·JDBC), 새 `support/api/MilestoneApi.java`, 계약의 위 7개 `x-taskflow-status` · (2단계만) P5-T01 이 끝낸 task 조회 조립 파일(`TaskQueryService`·`TaskViewAssembler`·`TaskViews`·`TaskQueryRepository`·`JdbcTaskQueryRepository`)·`ListSqlStatementCountIntegrationTest`·`TaskViewConsistencyIntegrationTest`
+- 수정 금지: (1단계) P5-T01 소유 task 파일 전부·`support/api/TaskApi.java` · 다른 모듈 main 코드, 마이그레이션, `security/**`
+- 입력: 계약 7개 + `Milestone`·`MilestoneList`·`MilestoneRef`·`TaskCounts`·`LinkMilestoneTasksRequest`·`CreateMilestoneRequest`·`UpdateMilestoneRequest`, README §2.2·§4(상한)·§5, overview §3.3 T9·§3.4·§4.2 E8, ADR-009 §3.4, ADR-011 §3.4, D-023·D-047·D-048 A-18·A-23·D-049·D-064, testing-strategy §13.6 마일스톤·L-09·M-34~M-37·NFR-043, 스키마 명세 §2(감사 이벤트 대상인지)
+- 산출물: 모듈 + 테스트, 보고(판정 순서·감사 대상 여부·계약과 다르게 한 것)
+- 테스트: `./gradlew clean build`(worktree — 1단계·2단계 각각)
+- 완료: 전체 녹색. 오퍼레이션별 정상·오류·권한(WS-ADMIN 암묵 MANAGER = MANAGER, MEMBER 생성 403·연결 200, VIEWER 연결 403)·IDOR(경로에 프로젝트가 없는 `/milestones/{id}`·`/milestones/{id}/tasks/{taskId}` 의 비구성원 404 = 임의 UUID 와 problem 필드 단위 동일 — P4-T05 방식)·보관·버전 충돌, L-09(500번째 201 · 501번째 422 · 500개일 때 복원 422), 원자성(여러 `taskIds` 중 하나라도 걸리면 아무것도 연결되지 않음 — 재조회), 동시 연결 배리어 20회(매회 200 하나·409 하나, 500 없음), `taskCounts`(TS-07 완료·취소 구분, 진행률 null), ArchUnit AR-07·AR-15, 가드 깨뜨려 보기(Task 행 잠금·기존 연결 재확인·500 상한·기본 키 위반 변환) 빨강
+- 통합: 1단계 = worktree 로컬 커밋, 2단계 = rebase 뒤 로컬 커밋 → Queen 재실행·검토 → main cherry-pick
+
+**P5-T03 — 프런트 리스트·칸반·뷰 허브** (frontend-engineer, git worktree)
+- 목표: **공용 선행 커밋(맨 먼저, 따로)** — `src/lib/limits.ts`(+`tests/lib/limits.test.ts`)에 Phase 5 한도 전부(날짜 입력 1000-01-01 ~ 9999-12-31 — D-063, 마일스톤 이름 100·설명 2000·활성 500, Task 당 의존성 100, 연결 `taskIds` 100, 보드·타임라인 응답 상한 2,000, 정렬 키 3·담당자 필터 50·우선순위 필터 5), 프로젝트 뷰 내비 공용 컴포넌트(리스트·보드·간트·마일스톤·필드 설정 — 자리 표시 페이지에도 붙임), `taskKeys` 의 보드·타임라인·의존성 키 자리(**모든 Task 투영 키는 `taskKeys.all` 아래** — 상태·일정·마일스톤·의존성 변경 뒤 무효화로 뷰 일관성, P5-T04 도 따른다) → Queen 이 바로 main 에 cherry-pick. 이어서 SCR-09 리스트(필터 바 — 상태·담당자(미배정 포함)·우선순위·마감 범위·검색어·보관, 정렬·페이지, 모두 URL — FR-082~085, 빈 상태 2종·잘못된 URL 의 400 → 기본값 복구 안내, 하위 Task 의 부모 제목, 새 Task 진입점, P1 사용자 정의 필드 열 FR-086), SCR-10 보드(열·카드(FR-062), 드래그 → `changeTaskStatus` — P5-T00 결정 라이브러리, 키보드 "상태 변경" 메뉴 K-3, 낙관적 이동 + 실패(422·409·403) 시 원위치·안내 FR-348, 409 는 보드 재조회, 이동 결과 낭독, `truncated` 안내 + 리스트 링크 FR-067, 필터 URL FR-066, 허용 안 된 열 표시 FR-068, VIEWER 끌기·메뉴 비활성), SCR-08 뷰 허브, P1 지연·임박 라벨(FR-262 — 리스트·카드, 색 + 텍스트), 기존 Task 생성·편집 폼의 날짜 min/max(D-063), Phase 4 인계: 상태 30개 전환 표 렌더 시간 측정(기록만).
+- 수정 가능: `apps/web/src/**`·`apps/web/tests/**`(P5-T04 소유 제외), 기존 i18n JSON·`resources.ts`, `package.json`·lock(D-002 에 고정된 드래그 패키지 추가만)
+- 수정 금지: `pages/projects/ProjectTimelinePage.tsx`·`ProjectMilestonesPage.tsx`·`pages/tasks/TaskDetailPage.tsx`, `features/{timeline,milestones,dependencies}/**`, P5-T04 의 새 i18n 네임스페이스·`tests/support/fake-{timeline,milestones}.ts`, `apps/web/e2e/**`, 계약
+- 입력: 계약 `listTasks`·`getBoard`·`changeTaskStatus`(+`listWorkflowStatuses`·`listProjectMembers`·`getWorkflowTransitions`·`listCustomFields`), FR-061~068·081~086·262·348, SCR-08~10, testing-strategy §13.6 프런트 RTL·§11 K-3, D-063·D-064, P5-T00 결정
+- 산출물: 화면 + RTL, 접근 이름 목록 스크래치 `p5-t03-e2e-access-names.md`
+- 테스트: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료: 4명령 통과. RTL — 리스트 URL 왕복·필터 쿼리 문자열(AND·반복 OR·`unassigned`)·잘못된 URL 복구·빈 상태 2종, 보드 키보드 상태 변경·드래그 성공·422/409/403 원위치 + 안내·`truncated` 안내·VIEWER 비활성, 라벨, min/max. 화면 상태(로딩·빈·오류·403/404·409), 가드 깨뜨려 보기 빨강
+- 통합: 공용 선행 커밋은 즉시 cherry-pick, 나머지는 worktree 로컬 커밋 → Queen 재실행·검토 → main cherry-pick(P5-T04 와 겹치는 `resources.ts` 등록 줄은 Queen 이 병합)
+
+**P5-T04 — 프런트 간트·마일스톤·의존성** (frontend-engineer, git worktree — P5-T03 공용 선행 커밋 위에서 시작)
+- 목표: SCR-11 간트(P5-T00 결정 방식) — 막대·일/주 척도, 드래그 이동·크기 조절 → `changeTaskSchedule`(+`version`), 실패 시 원위치 + 안내(422 `INVALID_SCHEDULE`, 409 재조회), 키보드 대안 K-4(막대 포커스 → Enter → 날짜 대화상자 → 저장), 의존성 선·추가·삭제(`DEPENDENCY_CYCLE`·`DEPENDENCY_ALREADY_EXISTS`·`LIMIT_EXCEEDED`·`TASK_ARCHIVED` 안내), 경고 아이콘 + 텍스트(`DEPENDENCY_SCHEDULE_CONFLICT`), 마일스톤 마커(아이콘 + 이름 FR-126), "일정 없음" 목록 FR-107, 한쪽 날짜만 있는 Task 의 1일 표시 FR-102, 서버 `today` 오늘 선, `truncated` 안내, 날짜 밀림 없음(ADR-007 §3.6), 간트 라우트 lazy 청크, VIEWER 편집 핸들 없음. SCR-12 마일스톤 — 목록·생성·수정·완료·보관·복원·진행률(null → "—", 정수 %)·연결 Task 목록(`listTasks?milestoneId=`)·연결·해제, 409 `TASK_ALREADY_IN_MILESTONE` → "기존 마일스톤에서 해제하고 연결할까요?" 확인 → 해제 → 연결(D-047), 500 상한 안내, 역할별 숨김. SCR-14 Task 상세의 마일스톤 표시·연결·변경(같은 409 흐름)·의존성 섹션(선행/후행 목록·추가·삭제·충돌 표시 — P1). 날짜 min/max(일정 대화상자·마일스톤 폼 — D-063).
+- 수정 가능: `pages/projects/ProjectTimelinePage.tsx`·`ProjectMilestonesPage.tsx`, `pages/tasks/TaskDetailPage.tsx`(섹션 추가 — 기존 편집 폼은 그대로 사용), 새 `features/{timeline,milestones,dependencies}/**`, 새 i18n 네임스페이스(ko/en) + `resources.ts` 등록 줄, 새 `tests/support/fake-{timeline,milestones}.ts`·새 테스트, `package.json`·lock(D-002 에 고정된 간트 패키지 — 자체 SVG 면 없음)
+- 수정 금지: P5-T03 소유(`features/tasks/**`·`features/projects/**`·`components/**`·`lib/**`·기존 i18n JSON·`tests/support/{fake-api,fixtures}.ts`), e2e, 계약 — 공용 변경이 필요하면 Queen 에 요청
+- 입력: 계약 `getTimeline`·`changeTaskSchedule`·의존성 3·마일스톤 7·`listTasks?milestoneId=`, FR-101~107·121~126, SCR-11·12·14, ADR-009 §3.6(+P5-T00 결정), ADR-007 §3.6, testing-strategy §13.6·K-4, D-047·D-063·D-064
+- 산출물: 화면 + RTL, 접근 이름 목록 스크래치 `p5-t04-e2e-access-names.md`
+- 테스트: 4명령(P5-T03 과 같음)
+- 완료: 4명령 통과. RTL — 간트 키보드 일정 변경·드래그 성공·422/409 원위치·경고 아이콘 + 텍스트·일정 없음 목록·마커, 의존성 오류 4종 안내·삭제, 마일스톤 CRUD·역할별 숨김·409 해제 → 연결·진행률 "—", 시간대를 바꿔도 같은 날짜. 가드 깨뜨려 보기 빨강
+- 통합: worktree 로컬 커밋 → Queen 재실행·검토 → P5-T03 다음에 cherry-pick
+
+**P5-T05 — E2E** (qa-engineer, 메인 트리)
+- 목표: E2E-07(ko·en)·E2E-08(ko + 브라우저 시간대 `America/Los_Angeles` 실행)·E2E-09(ko) 신규 — 흐름·검증 포인트는 testing-strategy §5.4 그대로(상호작용은 P5-T00 결정 반영), E2E-02 확장(완료 필터·URL 유지), 누적 회귀(E2E-00~06·12), 새 화면(리스트·보드·간트·마일스톤) axe serious/critical 0, 드래그 헬퍼(mouse down → 여러 단계 move → up)와 키보드 경로 둘 다, **preview 모드 1회**(`npm run build` → preview 서버의 `/api` 프록시를 E2E API 8091 로(`TASKFLOW_API_PROXY_TARGET`) → `E2E_BASE_URL` 실행 — D-058 격리 유지, 이 경로는 teardown 의 개발 DB 확인을 건너뛰므로 따로 확인).
+- 수정 가능: `apps/web/e2e/**`, `playwright.config.ts`, E2E 스크립트(`package.json` 의 e2e 스크립트 줄), `ci.yml` e2e 잡, `docs/development/testing-strategy.md`(Phase 5 실행 결과·`[미검증·P5]` 표시 정리)
+- 수정 금지: `apps/web/src/**`, `apps/api/**`, 계약 — 제품 결함은 보고(원 작업자에게 되돌린다)
+- 입력: testing-strategy §3.4·§5.4(E2E-02·07·08·09)·§11·§13.6, P5-T03·P5-T04 접근 이름 목록, D-058
+- 산출물: spec 3개 + E2E-02 확장, 실행 기록 · 테스트: `npm run e2e` 연속 2회 + preview 1회
+- 완료: 전부 통과(unexpected·flaky·skipped 0), teardown "…, 0 in taskflow", 단언 완화 0, 가드 깨뜨려 보기 빨강
+- 통합: Queen 재실행 뒤 메인 트리 커밋
+
+**P5-T06 — 보안 검토** (security-reviewer, git worktree)
+- 목표: M-13·M-14·M-34~M-38(WS-ADMIN 포함), 경로에 프로젝트가 없는 `/milestones/{id}`·`/milestones/{id}/tasks/{taskId}`·`/tasks/{id}/dependencies/{dependencyId}` 의 IDOR(대상 상태 전부 × problem 필드 단위 = 임의 UUID 응답 — P4-T05 방식), 다른 프로젝트·워크스페이스 Task 를 선행·연결 대상으로(422 가 "없음"과 "다른 프로젝트"를 구분해 존재를 드러내지 않는지), 다른 Task 경로로 의존성 삭제, `milestoneId` 필터에 다른 프로젝트 마일스톤(빈 결과 — 존재 비노출), 보드·타임라인 필터로 다른 프로젝트 데이터 노출, 순환 검사·연결 경쟁 우회, CSRF(새 쓰기 9종), 대량 할당(생성 요청 `status`·의존성 본문 `version`), 전부/전무 원자성·이력 롤백, 의존성 그래프 탐색 비용(100/Task 상한 아래 최악 그래프)·쿼리 남용(정렬 3·담당자 50·`q` 100)
+- 수정 가능: `apps/api/src/test/java/com/taskflow/security/**`, `docs/development/security-review.md` · 수정 금지: main 코드(결함은 보고)
+- 입력: `taskflow-security-review` 스킬, testing-strategy §6, 계약, D-064, security-review.md Phase 4 절
+- 산출물: 부정 테스트 + `security-review.md` Phase 5 절 · 테스트: `./gradlew test --tests 'com.taskflow.security.*'` + `clean build`
+- 완료: CRITICAL/HIGH 0(또는 수정), CONFIRMED/PLAUSIBLE/UNVERIFIED 판정, 가드 깨뜨려 보기
+- 통합: worktree 커밋 → 결함 수정 라운드(원 작업자) → 함께 main
+
+**P5-T07 — 성능** (qa-engineer, git worktree)
+- 목표: `@Tag("performance")` 를 기본 `test` 에서 빼고 `./gradlew perfTest` 태스크 추가(testing-strategy P-14·G-04 나머지), `com.taskflow.performance.BoardTimelinePerformanceTest` — 활성 2,000 Task(대표 의존성·마일스톤 포함)의 `getBoard`·`getTimeline` < 1,000 ms(NFR-123), 2,500 Task(`truncated`) 수치도 기록. 수치·하드웨어·Docker 자원·시각을 보고 → 기준 미달은 결함(원 작업자에게)
+- 수정 가능: `apps/api/build.gradle`(test 태스크의 태그 제외·`perfTest` 태스크만), `apps/api/src/test/java/com/taskflow/performance/**` · 수정 금지: 그 밖 전부
+- 입력: testing-strategy §12·P-14·G-04, NFR-121~124, A-34 · 테스트: `./gradlew build`(기본 테스트 수 불변 확인) + `./gradlew perfTest`
+- 완료: 기본 build 에서 성능 테스트 제외, perfTest 수치 기록 · 통합: worktree → cherry-pick
+
+**P5-T08 — 통합 검증·게이트** (Queen): 아래 게이트를 Queen 재실행으로 판정 → `current-status.md` 게이트 표, README·CLAUDE.md 명령·테스트 수, ADR-009 §8 체크리스트, 로컬 커밋.
+
+- 순서·병렬: 1차 P5-T00 ∥ P5-T01(메인) ∥ P5-T02 1단계(worktree) → 2차 P5-T00 결정 뒤 P5-T03(공용 선행 커밋 먼저) → 3차 자리가 나면 P5-T04 → P5-T01 커밋 뒤 P5-T02 2단계 → 백엔드 완료 뒤 P5-T06 ∥ P5-T07 → 프런트 둘 병합 뒤 P5-T05 → 결함 수정(원 작업자) → P5-T08. **동시 작업자 최대 3**(D-064). 세션이 끊기면 `git worktree list`·브랜치·스크래치 `p5-*` 로 상태를 확인한다.
+- Phase 5 게이트(원본 §11): **리스트·칸반·간트 간 데이터 일관성**(`TaskViewConsistencyIntegrationTest` — 같은 시드에서 Task 집합·상태·날짜 동일, 마일스톤 필터 포함, 보관 제외 + E2E-07 의 리스트 확인 + 쿼리 무효화 규칙) · **순환 의존성 차단**(TS-08 — 잠금 결정적 검증·경쟁 20회·보관 경유 순환, E2E-09) · **일정 검증**(`INVALID_SCHEDULE`·D-063 범위, 의존 어긋남은 저장 + 경고, E2E-08 + 시간대 실행) · **주요 사용자 동선 E2E 통과**(E2E-07·08·09 + 누적 회귀, 연속 2회 + preview 1회, axe 0) (+ 보안 CRITICAL/HIGH 0, NFR-123 기록, E-19, 계약 69/88, ADR-009 간트 결정 Accepted).
+
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.
 

@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4 게이트 통과**. 다음은 Phase 5(업무 뷰) 카드화.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4 게이트 통과**, Phase 5(업무 뷰) 카드화 완료(`implementation-plan.md` §5D·D-064). 다음은 1차 작업 P5-T00 ∥ P5-T01 ∥ P5-T02.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-063) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-064) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -19,7 +19,6 @@
   - P2-T04 보안 검토: CRITICAL/HIGH 0, LOW 3(S-01 수정, S-02·S-03 수용) — `docs/development/security-review.md`
   - P2-T05 수정 라운드(Queen): 명도 대비 테마 수정(D-054), S-01 수정, 구성원 추가 거부 감사(D-053) — 각각 가드 깨뜨려 보기 확인
 - **Phase 3 (프로젝트·Task)** — ✅ 통과 (2026-10-31, 아래 "Phase 3 게이트" 표 — 카드: `implementation-plan.md` §5B)
-- **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "다음 작업" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
   - ✅ **P3-T01 백엔드**(미커밋): project 11·team 6·`listWorkflowStatuses`·`removeWorkspaceMember` = 19 오퍼레이션 `implemented`(계약 누적 35/88), **가입 연쇄 완성**(PERSONAL 워크스페이스 → 기본 프로젝트 "내 할 일"/"My Tasks" → 기본 상태 4종, 한 트랜잭션). Queen 재실행 `./gradlew clean build` **473 테스트 통과**(2026-10-26). ⚠ 가드를 깨뜨려 본 뒤 최종 검증은 반드시 `clean`(같은 길이 패치 원복 시 mtime 이 같아 Gradle 이 옛 클래스를 씀)
   - ✅ **P3-T03 프런트**(미커밋): 프로젝트 목록(`/workspaces/:id/projects`)·생성·상세 탭(개요/구성원/설정 — 소유권 이전·보관/복원·팀 일괄 추가·VIEWER 강등 확인), Task 상세(`/tasks/:taskId`, 변경 필드만 `version` 과 PATCH·409 `ConflictDialog`·참여자 PUT·하위 업무·보관/복원), 워크스페이스 구성원 제거·탈퇴·팀 섹션, 개인 "내 할 일" 빠른 추가. 작업자 보고: lint 0·typecheck 0·**test 318**·build 성공(**Queen 미재실행**, 실제 백엔드 미연동 — task API 는 P3-T02).
     - E2E 작업자(P3-T04) 메모: 접근 이름 목록은 작업자 보고 기준(예: "새 프로젝트", "새 업무", "내 할 일"→"할 일 추가", 탭 "개요/구성원/설정"). E2E-04 의 세 단계(비구성원 D 추가·소유자 강등·비MANAGER 에게 이전)는 UI 가 선택지를 주지 않으므로 API 헬퍼로 보내거나 "UI 가 제공하지 않음"을 단언.
@@ -44,6 +43,8 @@
     5. ✅ P3-T06 게이트 판정 = **통과**(아래 표) → 게이트 커밋 → B2 worktree 정리 → Phase 4 백엔드(P4-T01 ∥ P4-T02).
     6. 🔧 **P4-T03 프런트**(frontend-engineer — Phase 3 게이트와 무관해 겹쳐 시작, 백엔드 없이 FakeApi): 워크플로·사용자 정의 필드 설정 화면, Task 폼 유형별 입력. 첫 작업자는 설계만 하고 EPERM 으로 중단(파일 0) → 2026-10-31 19:2x 격리 worktree 에서 재배정(설계 승계 + D-060). 끝나면 worktree 로컬 커밋을 cherry-pick.
     - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
+- **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
+- **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — 🔧 카드화 완료 (2026-11-01, `implementation-plan.md` §5D, 결정 D-064). 진행은 아래 "다음 작업" 절
 
 ### Phase 4 게이트 (P4-T06 — 원본 §11 Phase 4 + 카드 §5C) — ✅ 통과 (Queen, 2026-11-01)
 | 기준 | 결과 (Queen 재실행 — main `3cb43f2`) |
@@ -119,7 +120,14 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 4 — 워크플로·사용자 정의 필드, 카드: `implementation-plan.md` §5C)
+## 다음 작업 (Phase 5 — 업무 뷰, 카드: `implementation-plan.md` §5D)
+- 대상 14 오퍼레이션(task 7 — 보드·상태 변경·타임라인·일정 변경·의존성 3 / milestone 7) + `listTasks` 의 `milestoneId` 필터·`TaskSummary.milestone` 완성 → 계약 69/88. 새 마이그레이션 없음 예상(V5·V7 에 이미 있음).
+- 모듈 경계(D-064): task 는 milestone 테이블을 읽지 않는다 — 조회 SPI `task.application.spi.TaskMilestoneLookup`(milestone 구현), `Milestone.taskCounts` 는 task 가 센다, milestone 의 Task 검증·잠금·이력은 task 의 새 공개 API. 의존성·마일스톤 연결은 Task `version` 을 바꾸지 않는다.
+- 순서: 1차 **P5-T00 간트·드래그 스파이크 ∥ P5-T01 백엔드 task(메인 트리) ∥ P5-T02 1단계 백엔드 milestone(worktree)** → P5-T00 결정(D-002·ADR-009) 뒤 P5-T03 프런트 리스트·칸반(공용 선행 커밋 먼저 — 한도 상수·뷰 내비·쿼리 키) → 자리가 나면 P5-T04 프런트 간트·마일스톤 → P5-T01 커밋 뒤 P5-T02 2단계(SPI 배선) → P5-T06 보안 ∥ P5-T07 성능 → P5-T05 E2E → 수정 → P5-T08 게이트. 동시 작업자 최대 3.
+- 넘겨받은 것(Phase 4 → 카드에 반영): `changeTaskStatus` 의 `TransitionPolicy.assertAllowed`·상태 행 잠금 순서(P5-T01), 경로에 프로젝트가 없는 `/milestones/{id}` 등의 P4-T05 방식 IDOR(P5-T02·P5-T06), 프런트 날짜 입력 min/max(P5-T03·P5-T04), 보드 응답 상한 2,000·`truncated`(P5-T01), 상태 30개 전환 표 렌더 측정(P5-T03).
+- 진행 기록: (아직 없음 — 작업자 배정 전)
+
+## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
 1. ✅ **P4-T03 프런트**(worktree 최종 커밋 `eb0ceb9` → main cherry-pick `4411594`, 범위 = `apps/web/src`·`tests` 56 파일): 워크플로 탭·필드 설정 화면·업무 생성/상세의 유형별 필드 입력, D-060(두 경로 + 묶음 오류 + 정의 재조회)·D-062(이미 가진 보관 옵션 유지)·P4-T01 동작 반영. 가드 깨뜨려 보기 7곳 빨강(작업자). **Queen 재실행 main: lint 0 · typecheck 0 · test 468(40 파일) · build 성공**. 접근 이름 목록 = Queen 스크래치 `p4t03-e2e-access-names.md`(E2E 작업자에게 전달). 남은 위험: 실제 브라우저의 키보드·DATETIME 입력·보관 옵션 숨김(E2E 로), 상태 30개 전환 표 870칸 렌더 성능 미측정.
    - ✅ **P4-T04 E2E**(qa-engineer — 커밋 "test(e2e): E2E-05 …"): E2E-05 신규(ko, 15단계 — 6유형 필드 생성·키 형식/중복·불변 키·유형·키보드 순서·계정 시간대 DATETIME·옵션 보관과 D-062 유지·보관 옵션 새 지정 422·필드 보관/복원 값 재노출), E2E-06 확장(ko·en — 필수 필드 화면 검사·서버 422 `CUSTOM_FIELD_REQUIRED`·열린 폼에서 필수로 바뀐 경우·채워 저장). 가드 깨뜨려 보기 7곳 빨강(작업자), 단언 완화 0(Queen 이 지워진 단언 8줄 대조 — 모두 옮기거나 강화). 찾은 제품 결함 1(axe — `0a3f0d4` 로 수정). **Queen 재실행 `npm run e2e` 연속 2회 19/19**(ko 13 + en 6, unexpected·flaky·skipped 0, teardown "34 accounts in taskflow_e2e, 0 in taskflow"). E2E 에 넣지 않은 것(RTL·통합이 담당): 옵션 순서, 보관 필드 키 재사용 409, MULTI_SELECT·BOOLEAN 입력, 열람자 읽기 전용, 활성 50 복원 422. 남은 위험: 칸별 타이핑 날짜 입력·서머타임, 다중 선택 칩 키보드, Chromium 1280×800 만.
    - (이전 기록) P4-T03 1차 보고 도착 = 로컬 커밋 `ca79781`(apps/web/src·tests 만 56 파일), lint·typecheck·build 0, **test 458**(333 → +125, 3회 연속), 가드 4곳 빨강(작업자). P4-T01 동작 안내(보관·기본 지정 뒤 version 증가, `isDefault` true 만, `TRANSITION_NOT_ALLOWED`)를 반영하려고 **재개 중** → 끝나면 Queen 재실행·검토 → cherry-pick. 2차 = `d5a2cb3`(amend, test 466 — P4-T01 동작 7건 반영). **보관 옵션 판정은 D-062 로 확정**(이미 가진 보관 옵션은 다시 보내도 됨, 새 지정만 422 — 계약 원문 "새로 선택할 수 없고"·P4-T02 구현과 일치) → 프런트 사전 차단 제거를 3차로 요청(진행 중).
@@ -133,7 +141,7 @@
    - ✅ **P4-T05 보안 검토**(worktree 커밋 `b22e631` → P4-FIX-B1 과 함께 main `3cb43f2` 로 병합): **CRITICAL/HIGH/MEDIUM 0**, LOW 2 CONFIRMED — P4-S-01(JSON 스칼라 강제 변환이 계약 타입을 넓힘, 11/11), P4-S-02(DATETIME 연도 0000 → 0001·윤초 :60 → :59 조용히 변경). 반증된 것: 경로에 프로젝트가 없는 쓰기 8종 × 대상 상태 96칸 IDOR(필드 단위 404 동일), 판정 순서, 암묵 MANAGER 강등 즉시 반영, D-062 우회 6경로, 남의 필드 ID 오라클, USER 값, CSRF 13종, FK → 500 경로 없음. 새 테스트 19(의도된 재현 빨강 2), 가드 깨뜨려 보기 20건. 결정 D-063.
    - ✅ **P4-FIX-B1**(backend-engineer — worktree 커밋 `c047076`, 검토 커밋과 합쳐 main `3cb43f2` — 중간 빨강 커밋을 남기지 않으려고 하나로): P4-S-01 전역 강제 변환 차단(`application.yml` 속성 3 + `JsonInputConfiguration`), P4-S-02 날짜·시각 범위(`DateTimeTexts`, 사용자 정의 필드 + Task·프로젝트 날짜), 계약 설명 16곳(구조 동일 — Queen 재검증). 새 테스트 126, 가드 깨뜨려 보기 11건 빨강(작업자). Queen 확인: 두 커밋의 18 파일이 브랜치 끝과 main 에서 동일. 확정 사항은 D-063 "수정 라운드" 항목(`1.0` 거부 유지, 쿼리 필터 날짜 범위 제외, 프런트 min/max 는 Phase 5).
 4. ✅ **P4-T06 게이트 = 통과**(아래 "Phase 4 게이트" 표). 문서: `security-review.md` P4-9, README·CLAUDE.md 테스트 수, testing-strategy TS-09 해소, API README §7(JSON 타입·날짜 범위).
-5. ⏳ **다음 = Phase 5(업무 뷰 — 리스트·칸반·간트)**: `taskflow-plan` 으로 카드화(`implementation-plan.md` §5D 신설). 넘겨받을 것: `changeTaskStatus` 는 `TransitionPolicy.assertAllowed` + 상태 행 잠금 순서(D-061·보안 제안 2), 경로에 프로젝트가 없는 `/milestones/{id}` 등은 P4-T05 방식 IDOR, 프런트 날짜 입력 min/max(D-063), 보드 상한 2,000·`truncated`(D-048 A-04), 상태 30개 전환 표 렌더 성능.
+5. ✅ **Phase 5(업무 뷰 — 리스트·칸반·간트) 카드화 완료**(2026-11-01, `implementation-plan.md` §5D·D-064 — 위 "다음 작업" 절). 카드화 때 넘겨받은 것: `changeTaskStatus` 는 `TransitionPolicy.assertAllowed` + 상태 행 잠금 순서(D-061·보안 제안 2), 경로에 프로젝트가 없는 `/milestones/{id}` 등은 P4-T05 방식 IDOR, 프런트 날짜 입력 min/max(D-063), 보드 상한 2,000·`truncated`(D-048 A-04), 상태 30개 전환 표 렌더 성능.
 
 ## 실행한 빌드·테스트 (Queen 재실행, 최종)
 | 일시 | 명령 | 결과 |
@@ -157,7 +165,7 @@
 | 세션 쿠키 심기(계정 혼동) | Phase 8 보안 강화(D-012a) |
 | 깨진 multipart → 500 | Phase 6 에서 400 `MALFORMED_REQUEST`(D-049), multipart 413 vs 경로 404 순서 고정(D-052) |
 | ZIP 내부 실행 파일·운영 악성 파일 검사 | 확장자 거부 목록·이중 검사(D-050), 운영 스캐너는 ADR-008 운영 과제 |
-| 간트 UI 렌더링 방식 | Phase 5 스파이크(ADR-009 Proposed) |
+| 간트 UI 렌더링 방식·칸반 드래그 라이브러리 | P5-T00 스파이크 → Queen 결정(ADR-009 Proposed → Accepted, D-002 버전 고정) |
 | 사용량 한도 | 이 세션에서 작업자들이 한도로 두 번 중단됨 — 재개(SendMessage)로 이어감. 동시 작업자 수를 줄이면 중단 시 재로딩 비용이 준다 |
 
 ## 외부 승인·자격 증명이 필요한 작업
