@@ -387,6 +387,16 @@ describe('options of a select field (FR-165, AC-165)', () => {
     expect(within(rowOf(table, '단계')).getByRole('button', { name: "'단계' 옵션" })).toHaveFocus();
   });
 
+  it('points aria-controls at the open options region — axe aria-valid-attr-value (E2E-05)', async () => {
+    const { section, table } = await openOptions();
+
+    const toggle = within(rowOf(table, '단계')).getByRole('button', { name: "'단계' 옵션" });
+    const controlled = toggle.getAttribute('aria-controls');
+    expect(controlled).toBeTruthy();
+    // The id must name an element that exists — the region itself, not just its heading.
+    expect(document.getElementById(controlled ?? '')).toBe(section);
+  });
+
   it('adds, renames, orders and archives options, each with its own version', async () => {
     const { api, section, options, user } = await openOptions();
 
