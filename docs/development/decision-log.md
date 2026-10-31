@@ -295,6 +295,10 @@
   - **항목에 `fieldId` 가 없거나 알 수 없는 속성**: 가리킬 `fieldId` 가 없으므로 배열 경로 — `customFieldValues[<i>].fieldId`(`REQUIRED`)·`customFieldValues[<i>].<속성>`(`UNKNOWN_FIELD`) (D-057).
 - **근거**: 400 단계에서 `fieldKey` 를 쓰려면 접근 확인 전에 필드를 조회해야 해 검사 순서(404 → 400)와 존재 은닉(D-050)을 깬다. 계약·README·ADR-004·백엔드는 이미 이 규칙이다. 프런트는 자기가 보낸 `fieldId` 와 정의의 `fieldKey` 를 모두 알므로 두 경로를 같은 입력에 대응시키고, 배열 경로는 필드 묶음 전체 오류로 보인다.
 - **영향**: 위 AC·testing-strategy·requirements-v1 문구 정정(코드·계약 변경 없음). testing-strategy Q-18 은 D-050 으로 해소. P4-T02(customfield 백엔드)·P4-T03(프런트)·P4-T04(E2E)가 이 규칙을 따른다.
+- **보완(같은 날, 문서 정정 작업자 제안 수락)**:
+  - `fieldId` 가 UUID 형식이 아니면(예: `"abc"`) 가리킬 필드가 없는 경우와 같게 배열 경로 `customFieldValues[<i>].fieldId` + `INVALID_FORMAT`. 제출 문자열을 그대로 경로에 넣으면 같은 모양의 `fieldKey` 경로와 구별되지 않는다(`"abc"` 는 유효한 `fieldKey`). 반대로 `fieldKey` 패턴(`^[a-z][a-z0-9_]{1,49}$`)에는 `-` 가 없어 UUID 경로와 `fieldKey` 경로는 모양만으로 갈린다. P4-T02 가 테스트로 고정한다.
+  - 화면(SCR-14): `fieldKey` 경로인데 폼에 그 입력이 없으면(예: 폼을 연 뒤 새로 생긴 필수 필드의 `CUSTOM_FIELD_REQUIRED`) 필드 묶음 전체 오류로 보이고 필드 정의를 다시 조회한다.
+  - 미룬 것: 계약 `CustomFieldValueInput` 설명(400 `DUPLICATE` 바로 뒤의 `fieldKey` 문장이 400 도 `fieldKey` 로 읽힘)·`FieldError.field` 의 배열 경로 예외 문구, `shared.domain.FieldViolation` 주석 — P4-T01·T02 통합 뒤 설명만 고친다(스키마 변화 없음).
 
 ## D-059 · Phase 3 게이트(P3-T04·P3-T05·수정 라운드) 결정 · Accepted · 2026-10-31
 - **명도 대비 토큰 보강(P3-FIX-W1 — D-054 확장, E2E axe 가 잡은 결함 2건)**: 라이트 스킴 `--mantine-color-error` red.6(3.28:1) → **red.9**(5.46 — red.8 은 4.51 로 여유 없음), primary `light` variant 배경 indigo.1/indigo.2 → **indigo.0/indigo.1**(라벨 indigo.9 평상 6.05·hover 5.34, hover 가 여전히 더 어둡다), `placeholder` gray.5(2.07 — axe 는 판정하지 않지만 WCAG 1.4.3 대상) → gray.7, `success` teal.8(3.95) → teal.9(예방). 회귀: `apps/web/tests/app/theme.test.tsx`(병합된 실효 값으로 토큰 쌍마다 4.5 초과 + 배선). **사용 규칙**: `light` variant 는 primary·gray 에만(red·blue·teal light 는 hover 3.76~4.02 로 미달), 색 이름(`c="red"`) 대신 셰이드(`red.9`)나 의미 토큰(`primaryShade` 7 이 모든 색에 적용돼 red.7 = 3.84), Notification 에 `title` 을 넣지 않는다(본문이 Mantine CSS 고정 gray.6). 다크 모드는 노출하지 않는다 — 도입하면 같은 감사.

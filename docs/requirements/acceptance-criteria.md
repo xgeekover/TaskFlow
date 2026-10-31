@@ -389,7 +389,7 @@
   - Then 모두 422 `CUSTOM_FIELD_NOT_IN_PROJECT`(같은 응답 구조), `fieldErrors[].field` 는 각각 제출한 그대로의 `customFieldValues.<F2 의 fieldId>`·`customFieldValues.<제출한 UUID>` — 응답 어디에도 F2 의 `fieldKey`·이름이 나오지 않는다(D-050), 변화 없음 · DB: 애플리케이션을 거치지 않고 P1 Task 에 F2 값 행을 INSERT 하면 복합 FK 위반
 - **AC-168** · US-084 · P0 · Ph4 · API+DB · **필수 시나리오 #13**
   - Given P1 의 NUMBER 필드 N(`fieldKey=points`), SINGLE_SELECT 필드 S(`stage`)와 다른 SINGLE_SELECT 필드 S2 의 옵션 o9, MULTI_SELECT 필드 M(`labels`), USER 필드 U(`reviewer`) / When `customFieldValues` 에 (a) `{fieldId:N, fieldType:"TEXT", value:"abc"}` (b) `{fieldId:N, fieldType:"NUMBER", value:"abc"}` (c) `{fieldId:S, fieldType:"SINGLE_SELECT", value:o9}` (d) `{fieldId:M, fieldType:"MULTI_SELECT", value:"o1"}`(배열 아님) (e) `{fieldId:U, fieldType:"USER", value:<P1 비구성원 ID>}`
-  - Then (a) 422 `CUSTOM_FIELD_TYPE_MISMATCH` · (b)·(d) 400 `VALIDATION_FAILED`(`fieldErrors[].field` = 각각 `customFieldValues.points`·`customFieldValues.labels` — 이 프로젝트 필드의 오류는 `customFieldValues.<fieldKey>`, 해석되지 않는 필드는 AC-167) · (c) 422 `CUSTOM_FIELD_OPTION_INVALID` · (e) 422 `CUSTOM_FIELD_VALUE_INVALID`(USER 값이 프로젝트 명시적 구성원이 아님) · 모두 저장 값 변화 없음 · DB: NUMBER 필드에 대한 값 행을 TEXT 값 테이블에 INSERT 하면 FK/CHECK 위반(유형 일치를 DB 가 강제)
+  - Then (a) 422 `CUSTOM_FIELD_TYPE_MISMATCH` · (b)·(d) 400 `VALIDATION_FAILED`(`fieldErrors[].field` = 각각 `customFieldValues.<N 의 fieldId>`·`customFieldValues.<M 의 fieldId>` — 400 은 프로젝트 접근 확인 전에 판정하므로 이 프로젝트 필드여도 제출한 `fieldId` 경로이고 `points`·`labels` 가 아니다. 해석 뒤 판정하는 422 인 (a)·(c)·(e) 는 `customFieldValues.<fieldKey>`(차례로 `points`·`stage`·`reviewer`), 해석되지 않는 필드는 AC-167 — D-060) · (c) 422 `CUSTOM_FIELD_OPTION_INVALID` · (e) 422 `CUSTOM_FIELD_VALUE_INVALID`(USER 값이 프로젝트 명시적 구성원이 아님) · 모두 저장 값 변화 없음 · DB: NUMBER 필드에 대한 값 행을 TEXT 값 테이블에 INSERT 하면 FK/CHECK 위반(유형 일치를 DB 가 강제)
 - **AC-169** · US-084 · P0 · Ph4 · API · (필수 시나리오 #13 보조)
   - Given P1 의 8개 유형 필드 / When TEXT `"👍한글 5,000자"`(정확히 5,000자) · NUMBER `12345.123456789` · DATE `2026-10-25` · DATETIME `2026-10-25T15:30:00Z` · BOOLEAN `false` · SINGLE_SELECT 활성 옵션 · MULTI_SELECT 활성 옵션 3개 · USER pmember1 을 저장 후 조회
   - Then 모든 값이 제출한 그대로 돌아온다(NUMBER 소수 9자리 보존, DATETIME `Z`, 이모지 보존)
@@ -401,7 +401,7 @@
   - Then (a) 200(필드 값을 건드리지 않으면 막지 않음) · (b) 422 `CUSTOM_FIELD_REQUIRED`(제출 후 상태에 `severity` 없음) · (c) 200 · (d) 422 `CUSTOM_FIELD_REQUIRED`
 - **AC-172** · US-084 · P0 · Ph4 · API
   - Given TEXT·NUMBER·MULTI_SELECT 필드 / When TEXT 5,001자 · NUMBER `1e40`(유효 숫자 15자리 범위 밖 — 정밀도 경계는 AC-175) · MULTI_SELECT 옵션 51개 · MULTI_SELECT 같은 옵션 2번 · 같은 `fieldId` 를 두 항목으로 제출
-  - Then 모두 400 `VALIDATION_FAILED`(`fieldErrors[].code` 는 차례로 `TOO_LONG`·`OUT_OF_RANGE`·`TOO_LONG`·`DUPLICATE`·`DUPLICATE`, `field` 는 해당 필드의 `customFieldValues.<fieldKey>`), 변화 없음
+  - Then 모두 400 `VALIDATION_FAILED`(`fieldErrors[].code` 는 차례로 `TOO_LONG`·`OUT_OF_RANGE`·`TOO_LONG`·`DUPLICATE`·`DUPLICATE`, `field` 는 해당 필드의 `customFieldValues.<제출한 fieldId>` — 프로젝트 접근 확인 전 판정이라 `fieldKey` 가 아니다, D-060), 변화 없음
 - **AC-173** · US-081 · P0 · Ph4 · API+UI
   - Given P1 의 pmember1·viewer1 / When pmember1 이 필드 정의 생성·수정·보관, viewer1 이 T1 의 필드 값 수정
   - Then 정의 변경 403 · 값 수정 403 · pmember1 의 필드 **값** 수정은 200 · 화면(SCR-13): MANAGER 가 아니면 읽기 전용 표
@@ -410,10 +410,10 @@
   - Then 200, 같은 `fieldKey`·유형, T1 응답 `customFieldValues` 에 `budget=100` 이 다시 나타나고 편집 가능 · 422 `LIMIT_EXCEEDED`
 - **AC-175** · US-084 · P0 · Ph4 · API+DB
   - Given P1 의 NUMBER 필드 `points` / When T1 에 값 (a) `123456789012345`(유효 숫자 15자리) (b) `123456.123456789`(유효 15자리·소수 9자리) (c) `-0.000000001`(소수 9자리) (d) `1234567890123456`(유효 16자리) (e) `1.1234567891`(소수 10자리) (f) `123456789.1234567`(유효 16자리)를 각각 제출
-  - Then (a)~(c) 200, 다시 조회한 값이 제출 값과 정확히 같다(반올림·지수 표기 변환 없음) · (d)~(f) 400 `VALIDATION_FAILED`(`fieldErrors[].field=customFieldValues.points`, `code=OUT_OF_RANGE`), 저장 값 변화 없음 — 서버는 BigDecimal 로 파싱해 반올림하지 않고 거부한다(D-021b) · DB: 값 테이블에 소수 10자리 이상이 반올림돼 저장된 행이 없다(MariaDB 는 오류 없이 반올림하므로 앱이 막아야 한다)
+  - Then (a)~(c) 200, 다시 조회한 값이 제출 값과 정확히 같다(반올림·지수 표기 변환 없음) · (d)~(f) 400 `VALIDATION_FAILED`(`fieldErrors[].field=customFieldValues.<points 의 fieldId>`, `code=OUT_OF_RANGE` — 400 은 제출한 `fieldId` 경로, D-060), 저장 값 변화 없음 — 서버는 BigDecimal 로 파싱해 반올림하지 않고 거부한다(D-021b) · DB: 값 테이블에 소수 10자리 이상이 반올림돼 저장된 행이 없다(MariaDB 는 오류 없이 반올림하므로 앱이 막아야 한다)
 - **AC-176** · US-084 · P0 · Ph4 · API
   - Given P1 의 DATETIME 필드 `due_at` / When T1 에 값 (a) `2026-10-25T15:30:00.123456Z`(소수 초 6자리) (b) `2026-10-25T15:30:00.1234567Z`(7자리) (c) `2026-10-25T15:30:00+09:00`(오프셋 표기)를 각각 제출
-  - Then (a) 200, 조회하면 `2026-10-25T15:30:00.123456Z`(6자리 보존) · (b) 400 `VALIDATION_FAILED`(`fieldErrors[].field=customFieldValues.due_at`, `code=INVALID_FORMAT`) — 소수 초는 최대 6자리(`DATETIME(6)`, 반올림·절삭하지 않고 거부 — D-048 A-19) · (c) 400 `VALIDATION_FAILED`(UTC `Z` 만 받는다) · (b)·(c) 저장 값 변화 없음
+  - Then (a) 200, 조회하면 `2026-10-25T15:30:00.123456Z`(6자리 보존) · (b) 400 `VALIDATION_FAILED`(`fieldErrors[].field=customFieldValues.<due_at 의 fieldId>`, `code=INVALID_FORMAT`) — 소수 초는 최대 6자리(`DATETIME(6)`, 반올림·절삭하지 않고 거부 — D-048 A-19) · (c) 400 `VALIDATION_FAILED`(`fieldErrors[].field=customFieldValues.<due_at 의 fieldId>`, `code=INVALID_FORMAT` — UTC `Z` 만 받는다) · (b)·(c) 저장 값 변화 없음, 400 의 위치는 프로젝트 접근 확인 전 판정이라 제출한 `fieldId` 경로(D-060)
 
 ## F10 주 담당자 1명과 복수 참여자 (AC-181~200)
 

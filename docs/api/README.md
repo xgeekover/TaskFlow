@@ -277,6 +277,9 @@
 - 오류 위치(`fieldErrors[].field`)는 이 프로젝트의 필드(보관 포함)면 `customFieldValues.<fieldKey>`, 이 프로젝트에서 해석되지 않는 필드(없음·
   다른 프로젝트)면 `customFieldValues.<제출한 fieldId>`(D-050, §2.1). 예: 다른 프로젝트의 필드 ID 를 보내면 422 `CUSTOM_FIELD_NOT_IN_PROJECT` +
   `field = customFieldValues.<그 ID>`(그 필드의 `fieldKey` 는 드러나지 않는다), 보관된 이 프로젝트 필드면 같은 코드 + `customFieldValues.<fieldKey>`.
+  **400 `VALIDATION_FAILED`**(값 형식·길이·범위·개수·중복)는 프로젝트 접근 확인 전에 판정하므로 이 프로젝트의 필드여도 항상
+  `customFieldValues.<제출한 fieldId>` 다. 항목에 `fieldId` 가 없거나 UUID 형식이 아니거나 알 수 없는 속성이 있으면 가리킬 필드가 없으므로
+  배열 경로 `customFieldValues[<i>].fieldId`·`customFieldValues[<i>].<속성>` 이다(D-057·D-060).
 - NUMBER: JSON number, **유효 숫자 15자리 이하·소수점 이하 9자리 이하**(D-021b) — 넘으면 400 `VALIDATION_FAILED`(`OUT_OF_RANGE`). 서버는 BigDecimal 로 파싱.
 - DATETIME: UTC `Z` 만, **소수 초 최대 6자리**(D-048 A-19) — 넘으면 400 `VALIDATION_FAILED`(`INVALID_FORMAT`).
 - MULTI_SELECT 를 모두 비우려면 빈 배열이 아니라 `null`. USER 값은 프로젝트의 명시적 구성원(아니면 422 `CUSTOM_FIELD_VALUE_INVALID`).
@@ -566,6 +569,7 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
 8. 사용자 정의 필드 `settings` 키(`multiline`, `decimalPlaces`)와 "표시 힌트일 뿐" 원칙. 값은 `fieldType` 판별 유니온 배열 `customFieldValues` 로
    주고받으며 응답 값에 `fieldKey` 를 동봉하고 요청 값은 `fieldId` 로 지정한다(요구사항 FR-161 과 같다). (D-050 으로 확정) 오류 경로는
    이 프로젝트의 필드면 `customFieldValues.<fieldKey>`, 해석되지 않는 필드(없음·다른 프로젝트)면 `customFieldValues.<제출한 fieldId>`(§2.1).
+   (D-060 으로 정리) 접근 확인 전 400 은 항상 제출한 `fieldId` 경로, 가리킬 `fieldId` 가 없으면 배열 경로(§9).
 9. (D-047·D-048 A-23 으로 확정) 상한 — 활성 상태 30·필드당 활성 옵션 100·Task 참여자 50. 전체 표는 §4.1.
 10. 미배정 필터를 `assigneeId=none` 이 아니라 `unassigned=true` 로(A-20 이 계약에 위임), 내 업무 `dueSoon` 필터, 팀 일괄 추가 경로 `…/members/from-team` 과 결과 `{added, skipped}`.
 11. (D-047 로 확정) 워크스페이스 구성원 추가의 레이트 리밋 키 `member-add:actor`, 기본 30회/10분.

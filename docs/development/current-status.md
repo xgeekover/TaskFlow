@@ -38,7 +38,7 @@
     1. ✅ Queen 재실행: 백엔드 `./gradlew clean build` **808 통과**(78 스위트), 프런트 lint·typecheck 0·**test 333**·build, E2E **18/18 연속 2회**(두 번째 부하 평균 14). 체크포인트 커밋 `2845d53`(E2E·명도 대비·테스트 시간 예산·문서).
     2. ✅ P3-FIX-W2 확인(위 333 에 포함).
     3. ✅ **P3-FIX-B2**(커밋 `4596902` — worktree `0d99409` 에서 cherry-pick): `task/TaskAtomicityIntegrationTest` 6(E-17 실패 주입 — 프로젝트·워크스페이스 구성원 제거 + 보관 Task, VIEWER 강등, 보관·복원 연쇄, updateTask 이력, 카나리 비노출 — NFR-024), `ListSqlStatementCountIntegrationTest` 6(E-19 — 목록 6종 20행·100행 SQL 수 동일, N+1 없음 — NFR-124), `support/FailureTrigger`·`SqlStatementCounter`(+자체 테스트 3)·`IntegrationTestBoundaries` DataSource 래퍼. 가드 깨뜨려 보기: E-17 6개 빨강(작업자), E-19 행마다 조회 추가 → listProjects·listTasks 빨강(Queen, 원복 sha1 확인). 새 테스트 3회 반복 15/15. **Queen 재실행 main `./gradlew clean build` 823 통과(81 스위트, 실패·건너뜀 0)**. 세션 저장소 문장은 응답 크기에 따라 +1 이라 비교 제외(작업자 실측). 참고 관찰: "오늘" 계산용 `users.findById` 가 `password_hash` 포함 행 전체를 읽음(identity — Phase 8 정리 후보).
-    3a. 🔧 **D-060**(사용자 정의 필드 오류 위치 정본 = 계약·D-050) 기록 완료 → AC-168·172·175·176·requirements-v1·testing-strategy 문구 정정은 product-analyst 진행 중(미커밋).
+    3a. ✅ **D-060**(사용자 정의 필드 오류 위치 정본 = 계약·D-050) + 파생 문서 정정(product-analyst — AC-168·172·175·176, requirements-v1 §4.2·FR-168·SCR-14, testing-strategy TS-05·TS-13·§13.5·Q-18 해소·요약표 24·§4.1 지원 클래스·§13.4 구현 테스트 이름; Queen 검증 = 400 을 `fieldKey` 로 적은 곳 0, 구체 키 경로 3곳은 모두 422 문맥, 표 열 수 유지). Queen 이 README §9·부록 8·implementation-plan P4-T03 카드도 정정, D-060 보완(UUID 아닌 `fieldId` → 배열 경로 + `INVALID_FORMAT`, 폼에 없는 `fieldKey` 경로 → 묶음 전체 오류 + 정의 재조회)을 P4-T02·P4-T03 에 전달. ⏳ 미룸: 계약 `CustomFieldValueInput`·`FieldError.field` 설명 문구, `FieldViolation` 주석(P4-T01·T02 통합 뒤).
     4. ✅ 문서: D-059, D-058 보강, ADR-011 §3.4 "Task 행끼리의 잠금" + §8 항목(감사 이벤트 20개 정정), `security-review.md` P3-9 조치 결과(최종 823), README(Phase 3 상태·테스트 823/333·E2E 18·전용 포트/DB, "개발 DB 에 e2e 계정이 남는다" 삭제)·CLAUDE.md §3 테스트 수.
     5. ✅ P3-T06 게이트 판정 = **통과**(아래 표) → 게이트 커밋 → B2 worktree 정리 → Phase 4 백엔드(P4-T01 ∥ P4-T02).
     6. 🔧 **P4-T03 프런트**(frontend-engineer — Phase 3 게이트와 무관해 겹쳐 시작, 백엔드 없이 FakeApi): 워크플로·사용자 정의 필드 설정 화면, Task 폼 유형별 입력. 첫 작업자는 설계만 하고 EPERM 으로 중단(파일 0) → 2026-10-31 19:2x 격리 worktree 에서 재배정(설계 승계 + D-060). 끝나면 worktree 로컬 커밋을 cherry-pick.
@@ -105,8 +105,9 @@
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
 ## 다음 작업 (Phase 4 — 워크플로·사용자 정의 필드, 카드: `implementation-plan.md` §5C)
-1. 🔧 P4-T03 프런트(진행 중, 격리 worktree) → Queen 재실행·검토 → cherry-pick.
-2. ⏳ P4-T01 백엔드 workflow(메인 트리) ∥ P4-T02 백엔드 customfield(git worktree) — 카드 §5C 그대로. D-059 의 "P4-T01 로 넘김"(`findDefaultForShare` 를 기본 상태 단건 조회로)과 D-060(필드 오류 위치) 을 배정에 넣는다.
+1. 🔧 P4-T03 프런트(진행 중, 격리 worktree `.claude/worktrees/agent-a18dd4e16657ce828` — 기준 4596902, 끝나면 브랜치 로컬 커밋) → Queen 재실행·검토 → cherry-pick.
+2. 🔧 P4-T01 백엔드 workflow(**메인 트리, 미커밋** — Queen 이 검증 뒤 커밋) ∥ P4-T02 백엔드 customfield(격리 worktree `.claude/worktrees/agent-a6ac385b5ed132f9a`, 기준 26a42bb, 브랜치 로컬 커밋) — 2026-10-31 배정, 카드 §5C 그대로 + D-059 넘김(`findDefaultForShare` 단건화)·D-060. 통합 순서: P4-T01 커밋 → P4-T02 cherry-pick(둘 다 `openapi.yaml` 의 자기 `x-taskflow-status` 줄만 바꿈) → main `clean build`. 세션이 끊기면: 메인 트리의 `apps/api` 미커밋 변경 = P4-T01 진행분, worktree 들은 `git worktree list` 로 확인.
+   - ⏳ 통합 뒤 Queen: 계약 설명 문구 2곳(D-060 보완의 "미룬 것") — 설명만, 스키마 변화 없음.
 3. ⏳ P4-T04 E2E-05 + E2E-06 확장(P4-T01·T02·T03 뒤) ∥ P4-T05 보안 검토(IDOR — 경로에 프로젝트가 없는 `/workflow-statuses/{id}`·`/custom-fields/{id}`·`/custom-field-options/{id}`).
 4. ⏳ P4-T06 게이트(원본 §11 Phase 4: 타입 불일치 차단·다른 프로젝트 필드 참조 차단·필수 필드 검증·값 손상 없는 보관/복원).
 
