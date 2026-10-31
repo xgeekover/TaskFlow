@@ -2,10 +2,34 @@ import { type QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createMemoryRouter, type RouteObject } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { beforeAll } from 'vitest';
 
 import { AppProviders } from '@/app/providers/AppProviders';
 import { createQueryClient } from '@/app/providers/query-client';
 import { routes as appRoutes } from '@/app/router/routes';
+
+import { PAGE_PRELOAD_TIMEOUT_MS } from './support/timeouts';
+
+/** The loaders of every lazily loaded route in the tree: a `lazy` function, or the functions of a `lazy` object. */
+function lazyLoaders(routes: readonly RouteObject[]): (() => Promise<unknown>)[] {
+  return routes.flatMap(({ lazy, children = [] }) => [
+    ...(typeof lazy === 'function'
+      ? [lazy]
+      : Object.values(lazy ?? {}).filter((load): load is () => Promise<unknown> => typeof load === 'function')),
+    ...lazyLoaders(children),
+  ]);
+}
+
+/**
+ * Pages are code-split (`lazy` routes). Left alone, the first render of a page in a test file also fetches and
+ * evaluates that page's modules — inside the file's first `findBy*`, which under load took 5–8× as long as the same
+ * wait in the file's later tests and was the wait that timed out (P3-FIX-W2). Loading every page once, before the
+ * file's tests, keeps that one-off cost out of the timed waits. The router still resolves each `lazy` route itself
+ * (now from the module cache), and a page that cannot be imported fails here, before any test.
+ */
+beforeAll(async () => {
+  await Promise.all(lazyLoaders(appRoutes).map((load) => load()));
+}, PAGE_PRELOAD_TIMEOUT_MS);
 
 /** A location to start at: a path (may include `?query` and `#hash`) or an object with router `state`. */
 export type TestLocation = string | { pathname: string; search?: string; hash?: string; state?: unknown };

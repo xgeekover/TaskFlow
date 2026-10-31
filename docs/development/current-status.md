@@ -30,7 +30,16 @@
     - 조회 SPI(task 가 구현): `project.application.spi.ProjectTaskStatistics#countsByProject(ids, today)`, `workflow.application.spi.StatusUsageLookup#activeTaskCountsByStatus(projectId)`
     - `workflow.application.WorkflowQueryService`: `defaultStatus(projectId)`, `requireActiveStatus(projectId, statusId)`(422 `INVALID_STATUS`, 상태 행 공유 잠금 — Task 행보다 먼저)
     - (해소됨, P3-T02) 담당·참여 Task 가 있는 구성원 제거의 FK 1451 → task 모듈의 Removing 구독으로 정리. 같은 값 PATCH 의 version 처리도 통일(D-055·D-057)
-  - ▶ **진행 중(2026-10-31)**: P3-T04 E2E(E2E-02·04·06·12, 전용 DB `taskflow_e2e`) ∥ P3-T05 보안 → 수정 라운드 → P3-T06 게이트·커밋
+  - ✅ **P3-T04 E2E**(미커밋, 작업 트리): E2E-02·04·06·12 + `e2e-isolation.spec.ts`, D-058 격리(API 8091·Web 5174·DB `taskflow_e2e` 매 기동 재생성, globalSetup/Teardown 증거). Queen 재실행 **18/18 통과**(명도 대비 수정 뒤), 개발 DB 오염 0.
+  - ✅ **P3-T05 보안**(커밋 c655732): CONFIRMED 1(P3-S-01 LOW 부모 맞바꾸기 교착 → 500), PLAUSIBLE 1(P3-S-02 응답 시간 존재 오라클 — Phase 2 S-02 와 같이 수용 예정), 새 부정 테스트 254. `security-review.md` Phase 3 절.
+  - ✅ **P3-FIX-W1 프런트 명도 대비**(미커밋): `theme.ts` 토큰(error red.9·primary light 배경 한 단계 밝게·placeholder gray.7·success teal.9) + `tests/app/theme.test.tsx`. Queen 재실행 lint·typecheck 0, **test 331**, build, e2e 18/18.
+  - ✅ **P3-FIX-B1 백엔드 교착 수정**(커밋 7e95a23 — worktree 에서 cherry-pick): 부모 변경은 새 부모 사전 판정 → {자기, 새 부모} `lockByIds`(id 순, `FORCE INDEX (PRIMARY)`) → 재판정, 하위 복원은 상태 S → 부모 X. 회귀 `TaskLockOrderIntegrationTest` 5개, 공용 `support/LockWaits`(조회 간격 >100ms — INNODB_TRX 캐시). 작업자 `clean build` **808 통과** — ⚠ **Queen 미재실행**.
+  - ▶ **재개 시 할 일(2026-10-31 사용량 한도로 중단)**:
+    1. `cd apps/api && ./gradlew clean build`(기대 808 통과), `cd apps/web && npm run test`·`npm run e2e`(기대 331·18) 재실행.
+    2. **P3-FIX-W2**(frontend-engineer, 미커밋 — 작업자 보고 도착, ⚠ Queen 미재실행): 간헐 실패는 전부 "늦게 나타남"(각 파일 첫 테스트의 첫 대기 안에 lazy 페이지 첫 import 비용) — `tests/setup.ts` RTL `asyncUtilTimeout` 3s + `vi.setConfig({ testTimeout: 15000 })`, `tests/test-utils.tsx` 파일별 lazy 페이지 선로딩, guard `tests/app/test-timeouts.test.ts`(2개), `tests/support/timeouts.ts`. 작업자 보고: 부하 평균 최대 38 에서 7회 모두 **333/333**, lint·typecheck·build 0. 제안(승인 대기): 테스트 한도를 `vite.config.ts` `test.testTimeout` 으로 이동. D-059 에 "단위 테스트 시간 예산" 기록.
+    3. **P3-FIX-B2**(backend-engineer, 미착수): testing-strategy §13.4 의 빠진 테스트 — E-17 실패 주입(트리거, 고유 ID 조건, 카나리 비노출)으로 프로젝트·워크스페이스 구성원 제거(담당·참여 Task·보관 Task 포함), VIEWER 강등 배정 해제, 보관/복원 연쇄, 변경+활동 이력의 전부 원복(NFR-024) / E-19 SQL 실행 수 측정(공용 테스트 설정의 DataSource 프록시)으로 `listProjects`·`listTasks`·`listProjectMembers`·`listTeams` 20행·100행 SQL 수 동일(NFR-124).
+    4. 문서: D-059(Phase 3 게이트 — 명도 대비 토큰 규칙[light variant 는 primary·gray 만, 색 이름 대신 셰이드], P3-S-01 수정 내용[작업자 제안 ADR-011 §3.4 문구 ①~⑤], P3-S-02 수용, 미검증: JSON 본문 크기 상한·Phase 3 쓰기 레이트 리밋·Java SCA), ADR-011 잠금 순서 보강, `security-review.md` P3-9 조치 결과, README(E2E 포트·DB, "개발 DB 에 e2e 계정이 남는다" 삭제, 테스트 수)·CLAUDE.md §3 테스트 수.
+    5. P3-T06 게이트(원본 §11 Phase 3) 판정 → 커밋 → worktree 정리(`git worktree remove` — `.claude/worktrees/agent-*` 2개, 병합 완료) → Phase 4(카드: `implementation-plan.md` §5C).
 
 ### Phase 2 게이트 (원본 §11 + 카드) — Queen 직접 재실행
 | 기준 | 결과 |

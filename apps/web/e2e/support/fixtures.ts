@@ -5,12 +5,15 @@
  *   that leave the page's origin or `/api/v1` (§3.4 "E2E 자동 감시"). A test announces each 4xx it provokes with
  *   `watch.allowApiError(…)`;
  * - `openPage` — another signed-out browser (a second user) with the same project options and the same watch;
+ * - `newApi` — an API client of its own (one cookie jar = one signed-in user, a browserless second user) for test data
+ *   and forced requests; it talks to the same origin as the browser (support/api.ts);
  * - `checkScreen` — axe (serious/critical = 0, D-045 P-11) plus a scan for raw translation keys.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
+import { type APIRequestContext, test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 
 import { type Language, languageOf, type MessageKey, type MessageValues, translate } from './i18n';
+import { API_PORTS, E2E_WEB_ORIGIN } from './start-api';
 
 export { expect };
 
@@ -54,8 +57,8 @@ export class PageWatch {
     });
     page.on('request', (request) => {
       const url = new URL(request.url());
-      if (url.port === '8090' || (url.pathname.startsWith('/api/') && !this.isApi(request.url()))) {
-        // D-012, NFR-017: the browser only calls the relative `/api/v1` of its own origin, never the API port.
+      if (API_PORTS.includes(Number(url.port)) || (url.pathname.startsWith('/api/') && !this.isApi(request.url()))) {
+        // D-012, NFR-017: the browser only calls the relative `/api/v1` of its own origin, never an API port.
         this.problems.push(`API request outside ${this.origin}/api/v1: ${request.method()} ${request.url()}`);
       }
     });
@@ -153,12 +156,17 @@ export async function checkScreen(page: Page, screen: string): Promise<void> {
     .toEqual([]);
 }
 
+/** A message in the test's UI language (support/i18n.ts). */
+export type Translate = (key: MessageKey, values?: MessageValues) => string;
+
 interface Fixtures {
   lang: Language;
-  t: (key: MessageKey, values?: MessageValues) => string;
+  t: Translate;
   watch: PageWatch;
   /** A new, signed-out browser context with this project's options, watched like `page`; closed after the test. */
   openPage: () => Promise<Page>;
+  /** A new API client without a browser (its own cookie jar) on the page's origin; disposed after the test. */
+  newApi: () => Promise<APIRequestContext>;
 }
 
 export const test = base.extend<Fixtures>({
@@ -170,7 +178,7 @@ export const test = base.extend<Fixtures>({
   },
   watch: [
     async ({ page, baseURL }, use) => {
-      const watch = new PageWatch(baseURL ?? 'http://localhost:5173');
+      const watch = new PageWatch(baseURL ?? E2E_WEB_ORIGIN);
       watch.attach(page);
       page.context().on('page', (popup) => watch.attach(popup));
       await use(watch);
@@ -191,6 +199,17 @@ export const test = base.extend<Fixtures>({
     });
     for (const context of contexts) {
       await context.close();
+    }
+  },
+  newApi: async ({ playwright, baseURL }, use) => {
+    const clients: APIRequestContext[] = [];
+    await use(async () => {
+      const client = await playwright.request.newContext({ baseURL });
+      clients.push(client);
+      return client;
+    });
+    for (const client of clients) {
+      await client.dispose();
     }
   },
 });

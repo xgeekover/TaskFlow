@@ -8,8 +8,10 @@ import { defineConfig } from 'vite';
  * Spring Boot API (decision-log D-003). The browser only ever calls the relative
  * path `/api/v1` on its own origin; the dev server (and `vite preview`, which
  * inherits `server.proxy`) forwards it here. No absolute API URL reaches the bundle.
+ * `TASKFLOW_API_PROXY_TARGET` forwards to another API instead — the E2E stack's own
+ * API on 8091 (D-058); unset or empty, it is the development API.
  */
-const API_PROXY_TARGET = 'http://localhost:8090';
+const API_PROXY_TARGET = process.env['TASKFLOW_API_PROXY_TARGET'] || 'http://localhost:8090';
 
 export default defineConfig({
   plugins: [react()],

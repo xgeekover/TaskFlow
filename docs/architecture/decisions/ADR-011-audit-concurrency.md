@@ -79,6 +79,13 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 - **상태 보관 ↔ 지정(D-048 A-07)** — 결과는 둘 중 하나다: ⓐ 지정 쓰기가 상태 행 공유 잠금을 먼저 얻으면 보관은 `FOR UPDATE` 에서 기다렸다가, 지정 쪽 커밋 뒤 그 Task 까지 보고 대체 상태로 옮긴다(대체 상태 필요 여부·이동 대상은 잠금을 얻은 뒤 판정). ⓑ 보관이 먼저 `FOR UPDATE` 를 얻으면 지정 쓰기는 공유 잠금에서 기다렸다가 보관 커밋 뒤 `archived_at IS NOT NULL` 을 보고 422 `INVALID_STATUS`. 공유 잠금끼리는 서로 막지 않으므로 같은 상태를 지정하는 일반 쓰기는 직렬화되지 않는다. 복원은 Task 의 현재 상태 행을(보관돼 있어 기본 상태로 옮긴다면 기본 상태 행도) 공유 잠금으로 읽는다. FK(`tasks → workflow_statuses`)는 보관 여부를 모르므로 이 경쟁은 앱 잠금이 유일한 방어선이다.
 - **공유 잠금 문법**: MariaDB 12.3 은 `SELECT … FOR SHARE` 를 문법 오류(1064)로 거부한다 — `LOCK IN SHARE MODE` 를 쓴다([실측], P0-T08-ADR 에서 12.3.3 으로 재확인). 결정 로그 D-048 A-07·테스트 전략의 "`FOR SHARE`"는 공유 잠금이라는 **뜻**이고, SQL 은 `LOCK IN SHARE MODE` 다.
 - **잠금 순서**: workspaces → users → projects → 프로젝트 안의 설정 행(`workflow_statuses`·`custom_field_definitions`·`milestones`) → tasks → task_comments, 같은 종류는 id 오름차순. 특히 상태 지정 쓰기는 **상태 행 공유 잠금 → Task 행 쓰기** 순서다 — 상태 보관(상태 행 배타 잠금 → 그 상태의 Task 행 이동)과 순서가 같아 교착이 생기지 않는다(반대로 Task 행을 먼저 바꾸고 상태 행을 잠그면 보관과 서로 기다린다). 워크스페이스 구성원 제거의 이벤트 연쇄도 이 순서다(overview §4.4). 교착(MariaDB 1213)은 자동 재시도하지 않는다 — 계약에 교착 전용 코드가 없으므로 500 `INTERNAL_ERROR` 로 드러나고, 반복되면 잠금 순서 위반을 찾는다.
+- **Task 행끼리의 잠금 [실측 + Accepted — D-059, P3-T05 결함 P3-S-01 수정]**: "부모 → 하위" 는 관계가 고정돼 있을 때만 전체 순서다 — 관계 자체를 바꾸는 요청에서는 요청마다 부모가 달라 서로 반대 순서가 된다(`PATCH A {parent:B}` ∥ `PATCH B {parent:A}` 가 1213 교착 → 500 으로 실측).
+  ① 보관·복원 연쇄는 부모 → 하위(`id` 오름차순), 하위 Task 단독 복원은 상태 행(공유) → 부모 → 자기.
+  ② 부모 변경은 자기·새 부모를 **한 문장**으로 `id` 오름차순(`lockByIds`, `FORCE INDEX (PRIMARY)`) 잠그고 잠근 값으로 다시 판정한다. 이전 부모는 잠그지 않는다.
+  ③ 새 부모는 잠그기 **전에도** 판정해, 잘못된 부모(예: 자기의 하위)로는 Task 행을 잠그지 않는다 — ②만 하면 "자기의 하위를 부모로" 요청이 보관 연쇄와 교착한다(실측: 하위 `id` 가 부모보다 작은 쌍에서 `id` 순과 "부모 → 하위" 가 엇갈림).
+  ④ 여러 행을 잠그는 문장은 **잠글 행만 읽는 계획**이어야 한다 — 범위를 훑는 계획(인덱스만으로 답하는 `SELECT id …`)은 READ COMMITTED 에서도 읽는 행마다 잠금을 얻어 무관한 잠긴 행에서 1205 까지 기다렸다(실측). 그래서 잠금 문장은 기본 키 범위로 고정한다.
+  ⑤ 상태 행 공유 잠금은 모든 경로에서 Task 행보다 먼저.
+  결정적 재현(타이밍 운 없이): 별도 연결이 한 행을 `FOR UPDATE` 로 쥔 채 요청들을 차례로 보내고, 대기 진입을 root 연결로 `information_schema.INNODB_TRX` 의 `LOCK WAIT` 로 확인한다 — ⚠ 이 표는 InnoDB 캐시라 **마지막 조회 뒤 100ms 가 지나야** 갱신되므로 조회 간격은 100ms 보다 길게(테스트 지원 `support/LockWaits`).
 
 개수 상한별로 잠그는 부모 행 **[세부 Proposed — D-042 원칙을 D-048 A-23·D-049 상한에 적용, 구현 단계에서 동시성 테스트로 고정]** (계약 README §4.1 "동시 요청이 경쟁해도 상한을 넘지 않아야 한다"):
 
@@ -191,10 +198,11 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 - [ ] write skew 테스트 ① OWNER: OWNER 2명인 TEAM 워크스페이스에서 두 OWNER 를 동시에 MEMBER 로 강등 → 하나만 성공, 다른 하나는 422 `LAST_OWNER_REQUIRED`.
 - [ ] write skew 테스트 ② **소유권 이전 경쟁**(D-019b): 소유자 A·MANAGER B 인 프로젝트에서 `PATCH /projects/{id}`(`ownerId = B`)와 `PATCH /projects/{id}/members/B`(`role = MEMBER`)를 배리어로 동시에(반복) → 매회 정확히 하나만 성공, 다른 하나는 422 `PROJECT_OWNER_NOT_MANAGER`, 끝난 뒤 SQL 로 "소유자가 명시적 MANAGER 가 아닌 프로젝트 0건". 같은 방식으로 `DELETE /projects/{id}/members/B` 와의 경쟁. `projects` 행 잠금을 일부러 빼면 둘 다 성공해 불변식이 깨지는지 확인(가드 부수기, D-030).
 - [ ] **상태 보관 ↔ 지정 경쟁(D-048 A-07, Phase 4)**: ① 결정적 검증 — 별도 연결이 상태 행을 `FOR UPDATE` 로 잡고 `archived_at` 을 채운 채 커밋을 미루는 동안 그 상태를 지정하는 `createTask` 가 끝나지 않고, 커밋 뒤 422 `INVALID_STATUS` 로 끝난다(공유 잠금 재검사를 빼면 즉시 201 이 나와 실패). ② 경쟁 — 상태 S 보관(대체 R)과 `statusId = S` 인 Task 생성·상태 변경, 상태가 S 인 보관된 Task 의 복원을 배리어로 반복 → 매회 "보관되지 않은 Task 가 보관된 상태를 가리키는 행" 0건(SQL), 교착·500 없음(테스트 전략 TS-04 와 같은 시나리오).
+- [x] **Task 행끼리의 잠금 순서(D-059)**: 부모 맞바꾸기·세 Task 고리 지정·"자기의 하위를 부모로" ↔ 보관 연쇄·하위 복원 ↔ 부모 잠금·잠금 문장의 잠금 집합을 결정적으로 재현하는 회귀 테스트(`task.TaskLockOrderIntegrationTest`, `security.TaskAccessSecurityTest#swappingTwoTasksParentsConcurrentlyNeverAnswers500`) — 맞바꾸기는 정확히 200 하나 + 422 `INVALID_PARENT_TASK`, 500 없음. 가드 부수기 G1~G4(옛 순서·사전 판정 제거·옛 복원 순서·범위 훑기 계획) 모두 빨강 확인(P3-FIX-B1).
 - [ ] 개수 상한 경쟁: 상한 직전(예: 활성 상태 29개)에서 생성 두 건을 동시에 → 하나만 성공, 다른 하나는 422 `LIMIT_EXCEEDED`(대표 상한 몇 개 — 상태·첨부·의존성).
 - [ ] 시스템 변경(상태 보관 이동·복원 시 기본 상태 이동·구성원 제거 해제·VIEWER 강등 해제) 후 해당 Task `version` 이 올랐고, 옛 `version` 으로 PATCH → 409 `VERSION_CONFLICT`. 상태 보관 때 보관된 Task 는 원래 상태를 그대로 가리킨다.
 - [ ] 활동 이력이 원 변경 롤백 시 남지 않는다. 설명 변경 이력의 `oldValue`·`newValue` 가 둘 다 null 이고, 제목·TEXT 필드 변경은 값이 남는다. 사람의 직접 변경은 `cause = USER`, 연쇄 변경은 해당 원인이다(NULL 없음). 담당자 이름을 바꾼 뒤에도 이력은 기록 당시 이름을 보여 준다(스냅샷).
-- [ ] 로그인 실패 감사 기록이 401 응답에도 커밋돼 있다(REQUIRES_NEW), 없는 계정의 입력 문자열이 저장되지 않았다. 로그아웃·비밀번호 변경·Task 보관/복원(D-027a)과 댓글 삭제(`COMMENT_DELETED`, 본문 없음 — D-051)가 감사 로그에 남는다. 앱의 감사 이벤트 enum 이 명세 §2.5 표(19개)와 같다.
+- [ ] 로그인 실패 감사 기록이 401 응답에도 커밋돼 있다(REQUIRES_NEW), 없는 계정의 입력 문자열이 저장되지 않았다. 로그아웃·비밀번호 변경·Task 보관/복원(D-027a)과 댓글 삭제(`COMMENT_DELETED`, 본문 없음 — D-051)가 감사 로그에 남는다. 앱의 감사 이벤트 enum 이 명세 §2.5 표(20개 — D-053 `WORKSPACE_MEMBER_ADD_REJECTED` 포함)와 같다.
 - [ ] 활동 이력의 `type`·`field` 양방향 규칙: `UPDATED` 인데 `field` 가 null 이거나, 다른 유형인데 `field` 가 있으면 DB 가 거부한다(D-051 — 마이그레이션 제약 테스트).
 - [ ] 감사·활동 기록 어디에도 비밀번호·토큰·세션 ID·재설정 링크가 없다(기록 내용 검사 테스트).
 - [ ] 프런트: 409 대화상자의 "다시 적용"이 최신 `version` 으로 내가 바꾼 필드만 보낸다(RTL 테스트).

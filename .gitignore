@@ -40,3 +40,5 @@ apps/api/data/
 
 # Claude Code local settings
 .claude/settings.local.json
+# Claude Code agent worktrees (isolated copies of this repository — merged by the Queen, never committed)
+/.claude/worktrees/

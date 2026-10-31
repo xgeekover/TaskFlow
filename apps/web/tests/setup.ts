@@ -1,10 +1,21 @@
 import '@testing-library/jest-dom/vitest';
 
 import { cleanNotifications } from '@mantine/notifications';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 
+import { ASYNC_UTIL_TIMEOUT_MS, TEST_TIMEOUT_MS } from './support/timeouts';
 import { unmockedRequests } from './support/unmocked';
+
+/**
+ * Time budgets for a busy machine (P3-FIX-W2, values and measurements in support/timeouts.ts). Under load — parallel
+ * test files, a build, other apps — a page's first heading took over 2 s and the longest test 6.7 s, so Testing
+ * Library's 1 s and Vitest's 5 s defaults failed tests that were only slow. A wait for something that never appears
+ * still fails, after 3 s. The test limit is raised here because setup files run before each file's tests are
+ * collected, and a test takes its timeout at collection.
+ */
+configure({ asyncUtilTimeout: ASYNC_UTIL_TIMEOUT_MS });
+vi.setConfig({ testTimeout: TEST_TIMEOUT_MS });
 
 // jsdom lacks a few browser APIs that Mantine components call (Mantine "Testing with Vitest" setup).
 // jsdom does not implement the pseudo-element argument; drop it.

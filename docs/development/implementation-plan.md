@@ -124,6 +124,23 @@
 - 병렬: P3-T01 ∥ P3-T03 → P3-T02(∥ P3-T03 계속) → P3-T04 ∥ P3-T05 → 수정 → P3-T06.
 - Phase 3 게이트(원본 §11): 도메인 규칙 테스트 통과 · 잘못된 프로젝트 참조 차단 · 담당자 및 참여자 검증 · 동시 수정 충돌 테스트 통과 (+ E2E-02·04·06·12, 가입 연쇄 완성).
 
+## 5C. Phase 4 작업 카드 (워크플로·사용자 정의 필드) — 2026-10-31 상세화
+
+대상 오퍼레이션 13개(계약 `x-taskflow-phase: 4`): workflow 5(`createWorkflowStatus`, `updateWorkflowStatus`, `archiveWorkflowStatus`, `getWorkflowTransitions`, `replaceWorkflowTransitions`) · customfield 8(`listCustomFields`, `createCustomField`, `updateCustomField`, `archiveCustomField`, `restoreCustomField`, `createCustomFieldOption`, `updateCustomFieldOption`, `archiveCustomFieldOption`). 권한·오류 경계·검사 순서는 계약 오퍼레이션 설명이 정본, 테스트 목록은 `testing-strategy.md` §13.5.
+스키마는 V4(workflow)·V6(customfield)·V3(`project_settings`)에 이미 있다 — **새 마이그레이션이 필요하면 Queen 승인 후 V10 카드로**(그때 §8 값 보존 마이그레이션 테스트 필수).
+
+| ID | 목표 | 담당 | 선행 | 수정 가능 | 완료 조건 |
+|---|---|---|---|---|---|
+| P4-T01 | 백엔드 workflow: 상태 생성·수정·보관(대체 상태로 이동·`LAST_ACTIVE_STATUS` → `INVALID_DEFAULT_STATUS` 순서·활성 30 상한·기본 상태 정확히 1개), 전환 규칙 조회·전체 교체(`project_settings.version`), `enforceTransitions=true` 면 `updateTask` 의 상태 변경에 `TRANSITION_NOT_ALLOWED`(생성·보관 이동에는 미적용). 이벤트 `WorkflowStatusArchiving` → task 가 구독해 보관되지 않은 Task 이동(`version`·`completedAt`·`cause=STATUS_ARCHIVED`, 보관 Task 는 원래 상태 유지 — D-046). `findDefaultForShare` 를 기본 상태 단건 조회로(D-059 — 상태 행 전부 공유 잠금 제거) | backend-engineer | Phase 3 게이트 | `workflow/**`, task 는 `TaskService`(상태 변경 경로의 전환 검사만)·새 구독 클래스·`TaskRepository`/`JdbcTaskRepository`(일괄 이동), 지원 코드는 새 `WorkflowApi` 헬퍼, 계약의 workflow 5개 `x-taskflow-status` | `./gradlew clean build` 녹색, 오퍼레이션별 정상·오류·권한·IDOR·보관 프로젝트·버전 충돌·보관 ↔ 지정 경쟁 테스트 |
+| P4-T02 | 백엔드 customfield: 필드 정의·옵션 CRUD·보관/복원(`fieldKey` 불변·보관 포함 유일·활성 50·옵션 100·`CUSTOM_FIELD_ARCHIVED` 409·감사), `CustomFieldValueService.apply` 실제 구현(해석·유형·옵션·USER 명시 구성원·필수·8종 값 테이블·변경 스냅샷), `clearUserValues`(보관 Task 포함), `CustomFieldValueQuery.valuesFor(taskIds)` 로 Task 응답(`getTask`·`listTasks`·생성·수정)에 **활성 필드 값만**(보관 필드 값은 보존·숨김) | backend-engineer | Phase 3 게이트 | `customfield/**`, task 는 조회 조립(`TaskViewAssembler`·`TaskQueryService`·`TaskViews`·`TaskResponses`)만 — `TaskService`·`TaskRepository` 는 P4-T01 소유(필요하면 보고), 지원 코드는 새 `CustomFieldApi` 헬퍼(`TaskApi` 수정 금지), 계약의 customfield 8개 `x-taskflow-status` | 같음 + 유형별 경계(TS-13)·필수(TS-06)·다른 프로젝트 필드 참조(TS-05)·필드 보관/복원 후 값 보존 테스트 |
+| P4-T03 | 프런트: 프로젝트 설정의 워크플로(상태 목록·생성·수정·순서·기본 지정·보관 + 대체 상태 대화상자, 전환 규칙 표 + 강제 토글)·사용자 정의 필드(유형별 생성·설정·옵션 관리·순서·보관/복원) 화면, Task 생성·상세의 유형별 입력(필수·보관 필드 숨김·보관 옵션은 기존 값만 표시)·`fieldErrors[].field = customFieldValues.<fieldKey>` 를 입력에 표시, 상태 변경 `TRANSITION_NOT_ALLOWED` 안내, 상태 이름 한쪽 입력 시 다른 쪽 제안(FR-145) | frontend-engineer | Phase 3 게이트 | `apps/web/**`(e2e 제외) | 4명령 통과, §13.5 프런트 RTL 목록 |
+| P4-T04 | E2E-05(사용자 정의 필드) + E2E-06 확장(필수 필드 비우고 저장 → 오류 → 채우고 저장) + 누적 회귀(E2E-00~04·06·12) | qa-engineer | P4-T01·T02·T03 | `apps/web/e2e/**`, E2E 설정·스크립트, `ci.yml` e2e 잡 | `npm run e2e` 전체 통과(재시도 0, 연속 2회), axe 0 |
+| P4-T05 | 보안 검토: 경로에 프로젝트가 없는 `/workflow-statuses/{id}`·`/custom-fields/{id}`·`/custom-field-options/{id}` 의 IDOR(엔터티의 프로젝트로 판정 → 비구성원 404), 역할(MANAGER 만 설정 쓰기, VIEWER/MEMBER 403, 암묵 MANAGER), 다른 프로젝트 필드·옵션·상태 참조, USER 값의 비구성원·다른 워크스페이스 사용자, 불변 필드(`fieldKey`·`fieldType`·`category`) 대량 할당, M-16~M-19 | security-reviewer | P4-T01·T02 | `com.taskflow.security`, `security-review.md` | CRITICAL/HIGH 0 |
+| P4-T06 | 통합 검증·게이트·문서·커밋 | Queen | 전부 | Queen 소유 | 원본 §11 Phase 4 기준 |
+
+- 병렬: P4-T01(메인 트리) ∥ P4-T02(**git worktree** — 같은 Gradle 프로젝트 동시 빌드 충돌 방지, 끝나면 브랜치 커밋 → Queen 병합) ∥ P4-T03 → P4-T04 ∥ P4-T05 → 수정 → P4-T06. task 모듈 안에서 P4-T01·T02 의 수정 파일이 겹치지 않게 위 표로 나눴다.
+- Phase 4 게이트(원본 §11): 타입 불일치 차단 · 다른 프로젝트 필드 참조 차단 · 필수 필드 검증 · 기존 값 손상 없이 마이그레이션 및 필드 보관 가능(보관 → 값 행 보존·응답에서 숨김 → 복원 → 같은 값 재노출, V10 이 생기면 값 보존 마이그레이션 테스트) (+ E2E-05·06 확장, 구성원 제거 시 USER 값 삭제 B-10).
+
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.
 

@@ -5,7 +5,8 @@
 #   web      — apps/web : npm ci → lint → typecheck → test → build (+ npm audit 의존성 점검)
 #   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용)
 #   contract — contracts/openapi.yaml 린트 (Redocly CLI)
-#   e2e      — 실제 스택 Playwright: compose(MariaDB·Mailpit) + API jar(JDK 21) + Vite dev 서버 (testing-strategy §3.4)
+#   e2e      — 실제 스택 Playwright: compose(MariaDB·Mailpit) + API jar(JDK 21, :8091, DB taskflow_e2e) + Vite dev 서버(:5174)
+#              (testing-strategy §3.4, D-058 — 개발 포트·개발 DB 와 분리)
 #
 # 액션 버전: 2026-10-25 GitHub API(releases/latest)로 최신 메이저를 확인해 메이저 태그로 고정했다.
 #   actions/checkout v7 (7.0.1) · actions/setup-node v7 (7.1.0) · actions/setup-java v6 (6.1.0)
@@ -165,7 +166,7 @@ jobs:
         run: npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml
 
   e2e:
-    name: e2e (Playwright · compose DB + API jar + Vite)
+    name: e2e (Playwright · compose DB taskflow_e2e + API jar :8091 + Vite :5174)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -176,6 +177,8 @@ jobs:
 
       # 로컬과 같은 docker-compose.yml — MariaDB 는 공용 설정 deploy/docker/mariadb/conf.d/taskflow.cnf(D-035)를 마운트한다.
       # .env 가 없으므로 compose 와 API 모두 개발 기본값(D-036)으로 붙는다. Mailpit 은 재설정 메일 확인에 쓴다.
+      # E2E 전용 DB taskflow_e2e(P-10, D-058)는 여기서 만들지 않는다 — E2E 런처가 API 를 띄우기 직전에 이 compose 의
+      # mariadb 서비스 안에서 DROP → CREATE(utf8mb4 / utf8mb4_uca1400_ai_ci) → 앱 계정 권한 부여를 한다(매 실행 = 신규 설치 검증).
       - name: MariaDB·Mailpit 기동 (compose)
         run: docker compose up -d --wait --wait-timeout 180
 
@@ -216,9 +219,11 @@ jobs:
         working-directory: apps/web
         run: npx playwright install --with-deps chromium
 
-      # Playwright webServer 가 API(jar · E2E 레이트 리밋 상향 — 리밋은 켠 채로)와 Vite dev 서버(:5173, /api → :8090)를
-      # 띄우고 헬스를 기다린다. CI 는 떠 있는 서버를 재사용하지 않고(reuseExistingServer: false) 재시도 없이(retries: 0,
-      # failOnFlakyTests) ko 전체 + en(@en 태그) 을 돈다.
+      # Playwright webServer 가 API(jar · :8091 · DB taskflow_e2e · E2E 레이트 리밋 상향 — 리밋은 켠 채로)와
+      # Vite dev 서버(:5174, /api → :8091 — TASKFLOW_API_PROXY_TARGET)를 띄우고 헬스를 기다린다(D-058: 개발 포트 8090·5173 은
+      # 쓰지 않는다). globalSetup 은 테스트 전에 "웹 → E2E API → taskflow_e2e" 배선을, globalTeardown 은 이번 실행의 계정이
+      # 개발 DB(taskflow)에 하나도 없음을 확인한다. CI 는 떠 있는 서버를 재사용하지 않고(reuseExistingServer: false)
+      # 재시도 없이(retries: 0, failOnFlakyTests) ko 전체 + en(@en 태그) 을 돈다.
       - name: E2E (ko + en)
         working-directory: apps/web
         env:

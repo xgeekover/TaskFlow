@@ -1,7 +1,15 @@
 /**
  * Starts the Spring Boot API for the E2E suite (testing-strategy §3.4): `playwright.config.ts` runs it as a `webServer`
- * when nothing answers on :8090 yet, and `npm run e2e:api` runs it in the foreground for repeated local runs.
+ * when nothing answers on the E2E API port yet, and `npm run e2e:api` runs it in the foreground for repeated local runs.
  *
+ * - **Isolated from development (D-058)**: the E2E API listens on its own port **8091** (the development API keeps 8090,
+ *   D-003) and uses its own database **`taskflow_e2e`** (P-10), recreated empty right before every start — so every
+ *   launch is also a fresh-install check of all Flyway migrations, and E2E accounts never land in the development
+ *   database `taskflow`. A run that reuses a server already listening on 8091 does not come here, so it keeps that
+ *   server's database (DI-9: the run id prefix tells the runs' data apart).
+ * - ⚠ The only database this file ever drops is the constant `E2E_DATABASE`, checked for an exact match right before
+ *   the statement is built and again inside the container; nothing outside the `mariadb` service of the compose project
+ *   `taskflow` is touched (other projects' containers run on the same machine).
  * - The server runs from a **copy of the boot jar on a plain JDK 21**, not `./gradlew bootRun`: Gradle is busy only for
  *   the short `bootJar` step, so other `./gradlew` builds of the same project are not blocked for the whole E2E run,
  *   and a later `./gradlew build`/`clean` cannot pull the jar out from under the running server.
@@ -14,8 +22,10 @@
  *                  JDK the Gradle toolchain provisioned under ~/.gradle/jdks — never a personal path written down here)
  *   E2E_API_JAR    an already built boot jar (CI builds it in its own step); otherwise `./gradlew bootJar` runs first
  *   E2E_API_LOG    log file of the server (default: <os tmp>/taskflow-e2e/api.log)
+ *   E2E_BASE_URL   the web origin under test; password reset links point there (default http://localhost:5174)
  *
- * Runs with Node's built-in TypeScript type stripping (Node >= 22.18), so it only imports `node:` built-ins.
+ * Runs with Node's built-in TypeScript type stripping (Node >= 22.18), so it only imports `node:` built-ins. The suite
+ * imports the constants and database helpers below; `main()` runs only when this file is the entry point.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -25,16 +35,39 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
 } from 'node:fs';
+import { createConnection } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// ── The E2E stack (D-058) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** The E2E API port. The development API keeps 8090 (D-003); an E2E run never talks to it. */
+export const E2E_API_PORT = 8091;
+/** The E2E web (Vite dev server) port. The development server keeps 5173. */
+export const E2E_WEB_PORT = 5174;
+export const E2E_API_URL = `http://localhost:${E2E_API_PORT}`;
+export const E2E_WEB_ORIGIN = `http://localhost:${E2E_WEB_PORT}`;
+/** Ports the browser must never call directly: it only uses the relative `/api/v1` of its own origin (D-012). */
+export const API_PORTS: readonly number[] = [8090, E2E_API_PORT];
+
+/** The E2E database (testing-strategy P-10). ⚠ The only database the E2E tooling ever drops. */
+export const E2E_DATABASE = 'taskflow_e2e';
+const E2E_DATABASE_PATTERN = /^taskflow_e2e$/;
+/** The development database (D-036) — read only, to prove that a run left nothing in it. */
+export const DEVELOPMENT_DATABASE = 'taskflow';
+
+const COMPOSE_PROJECT = 'taskflow';
+const COMPOSE_SERVICE = 'mariadb';
+const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const COMPOSE_FILE = join(REPOSITORY_ROOT, 'docker-compose.yml');
+
 const JAVA_MAJOR = 21;
-const API_PORT = '8090'; // vite.config.ts proxies /api here (D-003) and playwright.config.ts waits on it.
-const API_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../api');
+const API_DIR = join(REPOSITORY_ROOT, 'apps', 'api');
 const WORK_DIR = join(tmpdir(), 'taskflow-e2e');
 const LOG_TAIL_LINES = 60;
 
@@ -59,6 +92,131 @@ function log(message: string): void {
 function fail(message: string): never {
   log(message);
   process.exit(1);
+}
+
+// ── The E2E database (P-10, D-058) ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The database name, but only if it is exactly `taskflow_e2e` — the guard in front of `DROP DATABASE`. Anything else
+ * (the development database, another project's, a name with spaces, quotes or SQL in it) is refused.
+ */
+export function requireE2eDatabaseName(name: string): string {
+  if (!E2E_DATABASE_PATTERN.test(name)) {
+    throw new Error(`refusing to touch database ${JSON.stringify(name)}: only ${E2E_DATABASE} may be recreated`);
+  }
+  return name;
+}
+
+/**
+ * Recreates the database, run with `sh -c` inside the compose `mariadb` container — `$1` is the database name, checked
+ * again here independently of the TypeScript guard. Credentials are the container's own environment (the official
+ * image's `MARIADB_ROOT_PASSWORD`, `MARIADB_USER`); the password goes through `MYSQL_PWD`, so it is on no command line
+ * and is never printed. Same character set and collation as the development database (D-035).
+ */
+const RESET_SCRIPT = [
+  'set -eu',
+  'db="$1"',
+  '[ "$db" = "taskflow_e2e" ] || { echo "refusing to drop database: $db" >&2; exit 64; }',
+  'case "${MARIADB_USER:-}" in',
+  "  ''|*[!A-Za-z0-9_]*) echo 'MARIADB_USER is empty or not a plain name' >&2; exit 65 ;;",
+  'esac',
+  '[ -n "${MARIADB_ROOT_PASSWORD:-}" ] || { echo "MARIADB_ROOT_PASSWORD is not set in the container" >&2; exit 66; }',
+  'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb --user=root --batch --skip-column-names <<SQL',
+  'DROP DATABASE IF EXISTS $db;',
+  'CREATE DATABASE $db CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci;',
+  "GRANT ALL PRIVILEGES ON $db.* TO '$MARIADB_USER'@'%';",
+  "SELECT CONCAT_WS(' / ', DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA",
+  "  WHERE SCHEMA_NAME = '$db';",
+  'SQL',
+].join('\n');
+
+/** A read-only query as the application account (`MARIADB_USER`) — `$1` is the database, `$2` the SQL. */
+const QUERY_SCRIPT = [
+  'set -eu',
+  'MYSQL_PWD="$MARIADB_PASSWORD" mariadb --user="$MARIADB_USER" --batch --skip-column-names --database="$1" -e "$2"',
+].join('\n');
+
+function compose(args: readonly string[]): { status: number | null; stdout: string; stderr: string; error?: Error } {
+  // The project name and file are explicit: COMPOSE_PROJECT_NAME or another directory must not redirect the command.
+  const result = spawnSync('docker', ['compose', '--project-name', COMPOSE_PROJECT, '--file', COMPOSE_FILE, ...args], {
+    cwd: REPOSITORY_ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
+}
+
+function lastLines(text: string, count = 5): string {
+  return text.trimEnd().split('\n').slice(-count).join('\n');
+}
+
+/** Throws unless the compose project `taskflow` has a running, healthy `mariadb` service. */
+export function requireHealthyMariadb(): void {
+  const result = compose(['ps', '--format', 'json', COMPOSE_SERVICE]);
+  if (result.error) {
+    throw new Error(`could not run \`docker compose\` (${result.error.message}). Docker is needed for the database.`);
+  }
+  if (result.status !== 0) {
+    throw new Error(`\`docker compose ps\` failed (exit ${result.status}): ${lastLines(result.stderr)}`);
+  }
+  const containers = result.stdout
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as { Project?: string; Service?: string; State?: string; Health?: string });
+  const mariadb = containers.find((c) => c.Project === COMPOSE_PROJECT && c.Service === COMPOSE_SERVICE);
+  if (!mariadb || mariadb.State !== 'running' || mariadb.Health !== 'healthy') {
+    const state = mariadb ? `${mariadb.State ?? '?'}, ${mariadb.Health || 'no health status'}` : 'not running';
+    throw new Error(
+      `the ${COMPOSE_SERVICE} service of the compose project "${COMPOSE_PROJECT}" is not healthy (${state}). ` +
+        'Start it with `docker compose up -d --wait` in the repository root.',
+    );
+  }
+}
+
+/** Drops and recreates the (only) E2E database and grants it to the application account. */
+export function resetE2eDatabase(name: string = E2E_DATABASE): string {
+  const database = requireE2eDatabaseName(name);
+  requireHealthyMariadb();
+  const result = compose(['exec', '-T', COMPOSE_SERVICE, 'sh', '-c', RESET_SCRIPT, 'taskflow-e2e-reset', database]);
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `could not recreate the database ${database} (exit ${result.status ?? result.error?.message ?? '?'}): ` +
+        lastLines(result.stderr),
+    );
+  }
+  return result.stdout.trim();
+}
+
+/**
+ * Runs a read-only SQL statement in the E2E or the development database as the application account and returns the
+ * tab-separated rows. Only fixed statements of the E2E support code go through here — never values from a page.
+ */
+export function queryDatabase(database: typeof E2E_DATABASE | typeof DEVELOPMENT_DATABASE, sql: string): string[] {
+  if ((database !== E2E_DATABASE && database !== DEVELOPMENT_DATABASE) || !/^\s*SELECT\s/i.test(sql)) {
+    throw new Error(`only SELECT statements on ${E2E_DATABASE} or ${DEVELOPMENT_DATABASE} go through queryDatabase`);
+  }
+  const result = compose(['exec', '-T', COMPOSE_SERVICE, 'sh', '-c', QUERY_SCRIPT, 'taskflow-e2e-query', database, sql]);
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `query on ${database} failed (exit ${result.status ?? result.error?.message ?? '?'}): ${lastLines(result.stderr)}`,
+    );
+  }
+  return result.stdout.split('\n').filter((line) => line !== '');
+}
+
+/** Resolves when nothing accepts connections on the port (IPv4 and IPv6 loopback). */
+async function portIsFree(port: number): Promise<boolean> {
+  const answers = (host: string) =>
+    new Promise<boolean>((resolveConnect) => {
+      const socket = createConnection({ port, host });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolveConnect(true);
+      });
+      socket.once('error', () => resolveConnect(false));
+    });
+  const [ipv4, ipv6] = await Promise.all([answers('127.0.0.1'), answers('::1')]);
+  return !ipv4 && !ipv6;
 }
 
 // ── JDK 21 ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -217,12 +375,12 @@ function logTail(file: string): string {
 }
 
 async function announceWhenHealthy(child: { exitCode: number | null }): Promise<void> {
-  const url = `http://localhost:${API_PORT}/actuator/health`;
+  const url = `${E2E_API_URL}/actuator/health`;
   while (child.exitCode === null) {
     try {
       const response = await fetch(url);
       if (response.ok) {
-        log(`ready: ${url}`);
+        log(`ready: ${url} (database ${E2E_DATABASE})`);
         return;
       }
     } catch {
@@ -232,23 +390,49 @@ async function announceWhenHealthy(child: { exitCode: number | null }): Promise<
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
+  // Recreating the database under a server that still uses it would break that server mid-run: refuse instead.
+  if (!(await portIsFree(E2E_API_PORT))) {
+    fail(
+      `port ${E2E_API_PORT} is already in use — probably an E2E API from an earlier \`npm run e2e:api\`. ` +
+        'Playwright reuses it as it is; to start afresh (and recreate the database), stop it first.',
+    );
+  }
   const { java, source } = findJava();
   const jar = privateCopy(bootJar());
+  try {
+    const charset = resetE2eDatabase();
+    log(`database ${E2E_DATABASE} recreated empty (${charset}) in the compose service ${COMPOSE_PROJECT}/${COMPOSE_SERVICE}`);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const logFile = resolve(process.env['E2E_API_LOG'] ?? join(WORK_DIR, 'api.log'));
   mkdirSync(dirname(logFile), { recursive: true });
   const output = openSync(logFile, 'w');
 
+  // Reset links point at the web origin under test (D-044 — the API's own default is the development web 5173).
+  const webOrigin = process.env['E2E_BASE_URL'] ?? E2E_WEB_ORIGIN;
+  const env: NodeJS.ProcessEnv = {
+    ...E2E_RATE_LIMITS,
+    TASKFLOW_APP_BASE_URL: webOrigin,
+    ...process.env,
+    // Never taken from the environment: a development value here would put E2E data into the development stack.
+    SERVER_PORT: String(E2E_API_PORT),
+    TASKFLOW_DB_NAME: E2E_DATABASE,
+  };
   log(`JDK ${JAVA_MAJOR} from ${source}: ${java}`);
   log(`jar: ${jar}`);
   log(`log: ${logFile}`);
+  log(
+    `SERVER_PORT=${env['SERVER_PORT'] ?? ''} TASKFLOW_DB_NAME=${env['TASKFLOW_DB_NAME'] ?? ''} ` +
+      `(${env['TASKFLOW_DB_HOST'] ?? 'localhost'}:${env['TASKFLOW_DB_PORT'] ?? '3306'}) ` +
+      `TASKFLOW_APP_BASE_URL=${env['TASKFLOW_APP_BASE_URL'] ?? ''}`,
+  );
 
-  // Reset links point at the web origin under test (default http://localhost:5173 = the API's own default).
-  const webOrigin = process.env['E2E_BASE_URL'] ? { TASKFLOW_APP_BASE_URL: process.env['E2E_BASE_URL'] } : {};
   const child = spawn(java, ['-jar', jar], {
     // Relative paths the API writes to (TASKFLOW_STORAGE_DIR=./data/attachments by default) stay out of the repository.
     cwd: WORK_DIR,
-    env: { ...E2E_RATE_LIMITS, ...webOrigin, ...process.env, SERVER_PORT: API_PORT },
+    env,
     stdio: ['ignore', output, output],
   });
 
@@ -266,7 +450,10 @@ function main(): void {
     if (!stopping) {
       log(`the API exited unexpectedly (${signal ?? `exit ${code}`}). Last ${LOG_TAIL_LINES} log lines:`);
       process.stderr.write(`${logTail(logFile)}\n`);
-      log('It needs MariaDB and Mailpit from `docker compose up -d --wait` (repository root) and a free port 8090.');
+      log(
+        'It needs MariaDB and Mailpit from `docker compose up -d --wait` (repository root) and a free port ' +
+          `${E2E_API_PORT}.`,
+      );
       process.exit(code === 0 || code === null ? 1 : code);
     }
     process.exit(0);
@@ -274,4 +461,19 @@ function main(): void {
   void announceWhenHealthy(child);
 }
 
-main();
+/** True when Node runs this file (`node e2e/support/start-api.ts`), false when the suite imports its helpers. */
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) {
+    return false;
+  }
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  void main();
+}

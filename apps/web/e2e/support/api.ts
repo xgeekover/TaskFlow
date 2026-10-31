@@ -18,6 +18,14 @@ export type WorkspaceMember = components['schemas']['WorkspaceMember'];
 export type WorkspaceMemberPage = components['schemas']['WorkspaceMemberPage'];
 export type RegisterRequest = components['schemas']['RegisterRequest'];
 export type Problem = components['schemas']['Problem'];
+export type Project = components['schemas']['Project'];
+export type ProjectRole = components['schemas']['ProjectRole'];
+export type ProjectMember = components['schemas']['ProjectMember'];
+export type CreateProjectRequest = components['schemas']['CreateProjectRequest'];
+export type WorkflowStatus = components['schemas']['WorkflowStatus'];
+export type Task = components['schemas']['Task'];
+export type TaskListItem = components['schemas']['TaskListItem'];
+export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
 
 const API = '/api/v1';
 
@@ -58,7 +66,7 @@ async function failure(response: APIResponse, what: string, expected: number): P
   const body = await response.text();
   if (response.status() === 429) {
     return new Error(
-      `${what}: 429 RATE_LIMITED. The API on :8090 runs with the default D-047 limits; stop it and let ` +
+      `${what}: 429 RATE_LIMITED. The API on :8091 runs with the default D-047 limits; stop it and let ` +
         `Playwright start it (e2e/support/start-api.ts raises the limits) or start it with \`npm run e2e:api\`.`,
     );
   }
@@ -83,6 +91,37 @@ async function csrfHeaders(request: APIRequestContext): Promise<Record<string, s
   return { [headerName]: token };
 }
 
+type WriteMethod = 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+
+/** A write with CSRF, retried once with a fresh token on 403 `CSRF_INVALID`; the response whatever its status. */
+async function write(request: APIRequestContext, method: WriteMethod, path: string, data: unknown) {
+  const send = async () =>
+    request.fetch(`${API}${path}`, {
+      method,
+      headers: await csrfHeaders(request),
+      ...(data === undefined ? {} : { data }),
+    });
+  let response = await send();
+  if (response.status() === 403 && (await problemCode(response)) === 'CSRF_INVALID') {
+    response = await send();
+  }
+  return response;
+}
+
+async function expectWrite<T>(
+  request: APIRequestContext,
+  method: WriteMethod,
+  path: string,
+  data: unknown,
+  expected: number,
+): Promise<T> {
+  const response = await write(request, method, path, data);
+  if (response.status() !== expected) {
+    throw await failure(response, `${method} ${path}`, expected);
+  }
+  return (response.status() === 204 ? undefined : await response.json()) as T;
+}
+
 /** `POST` with CSRF. Resolves the parsed body (undefined for 204) or throws when the status is not `expected`. */
 export async function apiPost<T>(
   request: APIRequestContext,
@@ -90,15 +129,29 @@ export async function apiPost<T>(
   data: unknown,
   expected: number,
 ): Promise<T> {
-  const send = async () => request.post(`${API}${path}`, { data, headers: await csrfHeaders(request) });
-  let response = await send();
-  if (response.status() === 403 && (await problemCode(response)) === 'CSRF_INVALID') {
-    response = await send();
-  }
+  return expectWrite<T>(request, 'POST', path, data, expected);
+}
+
+export async function apiPatch<T>(request: APIRequestContext, path: string, data: unknown, expected = 200): Promise<T> {
+  return expectWrite<T>(request, 'PATCH', path, data, expected);
+}
+
+/**
+ * A write that is expected to be refused — what a client that ignores the screen would send (testing-strategy §5.4:
+ * the UI may not offer the choice, the server must still say no). Resolves the problem body for the given status.
+ */
+export async function apiWriteProblem(
+  request: APIRequestContext,
+  method: WriteMethod,
+  path: string,
+  data: unknown,
+  expected: number,
+): Promise<Problem> {
+  const response = await write(request, method, path, data);
   if (response.status() !== expected) {
-    throw await failure(response, `POST ${path}`, expected);
+    throw await failure(response, `${method} ${path}`, expected);
   }
-  return (response.status() === 204 ? undefined : await response.json()) as T;
+  return (await response.json()) as Problem;
 }
 
 export async function apiGet<T>(request: APIRequestContext, path: string): Promise<T> {
@@ -144,3 +197,78 @@ export async function workspaces(request: APIRequestContext): Promise<Workspace[
 export async function workspaceMembers(request: APIRequestContext, workspaceId: string): Promise<WorkspaceMember[]> {
   return (await apiGet<WorkspaceMemberPage>(request, `/workspaces/${workspaceId}/members?size=100`)).items;
 }
+
+/** A TEAM workspace owned by the signed-in user (contract `createWorkspace`). */
+export async function createTeamWorkspace(request: APIRequestContext, name: string): Promise<Workspace> {
+  return apiPost<Workspace>(request, '/workspaces', { name }, 201);
+}
+
+/** Adds a registered user to a workspace by email (contract `addWorkspaceMember`). */
+export async function addWorkspaceMember(
+  request: APIRequestContext,
+  workspaceId: string,
+  email: string,
+  role: 'ADMIN' | 'MEMBER' = 'MEMBER',
+): Promise<WorkspaceMember> {
+  return apiPost<WorkspaceMember>(request, `/workspaces/${workspaceId}/members`, { email, role }, 201);
+}
+
+export async function removeWorkspaceMember(request: APIRequestContext, workspaceId: string, userId: string) {
+  await expectWrite<undefined>(request, 'DELETE', `/workspaces/${workspaceId}/members/${userId}`, undefined, 204);
+}
+
+export async function createProject(request: APIRequestContext, body: CreateProjectRequest): Promise<Project> {
+  return apiPost<Project>(request, '/projects', body, 201);
+}
+
+export async function getProject(request: APIRequestContext, projectId: string): Promise<Project> {
+  return apiGet<Project>(request, `/projects/${projectId}`);
+}
+
+/** Active projects I can access in a workspace, oldest first. */
+export async function workspaceProjects(request: APIRequestContext, workspaceId: string): Promise<Project[]> {
+  const page = await apiGet<components['schemas']['ProjectPage']>(
+    request,
+    `/projects?workspaceId=${workspaceId}&size=100&sort=createdAt,asc`,
+  );
+  return page.items;
+}
+
+/** Explicit members, by display name (contract `listProjectMembers`). */
+export async function projectMembers(request: APIRequestContext, projectId: string): Promise<ProjectMember[]> {
+  return (await apiGet<components['schemas']['ProjectMemberList']>(request, `/projects/${projectId}/members`)).items;
+}
+
+export async function addProjectMember(
+  request: APIRequestContext,
+  projectId: string,
+  userId: string,
+  role: ProjectRole,
+): Promise<ProjectMember> {
+  return apiPost<ProjectMember>(request, `/projects/${projectId}/members`, { userId, role }, 201);
+}
+
+/** Active statuses in board order (contract `listWorkflowStatuses`). */
+export async function workflowStatuses(request: APIRequestContext, projectId: string): Promise<WorkflowStatus[]> {
+  return (await apiGet<components['schemas']['WorkflowStatusList']>(request, `/projects/${projectId}/workflow-statuses`))
+    .items;
+}
+
+export async function createTask(
+  request: APIRequestContext,
+  projectId: string,
+  body: CreateTaskRequest,
+): Promise<Task> {
+  return apiPost<Task>(request, `/projects/${projectId}/tasks`, body, 201);
+}
+
+export async function getTask(request: APIRequestContext, taskId: string): Promise<Task> {
+  return apiGet<Task>(request, `/tasks/${taskId}`);
+}
+
+/** A project's active tasks, subtasks included (contract `listTasks`, newest first). */
+export async function projectTasks(request: APIRequestContext, projectId: string): Promise<TaskListItem[]> {
+  return (await apiGet<components['schemas']['TaskListItemPage']>(request, `/projects/${projectId}/tasks?size=100`))
+    .items;
+}
+

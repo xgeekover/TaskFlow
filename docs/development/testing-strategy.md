@@ -140,6 +140,8 @@
 
 > **Phase 2 반영(2026-10-25, P2-T03 → Queen 기록)**: 아래 ⚠ 항목(`webServer`·`timezoneId`·screenshot·video·`failOnFlakyTests`)은 **적용 완료**. `webServer` 는 배열 — API 는 `e2e/support/start-api.ts`(bootJar 를 JDK 21 로 직접 실행, E2E 용 레이트 리밋 상향), Web 은 `npm run dev`; 반복 실행용 `npm run e2e:api`. 지원 파일 `e2e/support/{start-api,api,fixtures,i18n,mail}.ts`. en 프로젝트 시간대는 `America/New_York`. axe(`@axe-core/playwright` 4.14.0)는 Phase 5 가 아니라 **Phase 2 부터** 연결(serious/critical 0 단언). 실행: `docker compose up -d --wait` → `cd apps/web && npm run e2e`. E2E 전용 DB(P-10)는 아직 없음 — 개발 DB 에 `e2e-*` 계정이 남는다(Phase 3 devops).
 
+> **Phase 3 반영(2026-10-31, P3-T04 — D-058)**: E2E 스택은 개발과 **포트·DB 를 나눈다** — Web(Vite dev) **5174** → `/api` 프록시 → API **8091** → DB **`taskflow_e2e`**. Vite 의 프록시 대상만 `TASKFLOW_API_PROXY_TARGET` 으로 바꿀 수 있고(기본 8090 그대로), E2E 의 web 서버만 `npm run dev -- --port 5174 --strictPort` + 대상 8091 로 뜬다. 런처(`e2e/support/start-api.ts`)는 `SERVER_PORT=8091`·`TASKFLOW_DB_NAME=taskflow_e2e` 를 **환경 변수보다 우선해** 강제하고, 재설정 링크 기준 `TASKFLOW_APP_BASE_URL` 기본값은 E2E web 오리진(`E2E_BASE_URL` 이 있으면 그것). **전용 DB 는 compose 초기화 스크립트가 아니라 런처가 API 기동 직전에** compose 프로젝트 `taskflow` 의 `mariadb` 서비스 안에서 `DROP DATABASE IF EXISTS` → `CREATE DATABASE … utf8mb4 / utf8mb4_uca1400_ai_ci` → 앱 계정(`$MARIADB_USER`) 권한 부여로 새로 만든다(root 비밀번호는 컨테이너 안 `MYSQL_PWD` 로만, 출력 없음 — 매 기동이 Flyway 전체 신규 설치 검증). ⚠ 안전장치: 지우는 이름은 상수 `taskflow_e2e` 하나 — TS 정확 일치(`^taskflow_e2e$`) + 컨테이너 sh 의 독립 검사(다르면 exit 64), compose 명령은 `--project-name taskflow --file <저장소>/docker-compose.yml` 고정(`COMPOSE_PROJECT_NAME` 무시), `mariadb` 가 running·healthy 가 아니면 안내와 함께 실패, **8091 이 이미 쓰이면 DB 를 지우지 않고 거부**(실행 중인 서버의 DB 보호). 이미 떠 있는 8091·5174(`npm run e2e:api` 등 E2E 런처가 띄운 것)를 재사용하는 반복 실행은 DB 를 다시 만들지 않는다(DI-9 실행 ID 로 구분). 매 실행 증거: `globalSetup`(`e2e/support/global-setup.ts` — 8091 에서 만든 세션이 5174 의 `/api` 에서 같은 사용자로 보이고 그 계정이 `taskflow_e2e` 의 행인지, 아니면 테스트 전에 실패) · `globalTeardown`(이번 실행 ID 의 계정이 개발 DB `taskflow` 에 0건인지, 아니면 실패) — `E2E_BASE_URL` 외부 스택에서는 건너뛴다. 자동 감시의 "API 포트 직접 호출 0" 은 8090·8091 둘 다. 지원 코드 추가: `fixtures.ts` 의 `newApi`(브라우저 없는 사용자 API 클라이언트)·`Translate` 타입, `api.ts` 의 쓰기(PATCH·PUT·DELETE)·거부 응답(`apiWriteProblem`)·도메인 헬퍼, `ui.ts`(앱과 같은 날짜 포맷, 클릭이 보낸 API 응답 대기), `e2e-isolation.spec.ts`(DROP 가드 단위 확인, 브라우저 없음). 아래 다이어그램·표·"E2E 서버 설정"의 5173·8090·"compose 초기화 스크립트" 서술은 이 메모가 대체한다. ⚠ axe 는 검사 순간의 렌더 상태만 보고(hover 를 스스로 만들지 않는다 — P3-T04 의 hover 결함은 포인터가 링크 위에 남아 있어서 잡혔다) `::placeholder` 색은 판정하지 않는다 — placeholder·hover 대비는 테마 단위 테스트(`tests/app/theme.test.tsx`, 토큰 쌍마다 4.5:1 초과)가 맡는다. 테마 토큰을 바꾸면 그 쌍 목록을 함께 갱신한다(D-059).
+
 ```
 Playwright ─▶ Web :5173 (Vite dev) 또는 :4173 (vite preview) ─ /api 프록시 ─▶ API :8090 (Spring Boot) ─▶ MariaDB 12.3 :3306 (compose)
                                                                               └─▶ Mailpit SMTP :1025 / UI :8025
@@ -490,6 +492,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름 (Phase 3): 개인 워크스페이스 기본 프로젝트 → Todo 빠른 추가 (제목만, 이어서 마감일 = 고정 날짜 `2099-06-15` — §3.2) → 목록 표시 → 완료 처리 (`updateTask` 의 상태 변경) → 완료 표시. Phase 5 확장: 완료 필터 (`listTasks` 필터·URL 유지). Phase 7 확장: 마감일 `today + 3` (서버 `today`) 인 Todo 가 "내 업무"·마감 임박에 표시.
 - 검증 포인트: API 재조회로 같은 Task 가 개인 워크스페이스 프로젝트 소속임을 확인 (별도 Todo 모델이 아님, D-014) · 담당자 = 본인 (화면이 채워 보냄 — FR-042, A-18) · 완료 시 `completedAt` 설정 · (Phase 7) "내 업무" 에 표시.
 - 언어: ko·en.
+- **구현 메모(P3-T04, 2026-10-31)**: Phase 3 단계만(Phase 5 완료 필터·Phase 7 "내 업무" 제외). 내비 "프로젝트" → 개인 워크스페이스 프로젝트 목록의 "내 할 일" 빠른 추가(제목 + Enter, 입력이 비고 초점 유지) → "할 일 모두 보기"(기본 프로젝트 목록) → 업무 화면에서 마감일 `2099-06-15` 저장 → 상태를 DONE 카테고리 상태로 바꿔 저장(`완료:` 시각 표시) → 목록의 상태·마감일(앱과 같은 포맷) 확인. 기본 프로젝트는 API 로 판정(새 개인 워크스페이스의 유일한 활성 프로젝트, 이름 = 가입 언어의 기본 이름 — 화면의 "가장 오래된 활성 프로젝트" 규칙과 같은 결과). API 재조회: 같은 Task 가 그 프로젝트(PERSONAL) 소속·담당자 본인·`completedAt` 이 실행 시각 범위·`taskCounts` done 1. axe 가 잡은 결함(클릭한 현재 메뉴 항목의 hover 대비 4.12:1)은 단언을 유지한 채 테마 토큰으로 수정(P3-FIX-W1, D-059) — Queen 재실행 18/18 통과.
 
 #### E2E-03 팀 워크스페이스 생성
 - 선행 데이터: API 로 가입한 사용자.
@@ -502,6 +505,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: 프로젝트 생성 (A = 소유자 + MANAGER) → 기본 상태 4종 확인 → B (MEMBER)·C (VIEWER)·E (MANAGER) 추가 → D 추가 시도 → C 역할 변경 (VIEWER → MEMBER) → B 에게 Task 배정·참여 (API) 후 B 제거 → 소유자 A 자신의 강등 시도 → MANAGER 가 아닌 C 에게 소유권 이전 시도 → E 에게 소유권 이전.
 - 검증 포인트: 구성원·역할 표시 · D → `NOT_WORKSPACE_MEMBER` 안내 · 소유자 A 강등 → `PROJECT_OWNER_NOT_MANAGER` 안내 (먼저 소유권을 넘기라는 문구 — D-019b, 마지막 MANAGER 를 따로 알리는 오류는 없다) · C 에게 이전 → `PROJECT_OWNER_NOT_MANAGER` 안내, 소유자 불변 (API) · E 에게 이전 뒤 화면·API 의 소유자 = E · B 제거 후 B 의 담당 Task 미배정·참여 제거 (API, D-019a — 활동 이력 `cause = MEMBER_REMOVED` 는 통합 테스트가 확인, 조회 API 는 Phase 6) · B 의 브라우저 컨텍스트에서 그 프로젝트 URL → "찾을 수 없거나 접근 권한이 없습니다" 화면 (FR-347).
 - 언어: ko.
+- **구현 메모(P3-T04, 2026-10-31)**: UI 가 선택지를 주지 않는 세 단계는 "제공하지 않음"을 단언한 뒤 API 헬퍼로 강제 요청해 코드와 상태 불변을 API 로 확인 — D 추가(구성원 선택기 검색 결과 없음 → 422 `NOT_WORKSPACE_MEMBER`), 소유자 A 강등(소유자 행에 역할 선택·제거 버튼 없음 + `members.ownerHint` 안내 → 강등 PATCH·제거 DELETE 모두 422 `PROJECT_OWNER_NOT_MANAGER`), C 에게 이전(새 소유자 후보 = 소유자 외 MANAGER 만, 힌트 `settings.newOwnerHint` → 422 `PROJECT_OWNER_NOT_MANAGER`, 소유자·version 불변). 화면 안내가 실제로 나오는 경로 하나를 **추가**: 추가 대화상자에서 F 를 고른 사이 F 가 워크스페이스에서 제거됨 → 입력 아래 `NOT_WORKSPACE_MEMBER` 안내(`aria-invalid`). 기본 상태 4종은 API(카테고리 순서·기본 1개) + 업무 폼의 상태 선택지(이름·순서). B 제거 → 담당 해제·참여 삭제·Task version 증가(API), B 의 브라우저에서 프로젝트 URL → 접근 불가 화면 + API 404(프로젝트·Task). 위 F 안내 상태에서 axe 가 잡은 입력 오류 색 대비 결함(3.28:1)은 테마 토큰으로 수정(P3-FIX-W1, D-059).
 
 #### E2E-05 사용자 정의 필드 생성
 - 선행 데이터: A (MANAGER) 와 프로젝트.
@@ -514,6 +518,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: Task 생성 폼 → (Phase 4 확장: 필수 필드를 비우고 저장 → 오류 → 채우고) 저장 → 담당자 B → 참여자 B·C → 우선순위·일정 (고정 날짜 — §3.2) → 하위 Task 추가.
 - 검증 포인트: 담당자 후보에 C (VIEWER) 없음, 참여자 후보에는 명시적 구성원 전부 (`listProjectMembers`) · 담당자 1명 표시 · 같은 참여자를 두 번 추가할 수 없음 · 하위 Task 아래에 하위 Task 추가 UI 없음 (깊이 1) · API 재조회 값 일치 · (선택) 두 브라우저 컨텍스트 동시 편집 → 늦은 저장에 충돌 안내 (TS-09).
 - 언어: ko·en.
+- **구현 메모(P3-T04, 2026-10-31)**: Phase 4 필수 필드 단계 제외. 담당자 후보(MANAGER·MEMBER, 열람자 없음)는 생성 폼과 상세 편집 폼 **둘 다**, 참여자 후보(명시 구성원 전부, 열람자 포함)는 참여자 대화상자에서 확인 — 기대값은 `listProjectMembers` 응답으로 계산. 생성은 제목만(기본 상태 표시 확인), 담당자 B·우선순위 HIGH·일정 `2099-06-10`~`2099-06-15` 은 상세에서, 참여자 B·C 는 대화상자에서. "같은 참여자 두 번 불가"는 선택된 항목이 `aria-selected` 로 표시됨 + API 중복 PUT 400 `VALIDATION_FAILED`, 열람자 담당 PATCH 422 `ASSIGNEE_NOT_ALLOWED`(상태 불변). 깊이 1: 하위 업무 화면에 "하위 업무" 영역·추가 버튼 없음 + 깊이 안내 + API 422 `INVALID_PARENT_TASK`. (선택) 동시 편집 **구현**: 관리자가 우선순위를 바꾸는 중 구성원이 다른 브라우저에서 제목을 먼저 저장 → 늦은 저장 409 → 최신 내용 표시 후 충돌 대화상자 → "내 변경 다시 적용" → 두 변경 모두 보존(API).
 
 #### E2E-07 칸반에서 상태 변경
 - 선행 데이터: 상태별 Task 4개와 보관 Task 1개 (API).
@@ -551,6 +556,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: B·N 이 A 의 프로젝트·Task URL 을 직접 입력 → (Phase 6 확장) 첨부 다운로드 URL 직접 요청 → 로그아웃 상태로 보호 URL → 로그인 후 원래 URL 복귀 → `returnTo` 에 외부 주소를 넣은 로그인 URL → V 가 Task 편집 시도.
 - 검증 포인트: "찾을 수 없거나 접근 권한이 없습니다" 화면이 존재하지 않는 ID 의 화면과 같음 (FR-347) · 다운로드 404 `RESOURCE_NOT_FOUND` · 비로그인 → 로그인 화면, 로그인 뒤 접근 가능한 원래 URL 로 복귀 · 외부 `returnTo` (`https://evil.example`, `//evil.example`) 는 대시보드로 (V-15) · V: 편집 컨트롤 숨김·비활성, API 강제 요청 → 403 `ACCESS_DENIED` 안내 · 자동 감시 (일부러 일으킨 4xx 는 제외 목록).
 - 언어: ko·en.
+- **구현 메모(P3-T04, 2026-10-31)**: Phase 6 첨부 단계 제외. B(다른 워크스페이스)는 실제 프로젝트·Task ID, 무작위 UUID, UUID 형식이 아닌 ID, AC-344 주소(`/projects/{p}/tasks/{t}` → `/tasks/{t}`) 모두 같은 화면(`main` 텍스트·문서 제목 동일)이고 API 404 본문(traceId·instance 제외)도 같다 + 워크스페이스 ID 로 목록 요청 404(V-14). N(같은 워크스페이스 비구성원)은 프로젝트 목록이 비고 같은 화면. 비로그인 → `/login?returnTo=…` → V 로그인 → 원래 Task URL. V 는 구성원으로 시작해 **편집 중 열람자로 강등**(추가 단계) → 저장 403 `ACCESS_DENIED` 안내 → 화면이 읽기 전용으로 바뀜; 새로 읽은 열람자 화면은 편집 입력 전부 비활성·저장/참여자 편집/하위 추가/보관 버튼 없음, 프로젝트 화면에 새 업무·구성원 추가·설정 탭 없음; API 강제(PATCH·참여자 PUT·보관·생성) 모두 403, Task 불변. 외부 `returnTo` 3종(`https://evil.example`·`//evil.example`·`javascript:alert(1)`) → 대시보드, 외부 요청·dialog 0.
 
 #### E2E-13 영어로 전환 후 주요 흐름 실행
 - 선행 데이터: 새 사용자 (ko 기본).

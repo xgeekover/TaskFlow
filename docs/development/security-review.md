@@ -210,3 +210,14 @@ worktree 안에서 한 번에 하나씩 최소 변경 → 해당 클래스만 �
 1. P3-S-01 수정 뒤 같은 테스트로 회귀 확인. Phase 5 의 의존성 추가(D-022 — 프로젝트 행 배타 잠금 먼저)도 "두 Task 행은 id 순으로" 원칙을 지키는지 같은 결정적 재현 방식(행 하나를 잡아 두고 `INNODB_TRX` 로 대기 확인)으로 시험한다.
 2. Phase 4: 상태 보관 ↔ 상태 지정·복원 경쟁(D-048 A-07 — ADR-011 의 체크리스트), 다른 프로젝트 필드 ID 의 오류 경로가 `fieldKey` 를 드러내지 않는지(D-050), 구성원 제거 시 USER 필드 값 삭제(D-041 P-03), 워크플로·필드 관리 오퍼레이션은 테스트 전략 §6.9 대로 `WorkflowStatusAccessSecurityTest`·`CustomFieldAccessSecurityTest` 에 같은 행 구조로(`ProjectAccessSecurityTest` 의 가드는 Phase 3 오퍼레이션만 강제한다).
 3. Phase 6 첨부·댓글은 §6.7(U) 표 전체 + 미리보기 헤더, Phase 7 대시보드는 TS-14(접근 불가 프로젝트 집계 비노출) — 이번 `listsAndAggregatesNeverIncludeInaccessibleOrArchivedData` 를 확장한다.
+
+## P3-9. 조치 결과 (Queen, 2026-10-31 — Phase 3 게이트)
+
+| ID | 조치 | 확인 |
+|---|---|---|
+| P3-S-01 | **수정**(P3-FIX-B1, 커밋 7e95a23) — 부모 변경은 새 부모 사전 판정 → {자기, 새 부모} 한 문장 id 오름차순 잠금(`lockByIds`, `FORCE INDEX (PRIMARY)`) → 재판정. 같은 원인의 다른 경로도 정리: 하위 Task 복원은 상태 행 → 부모 → 자기, 잠금 문장은 기본 키 범위 고정(범위 훑기 계획의 과잉 잠금 실측). 규칙은 ADR-011 §3.4 "Task 행끼리의 잠금" ①~⑤(D-059) | 재현 테스트 녹색 — 단언을 "정확히 200 하나 + 422 `INVALID_PARENT_TASK`" 로 좁힘. 세 Task 고리(A→B·B→C·C→A) 포함 결정적 회귀 `task.TaskLockOrderIntegrationTest` 5개. 가드 부수기 G1(옛 순서)·G2(사전 판정 제거)·G3(옛 복원 순서)·G4(범위 훑기 계획) 모두 빨강 → 원복 |
+| P3-S-02 | **위험 수용**(D-059) — Phase 2 S-02 와 같은 성격(UUIDv7 을 알아야 하고 얻는 정보는 존재 여부뿐). Phase 8 성능 점검 때 접근 판정을 조인 1회로 합칠지 재검토 | — |
+| (관찰) | 소유자는 권한 경계가 아님 — 계약·D-019b 대로 수용(D-059) | — |
+| (하네스) | `INNODB_TRX` 100ms 캐시 때문에 50ms 폴링은 대기 진입을 놓칠 수 있음 → 공용 `support/LockWaits`(조회 간격 > 100ms)로 통합, `migration.DepthGuardConcurrencyTest` 도 사용 | 0~90ms 간격은 대기를 못 보고 120·200ms 는 첫 조회에서 봄(실측) |
+
+Phase 3 게이트 시점 결과(Queen 재실행): 백엔드 `./gradlew clean build` **808 테스트 통과**(보안 부정 테스트 매트릭스 포함), 프런트 333 테스트, E2E 18 연속 2회 통과(axe serious/critical 0). Java 의존성 취약점 점검은 여전히 **미검증**, `npm audit --omit=dev --audit-level=high` 0.
