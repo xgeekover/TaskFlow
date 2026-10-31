@@ -2,7 +2,6 @@ package com.taskflow.workflow.application;
 
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.shared.domain.DomainException;
-import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.workflow.application.WorkflowViews.StatusRef;
 import com.taskflow.workflow.application.WorkflowViews.WorkflowStatusView;
 import com.taskflow.workflow.application.port.WorkflowStatusRepository;
@@ -17,8 +16,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 워크플로 상태 조회 — 계약 {@code listWorkflowStatuses}(읽기 전용 — 상태 편집은 Phase 4) + workflow 의 <b>공개 application API</b>
- * (task 가 Task 의 상태를 정하고 검증할 때 쓴다: {@link #defaultStatus}·{@link #requireActiveStatus}).
+ * 워크플로 상태 조회 — 계약 {@code listWorkflowStatuses}(상태 편집은 {@link WorkflowStatusService}) + workflow 의 <b>공개 application
+ * API</b>(task 가 Task 의 상태를 정하고 검증할 때 쓴다: {@link #defaultStatus}·{@link #requireActiveStatus}). 두 API 는 상태 행
+ * <b>한 행만</b> 공유 잠금한다 — 상태 보관(상태 행 배타 잠금)과 지정 쓰기가 직렬화되고(D-048 A-07), 다른 상태 행의 배타 잠금은 기다리지
+ * 않는다(D-059).
  */
 @Service
 public class WorkflowQueryService {
@@ -49,9 +50,9 @@ public class WorkflowQueryService {
     }
 
     /**
-     * 그 프로젝트의 기본 상태 — Task 를 상태 없이 만들 때(계약 {@code CreateTaskRequest.statusId} 생략). 상태 행을 공유 잠금으로 읽는다
-     * (상태를 지정하는 쓰기 — ADR-011 §3.4: 상태 행 공유 잠금 → Task 행 쓰기 순서). 호출자 트랜잭션 안에서만, 권한 판정은 호출자가
-     * 먼저 한다.
+     * 그 프로젝트의 기본 상태 — Task 를 상태 없이 만들 때(계약 {@code CreateTaskRequest.statusId} 생략)와 복원할 Task 의 상태가 보관됐을
+     * 때(D-046). 기본 상태 행 하나만 공유 잠금으로 읽는다(상태를 지정하는 쓰기 — ADR-011 §3.4: 상태 행 공유 잠금 → Task 행 쓰기 순서,
+     * D-059: 다른 상태 행을 잠그며 훑지 않는다). 호출자 트랜잭션 안에서만, 권한 판정은 호출자가 먼저 한다.
      *
      * @throws IllegalStateException 기본 상태가 없을 때 — 프로젝트 생성 시드(D-015)와 기본 상태 불변식이 막으므로 정상 경로에서는 없다
      */
@@ -71,13 +72,11 @@ public class WorkflowQueryService {
     @Transactional(propagation = Propagation.MANDATORY)
     public StatusRef requireActiveStatus(UUID projectId, UUID statusId) {
         return statuses.findActiveForShare(projectId, statusId).map(WorkflowQueryService::toRef)
-                .orElseThrow(() -> new DomainException(ErrorCode.INVALID_STATUS, ErrorCode.INVALID_STATUS.defaultDetail()));
+                .orElseThrow(WorkflowErrors::invalidStatus);
     }
 
     private static WorkflowStatusView toView(WorkflowStatus status, int taskCount) {
-        return new WorkflowStatusView(status.id(), status.projectId(), status.category(), status.nameKo(),
-                status.nameEn(), status.color(), status.position(), status.isDefault(), taskCount, status.archivedAt(),
-                status.version(), status.createdAt(), status.updatedAt());
+        return WorkflowStatusService.view(status, taskCount);
     }
 
     private static StatusRef toRef(WorkflowStatus status) {

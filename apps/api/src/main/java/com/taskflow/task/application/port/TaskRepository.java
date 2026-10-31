@@ -45,6 +45,12 @@ public interface TaskRepository {
     /** 그 상태(칸반 열)의 보관되지 않은 Task 중 가장 큰 {@code position}. 없으면 비어 있다. */
     OptionalLong maxPosition(UUID projectId, UUID statusId);
 
+    /**
+     * 그 상태의 <b>보관되지 않은</b> Task ID — {@code id} 오름차순, 잠그지 않는다(상태 보관의 일괄 이동 대상 — D-046: 보관된 Task 는
+     * 원래 상태를 유지한다). 잠금은 이 목록으로 {@link #lockByIds} 를 부른다(기본 키 범위만 잠근다 — ADR-011 §3.4 ④).
+     */
+    List<UUID> activeTaskIdsInStatus(UUID projectId, UUID statusId);
+
     void insert(Task task);
 
     /**

@@ -24,6 +24,7 @@ import com.taskflow.task.domain.Task;
 import com.taskflow.task.domain.TaskActivityCause;
 import com.taskflow.task.domain.TaskActivityField;
 import com.taskflow.task.domain.TaskPolicies;
+import com.taskflow.workflow.application.TransitionPolicy;
 import com.taskflow.workflow.application.WorkflowQueryService;
 import com.taskflow.workflow.application.WorkflowViews.StatusRef;
 import com.taskflow.workflow.domain.StatusCategory;
@@ -50,8 +51,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <h2>판정 순서 (README §2.2)</h2>
  * Task 없음·프로젝트를 읽을 수 없음 404(같은 본문) → 역할 403(MEMBER 이상 — VIEWER 불가, D-013a) → 보관된 프로젝트 409
- * {@code PROJECT_ARCHIVED} → 보관된 Task 409 {@code TASK_ARCHIVED} → {@code version} 409 → 상태 422 → 부모 422/409/422 → 담당자 422 →
- * 참여자 422 → 일정 422 → 사용자 정의 필드 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다.
+ * {@code PROJECT_ARCHIVED} → 보관된 Task 409 {@code TASK_ARCHIVED} → {@code version} 409 → 상태 422 {@code INVALID_STATUS} → (수정의
+ * 상태 변경) 전환 규칙 422 {@code TRANSITION_NOT_ALLOWED} → 부모 422/409/422 → 담당자 422 → 참여자 422 → 일정 422 → 사용자 정의 필드
+ * 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다.
  *
  * <h2>잠금 (ADR-011 §3.4, D-052·D-055·D-057)</h2>
  * 순서는 프로젝트 행 공유 잠금({@code requireWritable} — 보관·구성원 제거·역할 변경과 직렬화) → 상태 행 공유 잠금(지정하는 상태·복원하는
@@ -108,19 +110,21 @@ public class TaskService {
     private final TaskViewAssembler assembler;
     private final ProjectAccessService projectAccess;
     private final WorkflowQueryService workflow;
+    private final TransitionPolicy transitions;
     private final CustomFieldValueService customFields;
     private final AuditLogService audit;
     private final IdGenerator idGenerator;
     private final Clock clock;
 
     TaskService(TaskRepository tasks, TaskActivityRecorder activities, TaskViewAssembler assembler,
-            ProjectAccessService projectAccess, WorkflowQueryService workflow, CustomFieldValueService customFields,
-            AuditLogService audit, IdGenerator idGenerator, Clock clock) {
+            ProjectAccessService projectAccess, WorkflowQueryService workflow, TransitionPolicy transitions,
+            CustomFieldValueService customFields, AuditLogService audit, IdGenerator idGenerator, Clock clock) {
         this.tasks = tasks;
         this.activities = activities;
         this.assembler = assembler;
         this.projectAccess = projectAccess;
         this.workflow = workflow;
+        this.transitions = transitions;
         this.customFields = customFields;
         this.audit = audit;
         this.idGenerator = idGenerator;
@@ -167,8 +171,10 @@ public class TaskService {
     // ── 수정 ─────────────────────────────────────────────────────────────────────
 
     /**
-     * 부분 수정 — MEMBER 이상, {@code version} 필수. 판정 순서는 클래스 설명과 같다. {@code statusId} 변경은 활성 상태여야 하고
-     * (전환 규칙은 Phase 4) 카테고리 사본·{@code completedAt}·열 안 위치를 함께 바꾼다. {@code parentTaskId} 는 생성과 같은 규칙 +
+     * 부분 수정 — MEMBER 이상, {@code version} 필수. 판정 순서는 클래스 설명과 같다. {@code statusId} 변경은 활성 상태여야 하고 전환 규칙을
+     * 따른다({@code enforceTransitions=true} 면 등록된 전환만 — 422 {@code TRANSITION_NOT_ALLOWED}, D-015) — 출발 상태는 요청의
+     * {@code version} 과 같은 판의 상태다(잠근 뒤 {@code version} 을 다시 보므로 그 사이 바뀌었으면 409). 카테고리 사본·
+     * {@code completedAt}·열 안 위치를 함께 바꾼다. {@code parentTaskId} 는 생성과 같은 규칙 +
      * 자기 자신·하위를 가진 Task 는 부모를 가질 수 없다(422 {@code INVALID_PARENT_TASK}). 일정은 변경 후 값으로 판정한다. 바뀐 항목마다
      * 활동 이력 {@code UPDATED}(설명은 값 없이 — D-044).
      */
@@ -181,6 +187,9 @@ public class TaskService {
 
         StatusRef newStatus = change.statusId() == null || change.statusId().equals(snapshot.statusId()) ? null
                 : workflow.requireActiveStatus(projectId, change.statusId());
+        if (newStatus != null) {
+            transitions.assertAllowed(projectId, snapshot.statusId(), newStatus.id()); // 생성·상태 보관 이동에는 적용하지 않는다
+        }
         boolean parentChanges = change.parentSent() && !Objects.equals(change.parentTaskId(), snapshot.parentTaskId());
         UUID newParentId = parentChanges ? change.parentTaskId() : null;
         if (newParentId != null) {

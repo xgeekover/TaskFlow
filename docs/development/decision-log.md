@@ -286,6 +286,19 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-061 · Phase 4 백엔드 workflow(P4-T01) 중 확정한 것 · Accepted · 2026-10-31
+- **`project_settings` 쓰기는 project 모듈의 공개 API 로**: `project.application.ProjectSettingsService.get / updateEnforceTransitions`(+ `ProjectSettings`·포트·JDBC 저장소 — 카드 범위 밖 새 파일 4개, Queen 승인). `project_settings` 는 project 소유 테이블이라(overview §3.1) workflow 가 직접 UPDATE 하면 W1(쓰기 소유권, §3.4) 위반이다. 의존 방향은 workflow → project 한쪽뿐(순환 없음 — ArchUnit).
+- **D-059 해소**: 기본 상태 조회·잠금은 유일 키 `(project_id, default_marker)` 로 **한 행만**(`findDefaultForShare` 가 프로젝트의 상태 행 전부를 공유 잠금하던 것 제거, 옛 쿼리에서 먼저 실패한 회귀 테스트로 확인).
+- **상태 보관(`archiveWorkflowStatus`) 판정 순서**: 자기 자신을 대체로 지정 400 → 404 → 403 → `PROJECT_ARCHIVED` → 이미 보관이면 200(멱등 — version 검사 생략, README §215) → `VERSION_CONFLICT` → `LAST_ACTIVE_STATUS` → `INVALID_DEFAULT_STATUS` → 대체 상태 `INVALID_STATUS` → `STATUS_REPLACEMENT_REQUIRED`. 계약이 정한 것은 `LAST_ACTIVE_STATUS` → `INVALID_DEFAULT_STATUS` 뿐이고 나머지는 README §2.2(본문 400 → 접근 404 → 역할 403 → 409/422)·overview §4.3 을 따랐다. 대체 상태는 남은 Task 가 없어도 보내면 검증한다(잘못되면 422).
+- **상태 보관의 연쇄**: 검증 뒤 보관 UPDATE 직전에 `workflow.application.event.WorkflowStatusArchiving(projectId, statusId, replacementStatusId, actorId)` 를 동기 발행 → `task.TaskStatusArchivingHandler` 가 **보관되지 않은** Task 만 대체 상태 열의 끝으로(원래 열 안 순서 `position` → `id` 유지) 옮기고, Task 마다 `version` 증가·`completedAt` 갱신·활동 이력 `cause=STATUS_ARCHIVED`(보관 Task 는 원래 상태 유지 — D-046). 그 상태를 가리키던 전환 규칙 행은 지우고, 지웠으면 `project_settings.version` 을 1 올린다(오래된 화면의 전체 교체 PUT 이 409 가 되게 — 계약에 없는 동작, 계약 설명 보강 대상). 상태 보관은 감사 로그를 남기지 않는다(스키마 명세 §2.5 에 이벤트 없음).
+- **위치**: 활성 상태의 `position` 은 생성·이동·보관 뒤에도 항상 0..n-1. 다시 매겨지는 형제의 `version` 은 그대로, 요청 대상만 오른다.
+- **잠금 순서(ADR-011 §3.4 보강 대상)**: 상태 생성·수정·보관과 전환 규칙 교체 = 프로젝트 행 `FOR UPDATE` → 상태 행 `FOR UPDATE` → (보관) 대체 상태 공유 잠금 → Task 행(id 순). 상태 행을 잠그는 문장은 기본 키·유일 키로 한 행만. 프로젝트 행 배타 잠금이라 Task 쓰기(프로젝트 행 공유 잠금)·활성 30 상한 경쟁과 직렬화된다.
+- **기본 상태 동시 지정**: 현재 기본 상태가 경쟁 대상이면 뒤 요청은 409 `VERSION_CONFLICT`(앞 요청이 그 상태의 기본을 해제하며 version 을 올림 — 조용히 덮어쓰지 않는다). 수정의 `isDefault` 는 `true` 만(계약 `const: true`, `false` 는 400).
+- **400 필드 경로**: 생성 `isDefault`(DONE/CANCELLED 와 함께), 보관 `replacementStatusId`(자기 자신), 같은 상태 사이 전환 `transitions[<i>].toStatusId`(모두 `INVALID_VALUE`), 목록 안 중복 `transitions`(`DUPLICATE`). 전환 규칙 GET 은 `(fromStatusId, toStatusId)` 순.
+- **전환 강제**: `workflow.application.TransitionPolicy.assertAllowed(projectId, from, to)`(트랜잭션 안에서만) — `updateTask` 의 상태 변경에 적용, 생성·보관 이동에는 미적용. **Phase 5 `changeTaskStatus` 도 이것을 부른다.** 출발 상태는 잠근 뒤 version 을 다시 본 판의 상태.
+- **테스트 관찰(testing-strategy TS-04 메모 대상)**: 상태 지정 쪽의 상태 행 공유 잠금(A-07 안쪽 방어선)은 배리어 경쟁 루프로는 드러나지 않는다(상태 보관이 프로젝트 행을 먼저 잠가 실제 요청끼리는 이미 직렬화) — 별도 연결로 상태 행만 잠그는 결정적 테스트에서만 보인다(가드 G5).
+- **남긴 것**: Task 가 많은 상태 보관은 Task 마다 UPDATE + 이력 INSERT(2N 문장)이고 그동안 그 프로젝트의 Task 쓰기가 멈춘다 → Phase 7 성능 시나리오·일괄 처리 후보. task 복원 경로의 `lockStatusesForShare` 는 한 행만 잠금을 테스트로 확인했으나 `FORCE INDEX (PRIMARY)` 고정 권장. 기존 `WorkflowStatusIntegrationTest`·`ProjectPublicApiIntegrationTest` 의 SQL 상태 보관은 API 로 바꿀 정리 후보.
+
 ## D-060 · 사용자 정의 필드 오류 위치(`fieldErrors[].field`)의 정본 — 문서 간 불일치 정리 · Accepted · 2026-10-31
 - **문제(P4-T03 작업자 보고)**: AC-168(b·d)·AC-172·AC-175(d~f)·AC-176(b·c), testing-strategy(TS-05·TS-13·§13.5 프런트 RTL·요약표 24), requirements-v1(입력 오류 경로 예·SCR-14 상태)이 400 `VALIDATION_FAILED` 의 위치를 `customFieldValues.<fieldKey>` 로 적었다. 계약(`FieldError.field`·`CustomFieldValueInput`)·README §2.1·ADR-004·D-050·D-057 과 현재 백엔드(`task.presentation.rest.CustomFieldValueInputs`)는 접근 확인 전 오류에 `customFieldValues.<제출한 fieldId>` 를 쓴다.
 - **결정 — 계약과 D-050 이 정본이다.** 파생 문서를 계약에 맞춘다.
@@ -511,3 +524,4 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-041(스키마 실측 P-01~10, D-035 nopad_bin 정정), D-042(READ COMMITTED), D-043(i18n), D-044(권한·이력 세부) | Queen |
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
+| 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항) | Queen |

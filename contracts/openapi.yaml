@@ -1399,7 +1399,7 @@ paths:
         400 `VALIDATION_FAILED`(`fieldErrors[].field = isDefault`, `INVALID_VALUE`) — D-048 A-16 ①. (저장된 상태의 카테고리와 비교하는
         `updateWorkflowStatus` 는 422 `INVALID_DEFAULT_STATUS` — 사용자 정의 필드 `settings` 의 생성 400 / 수정 422 와 같은 구분.)
         프로젝트당 활성 상태 최대 30개 → 422 `LIMIT_EXCEEDED`(D-048 A-23 — 기존 상한 확정).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1452,7 +1452,7 @@ paths:
           비교해야 판정되므로 422 `INVALID_DEFAULT_STATUS`(D-048 A-16 ②).
         - `position` 은 활성 상태들 사이의 목표 위치(0부터)다. 서버가 나머지 상태의 `position` 을 다시 매기며,
           그 상태들의 `version` 은 바뀌지 않는다(README "정렬 위치").
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1505,7 +1505,7 @@ paths:
         - 검사 순서: 마지막 활성 상태면 422 `LAST_ACTIVE_STATUS`, 그다음 기본 상태면 422 `INVALID_DEFAULT_STATUS`
           (먼저 다른 상태를 기본으로 지정). 그래서 활성 상태는 항상 1개 이상 남는다(D-015, AC-148).
         - 보관된 Task 는 원래 상태를 그대로 가리킨다(복원 시 처리 — `restoreTask`). 이 상태가 들어간 전환 규칙 행은 삭제된다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1551,7 +1551,7 @@ paths:
       description: |
         `enforceTransitions=false`(기본)면 모든 전환이 허용되고 `transitions` 는 참고용이다.
         `true` 면 `transitions` 에 있는 (from → to) 전환만 허용된다(D-015). 프로젝트에 접근할 수 있으면 조회한다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []
@@ -1579,7 +1579,7 @@ paths:
         - 전환 규칙은 Task **생성**에는 적용하지 않는다(어느 활성 상태로든 생성 가능). 상태 보관 시의 일괄 이동에도 적용하지 않는다.
         - `version` 필수 — 프로젝트 설정(`project_settings`)의 version 이다(D-041 C-01). `GET` 응답의 `version` 을 보낸다.
           다른 MANAGER 가 먼저 바꿨으면 409 `VERSION_CONFLICT`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
         - sessionCookie: []

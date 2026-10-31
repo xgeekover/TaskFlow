@@ -139,6 +139,20 @@ public class JdbcTaskRepository implements TaskRepository {
         return max.isEmpty() || max.getFirst() == null ? OptionalLong.empty() : OptionalLong.of(max.getFirst());
     }
 
+    /** {@code ix_tasks__project_id_archived_at_status_id_position} 접두로 보관되지 않은 그 상태의 Task 만 읽는다(잠그지 않음). */
+    @Override
+    public List<UUID> activeTaskIdsInStatus(UUID projectId, UUID statusId) {
+        return jdbc.sql("""
+                SELECT id FROM tasks
+                 WHERE project_id = :projectId AND archived_at IS NULL AND status_id = :statusId
+                 ORDER BY id
+                """)
+                .param("projectId", projectId)
+                .param("statusId", statusId)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
+                .list();
+    }
+
     @Override
     public void insert(Task task) {
         jdbc.sql("""
