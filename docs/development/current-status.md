@@ -115,7 +115,9 @@
    - ✅ **E2E-05 가 잡은 axe 결함 수정**(Queen, 커밋 `0a3f0d4`): 공용 `Section` 이 id 를 제목에만 달아 필드 설정 "옵션" 토글의 `aria-controls="field-options"` 가 없는 요소를 가리킴(aria-valid-attr-value critical) → Section 루트에 id(앱의 Section id 17개 유일 확인), RTL 회귀 1(가드 깨뜨려 보기 빨강 확인). 프런트 **469** 통과.
    - (재개 기록) 2026-10-31 저녁 사용량 한도로 P4-T04·P4-T05·문서 작업자가 동시에 멈춤 → 문서는 Queen 이 마무리, P4-T04·P4-T05 는 SendMessage 로 멈춘 지점부터 재개(작업 트리 상태 확인: `GUARD-BREAK` 0, E2E 서버 8091·5174 가동 중).
 3. ⏳ P4-T04 E2E-05 + E2E-06 확장(P4-T03 cherry-pick 뒤, 메인 트리) ∥ 🔧 **P4-T05 보안 검토**(security-reviewer, 2026-10-31 배정 — 격리 worktree `.claude/worktrees/agent-ac7c2f3e6db213008`, 기준 f5b6d8c, 운영 코드 수정 금지·재현 테스트 + `security-review.md` Phase 4 절, 브랜치 로컬 커밋). P4-T02 worktree(`agent-a6ac385b5ed132f9a`)는 병합 완료 — P4-T06 에서 정리.
-4. ⏳ P4-T06 게이트(원본 §11 Phase 4: 타입 불일치 차단·다른 프로젝트 필드 참조 차단·필수 필드 검증·값 손상 없는 보관/복원).
+   - ✅ **P4-T05 보안 검토**(worktree 커밋 `b22e631` — 아직 main 미병합): **CRITICAL/HIGH/MEDIUM 0**, LOW 2 CONFIRMED — P4-S-01(JSON 스칼라 강제 변환이 계약 타입을 넓힘, 11/11), P4-S-02(DATETIME 연도 0000 → 0001·윤초 :60 → :59 조용히 변경). 반증된 것: 경로에 프로젝트가 없는 쓰기 8종 × 대상 상태 96칸 IDOR(필드 단위 404 동일), 판정 순서, 암묵 MANAGER 강등 즉시 반영, D-062 우회 6경로, 남의 필드 ID 오라클, USER 값, CSRF 13종, FK → 500 경로 없음. 새 테스트 19(의도된 재현 빨강 2), 가드 깨뜨려 보기 20건. 결정 D-063.
+   - 🔧 **P4-FIX-B1**(backend-engineer — 격리 worktree `.claude/worktrees/agent-ac064f4def178a46c`, 기준 6430a7a + `b22e631` cherry-pick): P4-S-01 전역 강제 변환 차단(Phase 2·3 대표 필드까지 테스트), P4-S-02 날짜·시각 범위(사용자 정의 필드 + Task 날짜), 계약 설명. 끝나면 `b22e631` + 수정 커밋을 함께 main 에 병합(중간 빨강 커밋을 남기지 않게).
+4. ⏳ P4-T06 게이트(원본 §11 Phase 4: 타입 불일치 차단·다른 프로젝트 필드 참조 차단·필수 필드 검증·값 손상 없는 보관/복원) — P4-FIX-B1 병합 뒤: main `clean build`, 프런트 4명령, E2E 연속 2회, `security-review.md` P4-9 조치 결과, README·CLAUDE.md 테스트 수, worktree 정리(5개).
 
 ## 실행한 빌드·테스트 (Queen 재실행, 최종)
 | 일시 | 명령 | 결과 |
