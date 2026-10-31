@@ -2,6 +2,7 @@ package com.taskflow.task.presentation.rest;
 
 import com.taskflow.customfield.application.CustomFieldValueService.ValueInput;
 import com.taskflow.customfield.domain.CustomFieldType;
+import com.taskflow.shared.domain.DateTimeTexts;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.FieldErrorCode;
@@ -9,9 +10,6 @@ import com.taskflow.shared.domain.FieldViolation;
 import com.taskflow.shared.domain.Texts;
 import com.taskflow.task.presentation.rest.TaskRequests.CustomFieldValueInputRequest;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -29,7 +27,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>유형별 규칙(계약 {@code *CustomFieldValueInput}): TEXT 1~5,000자·공백뿐 금지, NUMBER JSON number·{@code |v| < 10^15}·유효 숫자
  * 15자리·소수 9자리 이하(D-021b — 넘으면 {@code OUT_OF_RANGE}, 반올림하지 않는다), DATE {@code YYYY-MM-DD}, DATETIME UTC {@code Z}·소수
- * 초 최대 6자리(D-048 A-19), BOOLEAN, SINGLE_SELECT·USER UUID, MULTI_SELECT UUID 1~50개·중복 없음(모두 지우려면 null). 값 null 은
+ * 초 최대 6자리(D-048 A-19) — 둘 다 1000-01-01 ~ 9999-12-31(시각은 {@code 23:59:59.999999Z} 까지, 밖이면 {@code OUT_OF_RANGE})이고
+ * 윤초 {@code :60}·{@code 24:00} 같은 실재하지 않는 시각은 {@code INVALID_FORMAT}(D-063 — 조용히 다른 값으로 저장하지 않는다,
+ * {@link DateTimeTexts}), BOOLEAN, SINGLE_SELECT·USER UUID, MULTI_SELECT UUID 1~50개·중복 없음(모두 지우려면 null). 값 null 은
  * 어느 유형이든 "값 없음"(수정에서는 삭제). 같은 {@code fieldId} 를 두 번 보내면 {@code DUPLICATE}.
  *
  * <p>필드가 이 프로젝트의 활성 필드인지·유형이 정의와 같은지·옵션·USER 구성원 여부(422)는 customfield 가 판정한다.
@@ -43,9 +43,6 @@ final class CustomFieldValueInputs {
     private static final BigDecimal NUMBER_BOUND = BigDecimal.TEN.pow(15);
     private static final Pattern UUID_TEXT =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    private static final Pattern DATETIME_TEXT =
-            Pattern.compile("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z");
-    private static final Pattern DATE_TEXT = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
     private CustomFieldValueInputs() {
     }
@@ -159,26 +156,28 @@ final class CustomFieldValueInputs {
         return number;
     }
 
+    /** DATE — {@code YYYY-MM-DD}, 1000-01-01 ~ 9999-12-31(D-063, {@link DateTimeTexts#date}). */
     private static Object date(JsonNode node, String path, List<FieldViolation> violations) {
-        if (!node.isString() || !DATE_TEXT.matcher(node.stringValue()).matches()) {
+        if (!node.isString()) {
             return invalid(path, FieldErrorCode.INVALID_FORMAT, violations);
         }
-        try {
-            return LocalDate.parse(node.stringValue());
-        } catch (DateTimeParseException e) {
-            return invalid(path, FieldErrorCode.INVALID_FORMAT, violations);
-        }
+        return accepted(DateTimeTexts.date(node.stringValue()), path, violations);
     }
 
+    /**
+     * DATETIME — UTC {@code Z}·소수 초 최대 6자리(D-048 A-19), 1000-01-01T00:00:00Z ~ 9999-12-31T23:59:59.999999Z, 윤초
+     * {@code :60}·{@code 24:00} 처럼 실재하지 않는 시각은 {@code INVALID_FORMAT}(D-063 — {@code Instant.parse} 가 접던 값,
+     * {@link DateTimeTexts#utcDateTime}).
+     */
     private static Object dateTime(JsonNode node, String path, List<FieldViolation> violations) {
-        if (!node.isString() || !DATETIME_TEXT.matcher(node.stringValue()).matches()) {
+        if (!node.isString()) {
             return invalid(path, FieldErrorCode.INVALID_FORMAT, violations);
         }
-        try {
-            return Instant.parse(node.stringValue());
-        } catch (DateTimeParseException e) {
-            return invalid(path, FieldErrorCode.INVALID_FORMAT, violations);
-        }
+        return accepted(DateTimeTexts.utcDateTime(node.stringValue()), path, violations);
+    }
+
+    private static Object accepted(DateTimeTexts.Parsed<?> parsed, String path, List<FieldViolation> violations) {
+        return parsed.isAccepted() ? parsed.value() : invalid(path, parsed.violation(), violations);
     }
 
     private static Object uuid(JsonNode node, String path, List<FieldViolation> violations) {

@@ -23,8 +23,8 @@ import tools.jackson.databind.node.NullNode;
 
 /**
  * 사용자 정의 필드 값의 형식 검사(400)와 변환 — 계약 {@code *CustomFieldValueInput}·D-021b(NUMBER 정밀도)·D-048 A-19(DATETIME
- * 소수 초)·TS-13 의 400 사례. 오류 위치(D-060): 프로젝트 접근 확인 전의 판정이라 {@code customFieldValues.<제출한 fieldId>},
- * {@code fieldId} 가 없으면 배열 경로 {@code customFieldValues[<i>].fieldId}.
+ * 소수 초)·D-063(DATE·DATETIME 범위·실재하지 않는 시각)·TS-13 의 400 사례. 오류 위치(D-060): 프로젝트 접근 확인 전의 판정이라
+ * {@code customFieldValues.<제출한 fieldId>}, {@code fieldId} 가 없으면 배열 경로 {@code customFieldValues[<i>].fieldId}.
  */
 class CustomFieldValueInputsTest {
 
@@ -139,6 +139,36 @@ class CustomFieldValueInputsTest {
         assertRejected(input(CustomFieldType.TEXT, NODES.stringNode("　\n")), FieldErrorCode.REQUIRED);
         assertThat(single(input(CustomFieldType.DATETIME, NODES.stringNode("2026-10-25T15:30:00Z"))))
                 .isEqualTo(Instant.parse("2026-10-25T15:30:00Z"));
+    }
+
+    /**
+     * D-063 P4-S-02·TS-13: DATE·DATETIME 은 1000-01-01 ~ 9999-12-31(시각은 {@code 23:59:59.999999Z} 까지) — 밖이면
+     * {@code OUT_OF_RANGE}, 실재하지 않는 시각(윤초 {@code :60}·{@code 24:00} — {@code Instant.parse} 가 접던 값)·5자리 연도·7자리 소수
+     * 초는 {@code INVALID_FORMAT}(형식이 범위보다 먼저). 받는 경계값은 그대로의 값이다. 위치는 제출한 fieldId(D-060).
+     */
+    @Test
+    void dateAndDateTimeValuesMustBeStorableAsWritten() {
+        assertThat(single(input(CustomFieldType.DATE, NODES.stringNode("1000-01-01")))).isEqualTo(LocalDate.of(1000, 1, 1));
+        assertThat(single(input(CustomFieldType.DATE, NODES.stringNode("9999-12-31"))))
+                .isEqualTo(LocalDate.of(9999, 12, 31));
+        assertThat(single(input(CustomFieldType.DATETIME, NODES.stringNode("1000-01-01T00:00:00Z"))))
+                .isEqualTo(Instant.parse("1000-01-01T00:00:00Z"));
+        assertThat(single(input(CustomFieldType.DATETIME, NODES.stringNode("9999-12-31T23:59:59.999999Z"))))
+                .isEqualTo(Instant.parse("9999-12-31T23:59:59.999999Z"));
+        for (String date : List.of("0999-12-31", "0000-01-01")) {
+            assertRejected(input(CustomFieldType.DATE, NODES.stringNode(date)), FieldErrorCode.OUT_OF_RANGE);
+        }
+        for (String date : List.of("10000-01-01", "+10000-01-01", "-0001-01-01", "2026-10-31T00:00:00Z")) {
+            assertRejected(input(CustomFieldType.DATE, NODES.stringNode(date)), FieldErrorCode.INVALID_FORMAT);
+        }
+        for (String dateTime : List.of("0999-12-31T23:59:59.999999Z", "0000-01-01T00:00:00Z")) {
+            assertRejected(input(CustomFieldType.DATETIME, NODES.stringNode(dateTime)), FieldErrorCode.OUT_OF_RANGE);
+        }
+        for (String dateTime : List.of("2026-12-31T23:59:60Z", "2026-06-30T23:59:60.5Z", "2026-12-31T24:00:00Z",
+                "9999-12-31T23:59:59.9999999Z", "0999-12-31T23:59:59.9999999Z", "10000-01-01T00:00:00Z")) {
+            assertRejected(input(CustomFieldType.DATETIME, NODES.stringNode(dateTime)), FieldErrorCode.INVALID_FORMAT);
+        }
+        assertRejected(input(CustomFieldType.DATE, NODES.numberNode(20261031)), FieldErrorCode.INVALID_FORMAT);
     }
 
     /**

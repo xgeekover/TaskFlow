@@ -178,6 +178,19 @@ final class SecurityWorld {
         }
     }
 
+    /**
+     * problem 의 {@code fieldErrors[*].field} — problem 이 아니면(우회가 성공해 2xx 가 온 경우 등) 빈 목록. 단언이 JsonPath 예외가 아니라
+     * "기대 위치 ↔ 실제 없음" 으로 실패하게 한다(P4-T05).
+     */
+    static List<String> fieldErrorPaths(ApiResponse response) {
+        return response.code() == null ? List.of() : response.json("$.fieldErrors[*].field");
+    }
+
+    /** problem 의 {@code fieldErrors[*].code} — problem 이 아니면 빈 목록({@link #fieldErrorPaths} 와 같은 이유). */
+    static List<String> fieldErrorCodes(ApiResponse response) {
+        return response.code() == null ? List.of() : response.json("$.fieldErrors[*].code");
+    }
+
     /** 이메일이 계약상 허용되지 않는 응답(UserSummary 만 쓰는 표현)에 이메일이 없다(계약 UserSummary — 가설 12). */
     static void assertNoEmails(String label, ApiResponse response) {
         assertThat(response.body()).as("%s — 이 표현에는 이메일이 없어야 한다", label).doesNotContain("@example.com");

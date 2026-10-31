@@ -84,8 +84,21 @@ public class TestSupportController {
             @AssertTrue Boolean accepted) {
     }
 
+    /**
+     * 전역 JSON 입력 규칙(D-063 — 스칼라 강제 변환 금지, {@code LocalDate} 형식·범위)을 대상 타입마다 확인하는 DTO. 모두 nullable 이라
+     * 생략·null 은 받는다 — 받은 값을 그대로 돌려줘 값이 바뀌지 않았음을 확인한다.
+     */
+    public record ScalarsRequest(Long count, Integer position, Boolean flag, String text, Color color, LocalDate day,
+            BigDecimal amount, List<Long> numbers, List<String> words, @Valid NestedRequest nested) {
+    }
+
     @PostMapping("/validation")
     CreateRequest validate(@Valid @RequestBody CreateRequest request) {
+        return request;
+    }
+
+    @PostMapping("/scalars")
+    ScalarsRequest scalars(@Valid @RequestBody ScalarsRequest request) {
         return request;
     }
 

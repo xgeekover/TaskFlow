@@ -221,3 +221,128 @@ worktree 안에서 한 번에 하나씩 최소 변경 → 해당 클래스만 �
 | (하네스) | `INNODB_TRX` 100ms 캐시 때문에 50ms 폴링은 대기 진입을 놓칠 수 있음 → 공용 `support/LockWaits`(조회 간격 > 100ms)로 통합, `migration.DepthGuardConcurrencyTest` 도 사용 | 0~90ms 간격은 대기를 못 보고 120·200ms 는 첫 조회에서 봄(실측) |
 
 Phase 3 게이트 시점 결과(Queen 재실행): 백엔드 `./gradlew clean build` **823 테스트 통과**(보안 부정 테스트 매트릭스 + P3-FIX-B2 의 E-17 실패 주입 원자성 6 — 500 본문에 트리거 카나리·SQL·예외가 없음(V-09) 포함 — 과 E-19 N+1 SQL 수 6), 프런트 333 테스트, E2E 18 연속 2회 통과(axe serious/critical 0). Java 의존성 취약점 점검은 여전히 **미검증**, `npm audit --omit=dev --audit-level=high` 0.
+
+---
+
+# Phase 4 (P4-T05) — 워크플로·사용자 정의 필드 (반증형)
+
+> 작성: security-reviewer (P4-T05) · 2026-10-31 · 기준 커밋 `f5b6d8c`(P4-T01 `9218b1d` + P4-T02 `a31957a` 통합 — main 은 그 뒤 프런트·문서만 바뀌었고 `apps/api/src/main`·의존성 파일 diff 0 을 확인) · 방식: 반증("뚫어 보자") — `.claude/skills/taskflow-security-review`.
+> 근거 결정: D-010, D-012·D-012a, D-013·D-013a, D-015·D-015a, D-019, D-021, D-027, D-042, D-046, D-048 A-07·A-16·A-19, D-049, D-050, D-052, D-059~D-062, ADR-004, ADR-011 §3.4.
+> 운영 코드는 고치지 않았다(가드 깨뜨려 보기 20건의 임시 변경은 모두 원복 — 대상 9개 파일 sha1 일치, `GUARD-BREAK` 0, `git diff -- apps/api/src/main` 비어 있음). 구현 작업자의 `WorkflowStatusAccessSecurityTest`(45)·`CustomFieldAccessSecurityTest`(69)는 믿지 않고, 덮지 않은 대상 상태·우회 경로를 새 클래스 4개로 쳤다(두 매트릭스는 손대지 않음).
+> 앞 절의 수용된 위험(S-02·S-03·P3-S-02)은 다시 보고하지 않는다 — 같은 성격이 새 엔드포인트에 있으면 "관찰"에 적는다.
+
+## P4-1. 검토 범위 — Phase 4 의 13개 오퍼레이션 + Task 변경 경로
+
+| 묶음 | 오퍼레이션 (필요한 역할 — 계약 설명·D-013·D-039) |
+|---|---|
+| workflow (5) | `createWorkflowStatus`·`replaceWorkflowTransitions`(프로젝트 경로, 유효 MANAGER) · `updateWorkflowStatus`·`archiveWorkflowStatus`(**경로에 프로젝트 없음** `/workflow-statuses/{id}` — 상태의 프로젝트로 판정, 유효 MANAGER) · `getWorkflowTransitions`(읽기) |
+| customfield (8) | `listCustomFields`(읽기) · `createCustomField`(유효 MANAGER) · `updateCustomField`·`archiveCustomField`·`restoreCustomField`·`createCustomFieldOption`(`/custom-fields/{id}`) · `updateCustomFieldOption`·`archiveCustomFieldOption`(`/custom-field-options/{id}`) — 경로에 프로젝트 없음, 유효 MANAGER |
+| task (Phase 4 변경) | `createTask`·`updateTask` 의 `customFieldValues`(MEMBER 이상 — 해석·유형·옵션(D-062)·USER·필수), `updateTask` 의 상태 변경(`TransitionPolicy` — `TRANSITION_NOT_ALLOWED`), `getTask`·`listTasks` 응답의 활성 필드 값·USER 의 `user` 표시 |
+
+코드 검토: `workflow/**`(`WorkflowStatusService`·`WorkflowTransitionService`·`TransitionPolicy`·`WorkflowQueryService`·JDBC 2·요청 DTO), `customfield/**`(`CustomFieldDefinitionService`·`CustomFieldValueService`·`CustomFieldValueQuery`·`CustomFieldSettings`·JDBC 2·요청 DTO), `project/application/ProjectSettings*`, task 의 `TaskService`(전환 검사)·`TaskStatusArchivingHandler`·`CustomFieldUserLookupProvider`·`TaskViewAssembler`·`CustomFieldValueInputs`·`TaskRequests.ExactJsonValueDeserializer`, 스키마 V4·V5(`task_activities`)·V6(값 테이블 8종 복합 FK), 전역 Jackson 설정·`UuidFormatConfiguration`·`GlobalExceptionHandler`.
+
+## P4-2. 가설별 판정
+
+| # | 가설 (반증 시도) | 판정 | 근거(테스트) |
+|---|---|---|---|
+| 1 | IDOR — 경로에 프로젝트가 없는 쓰기 8종이 OTHER·NONMEM 에게 대상 상태(활성·보관된 상태/필드/옵션·보관된 필드 안의 옵션·**보관된 프로젝트**의 엔터티)와 무관하게 무작위 UUID 와 problem 필드 단위로 같은 404, 다른 종류 엔터티의 ID·Task ID 도 같음, 본문에 이름·키·라벨 없음, 부작용 없음 | **결함 없음** | `WorkflowCustomFieldIdorSecurityTest#pathlessSettingsEntitiesAreHiddenInEveryStateExactlyLikeRandomIds`(8 오퍼레이션 × 6 대상 × 2 행위자 = 96 셀). 보관된 프로젝트의 프로젝트 범위 6종(읽기 3·쓰기 3)도 같음(`#archivedProjectSettingsAreHiddenFromOutsidersAndFrozenForEveryone`). 다층 방어: `locate` 를 부숴도 `requireRole` 이 404 를 유지하지만 `detail` 이 "Project was not found." 로 달라져(존재 오라클) **필드 단위 본문 비교가 잡는다**(G1·G2) |
+| 2 | 역할·판정 순서 — 쓰기 MANAGER 만, 읽기 구성원 모두, 암묵적 MANAGER 경계, 404 → 403 → 409 가 존재·보관 여부를 흘리지 않음 | **결함 없음** | 기존 매트릭스(VIEWER·MEMBER 403, MANAGER·WS_ADMIN·WS_OWNER 2xx) + 새 셀: 보관된 엔터티·보관된 프로젝트에서도 VIEWER·MEMBER 는 **403 이 먼저**(보관 여부를 보기 전), MANAGER·WS_OWNER 는 보관 프로젝트의 대상에 **409 `PROJECT_ARCHIVED` 가 먼저**(보관된 필드·상태여도, 멱등 보관이어도, `TEXT` 필드에 옵션 추가여도 — G5). 암묵적 MANAGER: 워크스페이스 ADMIN → 쓰기 201 → MEMBER 강등 직후 같은 세션 404 → 명시적 VIEWER 추가 403 → ADMIN 복귀 시 명시 VIEWER 여도 201(D-013 "또는" — `#implicitManagerRightsFollowTheWorkspaceRoleOnTheVeryNextRequest`, G4) |
+| 3 | 교차 프로젝트 참조 — 남의 상태(Task 상태·대체 상태·전환 규칙), 남의 필드·옵션·다른 필드의 옵션(Task 값) 거부, 남의 `fieldKey`·이름·라벨 비노출(D-050), DB 복합 FK 가 마지막 방어선으로 500 을 내는 경로 | **결함 없음 — 지금 코드에 500 경로 없음** | 상태: 기존 `foreignStatusReferencesFailExactlyLikeMissingOnes`·TS-04. 필드: 요청자가 **읽을 수 있는** 같은 워크스페이스 프로젝트의 필드·외부 필드·없는 ID 를 정의 유형에 맞춘 값·틀린 유형·형식 오류로 생성·수정 모두 — 단계(400 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT`)와 problem 이 같고 다른 것은 위치의 제출 ID 뿐(**유형 오라클 없음**), 본문의 남의 키·이름·라벨 0, 값 행 0(`CustomFieldValueAttackSecurityTest#foreignFieldIdsAreIndistinguishableFromRandomIdsAtEveryStage`, 24 셀). "P4-T02 가드 G2 가 500" 보고 확인: 앱 판정(해석의 프로젝트 범위·유형 일치·옵션 소속·USER 구성원)을 하나라도 빼면 복합 FK `(project_id, field_id, field_type)`·`(field_id, option_id)`·`(project_id, user_id)` 가 거부해 **500** 이 된다(G6b·G7·G8·G9 에서 실측) — 판정이 있는 지금은 모두 422. 경쟁: 필드 정의 쓰기 = 프로젝트 행 X, 값 쓰기 = 프로젝트 행 S 로 직렬화. 옵션 보관 ↔ 그 옵션 선택은 D-062 수용대로 잠그지 않지만 옵션은 지우지 않으므로 FK 실패가 없다(코드 검토) |
+| 4 | USER 값 — 비구성원·다른 워크스페이스·제거된 구성원·VIEWER(계약대로)·응답 `user` 누출 | **결함 없음** | VIEWER 허용(계약 "명시적 구성원, 역할 무관"), `user` = `{id, displayName}` 뿐 — 수정 응답·상세·목록에 이메일 0. 다른 프로젝트의 구성원·외부인·암묵적 MANAGER·없는 ID → 같은 problem 의 422 `CUSTOM_FIELD_VALUE_INVALID`. 제거된 구성원: 값이 지워지고 이름이 응답에 남지 않으며 다시 지정하면 없는 사용자와 같은 422(`#userValuesAcceptOnlyCurrentExplicitMembersAndRevealNoMoreThanAName`, G8) |
+| 5 | 대량 할당·불변 필드 | **결함 없음** | 기존(`fieldKey`·`fieldType`·`category`·`projectId`·`archived(At)`·`id`·`createdAt`·`fieldId`) + 새로: DTO 내부 표시 `colorSent`·`settings.multilineSent`·`settings.decimalPlacesSent`·`customFieldValues[i].valueSent`, `settings.foo`, 필드 수정의 `options`, 값 항목의 `fieldKey`·`projectId`·`user`·`taskId` → 모두 400 `UNKNOWN_FIELD`(바인딩되지 않음 — `ScalarCoercionSecurityTest#internalFlagsUnknownSettingsAndEmptyStringsNeverBindOrAnswer500`·`CustomFieldValueAttackSecurityTest#typeConfusion…`, G20). 상태 수정 `isDefault: false` → 400 `INVALID_VALUE`, `isDefault: ""` → 400 `REQUIRED` |
+| 6 | 보관 옵션 유예(D-062) 우회 — 판정 근거가 서버 저장 값인지 | **결함 없음** | 근거는 **그 Task·그 필드의 지금 저장 값**뿐(`currentValues(taskId)` — Task 행 잠금 뒤 읽음): 다른 Task 가 가진 것(SINGLE·MULTI), 같은 Task 의 다른 필드가 가진 것(SINGLE → SINGLE, MULTI → SINGLE), 가진 것 + 안 가진 보관 옵션 섞기, 새 Task 생성, 지운 뒤 다시 고르기(활동 이력은 근거 아님) → 모두 422 `CUSTOM_FIELD_OPTION_INVALID`·저장 0(`#archivedOptionGraceRestsOnlyOnWhatThisTaskAndFieldStoreNow`, G6·G6b) |
+| 7 | 입력 강제 변환(D-062 남긴 것 1) — 타입 혼동으로 검증 우회·500 | **P4-S-01 (LOW, CONFIRMED)** — 계약 이탈, 우회·500 없음 | 아래 P4-3. 사용자 정의 필드 **값**(NUMBER·BOOLEAN·DATE·선택형)은 `JsonNode` 유형 검사라 강제 변환이 없다(`"5"`·`"true"`·`1`·숫자 날짜·숫자 옵션 → 400 `INVALID_FORMAT`). 빈 문자열은 null 로 바뀌지만 `@JsonSetter(nulls = FAIL)` 이 걸려 400 `REQUIRED` — 처음 의심한 `settings.multiline: ""` → `CustomFieldSettings.Patch` 생성자 `IllegalArgumentException` → 500 경로는 **반증됨**(인증한 아무 사용자·없는 프로젝트로도 400 — `#internalFlags…`). 단 그 500 을 막는 것은 `SettingsInput.setMultiline` 의 `@JsonSetter(nulls = FAIL)` 하나뿐이다 — 지우면 비구성원·외부인이 없는 프로젝트 ID 로 500 을 낸다(G19) — 이제 테스트가 지킨다 |
+| 8 | 원자성·잠금 — 상태 보관 이동·필드 정의 쓰기의 부분 반영, 무한 대기·교착 → 500 | **결함 없음**(교착은 분석만 — 부하 재현 안 함, P4-8) | E-17 실패 주입 7종 신규: 처음 옵션 포함 필드 생성(형제 위치 먼저 밀기), 필드 보관 + **감사 기록 실패**(감사 없는 보관 없음), 필드 이동의 형제 다시 매기기, 옵션 보관의 다시 매기기, 전환 규칙 교체(삭제 뒤 두 번째 INSERT), 기본 상태 전환(이전 기본 해제 뒤 지정), 기본 상태 생성 — 모두 아무것도 남지 않음 + 500 본문 은닉(`SettingsWriteAtomicitySecurityTest`, G10~G16). 기존 상태 보관 E-17 3종은 바깥 서비스를 부수면 2종 빨강, 이벤트 구독자(`MANDATORY`) 안의 실패 1종은 참여 프록시가 트랜잭션을 롤백 전용으로 표시해 여전히 원자적(G18 — 다층 방어, 약점 아님). 교착: 설정 쓰기 = 프로젝트 X(상태·정의) 또는 프로젝트 S + 필드 X(옵션), 값 쓰기 = 프로젝트 S + 자기 Task X + FK 의 부모 S 잠금이고, 값 INSERT 의 FK 검사는 보조 인덱스 순서상 `custom_field_definitions` 가 `custom_field_options` 보다 먼저라(소스 기준 추정 — 실측 아님) 순환을 찾지 못했다 |
+| 9 | 오류 본문·로그 | **결함 없음** | 가드 깨뜨려 보기·E-17 에서 본 500 전부 `INTERNAL_ERROR` + 고정 문장 + `traceId` 뿐(카나리·SQL·예외·패키지 0 — `FailureTrigger.assertConcealedFailure`·`SecurityWorld.assertNoInternals`). Phase 4 모듈(workflow·customfield·task)에 로그 출력 없음, 감사 `details` 는 `fieldKey` 뿐 |
+| 10 | 의존성 | **Phase 4 변경 없음** | P4-7 |
+| 11 | CSRF — 실재 대상(기존 교차 검사는 없는 ID 로만 본다) | **결함 없음** | 실재 대상에 Phase 4 쓰기 11종 + 값을 쓰는 Task 쓰기 2종을 헤더 없이·`?_csrf=<token>` 쿼리로만 → 403 `CSRF_INVALID`·부작용 0, 헤더를 붙인 대조군은 200(`#tokenlessOrParameterTokenWritesOnRealTargetsAreRejectedAndChangeNothing`, G3) |
+| 12 | 값의 경계 입력 | **P4-S-02 (LOW, CONFIRMED)** + 나머지 결함 없음 | DATETIME 연도 `0000`·윤초 `:60` 이 오류 없이 다른 값으로 저장(P4-3). 그 밖(임시 탐색 실측, 커밋하지 않음): `1e±2147483648`·1,200자리 숫자 → 400 `MALFORMED_REQUEST`, `1E+999999999`·`1e-999999999`·소수 10자리 → 400 `OUT_OF_RANGE`, DATE `0000-01-01`·`9999-12-31` 왕복 동일, TEXT 의 NUL 왕복 동일. 5,000단 중첩 배열 값 → 400(커밋한 테스트) |
+
+## P4-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P4-S-01 | LOW | **CONFIRMED** (11/11 사례가 2xx) | `apps/api/src/main/resources/application.yml:27-35`(`spring.jackson` — 강제 변환 설정 없음 = Jackson 3 기본값). 전역이라 모든 요청 DTO(Phase 4: `workflow/presentation/rest/WorkflowRequests.java`·`customfield/presentation/rest/CustomFieldRequests.java`·`task/presentation/rest/TaskRequests.java` 의 `version`) | `security.ScalarCoercionSecurityTest#p4s01ScalarCoercionWidensTheContractTypes` (빨강 — 계약대로 400 을 단언한 채 둔다) | 계약이 integer·boolean·string·문자열 enum 으로 정한 요청 필드에 다른 JSON 유형을 보내면 처리된다: `version: "0"`·`version: 0.9`(→ 0, **버림**)·`position: 1.5`(→ 1)·`category: 2`(→ DONE, **enum 서수**)·`fieldType: 0`(→ TEXT)·`required: 1`·`required: "true"`·`name: 123`(→ "123")·`decimalPlaces: 3.7`(→ 3)·`enforceTransitions: "true"`·Task `version: "0"`. 테스트 전략 TS-09("문자열·소수 → `INVALID_FORMAT`")와 계약 요청 스키마 위반. **보안 영향은 없다**: 변환된 값에도 권한·도메인 판정이 그대로 걸리고(DONE 을 `isDefault: 1` 로 기본 지정 422, ADMIN 의 `role: 0`(OWNER) 부여 403, MEMBER 의 서수 자기 승격 403), 사용자 정의 필드 값은 강제 변환이 없다(녹색 가드 `#coercionNeverWidensWhatTheServerAllows`, G17). 남는 위험: enum 서수가 Java 선언 순서에 묶여(예: `addWorkspaceMember` 의 `role: 0` 은 요청 enum 의 첫 값 ADMIN 으로 201 — 실측) 리팩터링이 조용히 의미를 바꿀 수 있고, 소수 버림으로 클라이언트 버그가 다른 `version` 과 맞을 수 있다 | 전역으로 스칼라 강제 변환·소수 → 정수·enum 서수를 끈다(Jackson 3 의 `ALLOW_COERCION_OF_SCALARS`·`ACCEPT_FLOAT_AS_INT`·enum 숫자 거부, 또는 `CoercionConfig` — 정확한 3.x 이름·Boot 4 속성은 수정 작업자가 확인). 프런트는 계약 유형만 보내므로 영향이 없을 것으로 보나 **전체 테스트·E2E 로 확인 필요**. 받아들이기로 하면 TS-09 문구·재현 테스트를 함께 정리(Queen 결정) | backend (shared — 전역 설정) |
+| P4-S-02 | LOW | **CONFIRMED** (2/2) | `apps/api/src/main/java/com/taskflow/task/presentation/rest/CustomFieldValueInputs.java:46-47`(`DATETIME_TEXT` — 연도 `0000`·초 `60` 허용), `:173-182`(`Instant.parse` 가 `:60` 을 `:59` 로 접음), `apps/api/src/main/java/com/taskflow/shared/infrastructure/persistence/JdbcValues.java:33`(`utc` → Connector/J 의 `LocalDateTime` 바인딩이 연도 0 을 `0001-01-01` 로 저장) | `security.CustomFieldValueAttackSecurityTest#p4s02DateTimeValuesAreNeverSilentlyChanged` (빨강 — "400 이거나 왕복 값이 같다" 를 단언) | DATETIME 필드에 `0000-01-01T00:00:00Z` → 201, 저장·응답 `0001-01-01T00:00:00Z`. `2026-12-31T23:59:60Z` → 201, 저장·응답 `2026-12-31T23:59:59Z`. 둘 다 계약 입력(RFC 3339 `date-time` + 계약 패턴)인데 서버가 **오류 없이 값을 바꾼다** — 계약 설명·D-048 A-19 의 "반올림·절삭하지 않고 거부" 원칙과 어긋난다. 권한 영향 없음(MEMBER 이상만 쓴다), 무결성(제출한 값 ≠ 저장 값) | 연도 범위(예: 0001~9999 또는 MariaDB 공식 1000~9999)와 초 ≤ 59 를 400 `VALIDATION_FAILED`(`INVALID_FORMAT`)로 막고 계약 `DateTimeCustomFieldValueInput` 설명에 범위를 적는다(계약 변경 → Queen 승인). DATE 는 `0000-01-01` 도 왕복 동일(실측)이라 해당 없음 | backend (task presentation · customfield) |
+
+CRITICAL·HIGH·MEDIUM 결함은 없다. **실패하는 테스트 2개 = 의도된 재현**(P4-S-01·P4-S-02) — 수정 라운드 뒤 녹색이 되어야 한다.
+
+### 관찰 (결함 아님 — 수용된 성격이거나 계약·결정대로)
+- **응답 시간 존재 오라클(P3-S-02 와 같은 성격 — D-059 수용)**: 경로에 프로젝트가 없는 엔드포인트의 "있지만 읽을 수 없는" 404 는 본문이 없는 ID 와 같지만(검증) 조회가 상태·필드 2회, 옵션 3회(`WorkflowStatusService.java:236`·`CustomFieldDefinitionService.java:364`, 옵션은 `:242`·`:281` 의 선조회 포함), 없는 ID 는 1회다. 재지 않음 — Phase 8 에서 P3-S-02 와 함께 판단.
+- **계약 설명이 낡음**: `UserCustomFieldValue.user` 설명 "나중에 프로젝트에서 빠진 사용자도 이름을 보여 줄 수 있게" 는 D-041 P-03(제거 시 USER 값 삭제)과 맞지 않는다 — 실제로는 값이 지워지고 이름이 남지 않는다(검증). 설명만 정정(Queen).
+- **암묵적 MANAGER 가 명시 VIEWER 를 이긴다**: 워크스페이스 OWNER·ADMIN 은 그 프로젝트의 명시 역할이 VIEWER 여도 설정을 쓸 수 있다(`ProjectPolicies.effectiveRole`) — D-013 "또는" 과 Phase 3 판정대로. 의도가 "명시 역할이 우선" 이라면 제품 결정이 필요하다(지금 테스트는 현 의미를 고정 — G4).
+- **옵션 보관 ↔ 그 옵션 선택 경쟁**(D-062 수용): 잠그지 않아 보관 옵션을 가리키는 값 1건이 생길 수 있지만 옵션은 지우지 않으므로 FK 실패·500 이 없다(코드 검토).
+- **긴 상태 보관**(D-061 남긴 것): Task 가 많은 상태 보관은 그동안 그 프로젝트의 쓰기를 프로젝트 행 잠금으로 멈추게 한다 — 서버의 잠금 대기 제한을 넘기면 기다리던 요청이 500 이 될 수 있다(재현 안 함, MANAGER 만 일으킬 수 있음). Phase 7 성능 시나리오 후보.
+
+## P4-4. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. 모든 응답이 `Client` 의 계약 검증(스키마·오퍼레이션별 오류 코드)을 거치고, 거부 뒤 DB 상태 불변·problem 의 내부 정보 없음을 함께 단언한다. 기존 두 매트릭스는 수정하지 않았고 `SecurityWorld` 에 null 안전 도우미 `fieldErrorPaths`·`fieldErrorCodes` 만 더했다(우회가 성공해 2xx 가 오면 JsonPath 예외가 아니라 "기대 위치 ↔ 실제 없음" 단언으로 실패하게). 값 경계 입력(지수·자릿수·DATE 범위·NUL)을 실측한 임시 탐색 클래스는 커밋하지 않았다(결과는 P4-2 #12 에 기록 — 바인딩·빈 문자열 실측은 `#internalFlags…` 로 정식 테스트가 됐다).
+
+| 클래스 | 내용 | 수 | 결과 |
+|---|---|---|---|
+| `WorkflowCustomFieldIdorSecurityTest` | 경로에 프로젝트가 없는 쓰기 8종 × 대상 상태(활성·보관·보관 필드의 옵션·보관 프로젝트) + 다른 종류 ID·Task ID × OTHER·NONMEM(무작위 UUID 와 필드 단위 동일), 같은 대상의 VIEWER·MEMBER 403·MANAGER·WS_OWNER 409 순서 / 보관 프로젝트의 프로젝트 범위 6종 / 실재 대상 CSRF 13종 × 2 / 암묵적 MANAGER 회수·복귀 | 4 | 4 통과 |
+| `CustomFieldValueAttackSecurityTest` | D-062 우회 6경로 + 이력 / 남의 필드 ID 3종 × 값 모양 4 × 생성·수정 / USER 값(VIEWER·낯선 사람 4·제거된 구성원) / 유형 혼동 11 × 2 + 위조 속성 5 + 깊은 중첩 / **P4-S-02 재현** | 5 | 4 통과 · **1 실패 = P4-S-02**(의도된 빨강) |
+| `SettingsWriteAtomicitySecurityTest` | E-17 실패 주입 7종(필드 생성·보관+감사·이동, 옵션 보관, 전환 규칙 교체, 기본 상태 전환·생성) — 부분 반영 0, 500 은닉 | 7 | 7 통과 |
+| `ScalarCoercionSecurityTest` | **P4-S-01 재현**(11 사례) / 강제 변환이 판정을 넓히지 않음(도메인·권한 4 + 값 엄격 5) / 바인딩 경계 — 내부 표시·모르는 설정 키·수정의 `options` 비바인딩, 빈 문자열 → 400 `REQUIRED`(500 아님, 외부인·없는 프로젝트 포함) | 3 | 2 통과 · **1 실패 = P4-S-01**(의도된 빨강) |
+
+기존 테스트와의 관계: OTHER·NONMEM 의 404 본문 동일성(활성 엔터티)·VIEWER/MEMBER 403·대량 할당 일부·남의 옵션/필드/USER 기본형은 두 매트릭스와 `customfield.CustomFieldValueIntegrationTest` 가 이미 덮는다 — 이번 클래스는 빈 곳(보관된 엔터티·보관 프로젝트·다른 종류 ID 의 은닉, 보관 프로젝트에서의 판정 순서, 실재 대상 CSRF, 암묵적 MANAGER 회수, D-062 우회, 읽을 수 있는 남의 필드의 단계별 동일성, 제거된 구성원, 유형 혼동의 FK 미도달, 정의 쓰기·전환 규칙·기본 상태의 E-17, 강제 변환)을 채웠다.
+
+## P4-5. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+worktree 안에서 최소 변경(표식 `// GUARD-BREAK Gn`) → 해당 테스트만 실행 → 기대한 단언에서 빨강 확인 → 즉시 원복. 끝에 대상 9개 파일(`WorkflowStatusService`·`WorkflowTransitionService`·`CustomFieldDefinitionService`·`CustomFieldValueService`·`JdbcCustomFieldRepository`·`SecurityConfiguration`·`ProjectPolicies`·`CustomFieldRequests`·`application.yml`)의 sha1 이 시작 전과 같음(`shasum -c` 9/9 OK), `GUARD-BREAK` 0, `git diff -- apps/api/src/main` 비어 있음, 최종 검증은 `./gradlew clean build`(같은 길이 패치 원복의 mtime 함정 회피). G10·G12~G16 은 같은 종류(`noRollbackFor`)를 한 번에 걸었다 — 각 테스트가 실패 단계에서 자기 대상 메서드 하나만 부르므로 빨강이 어느 가드인지 갈린다(손대지 않은 G11 대상 테스트는 그 실행에서 녹색).
+
+| # | 가드 (파일 — 무엇을 막는가) | 부순 방법 | 빨강이 된 테스트 | 실패 지점 = 기대? |
+|---|---|---|---|---|
+| G1 | `WorkflowStatusService.locate` — 상태의 프로젝트를 읽을 수 없으면 상태 404 | 접근 판정 무력화 | `pathlessSettings…` 16건 | 예 — 상태는 404 그대로(다층 방어 `requireRole`)지만 `detail` "Project was not found." → 본문 비교가 존재 오라클을 잡음 |
+| G2 | `CustomFieldDefinitionService.locate` — 필드·옵션 경로의 같은 판정 | 접근 판정 무력화 | `pathlessSettings…` 48건 | 예 — G1 과 같은 이유 |
+| G3 | `SecurityConfiguration` CSRF — 헤더 전용 토큰 | `ignoringRequestMatchers` 로 Phase 4 경로 제외 | `tokenless…` 52건(201·200 으로 반영) | 예 |
+| G4 | `ProjectPolicies.effectiveRole` — 워크스페이스 OWNER·ADMIN 의 암묵적 MANAGER(D-013) | 명시 역할을 먼저 반환 | `implicitManager…`(ADMIN + 명시 VIEWER 가 403) | 예 |
+| G5 | `CustomFieldDefinitionService.lockFieldForOptionWrite` — 옵션 쓰기의 보관 프로젝트 409 | `requireWritable` → `requireRole` | `pathlessSettings…` 11건(보관 프로젝트에 옵션 생성·수정 201·200) | 예 |
+| G6 | `CustomFieldValueService.requireSelectableOptions` — 활성 옵션만 새로 선택 | 보관 옵션도 선택 가능 | `archivedOptionGrace…` 10건(다른 Task·새 Task·섞기가 200) | 예 |
+| G6b | 같은 곳 — "이미 가진 옵션"은 **그 필드의** 저장 값만 | Task 의 모든 필드 값을 합침 | `archivedOptionGrace…` 다른 필드 2경로 → **500**(FK `(field_id, option_id)`) | 예 — 앱 판정이 없으면 FK 가 막고 500 |
+| G7 | `JdbcCustomFieldRepository.findForValues` — 필드 해석의 프로젝트 범위(D-050) | `project_id` 조건을 활성 필드에만 | `foreignFieldIds…` 27건(`TYPE_MISMATCH` 유형 오라클·`fieldKey` 경로·FK 500) | 예 |
+| G8 | `CustomFieldValueService.requireMembers` — USER 값은 명시적 구성원 | 판정 건너뜀 | `userValues…`·`typeConfusion…` → **500**(FK `(project_id, user_id) → project_members`) | 예 — "P4-T02 G2 → 500" 과 같은 모양 |
+| G9 | `CustomFieldValueService.requireMatchingTypes` — 제출 유형 = 정의 유형 | 판정 건너뜀 | `typeConfusion…` 16건 → 500(FK `(project_id, field_id, field_type)`) | 예 |
+| G10 | `CustomFieldDefinitionService.create` 트랜잭션 | `noRollbackFor = RuntimeException.class` | `creatingAField…`(형제 위치·필드·첫 옵션이 남음) | 예 — 상태 비교 단언 |
+| G11 | `CustomFieldDefinitionService.archive` — 감사가 같은 트랜잭션 | `recordIndependently` + 예외 삼킴 | `archivingAFieldNeverCommitsWithoutItsAuditRecord`(500 대신 200 — 감사 없는 보관) | 예 |
+| G12 | `CustomFieldDefinitionService.update` | `noRollbackFor` | `movingAField…` | 예 — 상태 비교 단언 |
+| G13 | `CustomFieldDefinitionService.archiveOption` | `noRollbackFor` | `archivingAnOption…` | 예 — 상태 비교 단언 |
+| G14 | `WorkflowTransitionService.replace` | `noRollbackFor` | `replacingTransitions…` | 예 — 상태 비교 단언 |
+| G15 | `WorkflowStatusService.update` | `noRollbackFor` | `switchingTheDefault…` | 예 — 상태 비교 단언 |
+| G16 | `WorkflowStatusService.create` | `noRollbackFor` | `creatingADefaultStatus…` | 예 — 상태 비교 단언 |
+| G17 | `WorkflowStatusService.update` — 저장된 DONE/CANCELLED 는 기본이 될 수 없음(422) | 판정 건너뜀 | `coercionNeverWidens…`(`isDefault: 1` → DB CHECK → 500) | 예 |
+| G18 | (기존 테스트 확인) `WorkflowStatusService.archive` | `noRollbackFor` | `workflow.WorkflowStatusArchiveIntegrationTest` E-17 3종 중 2종(상태 UPDATE·다시 매기기 실패) | 예 — 나머지 1종(이동한 Task 의 활동 이력 실패)은 `TaskStatusArchivingHandler`(`MANDATORY`) 프록시가 롤백 전용으로 표시해 여전히 되돌려짐(다층 방어 — 약점 아님) |
+| G19 | `CustomFieldRequests.SettingsInput.setMultiline` 의 `@JsonSetter(nulls = FAIL)` — 빈 문자열이 null 로 바뀐 값을 400 으로 | 애너테이션 제거 | `internalFlags…` 8건 → **500**(`Patch` 생성자 `IllegalArgumentException` — 외부인·없는 프로젝트 ID 포함) | 예 — 지금은 이 애너테이션 하나가 인증한 아무 사용자의 500 을 막는다 |
+| G20 | `application.yml` `fail-on-unknown-properties: true` — 내부 표시·모르는 키 바인딩 차단 | `false` | `internalFlags…` 15건(2xx 로 받아들여짐) | 예 |
+
+## P4-6. 실행 결과
+
+| 명령 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests '<새 클래스 4개>'` | 19 tests, 2 failures(P4-S-01·P4-S-02 — 의도된 빨강) |
+| 가드 깨뜨려 보기 20건(위 표) | 모두 기대한 단언에서 빨강 → 원복, sha1 9/9 OK, `GUARD-BREAK` 0 |
+| `cd apps/api && ./gradlew clean build` (원복 뒤 최종) | **1049 tests, 2 failures(P4-S-01·P4-S-02), 0 errors, 0 skipped**(101 스위트, 약 1분 6초) — 기준 1030 + 새 19. 의도된 빨강 외 실패 없음 → `BUILD FAILED`(의도된 2건 때문). ArchUnit·계약 드리프트·마이그레이션 포함 |
+| `cd apps/web && npm audit --omit=dev --audit-level=high` | found 0 vulnerabilities |
+| `cd apps/web && npm audit`(개발 의존성 포함) | 15 moderate — 모두 한 권고(`minimatch` < 11.0.1, GHSA-g3hv-75wg-m249, glob 패턴 증폭 DoS)가 eslint·typescript-eslint·@redocly/openapi-core 개발 도구로 퍼진 것. 운영 번들에 없음 |
+
+## P4-7. 의존성
+
+- Phase 4 는 의존성을 바꾸지 않았다(`26a42bb..f5b6d8c` 와 `f5b6d8c..main` 에서 `apps/api/build.gradle`·`apps/web/package.json`·`apps/web/package-lock.json` 변경 0).
+- 프런트 운영 의존성: `npm audit --omit=dev --audit-level=high` 0(2026-10-31).
+- 프런트 개발 의존성: Phase 3 시점 0 이던 전체 `npm audit` 가 이번에 **moderate 15**(권고 1개 — `minimatch` GHSA-g3hv-75wg-m249). 잠금 파일이 그대로이므로 그 사이 새로 공개된 권고다. 빌드 도구(eslint 계열)에만 있고 공격자가 glob 패턴을 넣을 경로가 없어 위험 낮음 — `npm audit fix --force` 는 typescript-eslint 를 깨는 변경이라 하지 않았다. 다음 의존성 갱신 때 eslint 계열 업데이트로 해소 권장(Queen 판단).
+- 백엔드(Java): 무료 SCA 도구를 실행하지 않음 → **미검증**(Phase 2·3 과 같음).
+
+## P4-8. 검증하지 못한 범위·남은 위험
+
+- **교착·잠금 대기의 부하 재현**: 옵션 쓰기(프로젝트 S + 필드 X + 옵션 X) ↔ 값 쓰기(프로젝트 S + FK 의 부모 S) ↔ 정의 쓰기(프로젝트 X)의 교착은 잠금 순서·FK 검사 순서 분석으로 순환을 찾지 못했지만 배리어 경쟁으로 재현하지 않았다(UNVERIFIED). 잠금 대기 제한 초과 → 500 도 재현 안 함.
+- **응답 시간 오라클**: 관찰 1 — 측정 안 함(P3-S-02 와 같이 Phase 8).
+- **TEXT 의 짝 없는 서로게이트(`\ud800`)**: 201 로 받는 것까지만 봤고 저장·왕복 값은 확인하지 않았다(드라이버의 UTF-8 인코딩이 다른 문자로 바꿀 것으로 추정 — 권한 영향 없음, UNVERIFIED).
+- **P4-S-01 의 수정 효과**: 권고한 전역 설정이 Boot 4·Jackson 3 에서 실제로 무엇을 거부하는지(다른 모듈 테스트·프런트 E2E 포함) 실행해 보지 않았다.
+- **JSON 요청 본문 크기 상한·쓰기 레이트 리밋**: Phase 3 과 같이 없음(Phase 8). Phase 4 쓰기(`replaceWorkflowTransitions` 1,000 항목, 처음 옵션 100, `customFieldValues` 50)는 개수 상한이 있어 문장 수가 묶인다.
+- Java 의존성 CVE·다중 인스턴스·세션 쿠키 심기는 Phase 2·3 과 같이 범위 밖/미검증.
+
+### Phase 5 이후 검토 제안
+1. P4-S-01·P4-S-02 수정 뒤 같은 재현 테스트로 회귀 확인. P4-S-01 을 전역 설정으로 고치면 Phase 2·3 오퍼레이션 전체에도 걸리므로 그때 `ScalarCoercionSecurityTest` 를 Phase 2·3 의 대표 필드(역할·우선순위·날짜)로 넓힌다.
+2. Phase 5 `changeTaskStatus`·칸반 이동·일괄 처리가 `TransitionPolicy.assertAllowed`(D-061 — 생성·보관 이동 외 우회 경로 없음)와 상태 행 공유 잠금(D-048 A-07)을 같은 순서로 지키는지 — `StatusArchiveRaceIntegrationTest` 의 결정적 방식(행을 잡아 두고 `LockWaits` 로 대기 확인)으로. 마일스톤 쓰기와 의존성 추가(D-022 — 프로젝트 행 배타 잠금)가 옵션·값 쓰기와 교착하지 않는지도.
+3. Phase 5 의 경로에 프로젝트가 없는 엔드포인트(`/milestones/{id}` 등)는 이번 `pathlessSettingsEntities…` 와 같은 "대상 상태 전부 × 무작위 UUID 필드 단위 비교" 로. 보드·타임라인·대시보드(Phase 7)의 사용자 정의 필드·상태 집계가 접근 불가 프로젝트를 섞지 않는지(TS-14).
+4. Phase 6 활동 이력 API(`listTaskActivities`)가 USER 값 스냅샷의 **제거된 구성원 이름**·보관된 필드의 `fieldKey`·이름을 누구에게 보여 주는지(계약·D-046 확인 필요 — 지금은 노출 경로 없음), D-062 남긴 것 (2)(NUMBER 지수 표기 재직렬화).

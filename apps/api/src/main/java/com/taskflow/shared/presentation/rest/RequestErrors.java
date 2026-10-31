@@ -2,6 +2,7 @@ package com.taskflow.shared.presentation.rest;
 
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.FieldErrorCode;
+import com.taskflow.shared.presentation.web.OutOfRangeValueException;
 import jakarta.validation.ConstraintViolation;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,8 +37,8 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DatabindException;
-import tools.jackson.databind.exc.InvalidFormatException;
 import tools.jackson.databind.exc.InvalidNullException;
 import tools.jackson.databind.exc.InvalidTypeIdException;
 import tools.jackson.databind.exc.MismatchedInputException;
@@ -52,9 +53,11 @@ import tools.jackson.databind.exc.ValueInstantiationException;
  *   <li>경로 변수의 형식·제약 위반(UUID 가 아닌 경로 ID 등) → 404 RESOURCE_NOT_FOUND, {@code fieldErrors} 없음 — 존재
  *       여부와 형식 정보를 드러내지 않는다(D-045).</li>
  *   <li>쿼리 파라미터의 누락·형식·제약 위반 → 400 VALIDATION_FAILED, {@code field} = HTTP 파라미터 이름.</li>
- *   <li>본문: 계약에 없는 속성 → UNKNOWN_FIELD, 타입·형식 불일치 → INVALID_FORMAT(enum 은 INVALID_VALUE), 제약 위반은
- *       {@link FieldErrorCodes} 표. 본문 자체를 해석할 수 없으면(깨진 JSON, 빈 본문, 뒤에 붙은 토큰, 최상위 타입 불일치)
- *       400 MALFORMED_REQUEST.</li>
+ *   <li>본문: 계약에 없는 속성 → UNKNOWN_FIELD, 타입·형식 불일치 → INVALID_FORMAT(enum 은 JSON 문자열이 허용 목록 밖일 때만
+ *       INVALID_VALUE — 숫자 서수 등 다른 JSON 유형은 INVALID_FORMAT), 형식은 맞지만 범위 밖({@link OutOfRangeValueException} —
+ *       날짜) → OUT_OF_RANGE, 제약 위반은 {@link FieldErrorCodes} 표. 강제 변환은 전역에서 꺼져 있어 계약과 다른 JSON 유형은 모두
+ *       여기서 INVALID_FORMAT 이 된다(D-063 — {@code shared.presentation.web.JsonInputConfiguration}). 본문 자체를 해석할 수
+ *       없으면(깨진 JSON, 빈 본문, 뒤에 붙은 토큰, 최상위 타입 불일치) 400 MALFORMED_REQUEST.</li>
  * </ul>
  *
  * <p>요청 DTO 규약: 필수 값은 primitive({@code int}) 대신 wrapper + {@code @NotNull}({@code Integer}) 로 둔다. Jackson 3 은
@@ -128,8 +131,10 @@ final class RequestErrors {
             FieldErrorCode code = switch (databind) {
                 case InvalidNullException e -> FieldErrorCode.REQUIRED;
                 case InvalidTypeIdException e -> FieldErrorCode.INVALID_VALUE;
-                case InvalidFormatException e -> FieldErrorCodes.forTypeMismatch(e.getTargetType());
-                case MismatchedInputException e -> FieldErrorCodes.forTypeMismatch(e.getTargetType());
+                // 형식은 맞지만 범위 밖(날짜 1000-01-01 ~ 9999-12-31 — D-063 P4-S-02)
+                case OutOfRangeValueException e -> FieldErrorCode.OUT_OF_RANGE;
+                // 강제 변환을 끈 Jackson 이 다른 JSON 유형을 거부한 것(D-063 P4-S-01)도 여기 — InvalidFormatException 포함
+                case MismatchedInputException e -> typeMismatch(e);
                 case ValueInstantiationException e -> FieldErrorCode.INVALID_VALUE;
                 default -> null;
             };
@@ -139,6 +144,19 @@ final class RequestErrors {
             }
         }
         return Classified.of(ErrorCode.MALFORMED_REQUEST);
+    }
+
+    /**
+     * 본문 값의 타입 불일치. enum 대상은 <b>JSON 문자열인데 허용 목록 밖</b>일 때만 {@code INVALID_VALUE} 이고, 숫자(서수)·불리언 같은
+     * 다른 JSON 유형이면 다른 타입과 같게 {@code INVALID_FORMAT} 이다(D-063 — {@code category: 2}). 따옴표 친 서수 {@code "2"} 는
+     * 문자열이므로 {@code INVALID_VALUE}.
+     */
+    private static FieldErrorCode typeMismatch(MismatchedInputException ex) {
+        Class<?> target = ex.getTargetType();
+        if (target != null && target.isEnum() && ex.getCurrentToken() != JsonToken.VALUE_STRING) {
+            return FieldErrorCode.INVALID_FORMAT;
+        }
+        return FieldErrorCodes.forTypeMismatch(target);
     }
 
     /** Jackson 참조 경로 → 계약 표기 {@code items[1].name}. 비면 null. */
