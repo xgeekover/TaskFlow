@@ -1,0 +1,220 @@
+package com.taskflow.shared.infrastructure.persistence;
+
+import static com.taskflow.support.api.ProjectWorld.addTeamMember;
+import static com.taskflow.support.api.ProjectWorld.addWorkspaceMember;
+import static com.taskflow.support.api.ProjectWorld.createProject;
+import static com.taskflow.support.api.ProjectWorld.createTeam;
+import static com.taskflow.support.api.ProjectWorld.createWorkspace;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.SqlStatementCounter;
+import com.taskflow.support.SqlStatementCounter.Measured;
+import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.TaskApi;
+import com.taskflow.support.api.TestApi;
+import com.taskflow.support.api.TestApi.RegisteredUser;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 목록 SQL 수가 결과 행 수에 비례하지 않는다 (NFR-124 "N+1 없음", 테스트 전략 E-19 — §12·§13.4). 같은 요청을 결과 20행·100행으로
+ * 보내고 요청 하나가 실행한 SQL 문장 수({@link SqlStatementCounter} — 요청 스레드 기준)가 같은지 본다. 인증·접근 판정처럼 요청마다
+ * 일정한 문장은 빼지 않는다 — 두 수에 똑같이 들어 있다. 행마다 붙는 정보(담당자 이름·상태·부모·하위 수·Task 집계·구성원 수)가
+ * 행마다 조회되면 100행 쪽이 커진다. 측정 전에 같은 요청을 한 번씩 보내 둔다(예열).
+ *
+ * <p>⚠ 세션 저장소(Spring Session JDBC, {@code SPRING_SESSION*})의 문장만은 비교에서 뺀다 — 행 수가 아니라 <b>응답 크기</b>에 따라
+ * 한 번 더 실행된다. 응답 본문이 버퍼(MockMvc 4KB, Tomcat 기본 8KB)를 넘으면 {@code SessionRepositoryFilter} 가 응답 확정 시점에
+ * 세션을 먼저 저장하고(요청 세션 캐시를 비운다) 필터 끝에서 한 번 더 커밋하며 요청 세션을 다시 읽는다(세션 SELECT +1). 실측: 20행
+ * 응답이 4KB 미만인 구성원 목록 셋에서 100행 쪽만 세션 SELECT 가 2번(나머지 목록은 20행부터 4KB 를 넘어 둘 다 2번). 행이 더 늘어도
+ * +1 에서 멈추므로 N+1 이 아니다. 출력에는 세션 문장을 포함한 전체 수도 함께 남긴다.
+ *
+ * <p>페이지가 있는 목록({@code listProjects}·{@code listTasks}·{@code listWorkspaceMembers})은 101건 이상인 같은 범위를
+ * {@code size=20}·{@code size=100} 으로, 페이지 없는 목록({@code listProjectMembers}·{@code listTeams}·{@code listTeamMembers})은 20건·
+ * 100건인 두 범위로 잰다. 픽스처는 공개 API 로 만든다(DI-4 — 사용자 101명·팀 120개·프로젝트 100개·Task 110개, 클래스당 한 번).
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Tag("NFR-124")
+class ListSqlStatementCountIntegrationTest extends IntegrationTest {
+
+    private static final int FEW = 20;
+    private static final int MANY = 100;
+    private static final int TASKS = 110;
+    private static final int MEMBER_ADDS_PER_ACTOR = 30;
+
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    private RegisteredUser owner;
+    private RegisteredUser lead;
+    private String workspace;
+    private String smallWorkspace;
+    private String bigTeam;
+    private String smallTeam;
+    private String bigProject;
+    private String smallProject;
+
+    /**
+     * 워크스페이스 W: OWNER + ADMIN 3명·MEMBER 97명(구성원 101), 팀 100개(그중 "팀 100" 은 100명·"팀 20" 은 20명), 프로젝트 100개(그중
+     * "프로젝트 100" 은 구성원 100명·Task 110개 — 담당자·참여자·상태 둘·우선순위 둘·마감일·하위 Task 10개, "프로젝트 20" 은 구성원
+     * 20명, 열 개 중 하나에 Task 1개). 워크스페이스 W20: 팀 20개.
+     */
+    @BeforeAll
+    void createCrowd() {
+        TestApi api = new TestApi(mockMvc);
+        owner = api.register("crowd-owner");
+        workspace = createWorkspace(owner, "군중 W");
+        List<RegisteredUser> people = IntStream.range(0, MANY)
+                .mapToObj(i -> api.register("crowd", "ko", "군중 %03d".formatted(i))).toList();
+        // 레이트 리밋 member-add:actor 는 행위자당 10분에 30회(D-047 기본값 그대로) — 행위자를 나눈다(DI-7): OWNER 가 처음 30명(그중
+        // 셋은 ADMIN)을, 그 ADMIN 셋이 나머지를 30명씩 추가한다.
+        List<RegisteredUser> adders = List.of(owner, people.get(0), people.get(1), people.get(2));
+        for (int i = 0; i < MANY; i++) {
+            addWorkspaceMember(adders.get(i / MEMBER_ADDS_PER_ACTOR), workspace, people.get(i), i < 3 ? "ADMIN" : "MEMBER");
+        }
+
+        bigTeam = createTeam(owner, workspace, "팀 100");
+        smallTeam = createTeam(owner, workspace, "팀 20");
+        for (int i = 2; i < MANY; i++) {
+            createTeam(owner, workspace, "팀 %03d".formatted(i));
+        }
+        people.forEach(person -> addTeamMember(owner, bigTeam, person));
+        people.subList(0, FEW).forEach(person -> addTeamMember(owner, smallTeam, person));
+        smallWorkspace = createWorkspace(owner, "군중 W20");
+        for (int i = 0; i < FEW; i++) {
+            createTeam(owner, smallWorkspace, "작은 팀 %02d".formatted(i));
+        }
+
+        lead = people.getFirst();
+        bigProject = createProject(lead, workspace, "프로젝트 100");
+        smallProject = createProject(lead, workspace, "프로젝트 20");
+        addFromTeam(bigProject, bigTeam);
+        addFromTeam(smallProject, smallTeam);
+        for (int i = 2; i < MANY; i++) {
+            String project = createProject(owner, workspace, "프로젝트 %03d".formatted(i));
+            if (i % 10 == 0) {
+                TaskApi.createTask(owner, project, "집계용 Task");
+            }
+        }
+        createTasks(people);
+    }
+
+    @Test
+    void listProjectsWithTaskCounts() throws Exception {
+        String path = "/api/v1/projects?workspaceId=" + workspace;
+        assertConstant("listProjects (taskCounts)", owner, path + "&size=" + FEW, path + "&size=" + MANY);
+        assertConstant("listProjects (sort=dueDate,desc)", owner, path + "&sort=dueDate,desc&size=" + FEW,
+                path + "&sort=dueDate,desc&size=" + MANY);
+    }
+
+    @Test
+    void listTasks() throws Exception {
+        String path = "/api/v1/projects/" + bigProject + "/tasks?";
+        assertConstant("listTasks (기본 정렬)", lead, path + "size=" + FEW, path + "size=" + MANY);
+        String filtered = path + "priority=HIGH&priority=LOW&statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS"
+                + "&q=crowd&sort=dueDate,asc&sort=title,desc&size=";
+        assertConstant("listTasks (필터 4종 + q + 정렬 2키)", lead, filtered + FEW, filtered + MANY);
+    }
+
+    @Test
+    void listProjectMembers() throws Exception {
+        assertConstant("listProjectMembers", lead, "/api/v1/projects/" + smallProject + "/members",
+                "/api/v1/projects/" + bigProject + "/members");
+    }
+
+    @Test
+    void listTeams() throws Exception {
+        assertConstant("listTeams (memberCount)", owner, "/api/v1/workspaces/" + smallWorkspace + "/teams",
+                "/api/v1/workspaces/" + workspace + "/teams");
+    }
+
+    @Test
+    void listTeamMembers() throws Exception {
+        assertConstant("listTeamMembers", owner, "/api/v1/teams/" + smallTeam + "/members",
+                "/api/v1/teams/" + bigTeam + "/members");
+    }
+
+    @Test
+    void listWorkspaceMembers() throws Exception {
+        String path = "/api/v1/workspaces/" + workspace + "/members?size=";
+        assertConstant("listWorkspaceMembers", owner, path + FEW, path + MANY);
+    }
+
+    // ── 측정 ───────────────────────────────────────────────────────────────────────
+
+    /** 결과 20행·100행 요청이 같은 수의 SQL(세션 저장소 문장 제외)을 실행한다 — 다르면 문장별 실행 횟수를 보여 준다. */
+    private void assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath)
+            throws Exception {
+        viewer.browser().get(fewPath).expectStatus(200);
+        viewer.browser().get(manyPath).expectStatus(200);
+        Measured<ApiResponse> few = SqlStatementCounter.measure(() -> viewer.browser().get(fewPath));
+        Measured<ApiResponse> many = SqlStatementCounter.measure(() -> viewer.browser().get(manyPath));
+        assertThat(few.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 20행").hasSize(FEW);
+        assertThat(many.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 100행").hasSize(MANY);
+        List<String> fewQueries = withoutSessionStore(few.statements());
+        List<String> manyQueries = withoutSessionStore(many.statements());
+        System.out.printf("E-19 %-36s 20행 %d문장(+세션 %d) · 100행 %d문장(+세션 %d) | 100행 순서: %s%n", operation,
+                fewQueries.size(), few.count() - fewQueries.size(), manyQueries.size(),
+                many.count() - manyQueries.size(), many.statements().stream().map(sql -> sql.substring(0,
+                        Math.min(sql.length(), 40))).toList());
+        assertThat(manyQueries).as("%s — SQL 수가 결과 행 수에 비례한다(N+1)%n20행: %s%n100행: %s", operation,
+                few.histogram(), many.histogram()).hasSameSizeAs(fewQueries);
+    }
+
+    /** 세션 저장소(Spring Session JDBC) 문장을 뺀다 — 응답 크기에 따라 흔들린다(클래스 설명). */
+    private static List<String> withoutSessionStore(List<String> statements) {
+        return statements.stream().filter(sql -> !sql.toUpperCase(Locale.ROOT).contains("SPRING_SESSION")).toList();
+    }
+
+    // ── 픽스처 ─────────────────────────────────────────────────────────────────────
+
+    private void addFromTeam(String project, String team) {
+        lead.browser().post("/api/v1/projects/" + project + "/members/from-team",
+                Map.of("teamId", team, "role", "MEMBER")).expectStatus(200);
+    }
+
+    /** 프로젝트 100 의 Task 110개 — 담당자·참여자 둘·상태(시작 전/진행 중)·우선순위(HIGH/LOW)·마감일(열에 하나는 없음)·하위 10. */
+    private void createTasks(List<RegisteredUser> people) {
+        Map<String, UUID> statuses = new LinkedHashMap<>();
+        jdbc.sql("SELECT id, category FROM workflow_statuses WHERE project_id = :p AND archived_at IS NULL ORDER BY position")
+                .param("p", UUID.fromString(bigProject))
+                .query((rs, rowNum) -> Map.entry(rs.getString("category"), JdbcValues.getUuid(rs, "id")))
+                .list()
+                .forEach(status -> statuses.putIfAbsent(status.getKey(), status.getValue()));
+        List<String> topLevel = new ArrayList<>();
+        for (int i = 0; i < TASKS; i++) {
+            Map<String, Object> fields = new LinkedHashMap<>();
+            fields.put("assigneeId", people.get(i % MANY).id().toString());
+            fields.put("participantIds", List.of(people.get((i + 1) % MANY).id().toString(),
+                    people.get((i + 2) % MANY).id().toString()));
+            fields.put("priority", i % 2 == 0 ? "HIGH" : "LOW");
+            fields.put("statusId", statuses.get(i % 2 == 0 ? "NOT_STARTED" : "IN_PROGRESS").toString());
+            if (i % 10 != 9) {
+                fields.put("dueDate", LocalDate.of(2026, 11, 1).plusDays(i % 30).toString());
+            }
+            if (i >= MANY) {
+                fields.put("parentTaskId", topLevel.get(i - MANY));
+            }
+            String id = TaskApi.createTask(lead, bigProject, "crowd-task-%03d".formatted(i), fields).json("$.id");
+            if (i < MANY) {
+                topLevel.add(id);
+            }
+        }
+    }
+}
