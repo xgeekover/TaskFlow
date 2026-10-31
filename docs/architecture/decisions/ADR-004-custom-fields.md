@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 날짜 | 2026-10-25 |
-| 근거 결정 | D-021(사용자 정의 필드), D-021a(활성 필드 50), D-021b(NUMBER 유효 15자리·소수 9자리), D-019(복합 FK), D-018(보관), D-009(version), D-035·D-041 P-08(`field_key` 는 `utf8mb4_nopad_bin`), D-041(P-03 USER 값 정리, P-07 복합 키 순서, C-04), D-044(값 변경 이력), D-046(값 테이블 소유 = customfield), D-048(A-16 오류 코드 경계, A-19 DATETIME 소수 초, A-23 옵션 100), D-049(`CUSTOM_FIELD_ARCHIVED` 409 · 보관된 필드에 값 쓰기 422 `CUSTOM_FIELD_NOT_IN_PROJECT`), D-050(필드 오류의 `field` 경로 — Q-18) |
+| 근거 결정 | D-021(사용자 정의 필드), D-021a(활성 필드 50), D-021b(NUMBER 유효 15자리·소수 9자리), D-019(복합 FK), D-018(보관), D-009(version), D-035·D-041 P-08(`field_key` 는 `utf8mb4_nopad_bin`), D-041(P-03 USER 값 정리, P-07 복합 키 순서, C-04), D-044(값 변경 이력), D-046(값 테이블 소유 = customfield), D-048(A-16 오류 코드 경계, A-19 DATETIME 소수 초, A-23 옵션 100), D-049(`CUSTOM_FIELD_ARCHIVED` 409 · 보관된 필드에 값 쓰기 422 `CUSTOM_FIELD_NOT_IN_PROJECT`), D-050(필드 오류의 `field` 경로 — Q-18), D-060(오류 위치의 정본), D-062(보관 옵션 판정·응답 순서·잠금) |
 | 관련 | ADR-002(모듈 경계), ADR-010(USER 값과 구성원), ADR-011(활동 이력 형식), `architecture-overview.md` §3·§4, `docs/database/schema-specification.md` §2.20~§2.29 |
-| 갱신 | 2026-10-25 P0-T08-ADR — 오류 코드·HTTP 상태를 계약(D-049)에, 컬럼 이름을 스키마 명세에 맞춤, 전체 Accepted |
+| 갱신 | 2026-10-25 P0-T08-ADR — 오류 코드·HTTP 상태를 계약(D-049)에, 컬럼 이름을 스키마 명세에 맞춤, 전체 Accepted · 2026-10-31 P4-T06 — §3.3 5 번 보관 옵션 판정(D-062), §3.4 MULTI_SELECT 응답 순서·§3.5 `apply` 인자 순서를 코드에 맞춤 |
 
 ## 1. 상태
 
@@ -70,10 +70,12 @@ Task 생성·수정의 사용자 정의 필드 부분은 이 순서로 검사한
 | 2 | 프로젝트·Task 보관 여부(바깥부터) | 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` |
 | 3 | `fieldId` 가 **이 프로젝트의 활성** 정의인가 — 프로젝트 범위 안에서만 조회, 없음·다른 프로젝트·**보관됨**을 한 코드로(D-049, 원칙 ④) | 422 `CUSTOM_FIELD_NOT_IN_PROJECT` |
 | 4 | 제출한 `fieldType` 이 필드 정의의 유형과 같은가 | 422 `CUSTOM_FIELD_TYPE_MISMATCH` |
-| 5 | 옵션이 그 필드의 **활성** 옵션인가 / USER 값이 프로젝트의 명시적 구성원인가 | 422 `CUSTOM_FIELD_OPTION_INVALID` / 422 `CUSTOM_FIELD_VALUE_INVALID` |
+| 5 | 옵션이 그 필드의 **활성** 옵션이거나 **그 Task 가 이미 가진** 옵션인가 — 이미 가진 보관 옵션은 다시 보내도 유지, 보관 옵션을 새로 지정하면 거부(D-062) / USER 값이 프로젝트의 명시적 구성원인가 | 422 `CUSTOM_FIELD_OPTION_INVALID` / 422 `CUSTOM_FIELD_VALUE_INVALID` |
 | 6 | 제출 후 상태에 활성 필수 필드가 모두 있는가(§3.4) | 422 `CUSTOM_FIELD_REQUIRED`(`fieldErrors` 에 빠진 필드) |
 
 3 번에서 다른 프로젝트의 필드든 존재하지 않는 ID 든 보관된 필드든 **같은 오류**를 준다(UUID 존재 여부를 흘리지 않는다, overview §6). **오류 위치 `fieldErrors[].field`(D-050)**: 이 프로젝트의 필드(보관 포함)로 해석되면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른 프로젝트) 클라이언트가 보낸 값 그대로 `customFieldValues.<제출한 fieldId>` — 다른 프로젝트 필드의 존재·`fieldKey` 를 드러내지 않는다. 0 번(접근 확인 전)도 `fieldId` 경로다. 초안의 "필드 보관 → 409 `CUSTOM_FIELD_ARCHIVED`" 단계는 D-049 로 3 번에 흡수됐다 — `CUSTOM_FIELD_ARCHIVED`(409)는 필드 관리 오퍼레이션(필드 수정·옵션 추가·수정·보관)에서만 나온다.
+
+5 번의 보관 옵션 판정(D-062)은 D-021 의 "쓰기 시 활성 옵션만 허용"을 계약 원문("보관된 옵션은 **새로** 선택할 수 없고 이미 저장된 값의 표시는 유지된다" — `archiveCustomFieldOption`)에 맞춰 정밀화한 것이다. 판정 집합 = 그 필드의 활성 옵션 ∪ 그 Task 에 지금 저장된 옵션(SINGLE_SELECT·MULTI_SELECT 모두, 생성 때는 저장된 값이 없으므로 활성 옵션만). 엄격하게 읽으면 보관 옵션 값을 가진 MULTI_SELECT 에 옵션 하나를 더하려 해도 보관 옵션을 먼저 빼야 하고, 폼이 바뀌지 않은 값을 다시 보내기만 해도 저장이 막힌다. 판정 근거가 서버에 저장된 값이라 무결성·권한 영향은 없다. 한 번 뺀 보관 옵션은 다시 고를 수 없다(새 지정). 구현: `CustomFieldValueService.apply` 의 ⑤.
 
 ### 3.4 API 값 표현과 필수 검증 범위
 
@@ -87,7 +89,7 @@ Task 생성·수정의 사용자 정의 필드 부분은 이 순서로 검사한
 | DATETIME | ISO-8601 UTC `"…Z"` | 소수 초 최대 6자리(`DATETIME(6)`) — 7자리 이상은 반올림·절삭하지 않고 400 `VALIDATION_FAILED`(`INVALID_FORMAT`)(D-048 A-19) |
 | BOOLEAN | `true`/`false` | |
 | SINGLE_SELECT | optionId | |
-| MULTI_SELECT | optionId 배열(1~50개, 중복 금지) | 값 = 집합(순서는 옵션 `position`). 모두 비우려면 빈 배열이 아니라 `null`(계약) |
+| MULTI_SELECT | optionId 배열(1~50개, 중복 금지) | 값 = 집합(응답 순서는 필드 정의의 `options` 와 같다 — 활성 먼저 → `position` → `id`, D-062). 모두 비우려면 빈 배열이 아니라 `null`(계약) |
 | USER | userId | 프로젝트의 명시적 구성원(역할 무관) — 아니면 422 `CUSTOM_FIELD_VALUE_INVALID` |
 
 - `value: null` = 값 지우기(계약). **목록에 없는 필드 = 변경 없음**(병합 의미 — 계약 README §9 "요청은 보낸 필드만 바꾼다") — D-021 의 "제출 후 상태"를 그대로 구현하는 방식.
@@ -100,7 +102,7 @@ Task 생성·수정의 사용자 정의 필드 부분은 이 순서로 검사한
 ### 3.5 모듈 경계와 쓰기 경로 [Accepted — D-046]
 
 - `customfield` 모듈이 정의·옵션·**값 8개 테이블**을 소유하고 타입별 검증을 한다 — 값 쓰기·검증은 `customfield` 의 application API 로만(D-046). 값은 Task 의 트랜잭션 안에서 쓰여야 하므로 `task` 가 `customfield` 를 부른다(task → customfield, 허용 목록 안).
-  - `CustomFieldValueService.apply(taskId, projectId, changes, mode)` → 검증 + upsert/delete + **변경 내역(필드별 이전/이후)** 반환. task 가 이것으로 활동 이력을 쓰고 `tasks.version` 을 올린다(값은 Task 애그리거트의 일부 — 수정 요청의 `version` 하나로 충돌을 판정).
+  - `CustomFieldValueService.apply(projectId, taskId, inputs, mode)` → 검증 + upsert/delete + **변경 내역(필드별 이전/이후)** 반환. task 가 이것으로 활동 이력을 쓰고 `tasks.version` 을 올린다(값은 Task 애그리거트의 일부 — 수정 요청의 `version` 하나로 충돌을 판정).
   - 목록 화면: `CustomFieldValueQuery.valuesFor(taskIds)` 로 **일괄 조회**(N+1 금지).
   - 구성원 제거(D-019a·D-041 P-03): task 의 `ProjectMemberRemoving` 리스너가 `CustomFieldValueService.clearUserValues(projectId, userId)` 를 불러 그 사람을 가리키는 USER 값을 **보관된 Task 까지 포함해** 지우고(FK 는 보관 여부를 모른다) 활동 이력(`cause = MEMBER_REMOVED`)을 남긴다(customfield 는 task 를 모르므로 활동 기록은 task 가 한다).
 - 필드 정의 관리(생성·수정·보관·옵션)는 프로젝트 MANAGER(D-013).

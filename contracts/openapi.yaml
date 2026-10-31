@@ -1496,15 +1496,24 @@ paths:
       operationId: archiveWorkflowStatus
       summary: 워크플로 상태 보관 (대체 상태 지정)
       description: |
-        권한 `MANAGER`. `version` 필수. 이미 보관돼 있으면 변경 없이 200(멱등).
+        권한 `MANAGER`. `version` 필수. 이미 보관돼 있으면 변경 없이 200(멱등 — `version` 을 검사하지 않는다).
+        - 판정 순서(D-061): 대체 상태로 자기 자신 → 400 `VALIDATION_FAILED`(`fieldErrors[].field = replacementStatusId`,
+          `INVALID_VALUE` — 요청만으로 판정하므로 상태가 없어도 400) → 상태 없음·프로젝트를 읽을 수 없음 404 → 역할 403 →
+          409 `PROJECT_ARCHIVED` → 이미 보관이면 200(멱등) → 409 `VERSION_CONFLICT` → 422 `LAST_ACTIVE_STATUS` →
+          422 `INVALID_DEFAULT_STATUS`(먼저 다른 상태를 기본으로 지정) → 대체 상태 422 `INVALID_STATUS` →
+          422 `STATUS_REPLACEMENT_REQUIRED`. 마지막 활성 상태 검사가 기본 상태 검사보다 먼저라 활성 상태는 항상 1개 이상
+          남는다(D-015, AC-148·AC-152).
         - 보관되지 않은 Task 가 이 상태에 남아 있으면 `replacementStatusId` 가 필수다(없으면 422 `STATUS_REPLACEMENT_REQUIRED`).
-          같은 트랜잭션에서 그 Task 들을 대체 상태로 옮긴다 — 전환 규칙은 적용하지 않고, Task 마다 `version` 증가·활동 이력
-          (`cause = STATUS_ARCHIVED`)·`completedAt` 갱신(D-015).
-        - 대체 상태는 같은 프로젝트의 다른 **활성** 상태여야 한다: 없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`,
-          자기 자신 → 400 `VALIDATION_FAILED`.
-        - 검사 순서: 마지막 활성 상태면 422 `LAST_ACTIVE_STATUS`, 그다음 기본 상태면 422 `INVALID_DEFAULT_STATUS`
-          (먼저 다른 상태를 기본으로 지정). 그래서 활성 상태는 항상 1개 이상 남는다(D-015, AC-148).
-        - 보관된 Task 는 원래 상태를 그대로 가리킨다(복원 시 처리 — `restoreTask`). 이 상태가 들어간 전환 규칙 행은 삭제된다.
+          대체 상태는 같은 프로젝트의 다른 **활성** 상태여야 한다 — 없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`(같은 본문).
+          남은 Task 가 없어도 `replacementStatusId` 를 보내면 검증한다(잘못되면 422 `INVALID_STATUS`).
+        - 같은 트랜잭션에서 남은 Task 들을 대체 상태로 옮긴다 — 전환 규칙은 적용하지 않는다. 옮겨진 Task 는 대체 상태 열의 **끝**에
+          원래 열 안의 순서(`position` → `id`)대로 붙고, Task 마다 `version` 증가·`completedAt` 갱신(D-015)·활동 이력
+          (`UPDATED`/`STATUS`, `cause = STATUS_ARCHIVED`, 행위자 = 보관한 사람)이 남는다. 보관된 Task 는 원래 상태를 그대로
+          가리킨다(복원 시 기본 상태로 — `restoreTask`, D-046).
+        - 이 상태가 들어간 전환 규칙 행은 삭제되고, 지운 행이 있으면 전환 규칙 설정(`WorkflowTransitionConfig`, `project_settings`)의
+          `version` 이 1 오른다(강제 여부는 그대로, 지운 행이 없으면 그대로) — 옛 설정으로 보낸 `replaceWorkflowTransitions` 는
+          409 `VERSION_CONFLICT`(D-061).
+        - 남은 활성 상태의 `position` 을 0..n-1 로 다시 매긴다 — 그 상태들의 `version` 은 바뀌지 않는다(README "정렬 위치").
       x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
@@ -1573,12 +1582,15 @@ paths:
       operationId: replaceWorkflowTransitions
       summary: 전환 규칙 전체 교체
       description: |
-        권한 `MANAGER`. 강제 여부와 허용 전환 목록을 **한 번에 전체 교체**한다(멱등).
-        - 각 전환의 두 상태는 이 프로젝트의 활성 상태여야 한다(없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`).
-          `fromStatusId = toStatusId` 와 목록 안의 중복은 400.
+        권한 `MANAGER`. 강제 여부와 허용 전환 목록을 **한 번에 전체 교체**한다(멱등 — 같은 내용으로 교체하면 `version` 이 오르지 않는다).
+        - 각 전환의 두 상태는 이 프로젝트의 활성 상태여야 한다(없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`, 같은 본문).
+        - 요청만으로 판정되는 400 `VALIDATION_FAILED`(프로젝트 접근 확인 전, D-061): `fromStatusId = toStatusId` 인 전환은
+          `fieldErrors[].field = transitions[<i>].toStatusId`(`INVALID_VALUE` — 그런 전환마다 한 항목), 목록 안의 중복은
+          `field = transitions`(`DUPLICATE`).
         - 전환 규칙은 Task **생성**에는 적용하지 않는다(어느 활성 상태로든 생성 가능). 상태 보관 시의 일괄 이동에도 적용하지 않는다.
         - `version` 필수 — 프로젝트 설정(`project_settings`)의 version 이다(D-041 C-01). `GET` 응답의 `version` 을 보낸다.
-          다른 MANAGER 가 먼저 바꿨으면 409 `VERSION_CONFLICT`.
+          다른 MANAGER 가 먼저 바꿨거나 그사이 상태 보관이 전환 규칙 행을 지웠으면(`archiveWorkflowStatus` — 설정 `version` 이 오른다)
+          409 `VERSION_CONFLICT`.
       x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
@@ -1710,6 +1722,8 @@ paths:
         보관된 필드는 수정할 수 없다 → 409 `CUSTOM_FIELD_ARCHIVED`(자기 자신이 보관된 리소스의 수정 — D-048 A-16 ③, D-049). 먼저 복원한다.
         `settings` 의 키가 이 필드 유형에 해당하지 않으면 422 `CUSTOM_FIELD_TYPE_MISMATCH` — 저장된 불변 유형과 비교해야 판정된다
         (D-048 A-16 ②. 생성 때는 본문 안의 조합이라 400).
+        `settings` 는 **키 단위 병합**이다 — 보낸 키만 바뀌고 보내지 않은 키는 그대로, `settings: {}` 는 변경 없음
+        (`decimalPlaces: null` 은 "입력값 그대로"로 되돌린다). 응답의 `settings` 는 두 키 `multiline`·`decimalPlaces` 를 항상 담는다(D-062).
         필드 `version` 은 필드 자신의 속성만 보호한다 — 옵션은 각자 `version` 을 가진다.
       x-taskflow-status: implemented
       x-taskflow-phase: 4
@@ -1758,7 +1772,7 @@ paths:
         권한 `MANAGER`. `version` 필수. 삭제 대신 보관한다(D-021): **값은 보존**, 폼·목록에서 숨김, 필수 해제 취급,
         새 값 쓰기 불가(Task 생성·수정이 보관된 필드를 참조 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT` — "이 프로젝트의 활성 필드가
         아님", D-048 A-16 ④·D-049). 보관된 필드 자신과 그 옵션의 수정은 409 `CUSTOM_FIELD_ARCHIVED`(③). Task 응답의
-        `customFieldValues` 에서도 빠진다.
+        `customFieldValues` 에서도 빠진다. 남은 활성 필드의 `position` 을 0..n-1 로 다시 매긴다(그 필드들의 `version` 은 그대로).
         이미 보관돼 있으면 변경 없이 200(멱등). 감사 로그(D-027).
       x-taskflow-status: implemented
       x-taskflow-phase: 4
@@ -1803,7 +1817,7 @@ paths:
       description: |
         권한 `MANAGER`. `version` 필수. 보존된 값이 다시 보인다. 활성 필드 50개 상한(D-021a·D-048 A-23)을 넘으면 422 `LIMIT_EXCEEDED`.
         `required=true` 인 필드를 복원해도 기존 Task 는 막지 않는다(값 제출 시에만 필수 검증 — D-021).
-        보관되지 않은 필드면 변경 없이 200(멱등).
+        복원한 필드는 활성 필드의 맨 뒤로 간다(D-062). 보관되지 않은 필드면 변경 없이 200(멱등).
       x-taskflow-status: implemented
       x-taskflow-phase: 4
       security:
@@ -1896,7 +1910,8 @@ paths:
       summary: 선택 옵션 수정
       description: |
         권한 `MANAGER`. `version` 필수. 라벨·색·순서를 바꾼다. 보관된 옵션도 라벨·색은 고칠 수 있다(기존 값 표시용).
-        `position` 은 같은 필드의 활성 옵션 사이 목표 위치(0부터)이며 다른 옵션의 `version` 은 바뀌지 않는다.
+        `position` 은 같은 필드의 활성 옵션 사이 목표 위치(0부터, 넘치면 맨 뒤)이며 다른 옵션의 `version` 은 바뀌지 않는다.
+        보관된 옵션의 `position` 을 바꾸면 그 옵션의 값만 바뀌고 형제는 다시 매기지 않는다(보관된 옵션은 목록에서 활성 옵션 뒤 — D-062).
         옵션이 속한 필드가 보관돼 있으면 409 `CUSTOM_FIELD_ARCHIVED`(D-048 A-16 ③, D-049).
       x-taskflow-status: implemented
       x-taskflow-phase: 4
@@ -1940,7 +1955,9 @@ paths:
       summary: 선택 옵션 보관
       description: |
         권한 `MANAGER`. `version` 필수. 보관된 옵션은 새로 선택할 수 없고(422 `CUSTOM_FIELD_OPTION_INVALID` — 다른 쓰기에서
-        보관된 옵션을 참조, D-048 A-16 ④) 이미 저장된 값의 표시는 유지된다(D-021). 이미 보관돼 있으면 변경 없이 200(멱등).
+        보관된 옵션을 참조, D-048 A-16 ④) 이미 저장된 값의 표시는 유지된다(D-021). 값 쓰기의 옵션 판정은 "그 필드의 활성 옵션 + 그
+        Task 가 이미 가진 옵션"이다 — 그 옵션을 이미 가진 Task 는 값을 다시 보내도 거부되지 않고, 새로 지정할 때만 422(D-062).
+        남은 활성 옵션의 `position` 을 0..n-1 로 다시 매긴다(그 옵션들의 `version` 은 그대로). 이미 보관돼 있으면 변경 없이 200(멱등).
         옵션이 속한 필드가 보관돼 있으면 409 `CUSTOM_FIELD_ARCHIVED`(D-048 A-16 ③, D-049).
       x-taskflow-status: implemented
       x-taskflow-phase: 4
@@ -4206,11 +4223,19 @@ components:
           maxLength: 200
           description: |
             필드 위치. 본문은 점·대괄호 경로(`title`, `participantIds[2]`), 쿼리·경로 파라미터는 이름 그대로(`size`, `sort`).
-            **사용자 정의 필드에 관한 오류**는 배열 인덱스가 아니라 필드로 가리킨다(D-050): 제출한 필드가 이 프로젝트의 필드(보관 포함)로
-            해석되면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른 프로젝트) `customFieldValues.<제출한 fieldId>` — 클라이언트가
-            보낸 값 그대로라 다른 프로젝트 필드의 존재·`fieldKey` 를 드러내지 않는다(프로젝트 접근을 확인하기 전에 판정하는 오류도 아직
-            해석 전이므로 `fieldId` 경로). 빠진 필수 필드(`CUSTOM_FIELD_REQUIRED`)는 이 프로젝트의 활성 필드라 항상 `fieldKey` 경로다.
             특정 필드가 아닌 객체 전체 오류(예: 바꿀 필드가 하나도 없음)면 null.
+            **사용자 정의 필드에 관한 오류**는 배열 인덱스가 아니라 필드로 가리킨다(D-050·D-060):
+            - 400 `VALIDATION_FAILED`(값 형식·길이·범위·개수·중복)는 프로젝트 접근을 확인하기 **전**에 판정하므로 필드를 아직 해석하지
+              않았다 — 이 프로젝트의 필드여도 항상 `customFieldValues.<제출한 fieldId>` 다.
+            - 422(해석 뒤 판정)는 이 프로젝트의 필드(보관 포함)로 해석되면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른
+              프로젝트) `customFieldValues.<제출한 fieldId>` — 클라이언트가 보낸 값 그대로라 다른 프로젝트 필드의 존재·`fieldKey` 를
+              드러내지 않는다. 빠진 필수 필드(`CUSTOM_FIELD_REQUIRED`)는 이 프로젝트의 활성 필드라 항상 `fieldKey` 경로다.
+            - 예외 — 가리킬 `fieldId` 가 없으면 배열 경로다: 항목에 `fieldId` 가 없음(`REQUIRED`)·UUID 형식이 아님(`INVALID_FORMAT`) →
+              `customFieldValues[<i>].fieldId`, 알 수 없는 속성(`UNKNOWN_FIELD`) → `customFieldValues[<i>].<속성>`(D-057·D-060).
+              `fieldKey` 패턴에는 `-` 가 없어 UUID 경로와 `fieldKey` 경로는 모양만으로 갈린다.
+            - 422 와 함께 오는 `code`(D-060 보완): `CUSTOM_FIELD_REQUIRED` → `REQUIRED`, `CUSTOM_FIELD_NOT_IN_PROJECT`·
+              `CUSTOM_FIELD_TYPE_MISMATCH`·`CUSTOM_FIELD_OPTION_INVALID`·`CUSTOM_FIELD_VALUE_INVALID` → `INVALID_VALUE`.
+              화면 문구는 문제(`Problem`)의 `code` 로 정한다.
         code:
           $ref: '#/components/schemas/FieldErrorCode'
         message:
@@ -4299,7 +4324,7 @@ components:
         | `TASK_NOT_IN_PROJECT` | 422 | 의존성·마일스톤 연결 대상 Task 가 없거나 다른 프로젝트의 Task(D-019·D-022·D-023) | `addTaskDependency`, `linkMilestoneTasks` |
         | `CUSTOM_FIELD_NOT_IN_PROJECT` | 422 | 제출한 필드가 이 프로젝트의 **활성** 필드가 아님 — 없음·다른 프로젝트·보관됨(D-021, D-049: 보관된 필드에 값을 쓰는 것도 이것 — 원칙 ④) | Task 생성·수정 |
         | `CUSTOM_FIELD_TYPE_MISMATCH` | 422 | 제출한 `fieldType` 이 필드 정의와 다름, 또는 저장된(불변) 유형에 맞지 않는 설정·옵션 조작(D-021). 생성 요청 안의 유형·설정 조합 위반은 `VALIDATION_FAILED`(D-048 A-16 ①) | Task 생성·수정, `updateCustomField`, `createCustomFieldOption` |
-        | `CUSTOM_FIELD_OPTION_INVALID` | 422 | 선택한 옵션이 그 필드의 것이 아니거나 보관됨(D-021) | Task 생성·수정 |
+        | `CUSTOM_FIELD_OPTION_INVALID` | 422 | 선택한 옵션이 그 필드의 것이 아니거나, 그 Task 가 가지지 않은 보관 옵션을 새로 지정함(D-021·D-062) | Task 생성·수정 |
         | `CUSTOM_FIELD_ARCHIVED` | 409 | 보관된 필드 자신 또는 그 옵션을 수정하려 함 — 필드 수정, 옵션 추가·수정·보관(D-021, D-048 A-16 ③, D-049). 보관된 필드에 값을 쓰는 것(④)은 422 `CUSTOM_FIELD_NOT_IN_PROJECT` | `updateCustomField`, `createCustomFieldOption`, `updateCustomFieldOption`, `archiveCustomFieldOption` |
         | `CUSTOM_FIELD_REQUIRED` | 422 | 제출 후 상태에 활성 필수 필드 값이 없음 — `fieldErrors` 에 빠진 필드(D-021) | `createTask`, 필드 값을 제출한 `updateTask` |
         | `CUSTOM_FIELD_VALUE_INVALID` | 422 | 값이 프로젝트 상태 기준으로 유효하지 않음 — USER 값이 프로젝트 구성원이 아님(길이·개수·범위처럼 스키마로 표현되는 위반은 `VALIDATION_FAILED`) | Task 생성·수정 |
@@ -5333,15 +5358,15 @@ components:
         | `DATE` | `YYYY-MM-DD` | |
         | `DATETIME` | ISO-8601 UTC(`Z`) | 소수 초는 최대 6자리(마이크로초 — DB `DATETIME(6)`). 넘으면 400 `VALIDATION_FAILED`(`INVALID_FORMAT`) — 반올림·절삭하지 않는다(D-048 A-19) |
         | `BOOLEAN` | true 또는 false | false 도 "값 있음"이다 |
-        | `SINGLE_SELECT` | 옵션 ID | 그 필드의 활성 옵션 |
-        | `MULTI_SELECT` | 옵션 ID 배열 | 1~50개, 중복 불가, 그 필드의 활성 옵션 |
+        | `SINGLE_SELECT` | 옵션 ID | 그 필드의 활성 옵션(그 Task 가 이미 가진 보관 옵션은 유지 가능 — D-062) |
+        | `MULTI_SELECT` | 옵션 ID 배열 | 1~50개, 중복 불가, 그 필드의 활성 옵션(그 Task 가 이미 가진 보관 옵션은 유지 가능 — D-062) |
         | `USER` | 사용자 ID | 프로젝트의 명시적 구성원 1명 |
       enum: [TEXT, NUMBER, DATE, DATETIME, BOOLEAN, SINGLE_SELECT, MULTI_SELECT, USER]
     CustomFieldSettings:
       type: object
       description: |
         유형별 표시 설정(D-021 `settings`, 검증된 키만). **표시 힌트**일 뿐 값 검증·저장 정밀도에는 영향이 없다.
-        해당 유형이 아닌 키는 항상 null.
+        응답에는 두 키 `multiline`·`decimalPlaces` 가 유형과 관계없이 항상 있고(D-062), 해당 유형이 아닌 키는 항상 null.
       required: [multiline, decimalPlaces]
       properties:
         multiline:
@@ -5359,6 +5384,7 @@ components:
       description: |
         유형에 맞는 키만 보낼 수 있다. 생성 시 위반 → 400 `VALIDATION_FAILED`(같은 본문의 `fieldType` 과의 조합 오류 — D-048 A-16 ①),
         수정 시 위반 → 422 `CUSTOM_FIELD_TYPE_MISMATCH`(저장된 불변 유형과 비교해야 판정 — ②).
+        생성은 유형의 기본값 위에, 수정은 저장된 값 위에 **키 단위로 병합**한다 — 보내지 않은 키는 그대로, `{}` 는 변경 없음(D-062).
       properties:
         multiline:
           type: boolean
@@ -5392,7 +5418,7 @@ components:
           minimum: 0
         archived:
           type: boolean
-          description: 보관된 옵션은 새로 선택할 수 없고 기존 값 표시용으로만 남는다(D-021).
+          description: 보관된 옵션은 새로 선택할 수 없고 기존 값 표시용으로만 남는다(D-021). 그 옵션을 이미 가진 Task 는 값을 다시 보내도 유지된다(D-062).
         archivedAt:
           type: [string, 'null']
           format: date-time
@@ -5606,7 +5632,9 @@ components:
           type: number
           exclusiveMinimum: -1000000000000000
           exclusiveMaximum: 1000000000000000
-          description: 유효 숫자 15자리 이하·소수점 이하 9자리 이하(D-021b).
+          description: |
+            유효 숫자 15자리 이하·소수점 이하 9자리 이하(D-021b). 지수 표기 없이 끝의 0 을 지운 표현으로 나온다
+            (저장값 `5.000000000` → `5`, `-0.000000001` 은 `-1E-9` 가 아니라 그대로 — D-062).
     DateCustomFieldValue:
       type: object
       required: [fieldId, fieldKey, fieldType, value]
@@ -5695,7 +5723,7 @@ components:
           minItems: 1
           maxItems: 50
           uniqueItems: true
-          description: 옵션 ID 목록(옵션 `position` 순).
+          description: 옵션 ID 목록 — 필드 정의의 `options` 와 같은 순서(활성 옵션 먼저 → `position` → `id`, D-062).
           items:
             type: string
             format: uuid
@@ -5726,8 +5754,15 @@ components:
         Task 생성·수정 때 제출하는 필드 값 하나. 필드는 `fieldId` 로 가리키며 이 프로젝트의 **활성** 필드여야 하고(없음·다른 프로젝트·
         보관됨 → 422 `CUSTOM_FIELD_NOT_IN_PROJECT`, D-049), `fieldType` 은 필드 정의의 유형과 같아야 한다
         (다르면 422 `CUSTOM_FIELD_TYPE_MISMATCH`). `value: null` 은 값 삭제(수정 시 — 필수 필드면 422 `CUSTOM_FIELD_REQUIRED`).
-        배열 안에서 같은 `fieldId` 를 두 번 보내면 400(`DUPLICATE`). 이 값들에 관한 `fieldErrors[].field` 는 이 프로젝트의 필드(보관 포함)로
-        해석되면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른 프로젝트) `customFieldValues.<제출한 fieldId>`(D-050 — `FieldError.field`).
+        선택형(`SINGLE_SELECT`·`MULTI_SELECT`) 값의 옵션은 "그 필드의 활성 옵션 + 그 Task 가 이미 가진 옵션" 안에 있어야 한다 —
+        보관된 옵션을 새로 지정하면 422 `CUSTOM_FIELD_OPTION_INVALID`, 이미 가진 보관 옵션은 다시 보내도 그대로 둘 수 있다(D-062).
+        오류 위치 `fieldErrors[].field`(D-050·D-060 — `FieldError.field`):
+        - 400 `VALIDATION_FAILED`(값 형식·길이·범위·개수, 배열 안에서 같은 `fieldId` 두 번 = `DUPLICATE`)는 프로젝트 접근 확인 **전**의
+          판정이라 필드를 아직 해석하지 않았다 — 이 프로젝트의 필드여도 항상 `customFieldValues.<제출한 fieldId>` 다(`fieldKey` 아님).
+          예외: 항목에 `fieldId` 가 없거나(`REQUIRED`) UUID 형식이 아니거나(`INVALID_FORMAT`) 알 수 없는 속성이 있으면(`UNKNOWN_FIELD`)
+          가리킬 `fieldId` 가 없으므로 배열 경로 `customFieldValues[<i>].fieldId`·`customFieldValues[<i>].<속성>`(D-057·D-060).
+        - 422(해석 뒤 판정)는 이 프로젝트의 필드(보관 포함)로 해석되면 `customFieldValues.<fieldKey>`, 해석되지 않으면(없음·다른
+          프로젝트) `customFieldValues.<제출한 fieldId>`. `CUSTOM_FIELD_REQUIRED` 는 항상 `fieldKey` 경로다.
       oneOf:
         - $ref: '#/components/schemas/TextCustomFieldValueInput'
         - $ref: '#/components/schemas/NumberCustomFieldValueInput'
@@ -5841,7 +5876,7 @@ components:
         value:
           type: [string, 'null']
           format: uuid
-          description: 그 필드의 활성 옵션 ID(아니면 422 `CUSTOM_FIELD_OPTION_INVALID`).
+          description: 그 필드의 활성 옵션 ID 또는 그 Task 가 이미 가진 옵션 ID(보관된 옵션이어도 — D-062). 그 밖(다른 필드·없음·새로 지정한 보관 옵션)은 422 `CUSTOM_FIELD_OPTION_INVALID`.
     MultiSelectCustomFieldValueInput:
       type: object
       additionalProperties: false
@@ -5858,7 +5893,7 @@ components:
           minItems: 1
           maxItems: 50
           uniqueItems: true
-          description: 그 필드의 활성 옵션 ID 1~50개. 모두 비우려면 빈 배열이 아니라 null 을 보낸다.
+          description: 그 필드의 활성 옵션 ID 또는 그 Task 가 이미 가진 옵션 ID(보관된 옵션이어도 — D-062) 1~50개 — 그 밖은 422 `CUSTOM_FIELD_OPTION_INVALID`. 모두 비우려면 빈 배열이 아니라 null 을 보낸다.
           items:
             type: string
             format: uuid
@@ -6000,7 +6035,7 @@ components:
           properties:
             customFieldValues:
               type: array
-              description: 값이 있는 활성 필드만.
+              description: 값이 있는 활성 필드만 — 필드 `position` → `id` 순(D-062).
               items:
                 $ref: '#/components/schemas/CustomFieldValue'
     Task:
@@ -6032,7 +6067,7 @@ components:
                 $ref: '#/components/schemas/TaskSummary'
             customFieldValues:
               type: array
-              description: 값이 있는 활성 필드만(보관된 필드의 값은 보존되지만 나오지 않는다 — D-021).
+              description: 값이 있는 활성 필드만(보관된 필드의 값은 보존되지만 나오지 않는다 — D-021), 필드 `position` → `id` 순(D-062).
               items:
                 $ref: '#/components/schemas/CustomFieldValue'
             archivedBy:

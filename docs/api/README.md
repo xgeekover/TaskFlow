@@ -6,7 +6,8 @@
 >
 > 작성: P0-T05(solution-architect, API) · 갱신: P0-T08-API(Phase 0 일관성 검토 P0-T07 반영) · 계약 버전 `0.1.0-draft` ·
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
-> D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함)
+> D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
+> 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9)
 
 ## 0. 한눈에
 
@@ -166,6 +167,8 @@
 | `listTeams` | 이름 오름차순 → `id` |
 | `listTeamMembers` · `listProjectMembers` | 표시 이름 오름차순 → 사용자 `id` |
 | `listWorkflowStatuses` · `listCustomFields`(필드의 `options` 포함) | 활성 먼저 → `position` 오름차순 → `id` |
+| `WorkflowTransitionConfig.transitions`(`getWorkflowTransitions`·`replaceWorkflowTransitions` 응답) | `(fromStatusId, toStatusId)` 오름차순(D-061) |
+| `Task.customFieldValues` · `TaskListItem.customFieldValues` | 필드 `position` → `id`(값이 있는 활성 필드만). MULTI_SELECT 의 `value` 는 필드의 `options` 와 같은 순서(활성 먼저 → `position` → `id`) — D-062 |
 | `listMilestones` · `Timeline.milestones` | `dueDate` 오름차순 → `id` |
 | `listTaskAttachments` | `createdAt` 내림차순 → `id` 내림차순(최신순) |
 | `listNotifications` | **`createdAt` 내림차순 → `id` 내림차순 고정 — `sort` 파라미터 없음**(D-048 A-22) |
@@ -215,6 +218,9 @@
 - **보관·복원은 멱등**: 이미 그 상태면 변경 없이 200(그때는 version 검사도 하지 않는다 — 목표 상태가 이미 이뤄졌으므로).
 - **정렬 위치(`position`)**: 상태·필드·옵션의 `position` 은 활성 형제들 사이의 목표 위치(0부터)다. 하나를 옮기면 서버가 나머지 형제의 `position` 을
   다시 매기지만 **그들의 `version` 은 바뀌지 않는다**(위치는 형제 간 version 보호 대상이 아님).
+  활성 형제의 `position` 은 늘 0..n-1 이다 — 만들기·옮기기뿐 아니라 **상태·필드·옵션을 보관할 때도 남은 활성 항목의 위치를 0..n-1 로 다시 매긴다**
+  (이때도 형제의 `version` 은 그대로). 목표 위치가 활성 개수를 넘으면 맨 뒤, 복원한 필드는 활성 필드의 맨 뒤로 간다. 예외: **보관된 옵션의
+  `position` 수정은 형제를 다시 매기지 않는다** — 그 옵션의 값만 바뀐다(보관된 항목은 목록에서 활성 항목 뒤에 놓일 뿐이다 — D-061·D-062).
 
 ## 6. 날짜·시간·"오늘" (D-007, D-026a)
 - 날짜 `YYYY-MM-DD`(`format: date`), 타임스탬프 ISO-8601 UTC `Z`(`format: date-time`). DATETIME 사용자 정의 필드 입력은 `Z` 형식만이고
@@ -243,7 +249,7 @@
 - 보관된 프로젝트·Task·마일스톤은 읽기 전용 → 쓰기 409(`PROJECT_ARCHIVED`·`TASK_ARCHIVED`·`MILESTONE_ARCHIVED`). 보관된 상태 수정 409 `STATUS_ARCHIVED`,
   보관된 필드 자신·그 옵션의 수정(필드 수정, 옵션 추가·수정·보관) 409 `CUSTOM_FIELD_ARCHIVED`(원칙 ③ — 보관된 리소스 자신 또는 그것을 담은
   상위의 수정, D-049). 보관된 상태·필드·옵션을 다른 쓰기에서 **지정·참조**하면 422(`INVALID_STATUS`·`CUSTOM_FIELD_NOT_IN_PROJECT`·
-  `CUSTOM_FIELD_OPTION_INVALID` — 원칙 ④).
+  `CUSTOM_FIELD_OPTION_INVALID` — 원칙 ④). 옵션은 **새로** 지정할 때만이다 — 그 Task 가 이미 가진 보관 옵션은 유지된다(§9, D-062).
 - 권한(D-013·D-013a·D-044·D-047): Task 보관·복원 = `MEMBER` 이상(VIEWER 403). 프로젝트·상태·필드/옵션·마일스톤 보관 = `MANAGER`.
   마일스톤 생성·수정(완료 포함)·보관·복원 = `MANAGER`, Task 연결·해제 = `MEMBER` 이상. 다른 마일스톤에 이미 연결된 Task 를 연결하면
   409 `TASK_ALREADY_IN_MILESTONE` — 자동으로 옮기지 않는다(먼저 해제, D-047). TEAM 워크스페이스의 `MEMBER` 도 프로젝트 생성(생성자 = 소유자 + MANAGER).
@@ -258,7 +264,7 @@
   워크스페이스 구성원 제거는 모든 프로젝트에 같은 절차 + 팀 구성원 삭제. 역할이 VIEWER 로 바뀌면 담당 해제(D-044).
 - **범위 밖**: 워크스페이스 보관(P2 — D-018a), 팀 삭제·보관(D-044), 저장된 뷰 `project_views`(P1/P2 — D-041 C-05), 칸반 수동 순서(P1 — D-041 C-02).
 
-## 9. 사용자 정의 필드 값 (D-021·D-021b·D-049·D-050)
+## 9. 사용자 정의 필드 값 (D-021·D-021b·D-049·D-050·D-060·D-062)
 값은 **`fieldType` 판별 유니온**이다(`oneOf` + `discriminator`). 응답은 값이 있는 **활성** 필드만 담고(`value` 는 null 아님), 요청은 보낸 필드만 바꾼다.
 
 ```json
@@ -273,17 +279,31 @@
 
 - `fieldType` 이 정의와 다르면 422 `CUSTOM_FIELD_TYPE_MISMATCH`. 필수 검증은 생성 때와, 수정 요청에 `customFieldValues` 가 있을 때만(D-021).
 - `fieldId` 가 이 프로젝트의 **활성** 필드가 아니면(없음·다른 프로젝트·보관됨) 422 `CUSTOM_FIELD_NOT_IN_PROJECT` — 보관된 필드에 값을 쓰는
-  것도 이것이다(다른 쓰기에서 보관된 필드를 참조 — 원칙 ④, D-049). 보관된 옵션을 고르면 422 `CUSTOM_FIELD_OPTION_INVALID`.
+  것도 이것이다(다른 쓰기에서 보관된 필드를 참조 — 원칙 ④, D-049).
+- **보관된 옵션 판정**(D-062): SINGLE_SELECT·MULTI_SELECT 값의 옵션은 "그 필드의 활성 옵션 + **그 Task 가 이미 가진** 옵션" 안에 있어야 한다.
+  보관된 옵션을 **새로** 지정하면 422 `CUSTOM_FIELD_OPTION_INVALID`, 이미 가진 보관 옵션은 다시 보내도 그대로 둘 수 있다 — 예: 보관된 옵션
+  값을 가진 MULTI_SELECT 에 옵션 하나를 더할 때 보관된 옵션을 먼저 빼지 않아도 된다. 한 번 뺀 보관 옵션은 다시 고를 수 없다(이제 새 지정이므로).
+  다른 필드의 옵션·없는 옵션은 언제나 422. 판정 근거는 서버에 저장된 값이다(계약 `archiveCustomFieldOption` "새로 선택할 수 없고 저장된 값의
+  표시는 유지" 의 정밀화 — D-021).
 - 오류 위치(`fieldErrors[].field`)는 이 프로젝트의 필드(보관 포함)면 `customFieldValues.<fieldKey>`, 이 프로젝트에서 해석되지 않는 필드(없음·
   다른 프로젝트)면 `customFieldValues.<제출한 fieldId>`(D-050, §2.1). 예: 다른 프로젝트의 필드 ID 를 보내면 422 `CUSTOM_FIELD_NOT_IN_PROJECT` +
   `field = customFieldValues.<그 ID>`(그 필드의 `fieldKey` 는 드러나지 않는다), 보관된 이 프로젝트 필드면 같은 코드 + `customFieldValues.<fieldKey>`.
   **400 `VALIDATION_FAILED`**(값 형식·길이·범위·개수·중복)는 프로젝트 접근 확인 전에 판정하므로 이 프로젝트의 필드여도 항상
   `customFieldValues.<제출한 fieldId>` 다. 항목에 `fieldId` 가 없거나 UUID 형식이 아니거나 알 수 없는 속성이 있으면 가리킬 필드가 없으므로
   배열 경로 `customFieldValues[<i>].fieldId`·`customFieldValues[<i>].<속성>` 이다(D-057·D-060).
+- **422 와 함께 오는 `fieldErrors[].code`**(D-060 보완): `CUSTOM_FIELD_REQUIRED` → `REQUIRED`, 나머지 4종(`CUSTOM_FIELD_NOT_IN_PROJECT`·
+  `CUSTOM_FIELD_TYPE_MISMATCH`·`CUSTOM_FIELD_OPTION_INVALID`·`CUSTOM_FIELD_VALUE_INVALID`) → `INVALID_VALUE`. 화면 문구는 문제의 `code` 로 정하고
+  이 값에 기대지 않는다.
+- **응답 순서**(D-062): `customFieldValues` 는 값이 있는 활성 필드만 필드 `position` → `id` 순, MULTI_SELECT 의 `value` 는 필드 정의의 `options`
+  와 같은 순서(활성 옵션 먼저 → `position` → `id` — 이미 가진 보관 옵션은 뒤에 남는다). 필드 정의의 `options` 도 활성 먼저 → `position` → `id`(§4).
 - NUMBER: JSON number, **유효 숫자 15자리 이하·소수점 이하 9자리 이하**(D-021b) — 넘으면 400 `VALIDATION_FAILED`(`OUT_OF_RANGE`). 서버는 BigDecimal 로 파싱.
+  **응답은 지수 표기 없이 끝의 0 을 지운** JSON number 다 — 저장값 `5.000000000`(`DECIMAL(38,9)`) → `5`, `-0.000000001` 은 `-1E-9` 가 아니라
+  그대로(D-062). 같은 수로의 제출(`5` = `5.0`)은 변경이 아니다(활동 이력·`version` 없음 — D-055).
 - DATETIME: UTC `Z` 만, **소수 초 최대 6자리**(D-048 A-19) — 넘으면 400 `VALIDATION_FAILED`(`INVALID_FORMAT`).
 - MULTI_SELECT 를 모두 비우려면 빈 배열이 아니라 `null`. USER 값은 프로젝트의 명시적 구성원(아니면 422 `CUSTOM_FIELD_VALUE_INVALID`).
-- 필드 정의의 `settings`(`multiline`, `decimalPlaces`)는 **표시 힌트**일 뿐 값 검증·저장에 영향이 없다.
+- 필드 정의의 `settings`(`multiline`, `decimalPlaces`)는 **표시 힌트**일 뿐 값 검증·저장에 영향이 없다. 수정(`updateCustomField`)의 `settings` 는
+  **키 단위 병합**이다 — 보낸 키만 바뀌고 보내지 않은 키는 그대로, `settings: {}` 는 변경 없음(`decimalPlaces: null` 은 "입력값 그대로"로). 응답의
+  `settings` 는 두 키 `multiline`·`decimalPlaces` 를 항상 담는다(해당 유형이 아닌 키는 null — D-062).
 
 ## 10. 첨부 (D-025·D-012a·D-044·D-048·D-050)
 - 업로드: `multipart/form-data` 의 `file` 파트 1개, **CSRF 는 헤더로만**. 파일 ≤ 20MB(정확히 20MB 허용, 초과 413 `PAYLOAD_TOO_LARGE`).

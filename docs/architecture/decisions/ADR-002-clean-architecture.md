@@ -5,7 +5,7 @@
 | 날짜 | 2026-10-25 |
 | 근거 결정 | D-029(모듈·계층·ArchUnit), D-005(JdbcClient), D-006(IdGenerator), D-007(Clock), D-026(같은 트랜잭션 알림), D-038(D-029a `shared` 예외·D-007a `MicrosecondClock`·D-012a 보강), D-045(P-17 ArchUnit 실행 확인), D-047(보안 필터 체인 위치·`ArchitectureRulesTest`), D-049(백엔드 규약 — wrapper+`@NotNull`, UUID 형식), CLAUDE.md §2 |
 | 관련 | ADR-001, `architecture-overview.md` §3~§5·§11, 실제 코드 `apps/api/src/test/java/com/taskflow/architecture/ArchitectureRulesTest.java`(규칙의 정본) |
-| 갱신 | 2026-10-25 P0-T08-ADR — P1-T06 이식본과 다르게 옮긴 6건(§3.3.1), 보안 설정 위치(§3.1), P1-T06 규약(§3.5) 반영 |
+| 갱신 | 2026-10-25 P0-T08-ADR — P1-T06 이식본과 다르게 옮긴 6건(§3.3.1), 보안 설정 위치(§3.1), P1-T06 규약(§3.5) 반영 · 2026-10-31 P4-T06 — §8 조회 SPI 목록에 `CustomFieldUserLookup`(D-062) |
 
 ## 1. 상태
 
@@ -367,7 +367,7 @@ AR-09 번호는 비워 두었다(초안의 "shared 는 아무 모듈에도 의�
 
 - [x] `ArchitectureRulesTest` 에 AR-01~AR-08, AR-10~AR-15(`@ArchTest` 19개)가 있다 — P1-T06 이식본, 소스로 확인(§3.3).
 - [ ] 그 19개가 `./gradlew test` 에서 실행·통과한다 — Phase 1 게이트(P1-T05)의 Gradle 테스트 보고서로 실행 수 확인("실행 0개인데 성공" 방지, 테스트 전략 §9).
-- [ ] 조회 SPI 4종(`PersonalWorkspaceLookup`·`ProjectTaskStatistics`·`StatusUsageLookup`·`TaskMilestoneLookup`)이 각각 구현 빈 정확히 하나를 가진다(둘 이상이면 기동 실패 — 의도된 단일 제공자). 구현은 ID 묶음 단위로 조회하고 쓰기를 하지 않는다.
+- [ ] 조회 SPI 5종(`PersonalWorkspaceLookup`·`ProjectTaskStatistics`·`StatusUsageLookup`·`TaskMilestoneLookup`·`CustomFieldUserLookup`)이 각각 구현 빈 정확히 하나를 가진다(둘 이상이면 기동 실패 — 의도된 단일 제공자). 구현은 ID 묶음 단위로 조회하고 쓰기를 하지 않는다. `customfield.application.spi.CustomFieldUserLookup`(USER 값의 표시 이름 — customfield → identity 는 AR-07 허용 목록 밖)은 D-062 로 추가됐고 구현은 `task.application.CustomFieldUserLookupProvider`(`TaskRepository.displayNames` 한 문장)다 — 상향 조회가 아니라 허용 목록 밖 모듈의 데이터라는 점만 다르고 AR-15 규칙은 같다(overview §3.3). 현재 구현이 있는 것은 `TaskMilestoneLookup`(Phase 5) 을 뺀 4종.
 - [x] AR-07 의 `ALLOWED` 가 ADR-001 §3.3 표와 글자 그대로 같다 — P0-T08-ADR 스크립트로 간선 42개·`MODULES` 정규식 일치 확인.
 - [ ] 규칙마다 위반을 일부러 넣어 실패를 확인하고 원복했다 — P1-T06 완료 조건, 결과를 `current-status.md` 에 기록(D-030).
 - [ ] 대상이 생긴 규칙에서 `optionalLayer`·`allowEmptyShould(true)` 를 지웠다(§3.3.1 해제 조건 — Phase 2~5).
