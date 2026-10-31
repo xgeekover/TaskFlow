@@ -9,11 +9,22 @@ export interface EditBase<V> {
 
 export type ChangedFields<V> = Partial<V>;
 
+/**
+ * One form value against another: primitives by identity, lists (a multi-select's ids) element by element in order —
+ * a form rebuilt from the same server data holds an equal but new array, which is not a change.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => item === b[index]);
+  }
+  return a === b;
+}
+
 /** Only what the user changed is sent (PATCH semantics: omitted = unchanged). */
 export function changedFields<V extends Record<string, unknown>>(values: V, base: V): ChangedFields<V> {
   const changes: ChangedFields<V> = {};
   for (const key of Object.keys(values) as (keyof V)[]) {
-    if (values[key] !== base[key]) {
+    if (!sameValue(values[key], base[key])) {
       changes[key] = values[key];
     }
   }
@@ -25,7 +36,8 @@ export function hasChanges<V>(changes: ChangedFields<V>): boolean {
 }
 
 function sameValues<V extends Record<string, unknown>>(a: V, b: V): boolean {
-  return (Object.keys(a) as (keyof V)[]).every((key) => a[key] === b[key]);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof V>;
+  return [...keys].every((key) => sameValue(a[key], b[key]));
 }
 
 export type BaseUpdate<V> =

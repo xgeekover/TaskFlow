@@ -85,7 +85,14 @@ export function QuickAddTask({ projectId, onAdded }: QuickAddTaskProps) {
           )}
           {...form.register('title')}
         />
-        {formError ? <ErrorAlert error={formError} focusOnShow /> : null}
+        {formError ? (
+          <ErrorAlert
+            error={formError}
+            // A title alone cannot fill the project's required custom fields (D-021): the full form can.
+            overrides={{ CUSTOM_FIELD_REQUIRED: 'task:quickAdd.requiredFields' }}
+            focusOnShow
+          />
+        ) : null}
       </Stack>
     </form>
   );

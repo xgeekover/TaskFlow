@@ -76,6 +76,7 @@
     "tabs": {
       "overview": "개요",
       "members": "구성원",
+      "workflow": "워크플로",
       "settings": "설정"
     },
     "archivedBanner": "보관된 프로젝트입니다(읽기 전용).",
@@ -189,5 +190,8 @@
     "createDefault": "기본 프로젝트 만들기",
     "defaultName": "내 할 일",
     "created": "기본 프로젝트 '{{name}}'을(를) 만들었습니다."
+  },
+  "fieldSettings": {
+    "projectLabel": "프로젝트: {{name}}"
   }
 }

@@ -1,5 +1,6 @@
 import { Alert, Anchor, Group, Skeleton, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 
@@ -11,6 +12,9 @@ import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { PageBreadcrumbs } from '@/components/PageBreadcrumbs';
 import { Section } from '@/components/Section';
 import { useFormatters } from '@/features/account/use-formatters';
+import { customFieldsQuery } from '@/features/custom-fields/api';
+import { TaskCustomFields } from '@/features/custom-fields/TaskCustomFields';
+import { activeDefinitions } from '@/features/custom-fields/values';
 import { type Project, projectMembersQuery, projectQuery, workflowStatusesQuery } from '@/features/projects/api';
 import { projectPath } from '@/features/projects/paths';
 import { canWriteTasks } from '@/features/projects/permissions';
@@ -22,6 +26,7 @@ import { PriorityBadge, TaskStatusBadge } from '@/features/tasks/TaskBadges';
 import { TaskEditForm } from '@/features/tasks/TaskEditForm';
 import { TaskParticipants } from '@/features/tasks/TaskParticipants';
 import { TaskSubtasks } from '@/features/tasks/TaskSubtasks';
+import { workflowTransitionsQuery } from '@/features/workflow/api';
 import { workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { workspaceDisplayName } from '@/features/workspaces/permissions';
 import { usePageTitle } from '@/lib/use-page-title';
@@ -79,10 +84,14 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
   usePageTitle(task.title);
   const statuses = useQuery(workflowStatusesQuery(project.id));
   const members = useQuery(projectMembersQuery(project.id));
+  const fields = useQuery(customFieldsQuery(project.id));
+  const definitions = useMemo(() => activeDefinitions(fields.data ?? []), [fields.data]);
   // MEMBER or above in a project that is not archived (D-013a); the task itself must not be archived to be edited.
   const writable = canWriteTasks(project);
   const editable = writable && !task.archived;
   const choicesReady = statuses.isSuccess && members.isSuccess;
+  // Only someone who may change the status needs the rules that limit the choice (D-015).
+  const transitions = useQuery({ ...workflowTransitionsQuery(project.id), enabled: editable });
 
   return (
     <Stack gap="lg" maw={1000}>
@@ -169,8 +178,30 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
             editable={editable && choicesReady}
             statuses={statuses.data ?? []}
             members={members.data ?? []}
+            transitions={transitions.data}
           />
         )}
+      </Section>
+
+      <Section id="task-custom-fields" title={t('detail.customFieldsTitle')}>
+        {fields.isError ? <ErrorAlert error={fields.error} onRetry={() => void fields.refetch()} /> : null}
+        {fields.isPending || members.isPending ? (
+          <Stack gap="sm" role="status">
+            <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
+            {[0, 1].map((index) => (
+              <Skeleton key={index} height={36} aria-hidden="true" />
+            ))}
+          </Stack>
+        ) : fields.isSuccess ? (
+          <TaskCustomFields
+            task={task}
+            project={project}
+            definitions={definitions}
+            members={members.data ?? []}
+            // USER fields offer the project's members: without them the choice would be incomplete.
+            editable={editable && members.isSuccess}
+          />
+        ) : null}
       </Section>
 
       <Section id="task-participants" title={t('participants.title')}>

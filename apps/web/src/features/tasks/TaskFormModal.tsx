@@ -1,23 +1,47 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Group, Modal, MultiSelect, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
+import {
+  Button,
+  Group,
+  Modal,
+  MultiSelect,
+  Select,
+  SimpleGrid,
+  Skeleton,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  VisuallyHidden,
+} from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { useMemo, useState } from 'react';
+import { type Control, Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
 import { isApiError } from '@/api/errors';
 import { applyServerErrors } from '@/api/form-errors';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { useSignedInUser } from '@/features/auth/session';
+import { type CustomFieldDefinition, customFieldsQuery } from '@/features/custom-fields/api';
+import { CustomFieldInputs } from '@/features/custom-fields/CustomFieldInputs';
+import {
+  activeDefinitions,
+  createValueInputs,
+  CUSTOM_FIELD_GROUP,
+  customFieldErrorMapping,
+  type CustomFieldsFormShape,
+  definitionsOutdated,
+} from '@/features/custom-fields/values';
 import { projectKeys, projectMembersQuery, refreshProject, workflowStatusesQuery } from '@/features/projects/api';
 import { useTranslateMessage } from '@/i18n/messages';
 import { LIMITS } from '@/lib/limits';
 
 import { type CreateTaskRequest, PRIORITIES, type Task, useCreateTask } from './api';
 import { assigneeOptions, participantOptions } from './member-options';
-import { CREATE_TASK_FIELDS, createTaskSchema, type CreateTaskValues } from './schemas';
+import { CREATE_TASK_FIELDS, createTaskFormSchema, type CreateTaskFormValues } from './schemas';
 import { useStatusName } from './status';
 
-const EMPTY: CreateTaskValues = {
+const EMPTY: CreateTaskFormValues = {
   title: '',
   description: '',
   statusId: '',
@@ -26,10 +50,20 @@ const EMPTY: CreateTaskValues = {
   priority: 'NONE',
   startDate: '',
   dueDate: '',
+  customFieldValues: {},
 };
 
-/** Only what was filled in is sent; omitted fields take the contract defaults (default status, `NONE`, no dates). */
-function toCreateRequest(values: CreateTaskValues, parentTaskId: string | null): CreateTaskRequest {
+/**
+ * Only what was filled in is sent; omitted fields take the contract defaults (default status, `NONE`, no dates). Custom
+ * field values go along when there are any (FR-041, FR-170).
+ */
+function toCreateRequest(
+  values: CreateTaskFormValues,
+  parentTaskId: string | null,
+  definitions: readonly CustomFieldDefinition[],
+  timeZone: string,
+): CreateTaskRequest {
+  const customFieldValues = createValueInputs(definitions, values.customFieldValues, timeZone);
   return {
     title: values.title,
     ...(values.description.trim() === '' ? {} : { description: values.description }),
@@ -40,6 +74,7 @@ function toCreateRequest(values: CreateTaskValues, parentTaskId: string | null):
     ...(values.startDate ? { startDate: values.startDate } : {}),
     ...(values.dueDate ? { dueDate: values.dueDate } : {}),
     ...(parentTaskId ? { parentTaskId } : {}),
+    ...(customFieldValues.length > 0 ? { customFieldValues } : {}),
   };
 }
 
@@ -53,9 +88,10 @@ interface TaskFormModalProps {
 }
 
 /**
- * Creates a task with everything Phase 3 offers (FR-041): title, description, status (the project's statuses by
+ * Creates a task with everything it can start with (FR-041): title, description, status (the project's statuses by
  * their name in the UI language), assignee (MANAGER/MEMBER members only), participants (any member, at most 50),
- * priority and dates (start ≤ due). Server errors are shown next to the input they concern.
+ * priority, dates (start ≤ due) and the project's custom fields (FR-170) — "create" waits until their definitions are
+ * loaded, since required ones must be filled. Server errors are shown next to the input they concern.
  */
 export function TaskFormModal({ opened, onClose, projectId, parent = null, onCreated }: TaskFormModalProps) {
   const { t } = useTranslation('task');
@@ -63,11 +99,15 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
   const queryClient = useQueryClient();
   const translate = useTranslateMessage();
   const statusName = useStatusName();
+  const { timeZone } = useSignedInUser();
   const statuses = useQuery({ ...workflowStatusesQuery(projectId), enabled: opened });
   const members = useQuery({ ...projectMembersQuery(projectId), enabled: opened });
+  const fields = useQuery({ ...customFieldsQuery(projectId), enabled: opened });
+  const definitions = useMemo(() => activeDefinitions(fields.data ?? []), [fields.data]);
+  const schema = useMemo(() => createTaskFormSchema(definitions), [definitions]);
   const create = useCreateTask(projectId);
   const [formError, setFormError] = useState<unknown>(null);
-  const form = useForm<CreateTaskValues>({ resolver: zodResolver(createTaskSchema), defaultValues: EMPTY });
+  const form = useForm<CreateTaskFormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
   const { errors } = form.formState;
   const defaultStatusId = statuses.data?.find((status) => status.isDefault)?.id ?? null;
 
@@ -79,8 +119,11 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
   };
 
   const onSubmit = form.handleSubmit((values) => {
+    if (!fields.isSuccess) {
+      return;
+    }
     setFormError(null);
-    create.mutate(toCreateRequest(values, parent?.id ?? null), {
+    create.mutate(toCreateRequest(values, parent?.id ?? null, definitions, timeZone), {
       onSuccess: (task) => {
         form.reset(EMPTY);
         onCreated(task);
@@ -95,13 +138,19 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
         if (isApiError(error, 'ACCESS_DENIED') || isApiError(error, 'PROJECT_ARCHIVED')) {
           void refreshProject(queryClient, projectId);
         }
-        const shownAtFields = applyServerErrors(error, form.setError, CREATE_TASK_FIELDS, {
+        if (definitionsOutdated(error, definitions)) {
+          // A field was added, archived or made required meanwhile: show the current set; the error stays (D-060).
+          void queryClient.invalidateQueries({ queryKey: projectKeys.customFields(projectId) });
+        }
+        const custom = customFieldErrorMapping(definitions);
+        const shownAtFields = applyServerErrors(error, form.setError, [...CREATE_TASK_FIELDS, ...custom.inputs], {
           codes: {
             INVALID_STATUS: 'statusId',
             ASSIGNEE_NOT_ALLOWED: 'assigneeId',
             PARTICIPANT_NOT_ALLOWED: 'participantIds',
             INVALID_SCHEDULE: 'dueDate',
           },
+          ...custom.mapping,
         });
         if (!shownAtFields) {
           setFormError(error);
@@ -111,6 +160,7 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
   });
 
   const memberItems = members.data ?? [];
+  const groupError = errors.root?.[CUSTOM_FIELD_GROUP]?.message;
 
   return (
     <Modal
@@ -248,11 +298,31 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
               {...form.register('dueDate')}
             />
           </SimpleGrid>
+          {fields.isPending ? (
+            <Stack gap="xs" role="status">
+              <VisuallyHidden>{t('form.customFieldsLoading')}</VisuallyHidden>
+              <Skeleton height={36} aria-hidden="true" />
+            </Stack>
+          ) : fields.isError ? (
+            <Stack gap="xs">
+              <Text size="sm">{t('form.customFieldsFailed')}</Text>
+              <ErrorAlert error={fields.error} onRetry={() => void fields.refetch()} />
+            </Stack>
+          ) : definitions.length > 0 ? (
+            <CustomFieldInputs
+              definitions={definitions}
+              // The custom field inputs only touch `customFieldValues` (see CustomFieldInputs).
+              control={form.control as unknown as Control<CustomFieldsFormShape>}
+              members={memberItems}
+              groupError={groupError}
+            />
+          ) : null}
           <Group justify="flex-end" gap="sm">
             <Button variant="default" onClick={close}>
               {tCommon('actions.cancel')}
             </Button>
-            <Button type="submit" loading={create.isPending}>
+            {/* Without the field definitions, required custom fields could not be filled in: wait for them. */}
+            <Button type="submit" loading={create.isPending} disabled={!fields.isSuccess}>
               {t('form.submit')}
             </Button>
           </Group>

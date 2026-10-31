@@ -78,6 +78,7 @@
     "tabs": {
       "overview": "Overview",
       "members": "Members",
+      "workflow": "Workflow",
       "settings": "Settings"
     },
     "archivedBanner": "This project is archived (read-only).",
@@ -192,5 +193,8 @@
     "createDefault": "Create default project",
     "defaultName": "My Tasks",
     "created": "Default project '{{name}}' created."
+  },
+  "fieldSettings": {
+    "projectLabel": "Project: {{name}}"
   }
 }

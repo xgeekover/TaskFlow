@@ -57,6 +57,17 @@ export function TaskStatusBadge({ status }: { status: StatusRef }) {
   );
 }
 
+/** A status category on its own (the workflow settings): the category's icon and its translated name (D-015). */
+export function StatusCategoryBadge({ category }: { category: StatusCategory }) {
+  const { t } = useTranslation('task');
+  const Icon = CATEGORY_ICONS[category];
+  return (
+    <Badge variant="default" tt="none" leftSection={<Icon size={12} />}>
+      {t(`category.${category}`)}
+    </Badge>
+  );
+}
+
 /** Priority as icon + translated text (AC-327: HIGH → "높음"/"High"). */
 export function PriorityBadge({ priority }: { priority: Priority }) {
   const { t } = useTranslation('task');

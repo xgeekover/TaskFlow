@@ -43,6 +43,30 @@ export const LIMITS = {
   taskParticipantsMax: 50,
   /** Subtasks of one parent task, archived ones included (D-049). */
   subtasksPerTaskMax: 200,
+  /** `CreateWorkflowStatusRequest.nameKo`/`nameEn` / `UpdateWorkflowStatusRequest.nameKo`/`nameEn`. */
+  statusNameMax: 50,
+  /** Active (not archived) workflow statuses of one project (D-048 A-23, FR-145). */
+  activeStatusesMax: 30,
+  /** `fieldKey` length, from the contract pattern `^[a-z][a-z0-9_]{1,49}$` (one letter + 1–49 more). */
+  customFieldKeyMin: 2,
+  customFieldKeyMax: 50,
+  /** `CreateCustomFieldRequest.name` / `UpdateCustomFieldRequest.name`. */
+  customFieldNameMax: 100,
+  /** `CreateCustomFieldOptionRequest.label` / `UpdateCustomFieldOptionRequest.label`. */
+  customFieldOptionLabelMax: 100,
+  /** Active (not archived) custom fields of one project (D-021a). */
+  activeCustomFieldsMax: 50,
+  /** Active options of one select field (D-048 A-23); also the `maxItems` of a new field's first options. */
+  activeOptionsPerFieldMax: 100,
+  /** `TextCustomFieldValueInput.value`. */
+  customFieldTextMax: 5000,
+  /** `MultiSelectCustomFieldValueInput.value` — at most 50 options per value. */
+  customFieldMultiSelectMax: 50,
+  /** NUMBER values: at most 15 significant digits and 9 digits after the point (D-021b). */
+  customFieldNumberDigitsMax: 15,
+  customFieldNumberFractionMax: 9,
+  /** `CustomFieldSettingsInput.decimalPlaces` — the display hint of a NUMBER field. */
+  customFieldDecimalPlacesMax: 9,
 } as const;
 
 /** Interpolation values available to every validation and error message. */

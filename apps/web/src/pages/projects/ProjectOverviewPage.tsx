@@ -17,13 +17,14 @@ import { ArchivedBadge, ProjectStatusBadge } from '@/features/projects/ProjectBa
 import { ProjectMembersSection } from '@/features/projects/ProjectMembersSection';
 import { ProjectOverview } from '@/features/projects/ProjectOverview';
 import { ProjectSettings } from '@/features/projects/ProjectSettings';
+import { ProjectWorkflow } from '@/features/workflow/ProjectWorkflow';
 import { rememberWorkspaceId, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { workspaceDisplayName } from '@/features/workspaces/permissions';
 import { usePageTitle } from '@/lib/use-page-title';
 
 /**
- * SCR-08 project details: overview (summary, progress, tasks), members and — for managers — settings, as tabs kept in
- * `?tab=`. A project I cannot read is 404 and shown exactly like one that does not exist (D-010, FR-023). Another
+ * SCR-08 project details: overview (summary, progress, tasks), members, the workflow (statuses and transition rules —
+ * read-only unless I manage the project) and — for managers — settings, as tabs kept in `?tab=`. A project I cannot read is 404 and shown exactly like one that does not exist (D-010, FR-023). Another
  * project id is another page: everything is keyed by it.
  */
 export function ProjectOverviewPage() {
@@ -100,6 +101,7 @@ function ProjectDetail({ project }: { project: Project }) {
         <Tabs.List aria-label={t('detail.tabsLabel')}>
           <Tabs.Tab value="overview">{t('detail.tabs.overview')}</Tabs.Tab>
           <Tabs.Tab value="members">{t('detail.tabs.members')}</Tabs.Tab>
+          <Tabs.Tab value="workflow">{t('detail.tabs.workflow')}</Tabs.Tab>
           {manager ? <Tabs.Tab value="settings">{t('detail.tabs.settings')}</Tabs.Tab> : null}
         </Tabs.List>
         <Tabs.Panel value="overview" pt="lg">
@@ -107,6 +109,9 @@ function ProjectDetail({ project }: { project: Project }) {
         </Tabs.Panel>
         <Tabs.Panel value="members" pt="lg">
           <ProjectMembersSection project={project} />
+        </Tabs.Panel>
+        <Tabs.Panel value="workflow" pt="lg">
+          <ProjectWorkflow project={project} />
         </Tabs.Panel>
         {manager ? (
           <Tabs.Panel value="settings" pt="lg">

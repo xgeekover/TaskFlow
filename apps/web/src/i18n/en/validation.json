@@ -32,5 +32,21 @@
   "scheduleOrder": "The due date must be on or after the start date.",
   "memberRequired": "Choose a member.",
   "teamRequired": "Choose a team.",
-  "ownerRequired": "Choose the new owner."
+  "ownerRequired": "Choose the new owner.",
+  "statusNameRequired": "Enter a name.",
+  "statusNameTooLong": "The name can be at most {{statusNameMax}} characters.",
+  "colorInvalid": "Enter the colour as #RRGGBB (e.g. #4263EB).",
+  "statusDefaultCategory": "Only Not started and In progress statuses can be the default.",
+  "fieldKeyInvalid": "The key starts with a lower-case letter and uses only lower-case letters, digits and _ ({{customFieldKeyMin}}–{{customFieldKeyMax}} characters).",
+  "fieldNameRequired": "Enter a name.",
+  "fieldNameTooLong": "The name can be at most {{customFieldNameMax}} characters.",
+  "optionLabelRequired": "Enter the option name.",
+  "optionLabelTooLong": "The option name can be at most {{customFieldOptionLabelMax}} characters.",
+  "optionsTooMany": "A new field can start with at most {{activeOptionsPerFieldMax}} options.",
+  "customFieldRequired": "This field is required.",
+  "customFieldTextTooLong": "Use at most {{customFieldTextMax}} characters.",
+  "customFieldNumberInvalid": "Enter a number (e.g. 1234.5, no commas).",
+  "customFieldNumberOutOfRange": "Up to {{customFieldNumberDigitsMax}} significant digits and {{customFieldNumberFractionMax}} digits after the point.",
+  "customFieldDateTimeInvalid": "Enter a valid date and time.",
+  "customFieldMultiSelectTooMany": "Choose at most {{customFieldMultiSelectMax}}."
 }

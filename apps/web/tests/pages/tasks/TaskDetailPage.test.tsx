@@ -20,6 +20,7 @@ import {
   taskSummary,
   TEAM_WORKSPACE_ID,
   teamWorkspace,
+  transitionConfig,
   USER,
   VIEWER_MEMBER,
   workflowStatuses,
@@ -48,6 +49,9 @@ async function openTask({ shown = task(), inProject = project(), members = MEMBE
   api.on('GET', '/projects/:projectId', json(inProject));
   api.on('GET', '/projects/:projectId/members', json({ items: members }));
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+  // A project without custom fields and with the default (not enforced) transition rules.
+  api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+  api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig()));
   const view = renderRoute(path ?? `/tasks/${shown.id}`);
   await screen.findByRole('heading', { level: 1, name: shown.title });
   return { api, ...view, user: userEvent.setup() };
@@ -323,6 +327,7 @@ describe('subtasks are one level deep (D-017, FR-047)', () => {
     await user.click(within(section).getByRole('button', { name: '하위 업무 추가' }));
     const dialog = await screen.findByRole('dialog', { name: '하위 업무 추가' });
     expect(dialog).toHaveTextContent('상위 업무: 로그인 화면 설계');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled());
     await user.type(within(dialog).getByRole('textbox', { name: '제목' }), '오류 문구');
     await user.click(within(dialog).getByRole('button', { name: '만들기' }));
 

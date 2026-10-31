@@ -30,6 +30,7 @@ import {
   TEAM_WORKSPACE_ID,
   teamWorkspace,
   THIRD_MEMBER_ID,
+  transitionConfig,
   USER,
   VIEWER_MEMBER,
   workflowStatuses,
@@ -58,6 +59,9 @@ async function openProject({ shown = project(), members = MEMBERS, tasks = [], p
   api.on('GET', '/projects/:projectId/members', json({ items: members }));
   api.on('GET', '/projects/:projectId/tasks', json(taskPage(tasks)));
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+  // No custom fields, default (not enforced) transition rules — the task form and task page ask for both.
+  api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+  api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig()));
   api.on('GET', '/workspaces/:workspaceId/teams', json({ items: [team()] }));
   api.on('GET', '/workspaces/:workspaceId/members', (call) => {
     const everyone = [
@@ -170,6 +174,8 @@ describe('project overview (SCR-08)', () => {
     const dialog = await screen.findByRole('dialog', { name: '새 업무' });
     const title = within(dialog).getByRole('textbox', { name: '제목' });
     expect(title).toHaveFocus();
+    // "Create" waits for the project's custom field definitions (none here).
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled());
     await user.click(within(dialog).getByRole('button', { name: '만들기' }));
     expect(title).toHaveAccessibleDescription('제목을 입력하세요.');
 
@@ -214,6 +220,7 @@ describe('project overview (SCR-08)', () => {
 
     await user.click(screen.getByRole('button', { name: '새 업무' }));
     const dialog = await screen.findByRole('dialog', { name: '새 업무' });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled());
     await user.type(within(dialog).getByRole('textbox', { name: '제목' }), '알림 설계');
     const assignee = within(dialog).getByRole('combobox', { name: '담당자' });
     await user.click(assignee);
@@ -246,7 +253,8 @@ describe('what each role may do (D-013, AC-031, AC-034)', () => {
     const { user } = await openProject({ shown: project({ myRole: 'VIEWER' }) });
 
     expect(screen.queryByRole('button', { name: '새 업무' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['개요', '구성원']);
+    // The workflow is shown to every role, read-only unless one manages the project (AC-150).
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['개요', '구성원', '워크플로']);
 
     await openTab(user, '구성원');
     const region = await screen.findByRole('region', { name: '구성원' });
@@ -696,7 +704,12 @@ describe('project screen in English', () => {
   it('translates tabs, status, role and progress', async () => {
     await openProject({ account: { ...USER, locale: 'en' } });
 
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Overview', 'Members', 'Settings']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Overview',
+      'Members',
+      'Workflow',
+      'Settings',
+    ]);
     expect(screen.getByText('My role: Manager')).toBeInTheDocument();
     const summary = screen.getByRole('region', { name: 'Summary' });
     expect(summary).toHaveTextContent('Active');

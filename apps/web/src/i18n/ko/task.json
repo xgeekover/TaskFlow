@@ -44,7 +44,8 @@
     "placeholder": "할 일을 입력하고 Enter",
     "hint": "제목만 입력하면 바로 추가되고 담당자는 내가 됩니다.",
     "submit": "추가",
-    "success": "'{{title}}' 할 일을 추가했습니다."
+    "success": "'{{title}}' 할 일을 추가했습니다.",
+    "requiredFields": "이 프로젝트에는 필수 사용자 정의 필드가 있어 제목만으로는 만들 수 없습니다. 프로젝트 화면의 '새 업무'에서 필드를 채워 만드세요."
   },
   "form": {
     "createTitle": "새 업무",
@@ -67,7 +68,10 @@
     "submit": "만들기",
     "created": "'{{title}}' 업무를 만들었습니다.",
     "subtaskCreated": "'{{title}}' 하위 업무를 만들었습니다.",
-    "subtaskLimitExceeded": "상위 업무에는 하위 업무를 최대 {{subtasksPerTaskMax}}개(보관된 것 포함)까지 만들 수 있습니다."
+    "subtaskLimitExceeded": "상위 업무에는 하위 업무를 최대 {{subtasksPerTaskMax}}개(보관된 것 포함)까지 만들 수 있습니다.",
+    "customFieldsLoading": "사용자 정의 필드를 불러오는 중…",
+    "customFieldsFailed": "사용자 정의 필드를 불러오지 못해 아직 업무를 만들 수 없습니다.",
+    "statusTransitionsHint": "전환 규칙이 켜져 있어 '{{name}}'에서 허용된 상태로만 바꿀 수 있습니다."
   },
   "detail": {
     "breadcrumbs": "업무 위치",
@@ -80,7 +84,8 @@
     "projectArchivedBanner": "이 업무가 속한 프로젝트가 보관되어 읽기 전용입니다.",
     "createdBy": "{{name}} 님이 {{time}}에 만듦",
     "updatedAt": "마지막 수정: {{time}}",
-    "completedAt": "완료: {{time}}"
+    "completedAt": "완료: {{time}}",
+    "customFieldsTitle": "사용자 정의 필드"
   },
   "participants": {
     "title": "참여자",

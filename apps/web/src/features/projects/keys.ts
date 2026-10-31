@@ -16,8 +16,13 @@ export const projectKeys = {
   lists: () => [...projectKeys.all, 'list'] as const,
   list: (params: ProjectListParams) => [...projectKeys.lists(), params] as const,
   defaultProject: (workspaceId: string) => [...projectKeys.lists(), 'default', workspaceId] as const,
-  /** Members and statuses are nested, so invalidating a project refreshes them too. */
+  /** Members, statuses, transition rules and field definitions are nested, so invalidating a project refreshes them too. */
   detail: (projectId: string) => [...projectKeys.all, 'detail', projectId] as const,
   members: (projectId: string) => [...projectKeys.detail(projectId), 'members'] as const,
   statuses: (projectId: string) => [...projectKeys.detail(projectId), 'statuses'] as const,
+  transitions: (projectId: string) => [...projectKeys.detail(projectId), 'transitions'] as const,
+  /** Every list of the project's custom field definitions (active only, or archived ones included). */
+  customFields: (projectId: string) => [...projectKeys.detail(projectId), 'customFields'] as const,
+  customFieldList: (projectId: string, includeArchived: boolean) =>
+    [...projectKeys.customFields(projectId), { includeArchived }] as const,
 };

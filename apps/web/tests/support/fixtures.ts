@@ -323,3 +323,146 @@ export function teamMember(overrides: Partial<TeamMember> = {}): TeamMember {
     ...overrides,
   };
 }
+
+// ───────────────────────────── Phase 4: workflow rules, custom fields ─────────────────────────────
+
+type WorkflowTransitionConfig = components['schemas']['WorkflowTransitionConfig'];
+type CustomFieldDefinition = components['schemas']['CustomFieldDefinition'];
+type CustomFieldOption = components['schemas']['CustomFieldOption'];
+type CustomFieldSettings = components['schemas']['CustomFieldSettings'];
+
+/** The project's transition rules: not enforced, none listed (the default of a new project — D-015). */
+export function transitionConfig(overrides: Partial<WorkflowTransitionConfig> = {}): WorkflowTransitionConfig {
+  return { projectId: PROJECT_ID, enforceTransitions: false, transitions: [], version: 0, ...overrides };
+}
+
+export const FIELD_IDS = {
+  text: '0192f5d0-0000-7000-8000-000000000101',
+  number: '0192f5d0-0000-7000-8000-000000000102',
+  date: '0192f5d0-0000-7000-8000-000000000103',
+  dateTime: '0192f5d0-0000-7000-8000-000000000104',
+  flag: '0192f5d0-0000-7000-8000-000000000105',
+  single: '0192f5d0-0000-7000-8000-000000000106',
+  multi: '0192f5d0-0000-7000-8000-000000000107',
+  user: '0192f5d0-0000-7000-8000-000000000108',
+  archived: '0192f5d0-0000-7000-8000-000000000109',
+} as const;
+
+export const OPTION_IDS = {
+  plan: '0192f5d0-0000-7000-8000-000000000201',
+  build: '0192f5d0-0000-7000-8000-000000000202',
+  launch: '0192f5d0-0000-7000-8000-000000000203',
+  frontend: '0192f5d0-0000-7000-8000-000000000211',
+  backend: '0192f5d0-0000-7000-8000-000000000212',
+  design: '0192f5d0-0000-7000-8000-000000000213',
+} as const;
+
+const NO_SETTINGS: CustomFieldSettings = { multiline: null, decimalPlaces: null };
+
+export function fieldOption(overrides: Partial<CustomFieldOption> = {}): CustomFieldOption {
+  return {
+    id: OPTION_IDS.plan,
+    fieldId: FIELD_IDS.single,
+    label: '기획',
+    color: null,
+    position: 0,
+    archived: false,
+    archivedAt: null,
+    version: 0,
+    ...overrides,
+  };
+}
+
+/** A custom field definition of P1 (an optional single-line TEXT field unless overridden). */
+export function customField(overrides: Partial<CustomFieldDefinition> = {}): CustomFieldDefinition {
+  return {
+    id: FIELD_IDS.text,
+    projectId: PROJECT_ID,
+    fieldKey: 'summary',
+    name: '요약',
+    fieldType: 'TEXT',
+    required: false,
+    position: 0,
+    settings: { multiline: false, decimalPlaces: null },
+    options: [],
+    archived: false,
+    archivedAt: null,
+    version: 0,
+    createdAt: '2026-10-25T03:00:00Z',
+    updatedAt: '2026-10-25T03:00:00Z',
+    ...overrides,
+  };
+}
+
+/** One active field of each of the eight types (D-021), in this order, all optional. */
+export function fieldsOfEveryType(): CustomFieldDefinition[] {
+  return [
+    customField({ id: FIELD_IDS.text, fieldKey: 'summary', name: '요약', fieldType: 'TEXT', position: 0 }),
+    customField({
+      id: FIELD_IDS.number,
+      fieldKey: 'points',
+      name: '스토리 포인트',
+      fieldType: 'NUMBER',
+      position: 1,
+      settings: NO_SETTINGS,
+    }),
+    customField({
+      id: FIELD_IDS.date,
+      fieldKey: 'launch_date',
+      name: '출시일',
+      fieldType: 'DATE',
+      position: 2,
+      settings: NO_SETTINGS,
+    }),
+    customField({
+      id: FIELD_IDS.dateTime,
+      fieldKey: 'due_at',
+      name: '마감 시각',
+      fieldType: 'DATETIME',
+      position: 3,
+      settings: NO_SETTINGS,
+    }),
+    customField({
+      id: FIELD_IDS.flag,
+      fieldKey: 'approved',
+      name: '승인됨',
+      fieldType: 'BOOLEAN',
+      position: 4,
+      settings: NO_SETTINGS,
+    }),
+    customField({
+      id: FIELD_IDS.single,
+      fieldKey: 'stage',
+      name: '단계',
+      fieldType: 'SINGLE_SELECT',
+      position: 5,
+      settings: NO_SETTINGS,
+      options: [
+        fieldOption({ id: OPTION_IDS.plan, fieldId: FIELD_IDS.single, label: '기획', position: 0 }),
+        fieldOption({ id: OPTION_IDS.build, fieldId: FIELD_IDS.single, label: '개발', position: 1 }),
+        fieldOption({ id: OPTION_IDS.launch, fieldId: FIELD_IDS.single, label: '출시', position: 2 }),
+      ],
+    }),
+    customField({
+      id: FIELD_IDS.multi,
+      fieldKey: 'labels',
+      name: '라벨',
+      fieldType: 'MULTI_SELECT',
+      position: 6,
+      settings: NO_SETTINGS,
+      options: [
+        fieldOption({ id: OPTION_IDS.frontend, fieldId: FIELD_IDS.multi, label: '프런트엔드', position: 0 }),
+        fieldOption({ id: OPTION_IDS.backend, fieldId: FIELD_IDS.multi, label: '백엔드', position: 1 }),
+        fieldOption({ id: OPTION_IDS.design, fieldId: FIELD_IDS.multi, label: '디자인', position: 2 }),
+      ],
+    }),
+    customField({
+      id: FIELD_IDS.user,
+      fieldKey: 'reviewer',
+      name: '검토자',
+      fieldType: 'USER',
+      position: 7,
+      settings: NO_SETTINGS,
+    }),
+  ];
+}

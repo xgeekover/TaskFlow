@@ -2,6 +2,7 @@ import type { AppLanguage } from './config';
 import enApiErrors from './en/apiErrors.json';
 import enAuth from './en/auth.json';
 import enCommon from './en/common.json';
+import enCustomField from './en/customField.json';
 import enErrors from './en/errors.json';
 import enNav from './en/nav.json';
 import enPages from './en/pages.json';
@@ -10,10 +11,12 @@ import enSettings from './en/settings.json';
 import enTask from './en/task.json';
 import enTeam from './en/team.json';
 import enValidation from './en/validation.json';
+import enWorkflow from './en/workflow.json';
 import enWorkspace from './en/workspace.json';
 import koApiErrors from './ko/apiErrors.json';
 import koAuth from './ko/auth.json';
 import koCommon from './ko/common.json';
+import koCustomField from './ko/customField.json';
 import koErrors from './ko/errors.json';
 import koNav from './ko/nav.json';
 import koPages from './ko/pages.json';
@@ -22,6 +25,7 @@ import koSettings from './ko/settings.json';
 import koTask from './ko/task.json';
 import koTeam from './ko/team.json';
 import koValidation from './ko/validation.json';
+import koWorkflow from './ko/workflow.json';
 import koWorkspace from './ko/workspace.json';
 
 export const defaultNS = 'common';
@@ -40,6 +44,8 @@ const ko = {
   project: koProject,
   task: koTask,
   team: koTeam,
+  workflow: koWorkflow,
+  customField: koCustomField,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -56,6 +62,8 @@ const en = {
   project: enProject,
   task: enTask,
   team: enTeam,
+  workflow: enWorkflow,
+  customField: enCustomField,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;

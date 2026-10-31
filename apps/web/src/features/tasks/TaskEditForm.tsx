@@ -10,6 +10,8 @@ import { applyServerErrors } from '@/api/form-errors';
 import { ConflictDialog } from '@/components/ConflictDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { type ProjectMember, projectKeys, refreshProject, type WorkflowStatus } from '@/features/projects/api';
+import type { WorkflowTransitionConfig } from '@/features/workflow/api';
+import { allowedTargets } from '@/features/workflow/transitions';
 import { useTranslateMessage } from '@/i18n/messages';
 import { type ChangedFields, changedFields, hasChanges } from '@/lib/edit-base';
 import { blankToNull } from '@/lib/form-values';
@@ -54,6 +56,11 @@ interface TaskEditFormProps {
   editable: boolean;
   statuses: readonly WorkflowStatus[];
   members: readonly ProjectMember[];
+  /**
+   * The project's transition rules, when loaded. While they are enforced, only the statuses allowed from the task's
+   * saved status are offered (D-015, FR-148); the server still decides (422 `TRANSITION_NOT_ALLOWED`).
+   */
+  transitions?: WorkflowTransitionConfig;
 }
 
 /**
@@ -61,7 +68,7 @@ interface TaskEditFormProps {
  * saved first (409), the latest task is loaded and the conflict dialog offers to apply my changes on top of it or to
  * discard them (FR-345, AC-348) — nothing is saved before the choice.
  */
-export function TaskEditForm({ task, editable, statuses, members }: TaskEditFormProps) {
+export function TaskEditForm({ task, editable, statuses, members, transitions }: TaskEditFormProps) {
   const { t } = useTranslation('task');
   const { t: tCommon } = useTranslation();
   const queryClient = useQueryClient();
@@ -75,14 +82,23 @@ export function TaskEditForm({ task, editable, statuses, members }: TaskEditForm
   const server = useMemo(() => ({ version: task.version, values: formValues(task) }), [task]);
   const baseRef = useEditBase(server, isDirty, form.reset);
 
+  const allowed = useMemo(() => allowedTargets(transitions, task.statusId), [transitions, task.statusId]);
   const statusOptions = useMemo(() => {
-    const options = statuses.map((status) => ({ value: status.id, label: statusName(status) }));
+    const options = statuses.map((status) => ({
+      value: status.id,
+      label: statusName(status),
+      disabled: allowed !== null && status.id !== task.statusId && !allowed.has(status.id),
+    }));
     // The current status may be archived meanwhile (Phase 4); it must still be shown.
     if (!options.some((option) => option.value === task.statusId)) {
-      options.unshift({ value: task.statusId, label: t('form.statusArchived', { name: statusName(task.status) }) });
+      options.unshift({
+        value: task.statusId,
+        label: t('form.statusArchived', { name: statusName(task.status) }),
+        disabled: false,
+      });
     }
     return options;
-  }, [statuses, statusName, task.statusId, task.status, t]);
+  }, [statuses, statusName, task.statusId, task.status, t, allowed]);
 
   const save = (version: number, changes: ChangedFields<EditTaskValues>) => {
     setFormError(null);
@@ -116,6 +132,10 @@ export function TaskEditForm({ task, editable, statuses, members }: TaskEditForm
         }
         if (isApiError(error, 'INVALID_STATUS')) {
           void queryClient.invalidateQueries({ queryKey: projectKeys.statuses(task.projectId) });
+        }
+        if (isApiError(error, 'TRANSITION_NOT_ALLOWED')) {
+          // The rules changed since they were loaded: offer what is allowed now.
+          void queryClient.invalidateQueries({ queryKey: projectKeys.transitions(task.projectId) });
         }
         const shownAtFields = applyServerErrors(error, form.setError, EDIT_TASK_FIELDS, {
           codes: {
@@ -184,6 +204,11 @@ export function TaskEditForm({ task, editable, statuses, members }: TaskEditForm
                 <Select
                   ref={field.ref}
                   label={t('form.status')}
+                  description={
+                    editable && allowed !== null
+                      ? t('form.statusTransitionsHint', { name: statusName(task.status) })
+                      : undefined
+                  }
                   data={statusOptions}
                   value={field.value}
                   onChange={(value) => {

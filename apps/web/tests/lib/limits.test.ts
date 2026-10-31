@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
+import { FIELD_KEY_PATTERN } from '@/features/custom-fields/schemas';
 import { LIMITS } from '@/lib/limits';
 
 interface Schema {
   minLength?: number;
   maxLength?: number;
   maxItems?: number;
+  maximum?: number;
+  pattern?: string;
   description?: string;
   properties?: Record<string, Schema>;
 }
@@ -46,9 +49,18 @@ function property(schemaName: string, propertyName: string): Schema {
 function constraint(
   schemaName: string,
   propertyName: string,
-  keyword: 'minLength' | 'maxLength' | 'maxItems',
+  keyword: 'minLength' | 'maxLength' | 'maxItems' | 'maximum',
 ): number | undefined {
   return property(schemaName, propertyName)[keyword];
+}
+
+/**
+ * The length range of the `fieldKey` pattern `^[a-z][a-z0-9_]{1,49}$`: one leading letter plus the quantifier's bounds.
+ */
+function fieldKeyLength(schemaName: string, bound: 'min' | 'max'): number | undefined {
+  const match = /^\^\[a-z\]\[a-z0-9_\]\{(\d+),(\d+)\}\$$/.exec(property(schemaName, 'fieldKey').pattern ?? '');
+  const quantifier = match?.[bound === 'min' ? 1 : 2];
+  return quantifier === undefined ? undefined : 1 + Number(quantifier);
 }
 
 function operation(operationId: string): Operation {
@@ -162,7 +174,60 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | undefined)[]> = {
     stated(operation('createTask').description, /하위 Task 는 최대 ([\d,]+)개/),
     stated(operation('updateTask').description, /하위 Task\(보관된 것 포함\)가 ([\d,]+)개를 넘게/),
   ],
+  statusNameMax: () =>
+    ['CreateWorkflowStatusRequest', 'UpdateWorkflowStatusRequest'].flatMap((schema) => [
+      constraint(schema, 'nameKo', 'maxLength'),
+      constraint(schema, 'nameEn', 'maxLength'),
+    ]),
+  activeStatusesMax: () => [
+    stated(operation('createWorkflowStatus').description, /활성 상태 최대 ([\d,]+)개/),
+    stated(operation('listWorkflowStatuses').description, /활성 상태는 프로젝트당 최대 ([\d,]+)개/),
+  ],
+  customFieldKeyMin: () => [
+    fieldKeyLength('CreateCustomFieldRequest', 'min'),
+    fieldKeyLength('CustomFieldDefinition', 'min'),
+  ],
+  customFieldKeyMax: () => [
+    fieldKeyLength('CreateCustomFieldRequest', 'max'),
+    fieldKeyLength('CustomFieldDefinition', 'max'),
+  ],
+  customFieldNameMax: () => [
+    constraint('CreateCustomFieldRequest', 'name', 'maxLength'),
+    constraint('UpdateCustomFieldRequest', 'name', 'maxLength'),
+  ],
+  customFieldOptionLabelMax: () => [
+    constraint('CreateCustomFieldOptionRequest', 'label', 'maxLength'),
+    constraint('UpdateCustomFieldOptionRequest', 'label', 'maxLength'),
+  ],
+  activeCustomFieldsMax: () => [
+    stated(operation('createCustomField').description, /활성\(보관되지 않은\) 필드 최대 ([\d,]+)개/),
+    stated(operation('restoreCustomField').description, /활성 필드 ([\d,]+)개 상한/),
+  ],
+  activeOptionsPerFieldMax: () => [
+    stated(operation('createCustomFieldOption').description, /필드당 활성 옵션 최대 ([\d,]+)개/),
+    constraint('CreateCustomFieldRequest', 'options', 'maxItems'),
+  ],
+  customFieldTextMax: () => [constraint('TextCustomFieldValueInput', 'value', 'maxLength')],
+  customFieldMultiSelectMax: () => [constraint('MultiSelectCustomFieldValueInput', 'value', 'maxItems')],
+  customFieldNumberDigitsMax: () => [
+    stated(property('NumberCustomFieldValueInput', 'value').description, /유효 숫자 (\d+)자리 이하/),
+  ],
+  customFieldNumberFractionMax: () => [
+    stated(property('NumberCustomFieldValueInput', 'value').description, /소수점 이하 (\d+)자리 이하/),
+  ],
+  customFieldDecimalPlacesMax: () => [
+    constraint('CustomFieldSettingsInput', 'decimalPlaces', 'maximum'),
+    constraint('CustomFieldSettings', 'decimalPlaces', 'maximum'),
+  ],
 };
+
+describe('input patterns match contracts/openapi.yaml', () => {
+  it('checks fieldKey with the contract pattern (D-021)', () => {
+    for (const schema of ['CreateCustomFieldRequest', 'CustomFieldDefinition']) {
+      expect(property(schema, 'fieldKey').pattern, schema).toBe(FIELD_KEY_PATTERN.source);
+    }
+  });
+});
 
 describe('input limits match contracts/openapi.yaml', () => {
   it('names a contract source for every limit', () => {

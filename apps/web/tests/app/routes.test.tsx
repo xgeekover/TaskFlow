@@ -17,6 +17,7 @@ import {
   task,
   taskPage,
   teamWorkspace,
+  transitionConfig,
   USER,
   workflowStatuses,
 } from '../support/fixtures';
@@ -71,7 +72,6 @@ describe('routing', () => {
     [`${PROJECT}/board`, koPages.projectBoard.title, 5],
     [`${PROJECT}/timeline`, koPages.projectTimeline.title, 5],
     [`${PROJECT}/milestones`, koPages.projectMilestones.title, 5],
-    [`${PROJECT}/settings/fields`, koPages.projectFieldSettings.title, 4],
     ['/notifications', koPages.notifications.title, 6],
   ])('registers %s for signed-in users', async (path, title, phase) => {
     installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
@@ -126,12 +126,28 @@ describe('routing', () => {
     expect(document.title).toBe(`${project().name} · TaskFlow`);
   });
 
+  // Built in Phase 4: the custom field settings of a project (SCR-13).
+  it('registers /projects/:projectId/settings/fields', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+    renderRoute(`${PROJECT}/settings/fields`);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: koPages.projectFieldSettings.title }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+    expect(document.title).toBe(`${koPages.projectFieldSettings.title} · TaskFlow`);
+  });
+
   it('registers /tasks/:taskId', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/tasks/:taskId', json(task()));
     api.on('GET', '/projects/:projectId', json(project()));
     api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
     api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+    api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+    api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig()));
     renderRoute('/tasks/0192f5d0-0000-7000-8000-000000000003');
 
     expect(await screen.findByRole('heading', { level: 1, name: task().title })).toBeInTheDocument();

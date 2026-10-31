@@ -45,7 +45,8 @@
     "placeholder": "Type a to-do and press Enter",
     "hint": "Just a title is enough; the to-do is assigned to you.",
     "submit": "Add",
-    "success": "To-do '{{title}}' added."
+    "success": "To-do '{{title}}' added.",
+    "requiredFields": "This project has required custom fields, so a title alone is not enough. Use 'New task' on the project screen to fill them in."
   },
   "form": {
     "createTitle": "New task",
@@ -68,7 +69,10 @@
     "submit": "Create",
     "created": "Task '{{title}}' created.",
     "subtaskCreated": "Subtask '{{title}}' created.",
-    "subtaskLimitExceeded": "A task can have at most {{subtasksPerTaskMax}} subtasks (archived ones included)."
+    "subtaskLimitExceeded": "A task can have at most {{subtasksPerTaskMax}} subtasks (archived ones included).",
+    "customFieldsLoading": "Loading custom fields…",
+    "customFieldsFailed": "The custom fields could not be loaded, so the task cannot be created yet.",
+    "statusTransitionsHint": "Transition rules are on: from '{{name}}' only the allowed statuses can be chosen."
   },
   "detail": {
     "breadcrumbs": "Task location",
@@ -81,7 +85,8 @@
     "projectArchivedBanner": "The project of this task is archived, so the task is read-only.",
     "createdBy": "Created by {{name}} {{time}}",
     "updatedAt": "Last changed {{time}}",
-    "completedAt": "Completed {{time}}"
+    "completedAt": "Completed {{time}}",
+    "customFieldsTitle": "Custom fields"
   },
   "participants": {
     "title": "Participants",
