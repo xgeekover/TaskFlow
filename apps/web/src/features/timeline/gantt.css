@@ -11,7 +11,9 @@
   --tf-gantt-title-width: 280px;
   --tf-gantt-row-height: 36px;
   position: relative;
-  flex: 1;
+  /* `auto`, not 0: stacked in a column (narrow screens) the height below must stay the scroller's size, or it would
+     grow to its whole content and never scroll (virtualisation needs a scrolling box). */
+  flex: 1 1 auto;
   min-width: 0;
   height: clamp(320px, calc(100dvh - 300px), 960px);
   overflow: auto;
@@ -261,11 +263,16 @@
   border: 1px solid var(--mantine-color-orange-9);
   border-radius: 3px;
   background: var(--mantine-color-white);
-  color: var(--mantine-color-orange-9);
+  /* Dark text (orange.9 on white is only 4.3:1); the orange border and icon are the secondary cue (3:1 suffices). */
+  color: var(--mantine-color-gray-9);
   font-size: 11px;
   font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
+}
+
+.tf-gantt-warning svg {
+  color: var(--mantine-color-orange-9);
 }
 
 .tf-gantt-arrows {
@@ -315,6 +322,6 @@
 }
 
 .tf-gantt-side {
-  flex: 0 0 280px;
+  flex: 0 0 auto;
   min-width: 0;
 }

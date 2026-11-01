@@ -21,7 +21,6 @@
     "pickerHint": "Search the project's tasks by title. This task starts when the chosen one is finished.",
     "placeholder": "Search task titles",
     "nothingFound": "No matching task",
-    "alreadyPredecessor": "{{title}} (already a predecessor)",
     "submit": "Add",
     "required": "Choose a predecessor.",
     "added": "Added '{{title}}' as a predecessor.",

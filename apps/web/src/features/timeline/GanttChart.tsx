@@ -587,7 +587,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
             </div>
           </>
         )}
-        <Stack gap="sm" className="tf-gantt-side">
+        <Stack gap="sm" className="tf-gantt-side" w={{ base: '100%', lg: 280 }}>
           <UnscheduledList chartId={chartId} tasks={unscheduled} editable={editable} onOpen={openDialog} />
           <MilestoneLegend chartId={chartId} milestones={timeline.milestones} />
         </Stack>

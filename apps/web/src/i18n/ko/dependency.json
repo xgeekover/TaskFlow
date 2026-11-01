@@ -20,7 +20,6 @@
     "pickerHint": "같은 프로젝트의 업무를 제목으로 검색합니다. 고른 업무가 끝나야 이 업무를 시작합니다.",
     "placeholder": "업무 제목 검색",
     "nothingFound": "일치하는 업무가 없습니다",
-    "alreadyPredecessor": "{{title}} (이미 선행 업무)",
     "submit": "추가",
     "required": "선행 업무를 고르세요.",
     "added": "선행 업무를 추가했습니다: '{{title}}'",
