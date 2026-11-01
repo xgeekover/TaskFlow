@@ -1,5 +1,6 @@
 package com.taskflow.collaboration.application;
 
+import com.taskflow.attachment.application.AttachmentService;
 import com.taskflow.collaboration.application.CommentReader.LocatedComment;
 import com.taskflow.collaboration.application.CommentViews.CommentChange;
 import com.taskflow.collaboration.application.CommentViews.CommentView;
@@ -7,8 +8,6 @@ import com.taskflow.collaboration.application.CommentViews.NewComment;
 import com.taskflow.collaboration.application.event.CommentCreated;
 import com.taskflow.collaboration.application.port.CommentRepository;
 import com.taskflow.collaboration.application.port.CommentRepository.CommentLocation;
-import com.taskflow.collaboration.application.port.CommentedTaskRepository;
-import com.taskflow.collaboration.application.port.CommentedTaskRepository.CommentedTask;
 import com.taskflow.collaboration.domain.Comment;
 import com.taskflow.collaboration.domain.CommentPolicies;
 import com.taskflow.project.application.ProjectAccess;
@@ -20,7 +19,9 @@ import com.taskflow.shared.application.RequestOrigin;
 import com.taskflow.shared.domain.AuditEventType;
 import com.taskflow.shared.domain.AuditTargetType;
 import com.taskflow.shared.domain.DomainException;
+import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.IdGenerator;
+import com.taskflow.task.application.TaskComments;
 import java.time.Clock;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -42,13 +43,17 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>수정: 404(댓글 없음·읽을 수 없음) → 403(작성자만 — MANAGER 도) → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → 409
  *       {@code COMMENT_DELETED} → 409 {@code VERSION_CONFLICT}. 같은 본문이면 변경 없음({@code version}·{@code editedAt} 유지 — D-055).</li>
  *   <li>삭제: 404 → 403(작성자 또는 유효 MANAGER) → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → 이미 삭제됐으면 204
- *       ({@code version} 과 무관 — 멱등, D-048 A-17, 감사 없음) → 409 {@code VERSION_CONFLICT}.</li>
+ *       ({@code version} 과 무관 — 멱등, D-048 A-17, 감사 없음) → 409 {@code VERSION_CONFLICT} → 소프트 삭제 + 그 댓글의 첨부 소프트
+ *       삭제(attachment 의 {@code softDeleteByComment} — 같은 트랜잭션, 첨부마다 활동 이력 {@code ATTACHMENT_DELETED}) → 감사
+ *       {@code COMMENT_DELETED} 한 건.</li>
  * </ul>
+ * 댓글 첨부 업로드({@code uploadCommentAttachment})는 파일 I/O 때문에 트랜잭션 밖에서 도는 {@link CommentAttachmentService} 가 맡는다.
  *
  * <h2>잠금 (ADR-011 §3.4 — projects → tasks → task_comments)</h2>
- * 프로젝트 행 공유 잠금({@code requireWritable} — 프로젝트 보관·구성원 제거·역할 변경과 직렬화) → Task 행 공유 잠금(Task 보관·복원의
- * {@code FOR UPDATE} 와 직렬화 — 보관 판정은 잠근 값으로) → 댓글 행 {@code FOR UPDATE}(답글은 <b>부모</b> 행 — 대댓글 500 상한과 부모 삭제를
- * 직렬화, 수정·삭제는 <b>그</b> 댓글 행). 남의 행은 소속을 확인하기 전에 잠그지 않는다: 부모 후보는 잠그지 않는 읽기로 "같은 Task 의
+ * 프로젝트 행 공유 잠금({@code requireWritable} — 프로젝트 보관·구성원 제거·역할 변경과 직렬화) → Task 행 공유 잠금(task 의 공개 API
+ * {@link TaskComments#lockForCommentWrite} — Task 보관·복원·수정·첨부 쓰기의 {@code FOR UPDATE} 와 직렬화, 보관 판정은 잠근 값으로) →
+ * 댓글 행 {@code FOR UPDATE}(답글은 <b>부모</b> 행 — 대댓글 500 상한과 부모 삭제를 직렬화, 수정·삭제는 <b>그</b> 댓글 행) → (삭제) 첨부 행
+ * ({@code softDeleteByComment} — Task 행을 다시 잠그지 않는다: 공유 → 배타 승격은 같은 Task 의 동시 삭제끼리 교착한다). 남의 행은 소속을 확인하기 전에 잠그지 않는다: 부모 후보는 잠그지 않는 읽기로 "같은 Task 의
  * 최상위 댓글"임을 먼저 판정하고 확인된 행만 잠근다(D-069 P5-S-02·D-071 — 다른 Task·워크스페이스 댓글의 행 잠금을 기다리는 오라클
  * 없음). 결정(보관·삭제·version·개수)은 잠근 <b>뒤</b> 읽은 값으로 한다(READ COMMITTED — D-042).
  *
@@ -60,21 +65,23 @@ import org.springframework.transaction.annotation.Transactional;
 public class CommentService {
 
     private final CommentRepository comments;
-    private final CommentedTaskRepository tasks;
+    private final TaskComments tasks;
     private final CommentReader reader;
     private final ProjectAccessService projectAccess;
+    private final AttachmentService attachments;
     private final AuditLogService audit;
     private final ApplicationEventPublisher events;
     private final IdGenerator idGenerator;
     private final Clock clock;
 
-    CommentService(CommentRepository comments, CommentedTaskRepository tasks, CommentReader reader,
-            ProjectAccessService projectAccess, AuditLogService audit, ApplicationEventPublisher events,
-            IdGenerator idGenerator, Clock clock) {
+    CommentService(CommentRepository comments, TaskComments tasks, CommentReader reader,
+            ProjectAccessService projectAccess, AttachmentService attachments, AuditLogService audit,
+            ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock) {
         this.comments = comments;
         this.tasks = tasks;
         this.reader = reader;
         this.projectAccess = projectAccess;
+        this.attachments = attachments;
         this.audit = audit;
         this.events = events;
         this.idGenerator = idGenerator;
@@ -144,8 +151,10 @@ public class CommentService {
 
     /**
      * 소프트 삭제 — 작성자 또는 프로젝트 MANAGER(유효 역할 — 워크스페이스 OWNER·ADMIN 포함), {@code version} 필수(쿼리). 본문을 DB 에서
-     * 지운다({@code body = NULL} — D-046·D-048 A-01). 행은 남아 대댓글이 유지된다. 이미 삭제됐으면 변경 없이 끝난다(204 멱등 — 감사 없음).
-     * 감사 {@code COMMENT_DELETED}(대상 = 댓글, {@code details.taskId}, 본문 없음 — 스키마 명세 §2.5).
+     * 지운다({@code body = NULL} — D-046·D-048 A-01). 행은 남아 대댓글이 유지된다. 그 댓글의 삭제되지 않은 첨부도 같은 트랜잭션에서 소프트
+     * 삭제한다(D-046·ADR-008 §3.8 — 연쇄가 실패하면 댓글 삭제도 롤백된다). 이미 삭제됐으면 변경 없이 끝난다(204 멱등 — 감사 없음). 감사
+     * {@code COMMENT_DELETED}(대상 = 댓글, {@code details.taskId}, 본문 없음 — 스키마 명세 §2.5) 한 건이 첨부 연쇄까지 덮는다(첨부마다의
+     * 감사는 없다 — 활동 이력 {@code ATTACHMENT_DELETED} 만).
      */
     @Transactional
     public void delete(UUID actorId, UUID commentId, long version, RequestOrigin origin) {
@@ -164,6 +173,7 @@ public class CommentService {
         if (!comments.softDelete(deleted, current.version())) {
             throw conflictAfterLock(location);
         }
+        attachments.softDeleteByComment(actorId, location.taskId(), commentId);
         audit.record(AuditEntry.of(AuditEventType.COMMENT_DELETED, actorId)
                 .inWorkspace(project.workspaceId())
                 .inProject(project.projectId())
@@ -180,13 +190,15 @@ public class CommentService {
     }
 
     /**
-     * 댓글이 달린 Task 행을 공유 잠금하고 보관이면 409 {@code TASK_ARCHIVED}(D-018, FR-206). 호출자가 프로젝트 행 공유 잠금을 먼저 쥐었다
-     * (ADR-011 순서). Task 는 지워지지 않으므로 없음은 방어용 404.
+     * 댓글이 달린 Task 행을 공유 잠금하고 보관이면 409 {@code TASK_ARCHIVED}(D-018, FR-206 — task 의 공개 API). 호출자가 프로젝트 행 공유
+     * 잠금을 먼저 쥐었다(ADR-011 순서). Task 는 지워지지 않으므로 404 는 방어용이고, 그 경로의 404 본문으로 바꾼다(경로마다 한 본문 —
+     * 존재 은닉).
      */
     private void lockWritableTask(UUID projectId, UUID taskId, Supplier<DomainException> notFound) {
-        CommentedTask task = tasks.lockForShare(projectId, taskId).orElseThrow(notFound);
-        if (task.archived()) {
-            throw CommentErrors.taskArchived();
+        try {
+            tasks.lockForCommentWrite(projectId, taskId);
+        } catch (DomainException e) {
+            throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
         }
     }
 

@@ -86,6 +86,16 @@ public final class CommentPolicies {
     }
 
     /**
+     * 댓글 첨부 업로드 권한 — <b>그 댓글의 작성자만</b>(D-044: 댓글 작성의 일부 — VIEWER 작성자도 된다, 프로젝트 MANAGER 도 남의 댓글에는
+     * 403 — M-30·M-31). 작성자는 바뀌지 않으므로 잠그기 전에 판정해도 최종 판정이다.
+     *
+     * @param authorId 그 댓글의 작성자
+     */
+    public static boolean canAttach(UUID authorId, UUID actorId) {
+        return authorId.equals(actorId);
+    }
+
+    /**
      * 삭제 권한 — 작성자 또는 프로젝트 MANAGER(D-013, FR-205).
      *
      * @param authorId 그 댓글의 작성자

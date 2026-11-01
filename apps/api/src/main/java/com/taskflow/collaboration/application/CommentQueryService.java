@@ -1,5 +1,6 @@
 package com.taskflow.collaboration.application;
 
+import com.taskflow.attachment.application.AttachmentViews.AttachmentView;
 import com.taskflow.collaboration.application.CommentViews.CommentThreadView;
 import com.taskflow.collaboration.application.CommentViews.CommentView;
 import com.taskflow.collaboration.application.port.CommentRepository;
@@ -20,8 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>응답은 <b>최상위 댓글의 페이지</b>(작성순 기본 — {@code createdAt} → {@code id}, 같은 방향) + 각 최상위 댓글의 대댓글 전부(항상
  * {@code createdAt} 오름차순 → {@code id}, 삭제 포함 최대 500 — README §4). {@code totalElements} 는 최상위 댓글 수다. 삭제된 댓글은 자리를
- * 지킨다({@code deleted=true}, {@code body=null}). 문장 수는 결과 행 수와 무관하다(위치·접근 판정 + 개수 1 + 페이지 1 + 대댓글 1 —
- * 작성자 이름은 같은 문장의 조인, N+1 없음 — NFR-124).
+ * 지킨다({@code deleted=true}, {@code body=null}, {@code attachments=[]}). 문장 수는 결과 행 수와 무관하다(위치·접근 판정 + 개수 1 +
+ * 페이지 1 + 대댓글 1 + 첨부 1(+ 올린 사람 이름 1) — 작성자 이름은 같은 문장의 조인, N+1 없음 — NFR-124).
  */
 @Service
 public class CommentQueryService {
@@ -40,17 +41,26 @@ public class CommentQueryService {
         reader.locateTask(viewerId, taskId);
         long total = comments.countTopLevel(taskId);
         List<CommentRow> topLevel = comments.pageTopLevel(taskId, page, size, direction);
-        Map<UUID, List<CommentView>> replies = new LinkedHashMap<>();
-        topLevel.forEach(row -> replies.put(row.comment().id(), new ArrayList<>()));
-        for (CommentRow reply : comments.repliesOf(taskId, replies.keySet())) {
-            List<CommentView> thread = replies.get(reply.comment().parentCommentId());
+        Map<UUID, List<CommentRow>> repliesByParent = new LinkedHashMap<>();
+        topLevel.forEach(row -> repliesByParent.put(row.comment().id(), new ArrayList<>()));
+        List<CommentRow> everyRow = new ArrayList<>(topLevel);
+        for (CommentRow reply : comments.repliesOf(taskId, repliesByParent.keySet())) {
+            List<CommentRow> thread = repliesByParent.get(reply.comment().parentCommentId());
             if (thread != null) {
-                thread.add(CommentView.of(reply));
+                thread.add(reply);
+                everyRow.add(reply);
             }
         }
+        Map<UUID, List<AttachmentView>> attachments = reader.attachmentsOf(taskId, everyRow);
         List<CommentThreadView> items = topLevel.stream()
-                .map(row -> new CommentThreadView(CommentView.of(row), replies.get(row.comment().id())))
+                .map(row -> new CommentThreadView(view(row, attachments),
+                        repliesByParent.get(row.comment().id()).stream().map(reply -> view(reply, attachments))
+                                .toList()))
                 .toList();
         return new PageResult<>(items, page, size, total);
+    }
+
+    private static CommentView view(CommentRow row, Map<UUID, List<AttachmentView>> attachments) {
+        return CommentView.of(row, attachments.getOrDefault(row.comment().id(), List.of()));
     }
 }

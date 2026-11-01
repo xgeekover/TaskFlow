@@ -3219,7 +3219,7 @@ paths:
         - 개수 상한(D-048 A-23): 댓글 하나의 삭제되지 않은 첨부 최대 10개, 그리고 그 Task 의 첨부(댓글 첨부 포함) 최대 100개 —
           어느 쪽이든 넘으면 422 `LIMIT_EXCEEDED`.
         - 삭제된 댓글 → 409 `COMMENT_DELETED`, 보관된 Task → 409 `TASK_ARCHIVED`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []

@@ -1,5 +1,6 @@
 package com.taskflow.collaboration.application;
 
+import com.taskflow.attachment.application.AttachmentViews.AttachmentView;
 import com.taskflow.collaboration.application.port.CommentRepository.CommentRow;
 import com.taskflow.collaboration.domain.Comment;
 import com.taskflow.collaboration.domain.CommentPolicies;
@@ -54,39 +55,49 @@ public final class CommentViews {
     }
 
     /**
-     * 계약 {@code Comment} — 삭제된 댓글은 자리 표시({@code deleted=true}, {@code body=null} — D-024). 첨부는 P6-T02 2단계에서 붙는다
-     * (지금 응답의 {@code attachments} 는 항상 빈 배열).
+     * 계약 {@code Comment} — 삭제된 댓글은 자리 표시({@code deleted=true}, {@code body=null}, {@code attachments=[]} — D-024).
+     *
+     * @param attachments 이 댓글의 삭제되지 않은 첨부(계약 {@code Comment.attachments} — {@code createdAt} 오름차순 → {@code id}, 최대 10 —
+     *                    attachment 의 {@code listByComments} 결과 그대로). 삭제된 댓글이면 빈 배열
      */
     public record CommentView(UUID id, UUID taskId, UUID parentCommentId, AuthorView author, String body,
-            boolean deleted, Instant deletedAt, Instant editedAt, long version, Instant createdAt, Instant updatedAt) {
+            boolean deleted, Instant deletedAt, Instant editedAt, List<AttachmentView> attachments, long version,
+            Instant createdAt, Instant updatedAt) {
 
         public CommentView {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(taskId, "taskId");
             Objects.requireNonNull(author, "author");
+            attachments = List.copyOf(attachments);
             if (deleted != (deletedAt != null)) {
                 throw new IllegalArgumentException("deleted 는 deletedAt != null 과 같다");
             }
             if (deleted && body != null) {
                 throw new IllegalArgumentException("삭제된 댓글의 본문은 내보내지 않는다");
             }
+            if (deleted && !attachments.isEmpty()) {
+                throw new IllegalArgumentException("삭제된 댓글의 첨부는 내보내지 않는다");
+            }
         }
 
-        /** 저장된 행 → 표현. 삭제된 댓글의 본문은 어떤 경우에도 null 로 내보낸다(DB CHECK 가 이미 보장 — 이중 방어). */
-        static CommentView of(CommentRow row) {
+        /**
+         * 저장된 행 + 그 댓글의 첨부 → 표현. 삭제된 댓글의 본문·첨부는 어떤 경우에도 내보내지 않는다(DB CHECK·삭제 연쇄가 이미 보장 —
+         * 이중 방어).
+         */
+        static CommentView of(CommentRow row, List<AttachmentView> attachments) {
             Comment comment = row.comment();
             boolean deleted = comment.deleted();
             return new CommentView(comment.id(), comment.taskId(), comment.parentCommentId(),
                     new AuthorView(comment.authorId(), row.authorDisplayName()), deleted ? null : comment.body(),
-                    deleted, comment.deletedAt(), comment.editedAt(), comment.version(), comment.createdAt(),
-                    comment.updatedAt());
+                    deleted, comment.deletedAt(), comment.editedAt(), deleted ? List.of() : attachments,
+                    comment.version(), comment.createdAt(), comment.updatedAt());
         }
 
         @Override
         public String toString() {
             return "CommentView[id=" + id + ", taskId=" + taskId + ", parentCommentId=" + parentCommentId
                     + ", author=" + author + ", body=" + CommentPolicies.describeBody(body) + ", deleted=" + deleted
-                    + ", version=" + version + "]";
+                    + ", attachments=" + attachments.size() + ", version=" + version + "]";
         }
     }
 

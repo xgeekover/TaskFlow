@@ -1,11 +1,15 @@
 package com.taskflow.collaboration.presentation.rest;
 
+import com.taskflow.attachment.application.AttachmentUploadForm;
+import com.taskflow.attachment.application.UploadedFile;
+import com.taskflow.collaboration.application.CommentAttachmentService;
 import com.taskflow.collaboration.application.CommentQueryService;
 import com.taskflow.collaboration.application.CommentService;
 import com.taskflow.collaboration.application.CommentViews.CommentChange;
 import com.taskflow.collaboration.application.CommentViews.NewComment;
 import com.taskflow.collaboration.presentation.rest.CommentRequests.CreateCommentRequest;
 import com.taskflow.collaboration.presentation.rest.CommentRequests.UpdateCommentRequest;
+import com.taskflow.collaboration.presentation.rest.CommentResponses.CommentAttachmentResponse;
 import com.taskflow.collaboration.presentation.rest.CommentResponses.CommentResponse;
 import com.taskflow.collaboration.presentation.rest.CommentResponses.CommentThreadResponse;
 import com.taskflow.shared.application.AuthenticatedUser;
@@ -18,11 +22,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -33,14 +40,18 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 /**
  * 댓글 (계약 {@code listComments}·{@code createComment}·{@code updateComment}·{@code deleteComment}, D-024). 목록·작성은 Task 아래, 수정·
  * 삭제는 경로에 프로젝트·Task 가 없다({@code /comments/{commentId}} — 권한은 댓글의 Task 의 프로젝트로 판정하고, 읽을 수 없으면 없는 ID 와
- * 같은 404). 댓글 첨부 업로드({@code POST /comments/{commentId}/attachments})는 P6-T02 2단계.
+ * 같은 404). 댓글 첨부 업로드({@code uploadCommentAttachment} — {@code POST /comments/{commentId}/attachments})도 여기서 받는다
+ * (overview T8 — 댓글 판정은 collaboration, 저장은 attachment 의 {@code storeForComment}).
  *
  * <p>핸들러 인자는 경로 → 쿼리 → 본문 순서로 둔다 — Spring 이 선언 순서대로 해석하므로 그것이 오류 판정 순서가 된다(README §2.2 — 경로
- * ID 형식 오류 404 가 쿼리·본문 오류 400 보다 먼저, 그다음 리소스 접근 404).
+ * ID 형식 오류 404 가 쿼리·본문 오류 400 보다 먼저, 그다음 리소스 접근 404). 단 multipart 본문의 크기 초과(413)·구조 오류(400
+ * {@code MALFORMED_REQUEST})는 핸들러를 고르기 전에 나므로 경로 404 보다 먼저다(D-076 — README §2.2 의 예외).
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -51,10 +62,13 @@ public class CommentController {
 
     private final CommentQueryService queries;
     private final CommentService comments;
+    private final CommentAttachmentService commentAttachments;
 
-    public CommentController(CommentQueryService queries, CommentService comments) {
+    public CommentController(CommentQueryService queries, CommentService comments,
+            CommentAttachmentService commentAttachments) {
         this.queries = queries;
         this.comments = comments;
+        this.commentAttachments = commentAttachments;
     }
 
     /**
@@ -100,5 +114,32 @@ public class CommentController {
     void deleteComment(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable UUID commentId,
             @RequestParam("version") @Min(0) Long version, HttpServletRequest request) {
         comments.delete(Actors.require(actor).userId(), commentId, version, RequestOrigins.of(request));
+    }
+
+    /**
+     * 댓글에 파일 첨부 — <b>그 댓글의 작성자만</b>(VIEWER 작성자 포함 — D-044, MANAGER 도 남의 댓글은 403). {@code file} 파트 하나(201 — 저장된
+     * 메타데이터, {@code commentId} 채워짐). 파일 처리는 트랜잭션 밖에서 attachment 가 한다(D-073·D-076). multipart 가 아니면 415
+     * {@code UNSUPPORTED_MEDIA_TYPE}(핸들러 선택 단계), CSRF 는 보안 필터가 {@code X-XSRF-TOKEN} 헤더로만 판정했다(D-012a — {@code _csrf}
+     * 필드를 읽지 않는다).
+     */
+    @PostMapping(path = "/comments/{commentId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    CommentAttachmentResponse uploadCommentAttachment(@AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable UUID commentId, MultipartHttpServletRequest request) {
+        return CommentAttachmentResponse.from(commentAttachments.upload(Actors.require(actor).userId(), commentId,
+                uploadedFile(request)));
+    }
+
+    /**
+     * multipart 의 파일 파트 → {@link UploadedFile} — 모양은 {@link AttachmentUploadForm} 이 판정한다({@code file} 하나만, 400 — Task 첨부
+     * 업로드와 같은 규칙). 파트의 {@code Content-Type} 은 넘기지 않는다(형식은 바이트로 판별 — D-025).
+     */
+    static UploadedFile uploadedFile(MultipartHttpServletRequest request) {
+        MultiValueMap<String, MultipartFile> files = request.getMultiFileMap();
+        List<String> names = new ArrayList<>();
+        files.forEach((name, parts) -> parts.forEach(part -> names.add(name)));
+        AttachmentUploadForm.requireSingleFile(names);
+        MultipartFile file = files.getFirst(AttachmentUploadForm.FILE_PART);
+        return new UploadedFile(file.getOriginalFilename(), file.getSize(), file);
     }
 }
