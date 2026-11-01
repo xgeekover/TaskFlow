@@ -393,10 +393,14 @@ describe('project timeline (SCR-11)', () => {
     expect(screen.getByRole('button', { name: "'업무 N' 일정 지정" })).toBeInTheDocument();
   });
 
-  it('tells that only part of the tasks is shown and links to the list (truncated, FR-101)', async () => {
+  it('tells that only part of the tasks and dependencies is shown and links to the list (truncated, FR-101, D-069)', async () => {
     await openTimeline({ truncated: true });
 
-    expect(screen.getByText(/업무가 많아 앞의 2000개만 표시합니다/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '업무나 의존 관계가 많아 일부 업무·의존성만 표시합니다(업무는 앞의 2000개까지). 빠진 업무·의존성과 그 경고는 이 차트에 보이지 않습니다. 업무 리스트나 더 좁은 필터로 확인하세요.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '업무 리스트에서 전체 보기' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/list`,

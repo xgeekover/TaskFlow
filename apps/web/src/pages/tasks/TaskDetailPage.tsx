@@ -13,6 +13,8 @@ import { PageBreadcrumbs } from '@/components/PageBreadcrumbs';
 import { Section } from '@/components/Section';
 import { useFormatters } from '@/features/account/use-formatters';
 import { customFieldsQuery } from '@/features/custom-fields/api';
+import { TaskDependencies } from '@/features/dependencies/TaskDependencies';
+import { TaskMilestone } from '@/features/milestones/TaskMilestone';
 import { TaskCustomFields } from '@/features/custom-fields/TaskCustomFields';
 import { activeDefinitions } from '@/features/custom-fields/values';
 import { type Project, projectMembersQuery, projectQuery, workflowStatusesQuery } from '@/features/projects/api';
@@ -79,6 +81,8 @@ function TaskInProject({ task }: { task: Task }) {
 function TaskDetail({ task, project }: { task: Task; project: Project }) {
   const { t } = useTranslation('task');
   const { t: tWorkspace } = useTranslation('workspace');
+  const { t: tMilestone } = useTranslation('milestone');
+  const { t: tDependency } = useTranslation('dependency');
   const { t: tCommon } = useTranslation();
   const { dateTime } = useFormatters();
   usePageTitle(task.title);
@@ -208,6 +212,10 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
         <TaskParticipants task={task} editable={editable && members.isSuccess} members={members.data ?? []} />
       </Section>
 
+      <Section id="task-milestone" title={tMilestone('task.title')}>
+        <TaskMilestone task={task} editable={editable} />
+      </Section>
+
       {task.parentTaskId === null ? (
         <Section id="task-subtasks" title={t('subtasks.title')}>
           <TaskSubtasks task={task} canAdd={editable} />
@@ -215,6 +223,10 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
       ) : (
         <Text size="sm">{t('subtasks.depthNote')}</Text>
       )}
+
+      <Section id="task-dependencies" title={tDependency('title')}>
+        <TaskDependencies task={task} editable={editable} />
+      </Section>
 
       <Stack gap={2}>
         <Text size="sm">

@@ -1,0 +1,34 @@
+{
+  "title": "의존 관계",
+  "description": "선행 업무가 끝나야 후행 업무를 시작합니다(Finish-to-Start). 일정이 어긋나도 저장되며 경고로 표시됩니다.",
+  "predecessors": "선행 업무 — 이 업무가 기다리는 업무",
+  "successors": "후행 업무 — 이 업무를 기다리는 업무",
+  "noPredecessors": "선행 업무가 없습니다.",
+  "noSuccessors": "후행 업무가 없습니다.",
+  "count_other": "의존 관계 {{count}}개(선행·후행 합계, 최대 {{dependenciesPerTaskMax}}개)",
+  "category": "상태 분류: {{category}}",
+  "conflict": "일정 충돌",
+  "conflictPredecessor": "이 업무가 선행 업무의 마감일보다 먼저 시작합니다.",
+  "conflictSuccessor": "후행 업무가 이 업무의 마감일보다 먼저 시작합니다.",
+  "remove": "삭제",
+  "removeFor": "의존 관계 삭제: '{{title}}'",
+  "removed": "의존 관계를 삭제했습니다: '{{title}}'",
+  "removeGone": "의존 관계가 이미 없습니다: '{{title}}'. 목록을 다시 불러왔습니다.",
+  "add": {
+    "title": "선행 업무 추가",
+    "picker": "선행 업무",
+    "pickerHint": "같은 프로젝트의 업무를 제목으로 검색합니다. 고른 업무가 끝나야 이 업무를 시작합니다.",
+    "placeholder": "업무 제목 검색",
+    "nothingFound": "일치하는 업무가 없습니다",
+    "alreadyPredecessor": "{{title}} (이미 선행 업무)",
+    "submit": "추가",
+    "required": "선행 업무를 고르세요.",
+    "added": "선행 업무를 추가했습니다: '{{title}}'",
+    "limitReached": "업무 하나의 의존 관계는 선행·후행을 합쳐 최대 {{dependenciesPerTaskMax}}개입니다. 다른 관계를 삭제한 뒤 추가하세요."
+  },
+  "errors": {
+    "limitExceeded": "이 업무나 고른 업무의 의존 관계가 이미 {{dependenciesPerTaskMax}}개(선행·후행 합계, 보관된 업무 포함)입니다.",
+    "archived": "보관된 업무와는 의존 관계를 만들거나 지울 수 없습니다."
+  },
+  "readOnly": "의존 관계를 바꾸려면 프로젝트의 관리자나 구성원이어야 하고, 업무와 프로젝트가 보관되지 않아야 합니다."
+}

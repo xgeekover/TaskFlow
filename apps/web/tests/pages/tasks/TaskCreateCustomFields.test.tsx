@@ -7,6 +7,7 @@ import { changeLanguage } from '@/i18n/i18n';
 
 import { installCustomFields } from '../../support/fake-custom-fields';
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   customField,
   FIELD_IDS,
@@ -132,6 +133,7 @@ describe('custom fields when creating a task (FR-041, FR-168~170)', () => {
     const created = task({ id: '0192f5d0-0000-7000-8000-0000000000f8', title: '결제 오류' });
     api.on('POST', '/projects/:projectId/tasks', json(created, 201));
     api.on('GET', '/tasks/:taskId', json(created));
+    installNoDependencies(api);
     const dialog = await openCreate(user);
     const group = await within(dialog).findByRole('group', { name: '사용자 정의 필드' });
     const severity = within(group).getByRole('textbox', { name: '심각도' });
@@ -166,6 +168,7 @@ describe('custom fields when creating a task (FR-041, FR-168~170)', () => {
     const created = task({ id: '0192f5d0-0000-7000-8000-0000000000f8', title: '알림 설계' });
     api.on('POST', '/projects/:projectId/tasks', json(created, 201));
     api.on('GET', '/tasks/:taskId', json(created));
+    installNoDependencies(api);
     const dialog = await openCreate(user);
     await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled());
 

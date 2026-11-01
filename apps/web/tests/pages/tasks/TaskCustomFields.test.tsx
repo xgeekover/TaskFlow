@@ -7,6 +7,7 @@ import { changeLanguage } from '@/i18n/i18n';
 
 import { installCustomFields, onlyVersion, refusedOptions, taskWithValues } from '../../support/fake-custom-fields';
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   customField,
   FIELD_IDS,
@@ -74,6 +75,7 @@ async function openTask({
   const server = installCustomFields(api, { fields });
   let current = shown;
   api.on('GET', '/tasks/:taskId', () => json(current));
+  installNoDependencies(api);
   api.on('PATCH', '/tasks/:taskId', (call) => {
     const body = call.body as UpdateTaskRequest;
     const { version, customFieldValues = [], ...basic } = body;
@@ -619,6 +621,7 @@ describe('custom fields in English', () => {
     const api = installFakeApi({ user: { ...USER, locale: 'en', timeZone: 'America/New_York' } });
     installCustomFields(api, { fields: fieldsOfEveryType() });
     api.on('GET', '/tasks/:taskId', json(task({ customFieldValues: STORED })));
+    installNoDependencies(api);
     api.on('GET', '/projects/:projectId', json(project()));
     api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
     api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));

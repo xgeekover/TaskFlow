@@ -1,0 +1,35 @@
+{
+  "title": "Dependencies",
+  "description": "A successor starts when its predecessor is finished (finish-to-start). A schedule that conflicts with a dependency is still saved and shown with a warning.",
+  "predecessors": "Predecessors — tasks this task waits for",
+  "successors": "Successors — tasks waiting for this task",
+  "noPredecessors": "No predecessors.",
+  "noSuccessors": "No successors.",
+  "count_one": "{{count}} dependency (predecessors and successors together, at most {{dependenciesPerTaskMax}})",
+  "count_other": "{{count}} dependencies (predecessors and successors together, at most {{dependenciesPerTaskMax}})",
+  "category": "Status category: {{category}}",
+  "conflict": "Schedule conflict",
+  "conflictPredecessor": "This task starts before its predecessor is due.",
+  "conflictSuccessor": "The successor starts before this task is due.",
+  "remove": "Remove",
+  "removeFor": "Remove the dependency with '{{title}}'",
+  "removed": "Removed the dependency with '{{title}}'.",
+  "removeGone": "The dependency with '{{title}}' no longer exists. The list has been reloaded.",
+  "add": {
+    "title": "Add a predecessor",
+    "picker": "Predecessor",
+    "pickerHint": "Search the project's tasks by title. This task starts when the chosen one is finished.",
+    "placeholder": "Search task titles",
+    "nothingFound": "No matching task",
+    "alreadyPredecessor": "{{title}} (already a predecessor)",
+    "submit": "Add",
+    "required": "Choose a predecessor.",
+    "added": "Added '{{title}}' as a predecessor.",
+    "limitReached": "A task can have at most {{dependenciesPerTaskMax}} dependencies, predecessors and successors together. Remove one before adding another."
+  },
+  "errors": {
+    "limitExceeded": "This task or the chosen one already has {{dependenciesPerTaskMax}} dependencies (predecessors and successors, archived tasks included).",
+    "archived": "Dependencies of archived tasks cannot be added or removed."
+  },
+  "readOnly": "Changing dependencies takes a manager or member of the project, and a task and project that are not archived."
+}

@@ -48,7 +48,7 @@
     "title": "No task has dates yet",
     "description": "Tasks with a start date or a due date are shown here as bars."
   },
-  "truncated": "There are too many tasks: only the first {{viewTasksMax}} are shown. The others, with their dependencies and warnings, are not on this chart.",
+  "truncated": "There are too many tasks or dependencies: only some tasks and dependencies are shown (at most the first {{viewTasksMax}} tasks). Those left out, and their warnings, are not on this chart. Use the task list or a narrower filter to see them.",
   "truncatedLink": "See all tasks in the list",
   "readOnlyViewer": "Viewers can only look at the schedule.",
   "loadFailed": "The timeline could not be loaded.",

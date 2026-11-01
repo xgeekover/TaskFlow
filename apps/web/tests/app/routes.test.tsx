@@ -6,6 +6,7 @@ import koErrors from '@/i18n/ko/errors.json';
 import koPages from '@/i18n/ko/pages.json';
 
 import { type FakeApi, installFakeApi, json } from '../support/fake-api';
+import { installNoDependencies } from '../support/fake-dependencies';
 import { installTasks } from '../support/fake-tasks';
 import { installTimeline } from '../support/fake-timeline';
 import {
@@ -168,6 +169,7 @@ describe('routing', () => {
   it('registers /tasks/:taskId', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/tasks/:taskId', json(task()));
+    installNoDependencies(api);
     api.on('GET', '/projects/:projectId', json(project()));
     api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
     api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
