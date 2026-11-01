@@ -31,6 +31,7 @@ import org.springframework.web.util.WebUtils;
  *   <li>보안 예외(401/403/CSRF): 보안 필터 체인의 진입점·거부 처리기가 이 클래스로 위임한다.</li>
  *   <li>동시 수정 경쟁이 DB 오류로 올라온 것(MariaDB 1020 → {@link OptimisticLockingFailureException}): 409
  *       VERSION_CONFLICT (D-042 방어).</li>
+ *   <li>깨진 multipart({@link MultipartException}): 400 MALFORMED_REQUEST, 크기 초과는 413 PAYLOAD_TOO_LARGE (D-049·D-073).</li>
  *   <li>그 밖의 예외: 500 INTERNAL_ERROR. 예외 메시지·스택·SQL 은 응답에 넣지 않고 서버 로그에만 남긴다(traceId 포함).</li>
  * </ul>
  * {@code detail} 은 코드별 고정 문장이거나 {@link DomainException} 이 클라이언트용으로 준 문장뿐이다.
