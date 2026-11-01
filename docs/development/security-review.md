@@ -507,4 +507,4 @@ worktree 안에서 실행기(스크래치 `guard_break.py`)가 파일의 원래 
 | P5-S-03 LOW | 모든 불리언 쿼리 값 `true`·`false` 만(원래 값으로 판정 — `QueryBooleanBindingAdvice`), 그 밖·빈 값·이름만 → 400 `INVALID_FORMAT` | `Phase5InputSecurityTest`(8개 불리언 파라미터 × 철자, 비구성원도 같은 400), `QueryBooleanBindingAdviceTest` | — |
 
 - 수정마다 가드 깨뜨려 보기 17회(B1~B17) 모두 의도한 단언에서 빨강 → 원복 sha1 일치·`GUARD-BREAK` 0(작업자). 계약은 설명 3곳만(`getTimeline`·`Timeline.dependencies`·`Timeline.truncated`, 구조 동일 — Queen 비교), README §4.1·§7 한 줄씩.
-- **남은 같은 종류**: workflow 의 상태 공유 잠금(`findActiveForShare`)이 다른 워크스페이스 상태 ID 의 행 잠금을 기다린다(P5-S-02 와 같은 오라클 — D-071) → P5-FIX-B2 로 수정 예정.
+- **같은 종류 추가 조치(P5-FIX-B2)**: workflow 의 상태 공유 잠금이 다른 워크스페이스·프로젝트 상태 ID 의 행 잠금을 기다리던 것(Task 쓰기 3종 + 상태 보관의 대체 상태 — 수정 전 8/8 대기 실측) → 잠그지 않는 소속 판정 뒤 확인된 한 행만 잠금. 회귀 `security.ForeignStatusLockSecurityTest`(3 — 남의 상태 즉시 422·본문이 임의 UUID 와 같음, 대조군은 자기 프로젝트 상태 행을 여전히 공유 잠금 — A-07 방어 유지), 가드 깨뜨려 보기 4건 빨강. 잠금 SELECT 14문장 전수 조사 — 남김 1(구성원 추가의 대상 사용자 행 잠금, 설계상 필요 — D-071).
