@@ -4,8 +4,8 @@
  * except for the preview run in front of the E2E API (`E2E_STACK=e2e` — e2e/support/run-preview.ts).
  *
  * The E2E API's two run settings are checked as well, when this run's launcher started it (its marker names the store
- * and the log): attachments went to the launch's own temporary store (D-076) — every attachment row of `taskflow_e2e`
- * has its file there, so the API wrote nowhere else (the store is removed when the launcher stops, after this teardown:
+ * and the log): attachments went to the launch's own temporary store (D-076) — every live (not deleted) attachment row of
+ * `taskflow_e2e` has its file there, so the API wrote nowhere else (the store is removed when the launcher stops, after this teardown:
  * Playwright stops its web servers last) — and the due-date reminder job never ran (D-074 — its first run would be a
  * minute after the API started, so a run shorter than that proves less).
  */
@@ -47,19 +47,22 @@ export default function globalTeardown(): void {
     `[e2e] run ${run}: ${inE2e ?? '?'} accounts in ${E2E_DATABASE}, ${inDevelopment ?? '?'} in ${DEVELOPMENT_DATABASE}`,
   );
   const launch = currentLaunch();
-  // Soft-deleted attachments keep their row and their file (D-025), so rows and stored files go together.
-  const rows = Number(queryDatabase(E2E_DATABASE, 'SELECT COUNT(*) FROM attachments')[0] ?? Number.NaN);
+  // A deleted attachment keeps its row, but its file is removed once the deletion commits (D-078·D-079 — the comment
+  // deletion of E2E-10 removes one), so only the live rows must have a file in the store.
+  const rows = Number(
+    queryDatabase(E2E_DATABASE, 'SELECT COUNT(*) FROM attachments WHERE deleted_at IS NULL')[0] ?? Number.NaN,
+  );
   const problems: string[] = [];
   if (launch) {
     const files = countFiles(launch.store, STORE_STAGING_DIRECTORY);
     const staging = countFiles(join(launch.store, STORE_STAGING_DIRECTORY));
     console.log(
-      `[e2e] attachments: ${rows} rows in ${E2E_DATABASE}, ${files} files in the launch's store ${launch.store} ` +
+      `[e2e] attachments: ${rows} live rows in ${E2E_DATABASE}, ${files} files in the launch's store ${launch.store} ` +
         `(${staging} in ${STORE_STAGING_DIRECTORY}; removed when the E2E API stops — D-076)`,
     );
     if (!(files >= rows)) {
       problems.push(
-        `${rows} attachment rows but only ${files} files in the launch's store — the E2E API stored attachments ` +
+        `${rows} live attachment rows but only ${files} files in the launch's store — the E2E API stored attachments ` +
           'somewhere else (TASKFLOW_STORAGE_DIR, D-076)',
       );
     }
@@ -71,7 +74,7 @@ export default function globalTeardown(): void {
     }
   } else {
     console.log(
-      `[e2e] attachments: ${rows} rows in ${E2E_DATABASE}; the E2E API was not started by e2e/support/start-api.ts ` +
+      `[e2e] attachments: ${rows} live rows in ${E2E_DATABASE}; the E2E API was not started by e2e/support/start-api.ts ` +
         'of this version, so its store and log are not known',
     );
   }
