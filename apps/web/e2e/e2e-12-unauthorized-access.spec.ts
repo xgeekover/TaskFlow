@@ -1,6 +1,7 @@
 /**
- * E2E-12 권한 없는 리소스 접근 시도 (testing-strategy §5.4) — AC-341, AC-344 (FR-347, FR-310, V-15, D-010, D-013a).
- * Korean and, tagged `@en`, English. Phase 3 part (projects and tasks); the attachment download step is Phase 6.
+ * E2E-12 권한 없는 리소스 접근 시도 (testing-strategy §5.4) — AC-341, AC-344, AC-227 (FR-347, FR-310, V-15, D-010,
+ * D-013a, D-025). Korean and, tagged `@en`, English. Phase 3 part (projects and tasks) and the Phase 6 step: the
+ * preview and download addresses of the task's attachments, opened directly by someone who cannot read the task.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -12,6 +13,8 @@ import {
   apiGetProblem,
   apiPatch,
   apiWriteProblem,
+  type Attachment,
+  attachmentBytesPath,
   createProject,
   createTask,
   createTeamWorkspace,
@@ -22,9 +25,11 @@ import {
   projectTasks,
   register,
   type TestAccount,
+  uploadAttachment,
   workspaceProjects,
   workspaces,
 } from './support/api';
+import { pdfFile, pngFile } from './support/files';
 import { checkScreen, expect, test, type Translate } from './support/fixtures';
 import { apiResponseTo } from './support/ui';
 
@@ -51,7 +56,7 @@ async function inaccessibleScreen(page: Page, t: Translate) {
 test.describe('E2E-12 unauthorized access', () => {
   test(
     'E2E-12 hides projects and tasks from non-members, returns after sign-in, refuses outside returnTo and viewer edits',
-    { tag: ['@E2E-12', '@en', '@AC-341', '@AC-344'] },
+    { tag: ['@E2E-12', '@en', '@AC-341', '@AC-344', '@AC-227'] },
     async ({ page, openPage, newApi, t, lang, watch }, testInfo) => {
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       const options = { locale: lang, timeZone } as const;
@@ -76,6 +81,11 @@ test.describe('E2E-12 unauthorized access', () => {
       // V starts as a member, so the page can be open with edit controls when the role is lowered (step 4).
       await addProjectMember(ownerApi, project.id, v.id, 'MEMBER');
       const task = await createTask(ownerApi, project.id, { title: taskTitle });
+      // Phase 6: the task's files — an image (previewable) and a PDF (not), with names that must never leak.
+      const attachments: Attachment[] = [
+        await uploadAttachment(ownerApi, `/tasks/${task.id}/attachments`, pngFile(`${lang === 'ko' ? '출입 도면' : 'Floor plan'} ${ownerA.suffix}.png`)),
+        await uploadAttachment(ownerApi, `/tasks/${task.id}/attachments`, pdfFile(`${lang === 'ko' ? '점검 결과' : 'Audit result'} ${ownerA.suffix}.pdf`)),
+      ];
       watch.allowApiError('GET', PROJECT_OR_TASK, 404);
 
       const notFound = await test.step('another workspace\'s user: the project and task look exactly like ones that do not exist', async () => {
@@ -124,6 +134,60 @@ test.describe('E2E-12 unauthorized access', () => {
         }
         expect(await workspaceProjects(nonMemberPage.request, workspace.id)).toEqual([]);
         expect((await apiGetProblem(nonMemberPage.request, `/tasks/${task.id}`, 404)).code).toBe('RESOURCE_NOT_FOUND');
+      });
+
+      await test.step('the task\'s file addresses, opened directly from outside: 404 that says nothing of the file; signed out 401', async () => {
+        const addresses = attachments.flatMap((attachment) =>
+          (['preview', 'download'] as const).map((kind) => ({
+            attachment,
+            kind,
+            path: attachmentBytesPath(attachment.id, kind),
+            apiPath: `/attachments/${attachment.id}/${kind}`,
+          })),
+        );
+        // The control: the project's owner gets every one of them — the PDF has no preview (422, AC-225).
+        for (const { attachment, kind, path } of addresses) {
+          const answer = await ownerApi.get(path);
+          expect(answer.status(), `${kind} of ${attachment.fileName} for its owner`).toBe(
+            kind === 'preview' && !attachment.previewable ? 422 : 200,
+          );
+        }
+        watch.allowApiError('GET', /^\/api\/v1\/attachments\/[^/]+\/(preview|download)$/, 404);
+        // What the requester cannot know from the address they typed (the problem's `instance` repeats that address —
+        // RFC 9457 — so the attachment's own id is in it by design).
+        const secrets = (attachment: Attachment) => [attachment.fileName, task.id, taskTitle, projectName];
+        for (const [who, browser] of [
+          ['another workspace\'s user', page],
+          ['a workspace member outside the project', nonMemberPage],
+        ] as const) {
+          for (const { attachment, kind, path, apiPath } of addresses) {
+            // Typed into the address bar: the browser shows the problem body, and nothing of the file.
+            const opened = await browser.goto(path);
+            expect(opened?.status(), `${who}: ${kind} of ${attachment.fileName}`).toBe(404);
+            const shown = await browser.locator('body').innerText();
+            for (const secret of secrets(attachment)) {
+              expect(shown, `${who}: ${kind} page`).not.toContain(secret);
+            }
+            // The very answer an attachment that does not exist gets (D-010) — for the PDF's preview too: access is
+            // decided before the kind (422 would tell the file is there, TS-10).
+            const problem = await apiGetProblem(browser.request, apiPath, 404);
+            expect(problem.code).toBe('RESOURCE_NOT_FOUND');
+            expect(comparable(problem), `${who}: ${kind} of ${attachment.fileName}`).toEqual(
+              comparable(await apiGetProblem(browser.request, `/attachments/${randomUUID()}/${kind}`, 404)),
+            );
+          }
+        }
+        // Signed out: 401 before anything is looked up (AC-227).
+        const signedOut = await newApi();
+        for (const { attachment, kind, path } of addresses) {
+          const answer = await signedOut.get(path);
+          expect(answer.status(), `${kind} of ${attachment.fileName} signed out`).toBe(401);
+          const body = await answer.text();
+          expect((JSON.parse(body) as Problem).code).toBe('AUTHENTICATION_REQUIRED');
+          for (const secret of secrets(attachment)) {
+            expect(body).not.toContain(secret);
+          }
+        }
       });
 
       const viewerPage = await openPage();
