@@ -66,8 +66,8 @@ dependencies {
 def openApiContract = file('../../contracts/openapi.yaml')                          // D-028 계약 드리프트 테스트
 def mariaDbServerConfig = file('../../deploy/docker/mariadb/conf.d/taskflow.cnf')    // D-035 Testcontainers MariaDB 설정
 
-tasks.named('test') {
-    useJUnitPlatform()
+// 테스트 태스크 공통(test·perfTest) — 같은 JVM 설정·정본 파일 경로·시간대로 돌아야 같은 것을 증명한다.
+tasks.withType(Test).configureEach {
     jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
     systemProperty 'taskflow.contract.path', openApiContract.absolutePath
     systemProperty 'taskflow.mariadb.config', mariaDbServerConfig.absolutePath
@@ -82,6 +82,30 @@ tasks.named('test') {
         events 'failed', 'skipped'
         exceptionFormat = 'full'
     }
+}
+
+tasks.named('test') {
+    // 성능 점검(@Tag("performance"))은 기본 빌드에서 뺀다 — 수치는 기계에 따라 달라 게이트가 아니라 기록이다 (P-14, G-04).
+    useJUnitPlatform {
+        excludeTags 'performance'
+    }
+}
+
+// 성능 점검 (테스트 전략 §12, P-14) — `./gradlew perfTest`. `build`·`check` 에 들어가지 않는다. 기록은 build/reports/performance.
+def perfReportDir = layout.buildDirectory.dir('reports/performance')
+tasks.register('perfTest', Test) {
+    description = 'Runs @Tag("performance") tests (NFR-121~124 record — not part of build).'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'performance'
+    }
+    systemProperty 'taskflow.perf.report-dir', perfReportDir.get().asFile.absolutePath
+    outputs.dir(perfReportDir).withPropertyName('performanceReports')
+    // 측정은 매번 새로 한다 — 입력이 같아도 UP-TO-DATE 로 건너뛰지 않는다.
+    outputs.upToDateWhen { false }
+    shouldRunAfter tasks.named('test')
 }
 
 tasks.named('bootTestRun') {
