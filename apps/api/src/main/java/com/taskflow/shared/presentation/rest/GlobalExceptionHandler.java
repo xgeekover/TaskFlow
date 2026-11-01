@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.util.WebUtils;
 
@@ -87,6 +88,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 request.getMethod(), request.getRequestURI(), ex);
         return Problems.response(ErrorCode.VERSION_CONFLICT, ErrorCode.VERSION_CONFLICT.defaultDetail(), List.of(), null,
                 HttpHeaders.EMPTY, request);
+    }
+
+    /**
+     * multipart 본문을 해석할 수 없음(경계 없음·끝 경계 없는 끊긴 본문·깨진 파트 헤더 등) → 400 MALFORMED_REQUEST (D-049 — 전에는
+     * 아래 처리기로 가서 500 이었다, D-073). 크기 초과({@code MaxUploadSizeExceededException} — 이 예외의 하위 형식)는 더 구체적인
+     * {@link ResponseEntityExceptionHandler} 의 처리기가 받아 413 PAYLOAD_TOO_LARGE 다. 예외 메시지(파서의 설명)는 응답에 넣지 않는다.
+     */
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<Object> handleMultipartException(MultipartException ex, HttpServletRequest request) {
+        log.debug("Malformed multipart request rejected: {}", ex.getClass().getSimpleName());
+        return Problems.response(ErrorCode.MALFORMED_REQUEST, request);
     }
 
     @ExceptionHandler(Exception.class)

@@ -1,5 +1,11 @@
 package com.taskflow.support;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -15,6 +21,9 @@ import org.springframework.test.context.DynamicPropertySource;
  *   <li>BCrypt 강도 4 — 테스트마다 사용자를 만들므로 강도 12(운영 기본 — D-012)면 해시가 실행 시간을 지배한다(테스트 전략 E-12·
  *       P-07). 기본값 12 는 {@code IdentitySettingsDefaultsTest} 가 따로 지킨다. 레이트 리밋 한도는 바꾸지 않는다(D-047 기본값 그대로
  *       — 테스트는 행위자마다 고유 IP·이메일로 키를 나눈다, DI-7).</li>
+ *   <li>첨부 저장소({@code taskflow.storage.dir}) — 실제 로컬 파일 시스템 어댑터에 <b>JVM 하나에 임시 디렉터리 하나</b>(테스트 전략 E-7).
+ *       모든 통합 테스트가 같은 값이라 컨텍스트가 갈라지지 않고, 개발 기본 경로({@code ./data/attachments})에 쓰지 않는다. JVM 이 끝나면
+ *       지운다(P6-T01).</li>
  * </ul>
  */
 @SpringBootTest
@@ -29,6 +38,36 @@ public abstract class IntegrationTest {
     static void mariaDb(DynamicPropertyRegistry registry) {
         MariaDbTestContainer.registerDataSourceProperties(registry);
         registry.add("taskflow.security.bcrypt-strength", () -> TEST_BCRYPT_STRENGTH);
+        registry.add("taskflow.storage.dir", () -> attachmentStorageRoot().toString());
+    }
+
+    /** 통합 테스트의 첨부 저장소 루트(JVM 에 하나 — 모든 컨텍스트가 같다). */
+    public static Path attachmentStorageRoot() {
+        return AttachmentStorage.ROOT;
+    }
+
+    /** 처음 쓸 때 만들고 JVM 종료 때 지운다. */
+    private static final class AttachmentStorage {
+
+        static final Path ROOT = create();
+
+        private static Path create() {
+            try {
+                Path root = Files.createTempDirectory("taskflow-test-attachments-");
+                Runtime.getRuntime().addShutdownHook(new Thread(() -> deleteRecursively(root)));
+                return root;
+            } catch (IOException e) {
+                throw new UncheckedIOException("통합 테스트 첨부 저장소를 만들지 못했다", e);
+            }
+        }
+
+        private static void deleteRecursively(Path root) {
+            try (Stream<Path> paths = Files.walk(root)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+            } catch (IOException ignored) {
+                // JVM 종료 중 — 임시 디렉터리라 남아도 OS 가 정리한다
+            }
+        }
     }
 
     /**

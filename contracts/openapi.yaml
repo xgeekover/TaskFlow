@@ -3113,7 +3113,7 @@ paths:
         Task 와 그 댓글들에 붙은 삭제되지 않은 첨부 전체(댓글 첨부는 `commentId` 로 구분). 페이지 없이 `{items}` —
         Task 하나의 첨부는 댓글 첨부를 포함해 최대 100개(D-048 A-23, 업로드에서 강제)라 최대 100건이다.
         정렬(고정): `createdAt` 내림차순 → `id` 내림차순(최신순). 소속 프로젝트에 접근할 수 있으면 조회한다(VIEWER 포함).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3161,7 +3161,7 @@ paths:
         - **저장 키는 파일명과 무관**하게 서버가 만든 UUID 경로다 — 사용자 파일명은 저장 경로·저장 키에 쓰지 않는다(D-025).
         - 개수 상한(D-048 A-23): Task 하나의 삭제되지 않은 첨부(댓글 첨부 포함)는 최대 100개 → 넘으면 422 `LIMIT_EXCEEDED`.
         - 보관된 Task → 409 `TASK_ARCHIVED`. 활동 이력 `ATTACHMENT_ADDED`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3270,7 +3270,7 @@ paths:
         `previewable=true` 인 첨부(PNG·JPEG·GIF·WebP)만 인라인으로 돌려준다. 그 외 형식은 422 `PREVIEW_NOT_SUPPORTED`(FR-225) —
         클라이언트는 `Attachment.previewable` 을 보고 호출한다. 소속 프로젝트 권한을 매번 검사한다(VIEWER 포함, 권한 없으면 404 — D-025).
         보관된 Task 의 첨부도 미리보기·다운로드할 수 있다(FR-229).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3331,7 +3331,7 @@ paths:
       summary: 첨부 다운로드
       description: |
         원본 파일을 `attachment` 로 내려준다. 소속 프로젝트 권한을 매번 검사한다(VIEWER 포함, 권한 없으면 404 — D-025).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3380,7 +3380,7 @@ paths:
         - **이미 삭제된 첨부면 404 `RESOURCE_NOT_FOUND`** — 삭제된 첨부는 목록·미리보기·다운로드 어디에도 나오지 않는(없는 것과 같은)
           리소스이기 때문이다. 이미 삭제된 댓글을 지우면 204(멱등)인 `deleteComment` 와의 차이는 의도된 것이다(삭제된 댓글은 자리 표시로
           계속 보인다 — D-048 A-17).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
