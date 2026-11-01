@@ -2653,7 +2653,7 @@ paths:
         활성 마일스톤은 최대 500개(D-048 A-23). `archived=true` 면 보관된 것만(보관된 마일스톤의 개수는 제한하지 않는다).
         정렬(고정): `dueDate` 오름차순 → `id`.
         항목마다 연결된 Task 집계(`taskCounts`)가 있다. 마일스톤에 연결된 Task 목록은 `GET /projects/{projectId}/tasks?milestoneId=` 로 본다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2683,7 +2683,7 @@ paths:
         - 새 마일스톤은 **항상 `status=OPEN`**, `version=0` 으로 시작한다 — 생성 요청에 `status` 가 없다(보내면 400
           `VALIDATION_FAILED`/`UNKNOWN_FIELD`, D-048 A-18). 완료는 `updateMilestone` 의 `status=COMPLETED` 로 한다.
         - 프로젝트당 활성(보관되지 않은) 마일스톤 최대 500개 → 넘으면 422 `LIMIT_EXCEEDED`(D-048 A-23).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2729,7 +2729,7 @@ paths:
       description: |
         권한 `MANAGER`(D-013a·D-047). `version` 필수. 연결된 Task 가 끝나지 않았어도 `COMPLETED` 로 바꿀 수 있다(FR-122).
         보관된 마일스톤은 수정할 수 없다(409 `MILESTONE_ARCHIVED`).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2772,7 +2772,7 @@ paths:
       description: |
         권한 `MANAGER`(D-013a·D-047). `version` 필수. 보관된 마일스톤은 기본 목록·간트에서 빠진다. Task 연결은 유지되지만 보관된
         마일스톤에는 새로 연결할 수 없다(409 `MILESTONE_ARCHIVED`). 연결 해제는 허용한다. 이미 보관돼 있으면 변경 없이 200(FR-123).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2815,7 +2815,7 @@ paths:
       description: |
         권한 `MANAGER`(D-013a·D-047). `version` 필수. 보관되지 않은 마일스톤이면 변경 없이 200(멱등).
         복원하면 활성 마일스톤이 프로젝트당 500개를 넘는 경우 422 `LIMIT_EXCEEDED`(D-048 A-23 — `restoreCustomField` 의 활성 필드 상한과 같은 방식).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2866,7 +2866,7 @@ paths:
         - Task 는 같은 프로젝트여야 한다(422 `TASK_NOT_IN_PROJECT`). 보관된 Task → 409 `TASK_ARCHIVED`,
           보관된 마일스톤 → 409 `MILESTONE_ARCHIVED`. 목록 안 중복은 400.
         - 연결은 증분 연산이라 `version` 을 받지 않는다. 새로 연결된 Task 마다 활동 이력 `UPDATED`(field `MILESTONE`).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2913,7 +2913,7 @@ paths:
       description: |
         권한 `MEMBER` 이상(D-013a·D-047). 그 Task 가 이 마일스톤에 연결돼 있지 않으면 404. 보관된 마일스톤에서도 해제할 수 있다.
         보관된 Task → 409 `TASK_ARCHIVED`(D-018). 활동 이력 `UPDATED`(field `MILESTONE`).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
