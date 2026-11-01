@@ -49,7 +49,9 @@
                                                            둘 중 하나라도 보관 → 409 TASK_ARCHIVED
 3. 같은 쌍이 이미 있으면 → 409 DEPENDENCY_ALREADY_EXISTS
 4. 양쪽 Task 의 의존성 수(선행+후행, 상대가 보관된 것 포함) 중 하나라도 100 이면 → 422 LIMIT_EXCEEDED (D-049)
-5. 프로젝트의 의존성 간선을 전부 읽는다(보관된 Task 의 간선 포함)
+5. 판정에 필요한 간선만 읽는다(보관된 Task 의 간선 포함) — 중복·개수는 두 Task 에 닿은 간선(두 열), 순환은 새 간선의 후행에서 도달
+   가능한 부분을 단계별로(깊이 32 를 넘으면 프로젝트 간선을 두 열만 한 번 읽어 메모리에서 마무리 — D-069·P5-FIX-B1. 재귀 CTE 는
+   `max_recursive_iterations`(기본 1000) 때문에 쓰지 않는다)
 6. DependencyGraph.wouldCreateCycle(edges, P→S)          ← 자기 참조이거나 S 에서 P 에 도달 가능하면 순환
    → 422 DEPENDENCY_CYCLE
 7. INSERT (UNIQUE 위반 → 409 DEPENDENCY_ALREADY_EXISTS — 최후 방어선) + 두 Task 에 활동 이력 DEPENDENCY_ADDED
@@ -60,7 +62,7 @@
 - **6 은 `task.domain` 의 순수 함수**(간선 목록 + 새 간선 → 순환 여부)다. 자기 참조, 2-순환, 긴 사슬, 다이아몬드(순환 아님)를 단위 테스트한다. 그래프 크기는 "활성 Task 2,000"으로 묶이지 않는다 — 그것은 응답 상한이고 데이터 상한이 아니다(D-048 A-04). 간선 수는 Task 당 100(D-049)으로 묶이므로 메모리 DFS 로 충분하다고 보고, 큰 프로젝트의 비용은 Phase 7 성능 시나리오에서 측정한다.
 - **보관된 Task 의 간선도 포함(D-022 의 구현 규칙)**: A→B(B 보관), B→C 가 있을 때 C→A 를 허용하면 B 를 복원하는 순간 순환이 생긴다. 복원은 간선을 만들지 않으므로 복원 시 검사가 없다 → 검사 대상에서 빼면 안 된다.
 - **격리 수준이 정확성의 일부다**: 1 의 잠금을 얻은 뒤 5 가 **최신 커밋**을 읽어야 한다. REPEATABLE READ 에서는 잠금 전에 만들어진 스냅샷 때문에 방금 커밋된 B→A 를 못 보고 A→B 를 허용할 수 있다 [실측 근거: overview §7.2]. READ COMMITTED 를 전제로 한다(D-042 — 앱 연결이 강제).
-- 삭제(`DELETE /tasks/{id}/dependencies/{dependencyId}`)는 순환을 만들 수 없으므로 잠금이 필요 없다. 의존성 ID 는 경로의 Task 가 선행·후행 어느 쪽이든 그 Task 의 간선인지 확인한다(다른 Task 의 간선 ID → 404 `RESOURCE_NOT_FOUND`). 두 Task 에 활동 이력 `DEPENDENCY_REMOVED`.
+- 삭제(`DELETE /tasks/{id}/dependencies/{dependencyId}`)는 순환을 만들 수 없지만, Task 보관과의 경쟁(보관된 Task 의 간선이 지워지고 보관 뒤 이력이 남음 — P5-S-01)을 막으려고 **추가와 같이 프로젝트 행 `FOR UPDATE`**(403 판정 뒤)를 잡는다(D-069 — 처음의 "잠금이 필요 없다"를 정정). 의존성 ID 는 경로의 Task 가 선행·후행 어느 쪽이든 그 Task 의 간선인지 확인한다(다른 Task 의 간선 ID → 404 `RESOURCE_NOT_FOUND`). 두 Task 에 활동 이력 `DEPENDENCY_REMOVED`.
 - **간선 상한(D-049)**: Task 당 의존성 100(선행+후행, 상대가 보관된 것 포함, 추가할 때 양쪽 검사 — 계약). 초안의 "프로젝트당 10,000" 제안은 이 결정으로 대체했다. 4 의 검사는 1 의 프로젝트 잠금 안에서 하므로 동시 추가 경쟁에서도 상한을 넘지 않는다.
 
 ### 3.3 일정 검증과 경고 (D-022)
@@ -73,6 +75,7 @@
 
 - 계약 `Timeline`: `projectId`, `today`(요청자 시간대의 오늘 — D-007), `tasks`(**보관되지 않은 Task 만** — 일정 없는 Task 포함(미배치 목록용). 계약에 `archived` 필터가 없다), `dependencies`(양쪽 Task 가 모두 포함된 것), `milestones`(보관되지 않은 마일스톤 — 활성 최대 500, D-048 A-23), `warnings`, `truncated`. 필터는 계약의 담당자·미배정·우선순위·마일스톤·검색어(`getTimeline` 파라미터).
 - **`milestones` 는 조회 SPI 로 채운다 [구현 채택 — AR-15]** — task 가 milestone 을 부르면 순환(milestone → task 가 이미 있다). task 가 `task.application.spi.TaskMilestoneLookup` 을 정의하고 milestone 모듈이 구현한다(overview §3.3·§4.2 E8, AR-15). `TaskSummary.milestone` 도 같은 SPI 의 ID 묶음 조회로 채운다.
+- **간선 응답 상한** 5,000건(D-069): 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로 앞에서부터 담고, 넘으면 `truncated: true`. `warnings` 는 담긴 간선에서만 계산한다(데이터 상한 아님).
 - **응답 상한** 2,000건(D-011): 넘으면 `Timeline.tasks` 정렬 순서(`startDate`(null 은 마지막) → `createdAt` → `id`)로 앞에서부터 2,000건만 담고 `truncated: true`(계약). 데이터 상한이 아니다 — 프로젝트의 활성 Task 수는 제한하지 않는다(D-048 A-04). 빠진 Task 는 리스트(페이지)나 더 좁은 필터로 본다.
 
 ### 3.5 일정 변경

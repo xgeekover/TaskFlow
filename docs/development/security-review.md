@@ -496,3 +496,15 @@ worktree 안에서 실행기(스크래치 `guard_break.py`)가 파일의 원래 
 2. Phase 6 활동 이력 API(`listTaskActivities`)가 `DEPENDENCY_*`·`MILESTONE` 이력의 상대 Task 제목·마일스톤 이름(스냅샷)을 누구에게 보여 주는지, P5-S-01 이 남기는 "보관 뒤 이력"을 화면이 어떻게 보이는지.
 3. Phase 7 대시보드가 `TaskCounting.byGroup`·`countsByTask`(IN 목록)와 `subtask_count` 를 재사용하면 P5-S-05 와 같은 계획 문제를 다시 본다(접근 가능한 모든 프로젝트를 모으므로 행 수가 더 크다).
 4. 프런트 Phase 5 병합 뒤 드래그·간트 라이브러리의 의존성 점검과, 칸반·간트가 서버 판정(전환 규칙·권한)을 우회하는 직접 호출을 만들지 않는지(프런트는 숨김일 뿐 — 서버 판정은 이번 매트릭스가 고정).
+
+## P5-9. 조치 결과 (Queen, 2026-11-01 — 수정 라운드 P5-FIX-B1, 결정 D-069·D-071)
+| ID | 조치 | 회귀 테스트(재현 테스트를 계약 동작으로 뒤집음) | 수정 전 → 후 (Testcontainers MariaDB, 이 Mac) |
+|---|---|---|---|
+| P5-S-05 MEDIUM | `subtask_count` 상관 서브쿼리 → 응답 Task ID 묶음의 집계 한 문장(`FORCE INDEX` 로 하위 Task 인덱스 고정), 모든 Task 투영 | `task.TaskSubtaskCountIntegrationTest`(투영 전부의 값 + "응답마다 고정된 집계 한 문장") | 활성 2만 Task: 보드 50.8~55.3 s → 64~87 ms, 타임라인 51.8 s → 74~92 ms, 리스트 20행 49.5 s → 41~48 ms |
+| P5-S-04 MEDIUM | `Timeline.dependencies` 응답 상한 5,000(의존성 `id` 순, 상한 + 1 을 같은 문장으로 — `truncated`), `warnings` 는 담긴 간선에서만, 의존성 추가는 두 Task 에 닿은 간선·도달 가능한 부분만 두 열로 | `security.Phase5ResourceBoundsSecurityTest`(5,000 · 5,001 → truncated 경계), `task.TaskDependencyGraphReadIntegrationTest`, `ReachableSuccessorsTest` | 간선 98,725: 타임라인 1,001 ms·40.8 MB·726 MB 할당 → 149~154 ms·3.56 MB·65.7 MB, 의존성 추가 185~216 ms·109 MB → 14~38 ms·0.3~0.8 MB(최악 도달 1,994 Task 는 129~199 ms·40.6 MB) |
+| P5-S-01 LOW | 의존성 삭제도 프로젝트 행 `FOR UPDATE`(403 뒤) — Task 보관과 직렬화 | `Phase5AtomicityRaceSecurityTest`(보관이 먼저면 409 `TASK_ARCHIVED`·간선 유지·보관 뒤 이력 없음 / 삭제가 먼저면 보관이 기다리고 이력 `DEPENDENCY_REMOVED → ARCHIVED`) | — |
+| P5-S-02 LOW | 연결 전 잠그지 않는 읽기로 소속 판정 → 확인된 ID 만 잠금. 같은 결함인 `createTask` 의 `parentTaskId` 도 수정 | 같은 클래스(남의 행이 잠겨 있어도 즉시 422, 자기 프로젝트 행은 여전히 잠금 — 대조군) | — |
+| P5-S-03 LOW | 모든 불리언 쿼리 값 `true`·`false` 만(원래 값으로 판정 — `QueryBooleanBindingAdvice`), 그 밖·빈 값·이름만 → 400 `INVALID_FORMAT` | `Phase5InputSecurityTest`(8개 불리언 파라미터 × 철자, 비구성원도 같은 400), `QueryBooleanBindingAdviceTest` | — |
+
+- 수정마다 가드 깨뜨려 보기 17회(B1~B17) 모두 의도한 단언에서 빨강 → 원복 sha1 일치·`GUARD-BREAK` 0(작업자). 계약은 설명 3곳만(`getTimeline`·`Timeline.dependencies`·`Timeline.truncated`, 구조 동일 — Queen 비교), README §4.1·§7 한 줄씩.
+- **남은 같은 종류**: workflow 의 상태 공유 잠금(`findActiveForShare`)이 다른 워크스페이스 상태 ID 의 행 잠금을 기다린다(P5-S-02 와 같은 오라클 — D-071) → P5-FIX-B2 로 수정 예정.
