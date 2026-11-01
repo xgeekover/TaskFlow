@@ -286,6 +286,13 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-078 · Phase 6 보안 검토 1단계(P6-T06 — 첨부·알림·활동 이력) 결과 결정 · Accepted · 2026-11-02
+CRITICAL/HIGH 0, 권한 우회·데이터 노출 0. MEDIUM 2·LOW 1(`security-review.md` Phase 6 절). 댓글은 2단계에서 본다.
+- **P6-S-01(MEDIUM) — 지운 첨부의 파일이 디스크에 남아 "올리기 → 지우기" 반복으로 디스크를 채울 수 있다**(Task 100 상한은 삭제되지 않은 첨부만 센다, 용량 상한 없음). 결정: **첨부 삭제(`deleteAttachment`)와 댓글 삭제 연쇄(`softDeleteByComment`) 모두 커밋 뒤 파일을 지운다**(`afterCommit` — 메타데이터는 소프트 삭제 그대로, 파일 삭제 실패는 로그만 남기고 응답에는 영향 없음, 고아 파일 청소는 P2). D-025 의 "물리 정리는 P2"를 **삭제 시점의 파일 삭제는 지금, 남은 고아 정리만 P2**로 정정한다. 사용자·워크스페이스 용량 상한과 업로드 레이트 리밋은 Phase 8(쓰기 레이트 리밋과 함께).
+- **P6-S-03(MEDIUM) — `mariadb-java-client` 3.5.10 의 OSV 권고 4건**(가장 큰 것은 악성·중간자 DB 서버가 `LOCAL INFILE` 로 API 호스트의 파일을 읽는 문제 — 3.5.11 에서 수정). 결정: **3.5.11 로 올린다**(Maven Central 존재 확인 — 2026-10-21 게시, Boot BOM 관리 버전을 덮어씀 → D-002 표에 고정 사유와 함께 기록) + **JDBC URL 에 `allowLocalInfile=false`**(앱은 이 기능을 쓰지 않는다 — 앱·Testcontainers·E2E 모두). 운영 DB 연결 TLS(`sslMode`)는 Phase 8(devops).
+- **P6-S-02(LOW) — 마감 알림 작업이 500건 청크마다 후보 창 전체를 다시 정렬**(Task 4만 개 3.3 s, 알림이 0건인 재실행도 같은 비용). 사용자 요청 경로가 아닌 백그라운드 작업이라 지금 고치지 않고 **Phase 7 성능 시나리오에 넣는다**(권고: (상태 분류, 날짜) 쌍마다 `id` 순으로 한 번만 훑기).
+- **관찰(결함 아님)**: 파일명 문자 집합 이름에 특정 낱말을 넣으면 그 요청이 413 으로 분류됨(요청자 자신의 상태 코드 — 영향 없음), 21MB 초과 요청은 Tomcat 이 본문을 다 읽지 않고 끊어 클라이언트가 413 을 못 받을 수 있음(임시 파일은 남지 않음 — D-075 의 위험과 같음), 지운 첨부의 파일명·제거된 사람의 이름이 활동 이력에 남음(계약대로 — 댓글 첨부는 2단계에서 판단), 배정·해제를 반복하면 매번 새 알림(사건마다 유일한 키 — 의도), MockMvc 에서만 나던 `?sort` 500 은 실제 Tomcat 에서 400(테스트 도구의 가공물). Java SCA 는 처음으로 OSV 공개 API 에 Maven 좌표만 보내 조회했다(코드·데이터 미전송).
+
 ## D-077 · Phase 6 백엔드 collaboration(P6-T02) 중 확정한 것 · Accepted · 2026-11-02
 - **판정 순서**: 작성 = 404 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 422 `INVALID_PARENT_COMMENT`(없음·다른 Task·답글·남의 댓글이 같은 본문) → 409 `COMMENT_DELETED`(부모 삭제 — 참조 판정이 삭제 판정보다 먼저, D-065 원칙) → 422 `LIMIT_EXCEEDED`. 수정 = 404 → 403 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 409 `COMMENT_DELETED` → 409 `VERSION_CONFLICT`. 삭제 = 404 → 403 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 이미 삭제면 204(멱등 — 단 보관 판정이 먼저) → 409 `VERSION_CONFLICT`. 댓글 첨부 업로드 = D-076 순서(작성자가 아니면 403 이 삭제 409 보다 먼저).
 - **잠금 순서(최종)**: 댓글 쓰기 = 프로젝트 행 공유 → Task 행 **공유**(task 공개 API `TaskComments` — 소속 확인 뒤, `FORCE INDEX (PRIMARY)`) → 댓글 행 배타(답글은 부모 행) → (삭제) 첨부 행 배타(`softDeleteByComment` — Task 행을 다시 잡지 않는다) → 활동 이력 → 감사. 댓글 첨부 업로드 = 트랜잭션 밖 본문 판정 → 잠그지 않는 404·403 → 파일 이동 → 트랜잭션 {프로젝트 공유 → Task 행 **배타**(attachment) → 댓글 행 배타} — 공유를 쥔 채 배타로 다시 잡는 승격이 없다(일부러 넣으면 실제 1213 교착이 재현됨 — 경쟁 테스트 9종 × 8회로 확인).
@@ -682,6 +689,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-02 | D-078(P6-T06 보안 1단계 — 지운 첨부 파일은 커밋 뒤 삭제(D-025 정정), Connector/J 3.5.11·allowLocalInfile=false, 마감 작업 비용은 Phase 7, 관찰 기록) | Queen |
 | 2026-11-02 | D-077(P6-T02 collaboration — 판정 순서, 잠금 순서 최종·승격 없음, `TaskComments` 공개 API·어댑터 승인, 본문 원문 저장, 404 본문, 문서 차이, 남긴 위험(DEBUG 로그 거부 값)) | Queen |
 | 2026-11-02 | D-076(P6-T01 attachment — multipart 즉시 해석과 413/400 순서, Tomcat 파트 헤더 4KB 승인, 업로드 처리·잠금 순서, collaboration 공개 API, 세부, 테스트 저장소, 남긴 위험) | Queen |
 | 2026-11-02 | D-075(P6-T04 프런트 협업 — XHR 업로드·CSRF 헤더 1회 재시도, 형식은 서버만·20MB 사전 거부, URL 상태, 폴링은 알림 배지만, 남긴 위험) | Queen |
