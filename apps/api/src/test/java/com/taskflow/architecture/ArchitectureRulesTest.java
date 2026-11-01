@@ -60,7 +60,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
  *   <li>보안 필터 체인 위치: ADR §3.1 표의 {@code identity.presentation.security} 가 아니라 실제 코드의
  *       {@code identity.infrastructure.security} 가 정본(Queen 결정 B-26). 이 배치를 막는 규칙은 없다 — 프레임워크 설정은
  *       infrastructure 이고, problem 응답은 presentation 을 직접 부르지 않고 {@code HandlerExceptionResolver} 로 위임한다.</li>
- *   <li>AR-16a·b(스케줄 트리거의 자리·의존 — ADR-012 체크리스트 #10): P6-FIX-B1 에서 더했다, ADR-002 §3.3 에는 아직 없다.</li>
+ *   <li>AR-16a·b(스케줄 트리거의 자리·의존 — ADR-012 체크리스트 #10): P6-FIX-B1 에서 더했다, ADR-002 §3.3 에 요약 — D-079.</li>
  * </ul>
  * D-029a {@code shared} 예외: 다른 모듈은 shared 의 어느 클래스든 쓸 수 있지만(AR-06 공개 API 에 shared 전부), 계층 방향은
  * shared 에도 적용되고(AR-03 — 예: {@code task.infrastructure → shared.infrastructure} 는 같은 계층이라 허용,
@@ -303,7 +303,7 @@ class ArchitectureRulesTest {
             // 빈 대상 허용: spi 패키지가 아직 없다(AR-15a 와 같음).
             .allowEmptyShould(true);
 
-    // AR-16 스케줄 작업의 자리 (ADR-012 §8·체크리스트 #10, D-032·D-073 — P6-FIX-B1 에서 추가, ADR-002 §3.3 에는 아직 없다)
+    // AR-16 스케줄 작업의 자리 (ADR-012 §8·체크리스트 #10, D-032·D-073 — P6-FIX-B1 에서 추가, ADR-002 §3.3 에 요약 — D-079)
     //   16a: @Scheduled 메서드는 <모듈>.infrastructure.scheduling 에만 — 트리거는 프레임워크 진입점일 뿐이고 일은 application 서비스가 한다
     //        (트랜잭션 경계는 application 에 — AR-10).
     @ArchTest

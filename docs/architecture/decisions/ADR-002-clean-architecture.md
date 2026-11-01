@@ -10,7 +10,7 @@
 ## 1. 상태
 
 **Accepted** — 계층 구조와 "모듈 간에는 application 공개 API(+domain 값 타입)만, 순환 금지"(D-029), `shared` 는 같은 계층에서 어느 모듈이든 쓰고 다른 모듈에 의존하지 않음(D-038 D-029a), 보안 필터 체인 = `identity.infrastructure.security`·테스트 파일 = `ArchitectureRulesTest`(D-047).
-**Accepted(구현 채택)** — AR-01 ~ AR-15(§3.3, `@ArchTest` 19개): Queen 이 P1-T06 에 배정한 이식으로 실제 코드가 됐고 `./gradlew test` 에서 위반하면 빌드가 실패한다. 이로써 이 ADR 초안이 정했던 범위 — 포트의 모듈 비공개(AR-05·AR-06), presentation 의 domain 사용 범위(AR-05b), 모듈 허용 목록(AR-07), 이벤트 리스너 규칙(AR-11), 시간·ID 규칙(AR-14), **상향 조회 SPI 패키지(`application.spi`)와 그 규칙(AR-15)** — 이 빌드 규칙으로 채택됐다. 결정 로그에 별도 D-번호는 없다(Queen 등록 대상).
+**Accepted(구현 채택)** — AR-01 ~ AR-16(§3.3, `@ArchTest` 21개 — AR-16a·b 는 Phase 6 P6-FIX-B1 에서 추가, D-079): Queen 이 P1-T06 에 배정한 이식으로 실제 코드가 됐고 `./gradlew test` 에서 위반하면 빌드가 실패한다. 이로써 이 ADR 초안이 정했던 범위 — 포트의 모듈 비공개(AR-05·AR-06), presentation 의 domain 사용 범위(AR-05b), 모듈 허용 목록(AR-07), 이벤트 리스너 규칙(AR-11), 시간·ID 규칙(AR-14), **상향 조회 SPI 패키지(`application.spi`)와 그 규칙(AR-15)** — 이 빌드 규칙으로 채택됐다. 결정 로그에 별도 D-번호는 없다(Queen 등록 대상).
 **Proposed** — "현재 사용자"를 포트가 아닌 명시적 `actorId` 로 전달(§3.1 — application 코드가 생기는 Phase 2 에 확정), 대상이 생긴 뒤 `allowEmptyShould`·`optionalLayer` 해제(§3.3.1).
 
 ## 2. 문맥과 문제
@@ -272,6 +272,8 @@ class ArchitectureRulesTest {
 ```
 
 정적 import(검증한 실제 위치): `ArchRuleDefinition.{classes, noClasses, methods, noMethods}`, `Architectures.layeredArchitecture`, `SlicesRuleDefinition.slices`, `library.modules.syntax.ModuleRuleDefinition.modules`, `library.modules.syntax.{AllowedModuleDependencies, ModuleDependencyScope}`, `JavaClass.Predicates.{resideInAPackage, ENUMS, RECORDS}`, `DescribedPredicate.not`, `JavaCall.Predicates.target`, `HasName.Predicates.name`, `HasOwner.Predicates.With.owner`, `HasParameterTypes.Predicates.rawParameterTypes`. 애너테이션은 Spring 것(`org.springframework.transaction.annotation.Transactional`, `org.springframework.context.event.EventListener`, `org.springframework.transaction.event.TransactionalEventListener`, `org.springframework.scheduling.annotation.Async`, `org.springframework.stereotype.Controller`, `org.springframework.web.bind.annotation.ControllerAdvice`).
+
+**AR-16 스케줄 작업의 자리**(Phase 6 추가 — ADR-012 §8, D-079 — 코드가 정본 `ArchitectureRulesTest`): 16a `@Scheduled` 메서드는 `<모듈>.infrastructure.scheduling` 에만, 16b 그 패키지의 클래스는 같은 모듈 application·`shared`(domain·application)·JDK·Spring 스케줄링/컨텍스트·slf4j·`org.springframework.boot.autoconfigure.condition`(`@ConditionalOnBooleanProperty` 스위치 — D-074)에만 의존. 가드: 다른 패키지의 임시 `@Scheduled` → 16a 만 빨강, 스케줄 패키지의 JDBC·다른 모듈 직접 사용 → 16b 만 빨강(AR-07·AR-12 는 못 잡던 것).
 
 AR-15 는 추가로 `JavaClass.getAllRawInterfaces()`·`getDirectDependenciesFromSelf()`, `core.domain.Dependency`, `ClassesThat.implement(DescribedPredicate)`, `ClassesShould.beInterfaces()/beRecords()` 를 쓴다(모두 1.5.1 에 있음을 확인).
 

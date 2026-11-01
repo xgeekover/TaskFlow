@@ -261,7 +261,7 @@ R2 는 D-013 "목록 조회는 접근 가능한 프로젝트로 SQL 에서 먼�
 | **E4 발행 시점** | 생성형 사실(`…Registered`, `…Created`, `…Changed`)은 쓰기 **후**에 발행한다 — 리스너가 새 행을 FK 로 참조할 수 있게. 제거·보관형(`…Removing`, `…Archiving`)은 쓰기 **전**에 발행한다 — 리스너가 복합 FK 로 묶인 행을 먼저 정리하고, 불변식을 깨면 예외로 **거부(veto)** 할 수 있게 |
 | **E5 예외 = 전체 롤백** | 리스너의 예외는 감싸지지 않고 발행자에게 그대로 전파된다. 발행자는 리스너 예외를 잡지 않는다(잡아도 트랜잭션은 이미 rollback-only 라 커밋 시 `UnexpectedRollbackException` 으로 500 이 된다). 결과는 원 요청 전체 롤백 + 그 예외의 `ErrorCode`(도메인 예외) 또는 500 |
 | **E6 이벤트 내용** | 발행 모듈의 사실만 담는다: ID, 코드, 행위자 ID, 필요하면 이전/이후 값. 다른 정보는 리스너가 허용된 API 로 조회한다(같은 트랜잭션이라 미커밋 행도 보인다). 비밀값은 넣지 않는다 |
-| **E7 외부 부수효과는 커밋 후** | 메일처럼 되돌릴 수 없는 일만 `@TransactionalEventListener(phase = AFTER_COMMIT)` 를 쓰며, `infrastructure` 에만 두고(AR-11c) DB 를 쓰지 않는다 |
+| **E7 외부 부수효과는 커밋 후** | 메일처럼 되돌릴 수 없는 일만 `@TransactionalEventListener(phase = AFTER_COMMIT)` 를 쓰며, `infrastructure` 에만 두고(AR-11c) DB 를 쓰지 않는다. **예외(D-079)**: 자기 모듈 포트의 정리(지운 첨부의 파일 삭제)는 application 이 `TransactionSynchronization.afterCommit` 을 직접 등록해도 된다 — 포트 호출만, DB 미사용, 예외는 잡아 로그 |
 | **E8 상향 조회는 조회 SPI** | 하위 모듈의 응답이 상위 모듈 데이터를 필요로 하면(§3.3 표) 하위 모듈이 `<module>.application.spi` 에 **읽기 전용 조회 인터페이스와 결과 record** 를 정의하고, 상위 모듈의 application 이 구현한다(Spring 빈, 구현은 정확히 하나). 컴파일 의존은 상위 → 하위 그대로라 DAG 가 유지된다. 제약: ① 조회만 — 쓰기·이벤트 발행 금지 ② ID 묶음 단위 메서드(N+1 금지) ③ 호출자 트랜잭션 안에서 실행 ④ **구현은 SPI 소유 모듈을 `spi` 패키지 밖으로 되부르지 않는다**(실행 시 재귀 방지 — AR-15a) ⑤ `spi` 패키지에는 인터페이스와 record 만(AR-15b). D-029 의 "포트는 경계에만"에서 **모듈 경계**도 경계로 보는 해석이다 |
 
 ### 4.3 이벤트 카탈로그

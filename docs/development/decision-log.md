@@ -28,7 +28,7 @@
 - `git reset --hard`, 강제 체크아웃, 대량 삭제 금지. 병렬 작업자가 같은 파일을 만지지 않게 파일 소유권을 지정한다.
 
 ## D-002 · 버전 고정 (레지스트리 실측 2026-10-25) · Accepted
-**백엔드** — Spring Boot BOM 이 관리하는 버전을 덮어쓰지 않는다.
+**백엔드** — Spring Boot BOM 이 관리하는 버전을 덮어쓰지 않는다(**예외 하나**: MariaDB Connector/J — 보안 권고, D-078·D-079).
 
 | 구성요소 | 버전 | 비고 |
 |---|---|---|
@@ -40,7 +40,7 @@
 | Mockito / AssertJ | 5.23.0 / 3.27.7 | Boot 관리 |
 | Testcontainers | 2.0.5 (`testcontainers-mariadb`) | 2.x 는 패키지가 `org.testcontainers.mariadb.MariaDBContainer`. Docker 29 API 협상 문제는 2.0.2+ 에서 해결 — **실측으로 재확인** |
 | Flyway | 12.4.0 (+ `flyway-mysql` — MariaDB 지원 모듈) | Boot 4 는 `spring-boot-starter-flyway` 가 있어야 자동 구성된다 |
-| MariaDB Connector/J | 3.5.10 | (4.0.0 이 막 나왔지만 Boot 관리 버전 사용) |
+| MariaDB Connector/J | **3.5.11** (2026-11-02 — BOM 의 3.5.10 을 덮어씀, D-078·D-079) | 3.5.10 의 OSV 권고 4건(GHSA-fhx5-2xqw-2cgm — 악성·중간자 서버의 LOCAL INFILE 등)이 3.5.11 에서 수정. `build.gradle` `ext['mariadb.version'] = '3.5.11'`(BOM 속성 `<mariadb.version>`) — Boot BOM 이 3.5.11 이상을 관리하게 되면 그 줄을 지운다(`LocalInfileRefusalIntegrationTest#theDriverInUseIsAtLeastTheFixedRelease` 가 지킨다). 4.x 는 Boot 관리 밖이라 쓰지 않는다(처음 비고) |
 | ArchUnit | 1.5.1 (`archunit-junit5`) | 모듈·계층 규칙 강제 |
 | MariaDB 서버 | **12.3** (Docker Hub `lts` 태그와 동일 digest) | Phase 1 에서 Flyway 호환 경고 확인. 문제 시 11.8 LTS 로 내리고 기록 |
 
@@ -213,7 +213,7 @@
 - 크기: 파일 20MB(설정), multipart 요청 상한은 그보다 크게(봉투 오버헤드 — 같으면 경계 파일이 이유 없이 413).
 - 형식: **바이트 기반 판별**(클라이언트 Content-Type 불신). 허용: PNG·JPEG·GIF·WebP·PDF·TXT·CSV·DOCX·XLSX·PPTX·ZIP. 차단: 실행 파일·스크립트·HTML·SVG 등. 미리보기(inline)는 래스터 이미지만, `X-Content-Type-Options: nosniff` + 응답 CSP `sandbox; default-src 'none'`. 다운로드는 `Content-Disposition: attachment; filename*=UTF-8''…`.
 - 이미지 디코드 폭탄 방지(헤더로 크기 확인 후 상한) 검토, 운영 악성 파일 검사(ClamAV 등)는 문서화(ADR-008).
-- 삭제는 소프트 삭제(메타데이터 `deleted_at`), 물리 정리는 P2.
+- 삭제는 소프트 삭제(메타데이터 `deleted_at`), ~~물리 정리는 P2~~ → **정정(D-078·D-079)**: 그 트랜잭션이 커밋된 뒤 바이너리를 지운다(첨부 삭제·댓글 삭제 연쇄 모두, 롤백이면 남김), **남은 고아 파일 정리만 P2**.
 
 ## D-026 · 알림 · Accepted
 - `notifications(recipient_id, type, actor_id, project_id, task_id, comment_id, dedupe_key, created_at, read_at)`, **`UNIQUE(recipient_id, dedupe_key)`** 로 중복 생성 방지.
@@ -285,6 +285,13 @@
 - 보정(P1-T04): `TASKFLOW_MAIL_PORT` 는 compose 도 Mailpit SMTP 호스트 포트로 쓴다(api 와 어긋나지 않게).
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
+
+## D-079 · Phase 6 수정 라운드 P6-FIX-B1 결과·확정 사항 · Accepted · 2026-11-02
+- **P6-S-01 조치**: `AttachmentService` 가 소프트 삭제(`delete`·`softDeleteByComment`) 뒤 지금 트랜잭션에 `TransactionSynchronization.afterCommit` 을 걸어 파일을 지운다 — 롤백이면 남긴다(먼저 지우면 "메타데이터만 있고 파일 없음"), 지우기 실패는 첨부 ID·저장 키만 WARN(파일명 없음)·응답 불변(이미 커밋), 트랜잭션 동기화가 없으면 `IllegalStateException`. 재현 테스트는 `Phase6UploadAttackSecurityTest#p6s01DeletedAttachmentBytesLeaveTheDiskOnceTheDeletionCommits`(올리기·지우기 105회 뒤 남은 파일·바이트 0)로 뒤집혔다. 함께 고친 경쟁: 다운로드가 권한 판정 뒤 삭제 커밋과 겹치면 404(살아 있는 첨부의 파일이 없으면 그대로 500), `LocalFileStorage.open` 은 채널 하나로 크기·내용을 읽는다(연 뒤 지워져도 끝까지 읽히고 스트림이 새지 않는다).
+- **overview E7 의 범위(Queen 승인)**: E7 은 되돌릴 수 없는 부수효과를 **이벤트로 넘길 때** `@TransactionalEventListener(AFTER_COMMIT)` 는 infrastructure 에만(AR-11c)이라는 규칙이다. **자기 모듈 포트의 정리**(지운 첨부의 파일 삭제)는 application 이 `TransactionSynchronization` 을 직접 등록해도 된다 — 조건: 포트 호출만, DB 를 쓰지 않음, 예외는 잡아 로그(Spring 은 `afterCommit` 의 예외를 커밋 뒤인데도 호출자에게 던져 응답이 500 이 된다). 이벤트 + 리스너 한 쌍을 더 만드는 것은 구현이 하나인 간접층이라 택하지 않았다.
+- **P6-S-03 조치**: Connector/J **3.5.11**(`build.gradle` `ext['mariadb.version']` — Boot BOM 속성 `<mariadb.version>`, D-002 의 유일한 BOM 덮어쓰기 예외) + JDBC URL `allowLocalInfile=false`(application·application-prod, 테스트의 직접 URL 4곳 — `MariaDbTestContainer.DRIVER_SAFETY_OPTIONS`). `LocalInfileRefusalIntegrationTest`: 서버 `@@local_infile = 1`(MariaDB 기본 ON — `taskflow.cnf` 미설정)에서 같은 URL 의 `allowLocalInfile=true` 대조 연결은 적재 성공, 앱 풀 연결은 오류 4166(능력 미통지), **중간자 프록시**가 파일 요청(0xFB)을 보내면 드라이버가 "Possible malicious server" 로 거부하고 0 바이트, 드라이버 ≥ 3.5.11. 3.5.11 에서도 `InstantCodec` 은 JVM 기본 시간대로 저장한다(특성 테스트) → D-007a 의 `JdbcValues.utc()` 그대로. E2E 는 `start-api.ts` 가 `TASKFLOW_DB_NAME` 만 넘기고 기동마다 jar 를 다시 만들어 자동 반영.
+- **체크리스트 검증 공백 6건(ADR-008·012 §8 — Queen 의 읽기 전용 대조)**: `AttachmentUploadIntegrationTest#namesAndPartTypesClaimedByTheClientCannotSmuggleAType`(PDF 의 `.png` 위장·위조 `image/png` 파트)·`#nonRasterPreviewsAre422WithoutServingTheBytesInline`(ZIP·PDF·DOCX·TXT), `AttachmentUploadLimitHttpIntegrationTest#csrfAndAuthenticationAlsoComeBeforeBodyErrors`(실제 Tomcat — 본문 오류 5종 × Task·댓글), `AttachmentLimitIntegrationTest#stateConflictsAreJudgedBeforeTheCountLimits`(409 가 422 보다 먼저), `NotificationSqlStatementCountIntegrationTest#unreadCountIsACountOfTheRowsNotAStoredCounter`, ArchUnit **AR-16a**(`@Scheduled` 는 `<모듈>.infrastructure.scheduling` 에만)·**AR-16b**(그 패키지는 같은 모듈 application·shared·JDK·Spring 스케줄링/컨텍스트·slf4j 와 `@ConditionalOnBooleanProperty` 의 `boot.autoconfigure.condition` 에만 의존). 새 테스트 27, 가드 깨뜨려 보기 B1 쪽 6 + 공백 6 모두 빨강(작업자). **Queen 재실행은 current-status.**
+- **남긴 위험**: 고아 파일(커밋 직후 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료 — D-076) 정리는 P2, 용량 상한·업로드 레이트 리밋·운영 DB TLS 는 Phase 8(D-078). Windows 는 열린 파일을 못 지워 고아가 남는다(대상 아님).
 
 ## D-078 · Phase 6 보안 검토 1단계(P6-T06 — 첨부·알림·활동 이력) 결과 결정 · Accepted · 2026-11-02
 CRITICAL/HIGH 0, 권한 우회·데이터 노출 0. MEDIUM 2·LOW 1(`security-review.md` Phase 6 절). 댓글은 2단계에서 본다.
@@ -666,7 +673,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 
 ## D-038 · P1-T01 실측으로 확정·보정한 것 · Accepted · 2026-10-25
 - **D-029a — `shared` 모듈 예외**: 업무 모듈 간에는 "상대 모듈의 application·domain 만" 규칙을 그대로 적용하되, `shared` 는 **같은 계층에서** 어느 모듈이든 쓸 수 있다(예: `task.infrastructure` → `shared.infrastructure` JDBC 헬퍼). 대신 `shared` 는 다른 어떤 모듈에도 의존할 수 없다(ArchUnit 강제).
-- **D-007a — Instant 바인딩**: MariaDB Connector/J 3.5.10 의 `InstantCodec` 은 URL 시간대 옵션을 무시하고 JVM 기본 시간대로 저장한다 → `Instant` 는 `JdbcValues.utc()` 로 UTC `LocalDateTime` 바인딩. JDBC URL 에는 `connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true`(세션 `time_zone='+00:00'`·`Timestamp` 변환). 서버 전역 시간대를 `+09:00` 으로 바꿔도 통과하는 테스트로 증명. JDK 21 의 `Clock.tick(…, 1µs).millis()` 0 나눗셈 버그 때문에 `MicrosecondClock` 사용.
+- **D-007a — Instant 바인딩**: MariaDB Connector/J 3.5.10(3.5.11 도 같음 — D-079)의 `InstantCodec` 은 URL 시간대 옵션을 무시하고 JVM 기본 시간대로 저장한다 → `Instant` 는 `JdbcValues.utc()` 로 UTC `LocalDateTime` 바인딩. JDBC URL 에는 `connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true`(세션 `time_zone='+00:00'`·`Timestamp` 변환). 서버 전역 시간대를 `+09:00` 으로 바꿔도 통과하는 테스트로 증명. JDK 21 의 `Clock.tick(…, 1µs).millis()` 0 나눗셈 버그 때문에 `MicrosecondClock` 사용.
 - **D-012a 보강**: Spring Security 7.1 의 `csrf().spa()` 는 XOR 마스킹된 `_csrf` 폼/multipart 파라미터로 **실제 우회됨**(마스킹 값은 쿠키 값을 아는 쪽이 만들 수 있음)을 실측 → `HeaderOnlyCsrfTokenRequestHandler`(헤더 원문 비교, 마스킹 없음). BREACH 비해당 근거: 토큰이 HTML 에 실리지 않고 응답 압축 기본 꺼짐.
 - **Flyway 12.4 ↔ MariaDB 12.3**: "검증된 최신 버전(11.7)보다 새 버전" **경고만** 내고 동작. 11.8 LTS 로 내려도 같은 경고 대상이라 이득 없음 → 12.3 유지, 실제 12.3 에 대한 마이그레이션 테스트로 위험을 관리.
 - `@ServiceConnection` 대신 `@DynamicPropertySource` 로 `TASKFLOW_DB_*` 를 채운다(실제 JDBC URL 옵션을 우회하지 않도록). Testcontainers 는 cnf 정본을 컨테이너에 복사(0644).
@@ -689,6 +696,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-02 | D-079(P6-FIX-B1 — 커밋 뒤 첨부 파일 삭제·E7 범위·Connector/J 3.5.11·allowLocalInfile=false·체크리스트 공백 6건·AR-16) | Queen |
 | 2026-11-02 | D-078(P6-T06 보안 1단계 — 지운 첨부 파일은 커밋 뒤 삭제(D-025 정정), Connector/J 3.5.11·allowLocalInfile=false, 마감 작업 비용은 Phase 7, 관찰 기록) | Queen |
 | 2026-11-02 | D-077(P6-T02 collaboration — 판정 순서, 잠금 순서 최종·승격 없음, `TaskComments` 공개 API·어댑터 승인, 본문 원문 저장, 404 본문, 문서 차이, 남긴 위험(DEBUG 로그 거부 값)) | Queen |
 | 2026-11-02 | D-076(P6-T01 attachment — multipart 즉시 해석과 413/400 순서, Tomcat 파트 헤더 4KB 승인, 업로드 처리·잠금 순서, collaboration 공개 API, 세부, 테스트 저장소, 남긴 위험) | Queen |
