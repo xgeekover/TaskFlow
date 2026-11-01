@@ -7,6 +7,7 @@
   },
   "header": {
     "notifications": "알림",
+    "notificationsUnread": "알림 (읽지 않은 알림 {{unread}}개)",
     "userMenu": "사용자 메뉴",
     "accountSettings": "계정 및 언어 설정",
     "signOut": "로그아웃"

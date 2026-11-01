@@ -1,0 +1,53 @@
+{
+  "description": "이 업무에 일어난 변경을 최신순으로 보여 줍니다. 보관·구성원 제거처럼 다른 동작에 따라 자동으로 바뀐 것은 원인을 함께 적습니다.",
+  "listLabel": "활동 이력(최신순)",
+  "empty": "활동 이력이 없습니다.",
+  "pageEmpty": "이 페이지에는 활동 이력이 없습니다.",
+  "firstPage": "첫 페이지로",
+  "pagination": "활동 이력 페이지",
+  "system": "시스템",
+  "none": "없음",
+  "unassigned": "미배정",
+  "unknownValue": "(알 수 없는 값)",
+  "yes": "예",
+  "no": "아니요",
+  "type": {
+    "CREATED": "업무를 만들었습니다.",
+    "ARCHIVED": "업무를 보관했습니다.",
+    "RESTORED": "업무를 복원했습니다.",
+    "DEPENDENCY_ADDED": "의존 관계를 추가했습니다: {{role}} '{{title}}'",
+    "DEPENDENCY_REMOVED": "의존 관계를 삭제했습니다: {{role}} '{{title}}'",
+    "ATTACHMENT_ADDED": "파일을 첨부했습니다: '{{fileName}}'",
+    "ATTACHMENT_DELETED": "첨부 파일을 삭제했습니다: '{{fileName}}'"
+  },
+  "unknown": "업무를 변경했습니다.",
+  "changed": "{{field}} 변경: {{from}} → {{to}}",
+  "descriptionChanged": "설명을 바꿨습니다.",
+  "customField": "사용자 정의 필드 '{{name}}'",
+  "field": {
+    "TITLE": "제목",
+    "DESCRIPTION": "설명",
+    "STATUS": "상태",
+    "ASSIGNEE": "담당자",
+    "PARTICIPANTS": "참여자",
+    "PRIORITY": "우선순위",
+    "START_DATE": "시작일",
+    "DUE_DATE": "마감일",
+    "PARENT_TASK": "상위 업무",
+    "MILESTONE": "마일스톤",
+    "CUSTOM_FIELD": "사용자 정의 필드"
+  },
+  "role": {
+    "PREDECESSOR": "선행 업무",
+    "SUCCESSOR": "후행 업무"
+  },
+  "cause": {
+    "USER": "직접 변경",
+    "MEMBER_REMOVED": "구성원 제거에 따른 자동 변경",
+    "ROLE_CHANGED": "역할이 열람자로 바뀌어 자동으로 해제",
+    "STATUS_ARCHIVED": "상태 보관에 따른 자동 이동",
+    "PARENT_ARCHIVED": "상위 업무를 보관해 함께 보관됨",
+    "PARENT_RESTORED": "상위 업무를 복원해 함께 복원됨"
+  },
+  "causeLabel": "원인: {{cause}}"
+}

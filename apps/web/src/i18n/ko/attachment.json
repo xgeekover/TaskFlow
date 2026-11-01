@@ -1,0 +1,75 @@
+{
+  "title": "첨부 파일",
+  "rules": "파일 하나는 최대 {{attachmentFileMaxMb}}MB, 업무 하나에는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개까지 올릴 수 있습니다. 이미지(PNG·JPEG·GIF·WebP)·PDF·텍스트(TXT·CSV)·Office 문서(DOCX·XLSX·PPTX)·ZIP 파일을 올릴 수 있습니다.",
+  "count_other": "첨부 파일 {{count}}개",
+  "empty": "첨부 파일이 없습니다.",
+  "table": {
+    "caption": "업무와 댓글의 첨부 파일(최신순)",
+    "name": "파일 이름",
+    "size": "크기",
+    "type": "형식",
+    "uploader": "올린 사람",
+    "uploadedAt": "올린 시각",
+    "actions": "작업"
+  },
+  "fromComment": "댓글 첨부",
+  "type": {
+    "png": "PNG 이미지",
+    "jpeg": "JPEG 이미지",
+    "gif": "GIF 이미지",
+    "webp": "WebP 이미지",
+    "pdf": "PDF 문서",
+    "text": "텍스트",
+    "csv": "CSV",
+    "docx": "Word 문서",
+    "xlsx": "Excel 통합 문서",
+    "pptx": "PowerPoint 프레젠테이션",
+    "zip": "ZIP 압축 파일"
+  },
+  "preview": "미리보기",
+  "previewFor": "미리보기: {{name}}",
+  "delete": "삭제",
+  "deleteFor": "첨부 삭제: {{name}}",
+  "previewDialog": {
+    "failed": "미리보기를 불러오지 못했습니다. 첨부가 삭제됐거나 볼 권한이 바뀌었을 수 있습니다.",
+    "download": "내려받기"
+  },
+  "deleteDialog": {
+    "title": "첨부 파일 삭제",
+    "description": "'{{name}}' 파일을 삭제할까요? 삭제한 첨부는 목록·미리보기·내려받기에서 사라집니다.",
+    "confirm": "삭제"
+  },
+  "deleted": "첨부 파일을 삭제했습니다: '{{name}}'",
+  "deleteGone": "첨부 파일이 이미 없습니다: '{{name}}'. 목록을 다시 불러왔습니다.",
+  "upload": {
+    "button": "파일 첨부",
+    "commentButton": "이 댓글에 파일 첨부",
+    "inputLabel": "첨부할 파일 선택",
+    "itemsLabel": "올리는 중인 파일",
+    "progress": "업로드 진행률: {{name}}",
+    "starting": "보내기 시작하는 중…",
+    "cancelFor": "업로드 취소: {{name}}",
+    "cancel": "취소",
+    "done": "파일을 첨부했습니다: '{{name}}'",
+    "cancelled": "업로드를 취소했습니다: '{{name}}'",
+    "failed": "'{{name}}' 파일을 올리지 못했습니다. {{reason}}",
+    "dismissFor": "안내 닫기: {{name}}",
+    "viewerHint": "열람자는 업무에 파일을 첨부할 수 없습니다. 내가 쓴 댓글에는 첨부할 수 있습니다.",
+    "taskArchivedHint": "보관된 업무에는 파일을 올리거나 지울 수 없습니다.",
+    "projectArchivedHint": "보관된 프로젝트의 업무에는 파일을 올리거나 지울 수 없습니다.",
+    "taskLimitReached": "업무 하나의 첨부는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개입니다. 다른 첨부를 삭제한 뒤 올리세요.",
+    "commentLimitReached": "댓글 하나의 첨부는 최대 {{commentAttachmentsMax}}개입니다.",
+    "errors": {
+      "tooLarge": "파일 하나는 최대 {{attachmentFileMaxMb}}MB까지 올릴 수 있습니다.",
+      "typeNotAllowed": "허용되지 않는 파일 형식입니다. 이미지(PNG·JPEG·GIF·WebP)·PDF·텍스트(TXT·CSV)·Office 문서(DOCX·XLSX·PPTX)·ZIP 파일만 올릴 수 있고, 파일 이름의 확장자가 실제 형식과 맞아야 합니다.",
+      "empty": "빈 파일(0바이트)은 올릴 수 없습니다.",
+      "badName": "파일 이름에 쓸 수 있는 글자가 없습니다. 이름을 바꾼 뒤 다시 올리세요.",
+      "malformed": "요청이 깨져 서버가 읽지 못했습니다. 다시 시도해 주세요.",
+      "taskLimit": "업무 하나의 첨부는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개입니다.",
+      "commentLimit": "댓글 하나의 첨부는 최대 {{commentAttachmentsMax}}개, 업무 하나의 첨부는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개입니다.",
+      "commentDeleted": "첨부하려던 댓글이 삭제되었습니다.",
+      "accessDenied": "이 파일을 첨부할 권한이 없습니다.",
+      "notFound": "업무나 댓글을 찾을 수 없습니다."
+    }
+  }
+}

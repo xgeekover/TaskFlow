@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json } from '../../support/fake-api';
+import { installNoCollaboration } from '../../support/fake-collaboration';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   customField,
@@ -33,6 +34,7 @@ async function openTask() {
   const shown = task();
   api.on('GET', '/tasks/:taskId', json(shown));
   installNoDependencies(api);
+  installNoCollaboration(api);
   api.on('GET', '/projects/:projectId', json(project()));
   api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));

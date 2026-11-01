@@ -1,12 +1,16 @@
 import type { AppLanguage } from './config';
+import enActivity from './en/activity.json';
 import enApiErrors from './en/apiErrors.json';
+import enAttachment from './en/attachment.json';
 import enAuth from './en/auth.json';
+import enComment from './en/comment.json';
 import enCommon from './en/common.json';
 import enCustomField from './en/customField.json';
 import enDependency from './en/dependency.json';
 import enErrors from './en/errors.json';
 import enMilestone from './en/milestone.json';
 import enNav from './en/nav.json';
+import enNotification from './en/notification.json';
 import enPages from './en/pages.json';
 import enProject from './en/project.json';
 import enSettings from './en/settings.json';
@@ -16,14 +20,18 @@ import enTimeline from './en/timeline.json';
 import enValidation from './en/validation.json';
 import enWorkflow from './en/workflow.json';
 import enWorkspace from './en/workspace.json';
+import koActivity from './ko/activity.json';
 import koApiErrors from './ko/apiErrors.json';
+import koAttachment from './ko/attachment.json';
 import koAuth from './ko/auth.json';
+import koComment from './ko/comment.json';
 import koCommon from './ko/common.json';
 import koCustomField from './ko/customField.json';
 import koDependency from './ko/dependency.json';
 import koErrors from './ko/errors.json';
 import koMilestone from './ko/milestone.json';
 import koNav from './ko/nav.json';
+import koNotification from './ko/notification.json';
 import koPages from './ko/pages.json';
 import koProject from './ko/project.json';
 import koSettings from './ko/settings.json';
@@ -55,6 +63,10 @@ const ko = {
   timeline: koTimeline,
   milestone: koMilestone,
   dependency: koDependency,
+  comment: koComment,
+  attachment: koAttachment,
+  activity: koActivity,
+  notification: koNotification,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -76,6 +88,10 @@ const en = {
   timeline: enTimeline,
   milestone: enMilestone,
   dependency: enDependency,
+  comment: enComment,
+  attachment: enAttachment,
+  activity: enActivity,
+  notification: enNotification,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;

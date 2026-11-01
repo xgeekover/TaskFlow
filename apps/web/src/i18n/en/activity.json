@@ -1,0 +1,53 @@
+{
+  "description": "The changes made to this task, newest first. Changes that followed from another action, such as archiving or removing a member, say what caused them.",
+  "listLabel": "Activity history (newest first)",
+  "empty": "No activity yet.",
+  "pageEmpty": "There is no activity on this page.",
+  "firstPage": "Go to the first page",
+  "pagination": "Activity pages",
+  "system": "System",
+  "none": "None",
+  "unassigned": "Unassigned",
+  "unknownValue": "(unknown value)",
+  "yes": "Yes",
+  "no": "No",
+  "type": {
+    "CREATED": "Created the task.",
+    "ARCHIVED": "Archived the task.",
+    "RESTORED": "Restored the task.",
+    "DEPENDENCY_ADDED": "Added a dependency: {{role}} '{{title}}'",
+    "DEPENDENCY_REMOVED": "Removed a dependency: {{role}} '{{title}}'",
+    "ATTACHMENT_ADDED": "Attached a file: '{{fileName}}'",
+    "ATTACHMENT_DELETED": "Deleted an attachment: '{{fileName}}'"
+  },
+  "unknown": "Changed the task.",
+  "changed": "Changed {{field}}: {{from}} → {{to}}",
+  "descriptionChanged": "Changed the description.",
+  "customField": "custom field '{{name}}'",
+  "field": {
+    "TITLE": "title",
+    "DESCRIPTION": "description",
+    "STATUS": "status",
+    "ASSIGNEE": "assignee",
+    "PARTICIPANTS": "participants",
+    "PRIORITY": "priority",
+    "START_DATE": "start date",
+    "DUE_DATE": "due date",
+    "PARENT_TASK": "parent task",
+    "MILESTONE": "milestone",
+    "CUSTOM_FIELD": "custom field"
+  },
+  "role": {
+    "PREDECESSOR": "predecessor",
+    "SUCCESSOR": "successor"
+  },
+  "cause": {
+    "USER": "Changed directly",
+    "MEMBER_REMOVED": "Changed automatically because a member was removed",
+    "ROLE_CHANGED": "Unassigned automatically because the role became Viewer",
+    "STATUS_ARCHIVED": "Moved automatically because a status was archived",
+    "PARENT_ARCHIVED": "Archived together with its parent task",
+    "PARENT_RESTORED": "Restored together with its parent task"
+  },
+  "causeLabel": "Cause: {{cause}}"
+}

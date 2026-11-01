@@ -7,6 +7,7 @@
   },
   "header": {
     "notifications": "Notifications",
+    "notificationsUnread": "Notifications ({{unread}} unread)",
     "userMenu": "User menu",
     "accountSettings": "Account & language settings",
     "signOut": "Sign out"

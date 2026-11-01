@@ -6,6 +6,7 @@ import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installNoCollaboration } from '../../support/fake-collaboration';
 import { installDependencies } from '../../support/fake-dependencies';
 import { installMilestones, MILESTONE_IDS, milestone } from '../../support/fake-milestones';
 import { installTasks } from '../../support/fake-tasks';
@@ -80,6 +81,7 @@ async function openTask({ title = 'B', role = 'MANAGER', tasks, between = [], mi
   // Answers GET /tasks/:taskId from the same tasks, so a link shows on the task once it is read again.
   const fakeMilestones = installMilestones(api, { tasks: fakeTasks, milestones, role });
   const dependencies = installDependencies(api, { tasks: fakeTasks, between, role, limit });
+  installNoCollaboration(api);
   const shown = fakeTasks.byTitle(title);
   const view = renderRoute(`/tasks/${shown.id}`);
   await screen.findByRole('heading', { level: 1, name: shown.title });

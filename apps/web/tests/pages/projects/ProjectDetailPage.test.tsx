@@ -6,6 +6,7 @@ import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, noContent, problem } from '../../support/fake-api';
+import { installNoCollaboration } from '../../support/fake-collaboration';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   meAsMember,
@@ -171,6 +172,7 @@ describe('project overview (SCR-08)', () => {
     api.on('POST', '/projects/:projectId/tasks', json(created, 201));
     api.on('GET', '/tasks/:taskId', json(created));
     installNoDependencies(api);
+    installNoCollaboration(api);
 
     await user.click(screen.getByRole('button', { name: '새 업무' }));
     const dialog = await screen.findByRole('dialog', { name: '새 업무' });

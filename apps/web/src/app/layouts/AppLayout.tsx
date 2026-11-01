@@ -1,12 +1,12 @@
-import { ActionIcon, Anchor, AppShell, Burger, Group, useMantineTheme } from '@mantine/core';
+import { Anchor, AppShell, Burger, Group, useMantineTheme } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
-import { BellIcon } from '@/components/icons';
 import { SkipLink } from '@/components/SkipLink';
 import { AccountLanguageSwitcher } from '@/features/account/AccountLanguageSwitcher';
 import { RequireAuth } from '@/features/auth/guards';
+import { NotificationBell } from '@/features/notifications/NotificationBell';
 
 import { MainNavigation } from './MainNavigation';
 import { UserMenu } from './UserMenu';
@@ -62,16 +62,7 @@ function AppShellLayout() {
           </Group>
           <Group gap={6} wrap="nowrap">
             <AccountLanguageSwitcher />
-            <ActionIcon
-              component={Link}
-              to="/notifications"
-              variant="subtle"
-              color="gray"
-              size="lg"
-              aria-label={t('header.notifications')}
-            >
-              <BellIcon />
-            </ActionIcon>
+            <NotificationBell />
             <UserMenu />
           </Group>
         </Group>

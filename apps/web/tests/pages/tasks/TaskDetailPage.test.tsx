@@ -6,6 +6,7 @@ import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installNoCollaboration } from '../../support/fake-collaboration';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   meAsProjectMember,
@@ -48,6 +49,7 @@ async function openTask({ shown = task(), inProject = project(), members = MEMBE
   const api = installFakeApi({ user: account, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on('GET', '/tasks/:taskId', json(shown));
   installNoDependencies(api);
+  installNoCollaboration(api);
   api.on('GET', '/projects/:projectId', json(inProject));
   api.on('GET', '/projects/:projectId/members', json({ items: members }));
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));

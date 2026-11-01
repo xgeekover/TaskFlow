@@ -1,0 +1,63 @@
+{
+  "sectionTitle": "Comments and activity",
+  "tabs": {
+    "label": "Comments and activity history",
+    "comments": "Comments",
+    "activity": "Activity"
+  },
+  "list": {
+    "label": "Comments (oldest first)",
+    "repliesLabel": "Replies to {{author}}'s comment",
+    "deletedRepliesLabel": "Replies to a deleted comment",
+    "empty": "Be the first to comment",
+    "emptyReadOnly": "No comments.",
+    "pageEmpty": "There are no comments on this page.",
+    "firstPage": "Go to the first page",
+    "pagination": "Comment pages",
+    "total_one": "{{count}} comment (replies not counted)",
+    "total_other": "{{count}} comments (replies not counted)"
+  },
+  "item": {
+    "label": "Comment by {{author}}, {{time}}",
+    "replyLabel": "Reply by {{author}}, {{time}}",
+    "deletedLabel": "Deleted comment",
+    "deleted": "This comment was deleted.",
+    "editedAt": "Edited ({{time}})",
+    "reply": "Reply",
+    "edit": "Edit",
+    "delete": "Delete",
+    "attachmentsLabel": "Files attached to this comment"
+  },
+  "form": {
+    "newLabel": "Write a comment",
+    "newHint": "Plain text, up to {{commentBodyMax}} characters. Attach files to the comment after posting it.",
+    "submit": "Post comment",
+    "replyLabel": "Write a reply",
+    "replySubmit": "Post reply",
+    "editLabel": "Edit comment",
+    "save": "Save",
+    "cancel": "Cancel",
+    "bodyRequired": "Enter some text.",
+    "bodyTooLong": "A comment can be at most {{commentBodyMax}} characters."
+  },
+  "created": "Comment posted.",
+  "replied": "Reply posted.",
+  "updated": "Comment saved.",
+  "removed": "Comment deleted.",
+  "delete": {
+    "title": "Delete comment",
+    "description": "Delete this comment? Its text and its attached files are removed and only a \"deleted comment\" placeholder remains. Replies stay.",
+    "confirm": "Delete"
+  },
+  "readOnly": {
+    "taskArchived": "Comments can't be written or changed on an archived task.",
+    "projectArchived": "Comments can't be written or changed on tasks of an archived project."
+  },
+  "errors": {
+    "deleted": "This comment was already deleted. The list has been reloaded.",
+    "parentDeleted": "The comment you were replying to was deleted. The list has been reloaded.",
+    "gone": "The comment could not be found. The list has been reloaded.",
+    "invalidParent": "You can't reply to this comment. The list has been reloaded.",
+    "repliesLimit": "A comment can have at most {{repliesPerCommentMax}} replies (deleted ones included)."
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "description": "Tasks assigned to you, comments on your tasks, replies to your comments, and tasks due soon or overdue. Opening a notification takes you to its task and marks it as read.",
+  "unreadOnly": "Show unread notifications only",
+  "markAll": "Mark all as read",
+  "markedAll": "All notifications marked as read.",
+  "markRead": "Mark as read",
+  "markReadFor": "Mark as read: {{message}}",
+  "markedRead": "Notification marked as read.",
+  "read": "Read",
+  "unread": "Unread",
+  "listLabel": "Notifications (newest first)",
+  "empty": "No new notifications",
+  "emptyUnread": "No unread notifications.",
+  "showAll": "Show all notifications",
+  "pageEmpty": "There are no notifications on this page.",
+  "firstPage": "Go to the first page",
+  "pagination": "Notification pages",
+  "someone": "Unknown user",
+  "unknownTask": "(a task you can't see)",
+  "inProject": "Project: {{project}}",
+  "type": {
+    "TASK_ASSIGNED": "{{actor}} assigned '{{task}}' to you.",
+    "TASK_COMMENTED": "{{actor}} commented on '{{task}}'.",
+    "COMMENT_REPLIED": "{{actor}} replied to your comment on '{{task}}'.",
+    "TASK_DUE_SOON": "'{{task}}' is due soon.",
+    "TASK_OVERDUE": "'{{task}}' is overdue."
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "title": "Attachments",
+  "rules": "Each file can be up to {{attachmentFileMaxMb}} MB, and a task can have up to {{taskAttachmentsMax}} files, comment attachments included. Images (PNG, JPEG, GIF, WebP), PDF, text (TXT, CSV), Office documents (DOCX, XLSX, PPTX) and ZIP files can be uploaded.",
+  "count_one": "{{count}} attachment",
+  "count_other": "{{count}} attachments",
+  "empty": "No attachments.",
+  "table": {
+    "caption": "Files attached to the task and its comments (newest first)",
+    "name": "File name",
+    "size": "Size",
+    "type": "Type",
+    "uploader": "Uploaded by",
+    "uploadedAt": "Uploaded at",
+    "actions": "Actions"
+  },
+  "fromComment": "Comment attachment",
+  "type": {
+    "png": "PNG image",
+    "jpeg": "JPEG image",
+    "gif": "GIF image",
+    "webp": "WebP image",
+    "pdf": "PDF document",
+    "text": "Text",
+    "csv": "CSV",
+    "docx": "Word document",
+    "xlsx": "Excel workbook",
+    "pptx": "PowerPoint presentation",
+    "zip": "ZIP archive"
+  },
+  "preview": "Preview",
+  "previewFor": "Preview: {{name}}",
+  "delete": "Delete",
+  "deleteFor": "Delete attachment: {{name}}",
+  "previewDialog": {
+    "failed": "The preview could not be loaded. The attachment may have been deleted, or your access may have changed.",
+    "download": "Download"
+  },
+  "deleteDialog": {
+    "title": "Delete attachment",
+    "description": "Delete '{{name}}'? A deleted attachment disappears from the list, the preview and downloads.",
+    "confirm": "Delete"
+  },
+  "deleted": "Attachment deleted: '{{name}}'",
+  "deleteGone": "The attachment is already gone: '{{name}}'. The list has been reloaded.",
+  "upload": {
+    "button": "Attach files",
+    "commentButton": "Attach files to this comment",
+    "inputLabel": "Choose files to attach",
+    "itemsLabel": "Files being uploaded",
+    "progress": "Upload progress: {{name}}",
+    "starting": "Starting to send…",
+    "cancelFor": "Cancel upload: {{name}}",
+    "cancel": "Cancel",
+    "done": "File attached: '{{name}}'",
+    "cancelled": "Upload cancelled: '{{name}}'",
+    "failed": "'{{name}}' could not be uploaded. {{reason}}",
+    "dismissFor": "Dismiss: {{name}}",
+    "viewerHint": "Viewers can't attach files to a task. They can attach files to their own comments.",
+    "taskArchivedHint": "Files can't be uploaded to or deleted from an archived task.",
+    "projectArchivedHint": "Files can't be uploaded to or deleted from tasks of an archived project.",
+    "taskLimitReached": "A task can have at most {{taskAttachmentsMax}} attachments, comment attachments included. Delete one before uploading another.",
+    "commentLimitReached": "A comment can have at most {{commentAttachmentsMax}} attachments.",
+    "errors": {
+      "tooLarge": "Each file can be up to {{attachmentFileMaxMb}} MB.",
+      "typeNotAllowed": "This file type is not allowed. Only images (PNG, JPEG, GIF, WebP), PDF, text (TXT, CSV), Office documents (DOCX, XLSX, PPTX) and ZIP files can be uploaded, and the file name's extension must match the actual type.",
+      "empty": "An empty file (0 bytes) can't be uploaded.",
+      "badName": "The file name has no usable characters. Rename the file and try again.",
+      "malformed": "The request arrived broken and the server could not read it. Please try again.",
+      "taskLimit": "A task can have at most {{taskAttachmentsMax}} attachments, comment attachments included.",
+      "commentLimit": "A comment can have at most {{commentAttachmentsMax}} attachments, and a task at most {{taskAttachmentsMax}}, comment attachments included.",
+      "commentDeleted": "The comment you were attaching to was deleted.",
+      "accessDenied": "You don't have permission to attach this file.",
+      "notFound": "The task or comment could not be found."
+    }
+  }
+}

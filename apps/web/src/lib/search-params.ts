@@ -6,9 +6,12 @@
 export const PAGE_PARAM = 'page';
 export const ARCHIVED_PARAM = 'archived';
 
-/** `?page=` as a 1-based page; anything else (missing, `0`, `abc`, `1.5`) is page 1. */
-export function readPage(searchParams: URLSearchParams): number {
-  const page = Number(searchParams.get(PAGE_PARAM));
+/**
+ * `?page=` (or another page parameter, e.g. `commentPage` on a screen with two paged lists) as a 1-based page;
+ * anything else (missing, `0`, `abc`, `1.5`) is page 1.
+ */
+export function readPage(searchParams: URLSearchParams, name: string = PAGE_PARAM): number {
+  const page = Number(searchParams.get(name));
   return Number.isInteger(page) && page >= 1 ? page : 1;
 }
 

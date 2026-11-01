@@ -6,7 +6,9 @@ import koErrors from '@/i18n/ko/errors.json';
 import koPages from '@/i18n/ko/pages.json';
 
 import { type FakeApi, installFakeApi, json } from '../support/fake-api';
+import { installNoCollaboration } from '../support/fake-collaboration';
 import { installNoDependencies } from '../support/fake-dependencies';
+import { installNotifications } from '../support/fake-notifications';
 import { installTasks } from '../support/fake-tasks';
 import { installTimeline } from '../support/fake-timeline';
 import {
@@ -83,7 +85,6 @@ describe('routing', () => {
   it.each([
     ['/', koPages.dashboard.title, 7],
     ['/my-tasks', koPages.myTasks.title, 7],
-    ['/notifications', koPages.notifications.title, 6],
   ])('registers %s for signed-in users', async (path, title, phase) => {
     installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     renderRoute(path);
@@ -170,6 +171,7 @@ describe('routing', () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/tasks/:taskId', json(task()));
     installNoDependencies(api);
+    installNoCollaboration(api);
     api.on('GET', '/projects/:projectId', json(project()));
     api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
     api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
@@ -179,6 +181,18 @@ describe('routing', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: task().title })).toBeInTheDocument();
     expect(document.title).toBe(`${task().title} · TaskFlow`);
+  });
+
+  // Built in Phase 6: the notifications (SCR-16).
+  it('registers /notifications', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    installNotifications(api);
+    renderRoute('/notifications');
+
+    expect(await screen.findByRole('heading', { level: 1, name: koPages.notifications.title })).toBeInTheDocument();
+    expect(await screen.findByText('새 알림이 없습니다')).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+    expect(document.title).toBe(`${koPages.notifications.title} · TaskFlow`);
   });
 
   it('sends /projects to the project list of the current workspace (FR-011)', async () => {

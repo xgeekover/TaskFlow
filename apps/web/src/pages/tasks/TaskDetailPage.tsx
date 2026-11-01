@@ -12,6 +12,7 @@ import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { PageBreadcrumbs } from '@/components/PageBreadcrumbs';
 import { Section } from '@/components/Section';
 import { useFormatters } from '@/features/account/use-formatters';
+import { TASK_ATTACHMENTS_ID, TaskAttachments } from '@/features/attachments/TaskAttachments';
 import { customFieldsQuery } from '@/features/custom-fields/api';
 import { TaskDependencies } from '@/features/dependencies/TaskDependencies';
 import { TaskMilestone } from '@/features/milestones/TaskMilestone';
@@ -32,6 +33,8 @@ import { workflowTransitionsQuery } from '@/features/workflow/api';
 import { workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { workspaceDisplayName } from '@/features/workspaces/permissions';
 import { usePageTitle } from '@/lib/use-page-title';
+
+import { TaskDiscussion } from './TaskDiscussion';
 
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
@@ -83,6 +86,7 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
   const { t: tWorkspace } = useTranslation('workspace');
   const { t: tMilestone } = useTranslation('milestone');
   const { t: tDependency } = useTranslation('dependency');
+  const { t: tAttachment } = useTranslation('attachment');
   const { t: tCommon } = useTranslation();
   const { dateTime } = useFormatters();
   usePageTitle(task.title);
@@ -227,6 +231,12 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
       <Section id="task-dependencies" title={tDependency('title')}>
         <TaskDependencies task={task} editable={editable} />
       </Section>
+
+      <Section id={TASK_ATTACHMENTS_ID} title={tAttachment('title')}>
+        <TaskAttachments task={task} project={project} />
+      </Section>
+
+      <TaskDiscussion task={task} project={project} />
 
       <Stack gap={2}>
         <Text size="sm">

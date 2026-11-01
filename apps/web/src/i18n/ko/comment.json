@@ -1,0 +1,62 @@
+{
+  "sectionTitle": "댓글과 활동",
+  "tabs": {
+    "label": "댓글과 활동 이력",
+    "comments": "댓글",
+    "activity": "활동 이력"
+  },
+  "list": {
+    "label": "댓글 목록(오래된 순)",
+    "repliesLabel": "{{author}} 님 댓글의 답글",
+    "deletedRepliesLabel": "삭제된 댓글의 답글",
+    "empty": "첫 댓글을 남겨 보세요",
+    "emptyReadOnly": "댓글이 없습니다.",
+    "pageEmpty": "이 페이지에는 댓글이 없습니다.",
+    "firstPage": "첫 페이지로",
+    "pagination": "댓글 페이지",
+    "total_other": "댓글 {{count}}개(답글 제외)"
+  },
+  "item": {
+    "label": "{{author}} 님의 댓글, {{time}}",
+    "replyLabel": "{{author}} 님의 답글, {{time}}",
+    "deletedLabel": "삭제된 댓글",
+    "deleted": "삭제된 댓글입니다.",
+    "editedAt": "수정됨 ({{time}})",
+    "reply": "답글",
+    "edit": "수정",
+    "delete": "삭제",
+    "attachmentsLabel": "이 댓글의 첨부 파일"
+  },
+  "form": {
+    "newLabel": "댓글 작성",
+    "newHint": "일반 텍스트로 최대 {{commentBodyMax}}자까지 쓸 수 있습니다. 파일은 댓글을 등록한 뒤 그 댓글에 첨부합니다.",
+    "submit": "댓글 등록",
+    "replyLabel": "답글 작성",
+    "replySubmit": "답글 등록",
+    "editLabel": "댓글 수정",
+    "save": "저장",
+    "cancel": "취소",
+    "bodyRequired": "내용을 입력하세요.",
+    "bodyTooLong": "댓글은 {{commentBodyMax}}자 이하여야 합니다."
+  },
+  "created": "댓글을 등록했습니다.",
+  "replied": "답글을 등록했습니다.",
+  "updated": "댓글을 수정했습니다.",
+  "removed": "댓글을 삭제했습니다.",
+  "delete": {
+    "title": "댓글 삭제",
+    "description": "이 댓글을 삭제할까요? 본문과 이 댓글의 첨부 파일이 지워지고 \"삭제된 댓글\" 자리 표시만 남습니다. 답글은 그대로 남습니다.",
+    "confirm": "삭제"
+  },
+  "readOnly": {
+    "taskArchived": "보관된 업무에는 댓글을 쓰거나 고칠 수 없습니다.",
+    "projectArchived": "보관된 프로젝트의 업무에는 댓글을 쓰거나 고칠 수 없습니다."
+  },
+  "errors": {
+    "deleted": "이미 삭제된 댓글입니다. 목록을 다시 불러왔습니다.",
+    "parentDeleted": "답글을 달려던 댓글이 삭제되었습니다. 목록을 다시 불러왔습니다.",
+    "gone": "댓글을 찾을 수 없습니다. 목록을 다시 불러왔습니다.",
+    "invalidParent": "이 댓글에는 답글을 달 수 없습니다. 목록을 다시 불러왔습니다.",
+    "repliesLimit": "댓글 하나에는 답글을 최대 {{repliesPerCommentMax}}개(삭제된 답글 포함)까지 달 수 있습니다."
+  }
+}
