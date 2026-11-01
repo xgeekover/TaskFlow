@@ -209,21 +209,22 @@ class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * <b>알려진 한계(보고 — P6-T01)</b>: Tomcat 의 파트 헤더 상한({@code server.tomcat.max-part-header-size}, Boot 4.1.2 기본 512B)을
-     * 넘는 파트 헤더는 컨테이너가 거부하고 Spring 이 413 {@code PAYLOAD_TOO_LARGE} 로 알린다 — 3바이트 한글 약 140자부터다(헤더 상용구
-     * 약 100바이트 + 파일명). 계약(255자까지 받고 넘으면 확장자를 보존해 자름)과 다르다 — {@code server.tomcat} 절은 이 작업의 수정 범위 밖이라
-     * 그대로 두고, 값을 올리면(권고 4KB) 이 테스트를 "201 + 255자로 잘림"으로 바꾼다.
+     * Tomcat 의 파트 헤더 상한({@code server.tomcat.max-part-header-size})을 4KB 로 올렸다 — Boot 4.1.2 기본 512B 는 3바이트 한글 약
+     * 140자부터(헤더 상용구 약 100바이트 + 파일명) 413 으로 거부해 계약(255자까지 받고 넘으면 확장자를 보존해 자름)과 달랐다(P6-T01 실측,
+     * Queen 승인 — D-076). 이제 한글 파일명도 다른 이름처럼 받고 255자로 자른다.
      */
     @Test
-    void koreanFileNameBeyondTomcatsDefaultPartHeaderLimitIsRejectedAs413() {
+    void koreanFileNamesAreAcceptedAndTruncatedLikeAnyOtherNameOverRealHttp() {
         String task = task("한글 긴 파일명");
-        AttachmentHttp.Response response = member.postMultipart(path(task), filePartHead("가".repeat(150) + ".pdf"),
-                Samples.pdf(), closing());
-        assertProblem(response, 413, "PAYLOAD_TOO_LARGE");
-
-        AttachmentHttp.Response shortEnough = member.postMultipart(path(task), filePartHead("가".repeat(100) + ".pdf"),
+        AttachmentHttp.Response beyondTheOldLimit = member.postMultipart(path(task), filePartHead("가".repeat(150) + ".pdf"),
                 Samples.pdf(), closing()).expect(201);
-        assertThat(shortEnough.<String>json("$.fileName")).isEqualTo("가".repeat(100) + ".pdf");
+        assertThat(beyondTheOldLimit.<String>json("$.fileName")).isEqualTo("가".repeat(150) + ".pdf");
+
+        AttachmentHttp.Response truncated = member.postMultipart(path(task), filePartHead("가".repeat(300) + ".pdf"),
+                Samples.pdf(), closing()).expect(201);
+        String fileName = truncated.json("$.fileName");
+        assertThat(fileName.codePointCount(0, fileName.length())).isEqualTo(255);
+        assertThat(fileName).isEqualTo("가".repeat(251) + ".pdf");
     }
 
     // ── 응답 헤더 (TS-10 — 실제 컨테이너 + Spring Security 헤더와 겹치지 않음) ─────────────────────────

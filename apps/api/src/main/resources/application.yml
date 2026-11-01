@@ -74,6 +74,10 @@ spring:
 
 server:
   port: ${SERVER_PORT:8090}
+  tomcat:
+    # multipart 파트 헤더 상한 — Boot 4.1.2 기본 512B 는 3바이트 한글 파일명 약 140자부터 413 으로 거부했다(P6-T01 실측).
+    # 계약은 파일명을 255자까지 받고 넘으면 잘라야 하므로 4KB 로 올린다(Queen 승인 — D-076).
+    max-part-header-size: 4KB
   servlet:
     session:
       timeout: ${TASKFLOW_SESSION_TIMEOUT:60m}
