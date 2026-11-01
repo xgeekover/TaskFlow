@@ -22,9 +22,24 @@ public final class CommentPolicies {
     private CommentPolicies() {
     }
 
-    /** 삭제되지 않은 댓글의 본문으로 쓸 수 있는가 — null 아님, 공백 코드 포인트뿐이 아님({@link Texts#isBlank}), 10,000 코드 포인트 이하. */
+    /**
+     * 새로 쓰는 본문으로 쓸 수 있는가(작성·수정 — 계약 {@code pattern: '\S'}·{@code maxLength}) — null 아님, 공백 코드 포인트뿐이 아님
+     * ({@link Texts#isBlank}), 10,000 코드 포인트 이하.
+     */
     public static boolean isValidBody(String body) {
-        return body != null && !Texts.isBlank(body) && body.codePointCount(0, body.length()) <= MAX_BODY_LENGTH;
+        return isStorableBody(body) && !Texts.isBlank(body);
+    }
+
+    /**
+     * 저장된 삭제되지 않은 댓글의 본문으로 있을 수 있는가 — DB CHECK {@code ck_task_comments__body_matches_deleted} 와 같은 식(null 아님,
+     * 1~10,000 코드 포인트 — {@code CHAR_LENGTH}). DB 가 받아 준 행은 읽기에서 거부하지 않는다.
+     */
+    public static boolean isStorableBody(String body) {
+        if (body == null) {
+            return false;
+        }
+        int length = body.codePointCount(0, body.length());
+        return length >= 1 && length <= MAX_BODY_LENGTH;
     }
 
     /**

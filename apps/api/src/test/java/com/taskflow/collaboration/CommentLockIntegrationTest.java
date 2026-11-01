@@ -11,6 +11,7 @@ import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
+import com.taskflow.support.api.TestApi.RegisteredUser;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -50,6 +51,7 @@ class CommentLockIntegrationTest extends IntegrationTest {
     /** 잠금을 기다리지 않는 요청이 끝나야 하는 시간 — 서버 잠금 대기 시한보다 훨씬 짧다. */
     private static final long PROMPT_SECONDS = 10;
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
+    private static final String PROJECT_EXCLUSIVE = "SELECT id FROM projects WHERE id = ? FOR UPDATE";
 
     @Autowired
     MockMvc mockMvc;
@@ -60,12 +62,14 @@ class CommentLockIntegrationTest extends IntegrationTest {
     @Autowired
     DataSource dataSource;
 
+    private TestApi api;
     private ProjectWorld world;
     private ExecutorService pool;
 
     @BeforeAll
     void createWorld() {
-        world = ProjectWorld.create(new TestApi(mockMvc), "clock");
+        api = new TestApi(mockMvc);
+        world = ProjectWorld.create(api, "clock");
         pool = Executors.newFixedThreadPool(2);
     }
 
@@ -132,6 +136,34 @@ class CommentLockIntegrationTest extends IntegrationTest {
             archiver.release();
         }
         return response.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    // ── 역할은 잠근 뒤에 다시 판정한다 ──────────────────────────────────────────────────────
+
+    /**
+     * 삭제 권한(작성자 또는 MANAGER)은 프로젝트 행 공유 잠금을 얻은 <b>뒤</b>의 역할로 다시 판정한다: MANAGER 가 남의 댓글을 지우는 동안 다른
+     * 연결이 프로젝트 행을 배타 잠금하고(역할 변경과 같은 잠금 — ADR-011 §3.4) 그 MANAGER 를 MEMBER 로 강등(미커밋)하면, 삭제는 프로젝트 행을
+     * 기다렸다가 강등 커밋 뒤 403 — 강등된 사람의 삭제가 커밋되지 않는다(잠그기 전 판정만 하면 204).
+     */
+    @Test
+    @Tag("M-25")
+    void aManagerDemotedWhileDeletingCannotDelete() throws Exception {
+        RegisteredUser deputy = api.register("clock-deputy", "ko", "clock 부매니저");
+        ProjectWorld.addWorkspaceMember(world.owner1(), world.w1(), deputy, "MEMBER");
+        ProjectWorld.addProjectMember(world.manager1(), world.p1(), deputy, "MANAGER");
+        String task = task("강등 경쟁");
+        String comment = createComment(world.pmember1(), task, "남의 댓글");
+        Future<ApiResponse> delete;
+        try (CommentRowLock demotion = CommentRowLock.lock(dataSource, PROJECT_EXCLUSIVE, world.p1())) {
+            demotion.execute("UPDATE project_members SET role = 'MEMBER', version = version + 1"
+                    + " WHERE project_id = ? AND user_id = ?", world.p1(), deputy.id().toString());
+            delete = pool.submit(() -> CommentApi.delete(deputy, comment, 0));
+            LockWaits.awaitAtLeast(1, "삭제가 프로젝트 행 공유 잠금에서 강등을 기다려야 한다");
+            demotion.release();
+        }
+        delete.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS).expectProblem(403, "ACCESS_DENIED");
+        assertThat(CommentApi.find(world.viewer1(), task, comment)).containsEntry("deleted", false)
+                .containsEntry("body", "남의 댓글");
     }
 
     // ── 소속 확인 전에 잠그지 않는다 ─────────────────────────────────────────────────────────

@@ -98,6 +98,26 @@ class CommentDomainTest {
                 .doesNotThrowAnyException();
         assertThatThrownBy(() -> new Comment(id, TASK, null, AUTHOR, "x", null, null, null, -1, NOW, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Comment(id, TASK, null, AUTHOR, "", null, null, null, 0, NOW, NOW))
+                .as("빈 본문(CHAR_LENGTH 0)").isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * 생성자는 DB CHECK 와 같은 식만 본다 — DB 가 받아 준 행(예: SQL 로 넣은 공백뿐 본문)은 읽기에서 터지지 않는다. "공백뿐 금지"는 새 본문을
+     * 쓰는 {@code write}·{@code edit} 의 규칙이다.
+     */
+    @Test
+    void storedRowsThatTheSchemaAcceptsAreAlwaysReadable() {
+        UUID id = UUID.randomUUID();
+        Comment stored = new Comment(id, TASK, null, AUTHOR, "   ", null, null, null, 0, NOW, NOW);
+
+        assertThat(stored.body()).isEqualTo("   ");
+        assertThatThrownBy(() -> stored.edit("　", NOW)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stored.edit("고친 본문", NOW).body()).isEqualTo("고친 본문");
+        assertThat(CommentPolicies.isStorableBody("   ")).isTrue();
+        assertThat(CommentPolicies.isValidBody("   ")).isFalse();
+        assertThat(CommentPolicies.isStorableBody("😀".repeat(10_000))).isTrue();
+        assertThat(CommentPolicies.isStorableBody("😀".repeat(10_001))).isFalse();
     }
 
     /** 길이는 코드 포인트로 센다(계약 maxLength = JSON Schema 문자 수, DB CHAR_LENGTH) — 보조 평면 문자는 UTF-16 두 단위지만 한 글자. */
