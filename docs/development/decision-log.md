@@ -286,6 +286,23 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-066 · Phase 5 백엔드 task(P5-T01) 중 확정한 것 · Accepted · 2026-11-01
+- **의존성 추가 판정 순서**: 400 → 404(경로 Task 없음·읽을 수 없음) → 403(MEMBER 이상 — **잠금 전에**, VIEWER 가 프로젝트 행 배타 잠금을 잡지 못하게) → 프로젝트 행 `FOR UPDATE`(첫 **잠금** 문장 — 그 앞은 잠그지 않는 위치 찾기·접근 판정뿐. 배타 잠금이 `requireWritable` 의 공유 잠금보다 먼저 — 공유를 쥔 둘이 배타로 올리면 교착) → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED`(경로 Task) → 422 `TASK_NOT_IN_PROJECT`(선행 Task — 없음·다른 프로젝트·다른 워크스페이스가 같은 본문) → 409 `TASK_ARCHIVED`(선행 Task — D-065 원칙: 참조 판정이 보관 판정보다 먼저) → 409 `DEPENDENCY_ALREADY_EXISTS` → 422 `DEPENDENCY_CYCLE`(자기 참조 포함) → 422 `LIMIT_EXCEEDED`. **422 끼리는 순환이 상한보다 먼저**(ADR-009 §3.2 가 구현에 맡긴 것 — 순환 간선은 자리를 비워도 만들 수 없으므로 먼저 알린다). 중복·순환·개수는 프로젝트 간선 전부(보관 포함)를 한 번 읽어 메모리에서 판정.
+- **의존성 삭제 판정 순서**: 404(경로 Task) → 404(이 Task 의 의존성이 아님 — 다른 Task·프로젝트의 의존성 ID 는 없는 ID 와 같은 본문) → 403 → 409 `PROJECT_ARCHIVED` → (다시 읽어) 409 `TASK_ARCHIVED` → DELETE(그 사이 지워졌으면 404). 리소스 접근이 역할보다 먼저라 VIEWER 가 없는 의존성을 지우면 404, 있는 것은 403. 삭제는 배타 잠금 없음(`requireWritable` 의 공유 잠금만).
+- **세부**: `changeTaskSchedule` 에서 날짜 속성을 빼면 그 경로에 400 `REQUIRED`(`null` 은 비움). `addTaskDependency` 의 `type: null` 은 400 `REQUIRED`, 모르는 값은 `INVALID_VALUE`. `changeTaskStatus` 는 같은 상태여도 `version` 을 먼저 본다(오래된 판이면 409 — `updateTask` 와 같은 순서). 계약이 순서를 정하지 않은 배열(`Timeline.dependencies`·`warnings`, `predecessors`·`successors`)은 의존성 `id` 오름차순(생성 순). 보드 카드는 공유 필터에 `status_id IN (열)` 범위를 더하고, `truncated` 는 상한 + 1 을 카드와 **같은 문장**으로 읽어 판정한다(개수 쿼리와 나누면 문장 사이에 어긋날 수 있다).
+- **테스트 방식**: TS-08 의 결정적 잠금 테스트 차단기는 `LOCK IN SHARE MODE`(배타 차단기는 `requireWritable` 의 공유 잠금까지 막아 가드를 빼도 녹색 — testing-strategy TS-08 문구 정정 대상), 경쟁은 50회(AC-107 50회 ⊇ 카드 20회), L-11 대량 데이터는 SQL 픽스처(앱이 만들 수 있는 값만, 2,001번째 생성·보관·복원은 실제 API). ADR-009 §8 의 "REPEATABLE READ 로 바꾸면 실패" 확인 — 경쟁 테스트가 매 라운드 201 두 개로 빨강(잠금 뒤 최신 커밋을 읽는 READ COMMITTED 가 정확성의 일부).
+- **남긴 위험(P5-T06·T07 검토 대상)**: 의존성 삭제와 Task 보관이 둘 다 프로젝트 공유 잠금만 잡아, 보관되는 순간에 삭제가 커밋될 수 있다(보관된 Task 에 `DEPENDENCY_REMOVED` 이력 — 무결성은 유지. Task 행을 잠그면 보관 연쇄와 교착 위험). 보드·타임라인은 여러 문장 읽기라 동시 쓰기 중 열 `taskCount` 와 카드가 잠깐 어긋날 수 있다. 의존성 추가는 프로젝트 간선 전부를 읽는다. 보드는 접근 판정을 세 번 한다(문장 수는 일정 — Phase 8 정리 후보).
+
+## D-065 · Phase 5 백엔드 milestone 1단계(P5-T02) 중 확정한 것 · Accepted · 2026-11-01
+- **연결 판정 순서**: 400(본문) → 404(마일스톤) → 403 → 409 `PROJECT_ARCHIVED` → 409 `MILESTONE_ARCHIVED` → 422 `TASK_NOT_IN_PROJECT`(하나라도 — 없음과 다른 프로젝트를 구분하지 않는다) → 409 `TASK_ARCHIVED` → 409 `TASK_ALREADY_IN_MILESTONE`. README §2.2 의 "409 → 422" 일반 순서와 달리 **참조 판정(422)을 보관 판정(409)보다 먼저** 둔다 — 다른 프로젝트 Task 의 보관 여부가 응답에 드러나지 않게(존재 비노출). 같은 원칙을 의존성 추가의 선행 Task 에도 적용한다(P5-T01). 이 마일스톤에 이미 연결된 Task 라도 보관됐으면 409(보관 Task 쓰기 — 멱등 200 아님).
+- **해제 판정 순서**: 404(마일스톤) → 403 → 409 `PROJECT_ARCHIVED` → 404(연결 없음 — Task 가 없음·다른 프로젝트·다른 마일스톤이어도 같은 본문) → 409 `TASK_ARCHIVED`.
+- **MANAGER 쓰기**: `PROJECT_ARCHIVED` 가 멱등 200 보다 먼저, `MILESTONE_ARCHIVED` 가 `VERSION_CONFLICT` 보다 먼저(workflow·customfield 와 같은 방식). 상태는 `COMPLETED` → `OPEN` 되돌리기 허용(FR-122 OPEN↔COMPLETED), 공백뿐인 설명은 null 로 저장(프로젝트와 같음).
+- **연결·해제는 마일스톤 행의 `version`·`updatedAt` 도 바꾸지 않는다**(D-064 의 Task 행과 같은 이유 — 바꾸면 이름을 고치는 동시 요청이 쓸데없이 409). 응답 `Milestone` 은 `taskCounts` 만 갱신된다.
+- 409 `TASK_ALREADY_IN_MILESTONE`·422 `TASK_NOT_IN_PROJECT` 는 `fieldErrors` 를 비운다(어느 Task 인지 표시하지 않음) — 화면은 연결 전에 `TaskSummary.milestone` 으로 다른 마일스톤에 연결된 Task 를 미리 알려 해제 → 연결을 안내하고, 경쟁으로 409 를 받으면 다시 읽어 안내한다(D-047).
+- 마일스톤 쓰기는 **감사 대상이 아니다**(스키마 명세 §2.5 비고). 잠금은 D-064 그대로이며, Task 를 잠근 결과는 불투명한 핸들(`TaskMilestoneLinks.LockedTasks`)로 돌려받아 같은 트랜잭션이 잠근 Task 에만 이력을 남긴다(다시 잠그면 앞쪽 잠금을 빼도 가드 테스트가 녹색으로 남는 것을 실측).
+- 확정된 경계(코드가 정본): SPI `task.application.spi.TaskMilestoneLookup` — `milestonesByTaskIds`(보관 마일스톤 포함)·`linkedTaskIds(projectId, milestoneId)`·`activeMilestones(projectId)`(마일스톤마다 연결 Task ID), milestone 이 쓰는 task 공개 API `TaskMilestoneLinks`(잠금·판정·`MILESTONE` 이력)·`TaskMilestoneStatistics`(Task ID 묶음별 집계, 요청자 시간대 "오늘").
+- 남긴 것(2단계에서 정리): "오늘" 계산과 집계 판정식이 task 안에 두 벌(`TaskMilestoneStatistics`·새 JDBC 어댑터 ↔ `TaskViewAssembler`·`JdbcTaskQueryRepository.countsByProject`) → 한 곳으로. 쿼리 불리언 `archived=yes/on/1` 을 true 로 받는 것은 Spring 기본이며 기존 엔드포인트와 같다(보안 검토 P5-T06 에서 판단).
+
 ## D-064 · Phase 5(업무 뷰) 계획 결정 — 모듈 경계·잠금·진행 순서 · Accepted · 2026-11-01
 - **task 는 milestone 테이블을 읽지 않는다**(overview §3.4 R1 — milestone → task 가 허용 방향이라 milestone 이 상위 모듈). `listTasks`·`getBoard`·`getTimeline` 의 `milestoneId` 필터, 모든 Task 투영의 `TaskSummary.milestone`, `Timeline.milestones` 는 조회 SPI `task.application.spi.TaskMilestoneLookup`(milestone 이 구현 — overview §3.3 T9·§4.2 E8, AR-15)으로만 채운다. D-057 의 "Phase 5 에서 실제 조인으로 바뀐다" 는 **SPI 가 돌려준 Task ID 집합으로 거른다**로 정정한다.
   - SPI 권장 형태(이름·시그니처는 구현자가 다듬되 E8 제약 ①~⑤ 유지): Task ID 묶음 → 연결 마일스톤 참조, (프로젝트, 마일스톤) → 연결된 Task ID 집합, 프로젝트 → 보관되지 않은 마일스톤(`dueDate` → `id`) + 마일스톤마다 연결된 Task ID.
@@ -561,4 +578,5 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-01 | D-065(P5-T02 milestone 1단계 — 연결·해제 판정 순서, 참조 판정이 보관 판정보다 먼저, 마일스톤 행 version 불변, 감사 대상 아님), D-066(P5-T01 task — 의존성 판정 순서·순환이 상한보다 먼저, 보드 truncated 판정, 테스트 차단기·경쟁 횟수) | Queen |
 | 2026-11-01 | D-064(Phase 5 계획 — task ↔ milestone 경계(SPI·집계), 증분 연산은 Task version 불변, 잠금 순서, 간트·드래그는 스파이크 뒤, 동시 작업자 3 — D-057 의 "실제 조인" 정정) | Queen |

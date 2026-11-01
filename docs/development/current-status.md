@@ -125,7 +125,13 @@
 - 모듈 경계(D-064): task 는 milestone 테이블을 읽지 않는다 — 조회 SPI `task.application.spi.TaskMilestoneLookup`(milestone 구현), `Milestone.taskCounts` 는 task 가 센다, milestone 의 Task 검증·잠금·이력은 task 의 새 공개 API. 의존성·마일스톤 연결은 Task `version` 을 바꾸지 않는다.
 - 순서: 1차 **P5-T00 간트·드래그 스파이크 ∥ P5-T01 백엔드 task(메인 트리) ∥ P5-T02 1단계 백엔드 milestone(worktree)** → P5-T00 결정(D-002·ADR-009) 뒤 P5-T03 프런트 리스트·칸반(공용 선행 커밋 먼저 — 한도 상수·뷰 내비·쿼리 키) → 자리가 나면 P5-T04 프런트 간트·마일스톤 → P5-T01 커밋 뒤 P5-T02 2단계(SPI 배선) → P5-T06 보안 ∥ P5-T07 성능 → P5-T05 E2E → 수정 → P5-T08 게이트. 동시 작업자 최대 3.
 - 넘겨받은 것(Phase 4 → 카드에 반영): `changeTaskStatus` 의 `TransitionPolicy.assertAllowed`·상태 행 잠금 순서(P5-T01), 경로에 프로젝트가 없는 `/milestones/{id}` 등의 P4-T05 방식 IDOR(P5-T02·P5-T06), 프런트 날짜 입력 min/max(P5-T03·P5-T04), 보드 응답 상한 2,000·`truncated`(P5-T01), 상태 30개 전환 표 렌더 측정(P5-T03).
-- 진행 기록: (아직 없음 — 작업자 배정 전)
+- 진행 기록:
+  1. 🔧 2026-11-01 1차 배정(main `324b2b3`): **P5-T01** 백엔드 task(메인 트리 — 작업자는 커밋하지 않음), **P5-T02 1단계** 백엔드 milestone(격리 worktree — 브랜치 로컬 커밋 후 대기), **P5-T00** 간트·드래그 스파이크(스크래치 `p5-t00/` 만). 진행 메모 = Queen 스크래치 `p5-t0{0,1,2}/progress.md`. 세션이 끊기면: 메인 트리의 `apps/api` 미커밋 변경 = P5-T01 진행분, worktree 는 `git worktree list`.
+  2. ✅ **P5-T02 1단계**(worktree 커밋 `c0566a2` → main cherry-pick `4efbe2f`, 충돌 없음): 마일스톤 7 오퍼레이션 + SPI `TaskMilestoneLookup`·task 공개 API(`TaskMilestoneLinks`·`TaskMilestoneStatistics`), 새 테스트 57, 가드 깨뜨려 보기 11곳 빨강(작업자). Queen 재실행 worktree `clean build` 1232 통과, 범위 확인(milestone·`TaskMilestone*`·spi·`MilestoneApi`·계약 7줄만). 확정 사항 D-065.
+  3. ✅ **P5-T01 백엔드 task**(커밋 `02096f5`): 7 오퍼레이션(계약 누적 62 → 1단계 포함 **69/88**), 새 테스트 66, 가드 깨뜨려 보기 G1~G5 빨강 + REPEATABLE READ 확인(작업자). Queen 검토: 범위(task·`TaskApi`·E-19 테스트·계약 7줄), `GUARD-BREAK` 0, 상태·일정 변경이 `update` 를 그대로 부름, 의존성 판정 순서·잠금. Queen 재실행 `clean build` 1241 통과. 확정 사항 D-066.
+  4. ✅ **main `4efbe2f`(P5-T01 + P5-T02 1단계) Queen 재실행 `./gradlew clean build` 1298 통과**(126 스위트, 실패·건너뜀 0).
+  5. 🔧 2026-11-01 재개 뒤 배정: **P5-T00** 스파이크 이어하기(새 작업자 — 앞 작업자는 사용량 한도로 정지, 진행 메모 `p5-t00/progress.md` 에서 이어 감), **P5-T03** 프런트 리스트·칸반·허브(격리 worktree — 1단계 '공용 선행' 커밋을 Queen 이 먼저 main 에 올림, 드래그는 P5-T00 결정 뒤), **P5-T02 2단계** 배선(새 backend 작업자, 메인 트리 — 미커밋 변경 = 2단계 진행분).
+  - 세션이 끊기면: 메인 트리의 `apps/api` 미커밋 변경 = P5-T02 2단계, worktree 는 `git worktree list`(P5-T03), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
 
 ## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
 1. ✅ **P4-T03 프런트**(worktree 최종 커밋 `eb0ceb9` → main cherry-pick `4411594`, 범위 = `apps/web/src`·`tests` 56 파일): 워크플로 탭·필드 설정 화면·업무 생성/상세의 유형별 필드 입력, D-060(두 경로 + 묶음 오류 + 정의 재조회)·D-062(이미 가진 보관 옵션 유지)·P4-T01 동작 반영. 가드 깨뜨려 보기 7곳 빨강(작업자). **Queen 재실행 main: lint 0 · typecheck 0 · test 468(40 파일) · build 성공**. 접근 이름 목록 = Queen 스크래치 `p4t03-e2e-access-names.md`(E2E 작업자에게 전달). 남은 위험: 실제 브라우저의 키보드·DATETIME 입력·보관 옵션 숨김(E2E 로), 상태 30개 전환 표 870칸 렌더 성능 미측정.
