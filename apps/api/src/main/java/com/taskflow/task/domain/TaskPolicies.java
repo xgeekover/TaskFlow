@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011), 완료 시각(D-015),
+ * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011·D-069), 완료 시각(D-015),
  * 지연·마감 임박(D-026a), 칸반 열 안 순서(스키마 명세 §4). 순수 Java(D-029).
  */
 public final class TaskPolicies {
@@ -32,6 +32,15 @@ public final class TaskPolicies {
      * 이만큼만 담고 {@code truncated = true}. 프로젝트의 활성 Task 수는 제한하지 않는다(생성·복원은 이 수 때문에 거부되지 않는다).
      */
     public static final int MAX_VIEW_TASKS = 2_000;
+
+    /**
+     * 타임라인 한 응답에 담는 의존성 간선 수 — {@link #MAX_VIEW_TASKS} 와 같은 <b>응답 상한</b>(D-069 P5-S-04 — D-048 A-04 원칙): 응답에
+     * 담긴 Task 사이의 간선을 의존성 {@code id} 순(생성 순)으로 앞에서부터 이만큼만 담고 넘으면 {@code truncated = true}, 일정 경고
+     * ({@code warnings})는 담긴 간선에서만 계산한다. Task 2,000 × Task 당 의존성 100 이 허용하는 그래프에서는 간선·경고가 각 10만 건 가까이
+     * (응답 약 40 MB) 되었다. 프로젝트의 의존성 수는 제한하지 않는다 — 보관된 Task 의 간선은 지울 수 없어(409 {@code TASK_ARCHIVED})
+     * 데이터 상한은 오래된 프로젝트를 영구히 막을 수 있다.
+     */
+    public static final int MAX_TIMELINE_DEPENDENCIES = 5_000;
 
     private TaskPolicies() {
     }

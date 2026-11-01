@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -23,6 +24,13 @@ public interface TaskRepository {
 
     /** 잠그지 않고 읽는다(사전 판정용 — 결정은 잠근 뒤 다시 한다). */
     Optional<Task> findById(UUID taskId);
+
+    /**
+     * {@code taskIds} 중 그 프로젝트의 Task 인 것 — 잠그지 않는 일관 읽기라 다른 트랜잭션이 쥔 행 잠금을 기다리지 않는다. 요청이 준 ID 를
+     * 잠그기 <b>전에</b> 소속을 판정하는 데 쓴다(D-069 P5-S-02 — 소속 확인 없이 잠그면 읽을 수 없는 Task 의 잠금을 기다린다). 없는 ID·다른
+     * 프로젝트의 ID 는 빠진다.
+     */
+    Set<UUID> idsInProject(UUID projectId, Collection<UUID> taskIds);
 
     /** 그 프로젝트의 Task 행을 {@code FOR UPDATE} 로 잠그고 읽는다. 없거나 다른 프로젝트면 비어 있다. */
     Optional<Task> lockById(UUID projectId, UUID taskId);

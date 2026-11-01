@@ -21,6 +21,7 @@ import com.taskflow.security.SecurityWorld.Actor;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.Client;
+import com.taskflow.support.api.CustomFieldApi;
 import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
@@ -44,8 +45,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * P5-T06 반증 — Phase 5 입력 경계: CSRF(새 쓰기 10종 × 토큰 위조 방식 5가지, 실재 대상), 대량 할당(서버 소유·모르는 속성), JSON 스칼라
- * 엄격성·날짜 범위(D-063 이 새 요청 DTO 에도 걸리는가), 쿼리 남용(정렬 키·담당자·우선순위·검색어·형식), 쿼리 불리언의 관대한 해석
- * (P5-S-03 — 현재 동작을 고정한다). 거부된 요청은 아무것도 바꾸지 않는다.
+ * 엄격성·날짜 범위(D-063 이 새 요청 DTO 에도 걸리는가), 쿼리 남용(정렬 키·담당자·우선순위·검색어·형식), 쿼리 불리언의 엄격한 해석
+ * (P5-S-03 수정 회귀 — D-069: {@code true}·{@code false} 만). 거부된 요청은 아무것도 바꾸지 않는다.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class Phase5InputSecurityTest extends IntegrationTest {
@@ -384,14 +385,17 @@ class Phase5InputSecurityTest extends IntegrationTest {
     }
 
     /**
-     * <b>P5-S-03 (LOW) 현재 동작 고정</b> — 쿼리 불리언({@code listMilestones.archived}·{@code getBoard}/{@code getTimeline}.
-     * {@code unassigned}, 그리고 Phase 2~4 의 같은 모양 파라미터)은 계약 {@code type: boolean}({@code true}/{@code false})보다 넓게 Spring
-     * 기본 변환을 따른다: {@code yes}·{@code on}·{@code 1}·{@code TRUE} = true, {@code no}·{@code off}·{@code 0} = false, 빈 값은 기본값,
-     * 두 번 주면 첫 값. 권한·범위는 넓어지지 않는다(같은 두 값으로만 바뀐다 — 아래 대조) — 계약과의 차이만이다. 고치면(엄격 변환) 이 테스트를
-     * "400 {@code INVALID_FORMAT}" 으로 바꾼다.
+     * <b>P5-S-03 (LOW) 수정 회귀 — 쿼리 불리언은 {@code true}·{@code false}(소문자 그대로)만(D-069).</b> 모든 오퍼레이션의 불리언 쿼리
+     * (계약 {@code ArchivedQuery}·{@code IncludeArchivedQuery}·{@code TaskUnassignedQuery} — {@code listProjects}·{@code listTasks}·
+     * {@code getBoard}·{@code getTimeline}·{@code listMilestones}·{@code listWorkflowStatuses}·{@code listCustomFields})가 Spring 기본
+     * 철자({@code yes}·{@code on}·{@code 1}·{@code TRUE} …)·앞뒤 공백·빈 값·값 없는 이름을 400 {@code VALIDATION_FAILED}
+     * ({@code INVALID_FORMAT}, 위치 = 파라미터 이름)로 거부한다. 고치기 전에는 {@code yes}·{@code on}·{@code 1}·{@code TRUE} 가 true,
+     * {@code no}·{@code off}·{@code 0}·{@code FALSE} 가 false, 빈 값이 기본값이었다. 쿼리 검사는 리소스 접근보다 먼저라 읽을 수 없는
+     * 사용자·무작위 프로젝트에도 같은 400 이다(존재 오라클 없음). 같은 파라미터를 두 번 주면 첫 값(Spring 기본 — D-069 기록), 첫 값이 두
+     * 철자가 아니면 400.
      */
     @Test
-    void p5s03QueryBooleansAcceptSpringSpellingsButMapToTheSameTwoValues() {
+    void p5s03QueryBooleansAcceptOnlyLowercaseTrueAndFalse() {
         String project = world.freshProject(world.uniqueName("불리언"), false);
         String active = createMilestone(world.manager, project, "불리언 활성", "2026-12-01");
         String archived = createMilestone(world.manager, project, "불리언 보관", "2026-12-02");
@@ -402,28 +406,49 @@ class Phase5InputSecurityTest extends IntegrationTest {
         String asFalse = viewer.get(milestonesPath(project) + "?archived=false").expectStatus(200).body();
         assertThat(asTrue).contains(archived).doesNotContain(active);
         assertThat(asFalse).contains(active).doesNotContain(archived);
+        assertThat(viewer.get(milestonesPath(project)).expectStatus(200).body()).as("생략하면 기본값(false)")
+                .isEqualTo(asFalse);
 
+        Map<String, String> booleans = new LinkedHashMap<>();
+        booleans.put("/api/v1/projects?archived", "archived");
+        booleans.put(tasksPath(project) + "?archived", "archived");
+        booleans.put(tasksPath(project) + "?unassigned", "unassigned");
+        booleans.put(boardPath(project) + "?unassigned", "unassigned");
+        booleans.put(timelinePath(project) + "?unassigned", "unassigned");
+        booleans.put(milestonesPath(project) + "?archived", "archived");
+        booleans.put(WorkflowApi.statusesPath(project) + "?includeArchived", "includeArchived");
+        booleans.put(CustomFieldApi.fieldsPath(project) + "?includeArchived", "includeArchived");
         SoftAssertions softly = new SoftAssertions();
-        for (String spelling : List.of("yes", "on", "1", "TRUE", "True")) {
-            softly.assertThat(viewer.get(milestonesPath(project) + "?archived=" + spelling).expectStatus(200).body())
-                    .as("archived=%s (현재 동작 — true 와 같다)", spelling).isEqualTo(asTrue);
+        for (Map.Entry<String, String> parameter : booleans.entrySet()) {
+            String query = parameter.getKey();
+            for (String spelling : List.of("yes", "on", "1", "TRUE", "True", "no", "off", "0", "FALSE", "", " true",
+                    "false ", "t", "true,false")) {
+                fieldError(softly, query + "=" + spelling, viewer.get(query + "=" + spelling), parameter.getValue(),
+                        "INVALID_FORMAT");
+            }
+            fieldError(softly, query + "(값 없음)", viewer.get(query), parameter.getValue(), "INVALID_FORMAT");
+            for (String spelling : List.of("true", "false")) {
+                ApiResponse accepted = viewer.get(query + "=" + spelling);
+                softly.assertThat(accepted.status()).as("%s=%s — %s", query, spelling, accepted.body()).isEqualTo(200);
+            }
         }
-        for (String spelling : List.of("no", "off", "0", "FALSE", "")) {
-            softly.assertThat(viewer.get(milestonesPath(project) + "?archived=" + spelling).expectStatus(200).body())
-                    .as("archived=%s (현재 동작 — false 와 같다)", spelling).isEqualTo(asFalse);
-        }
+        // 두 번 주면 첫 값(Spring 기본 — D-069 기록). 첫 값이 두 철자가 아니면 400.
         softly.assertThat(viewer.get(milestonesPath(project) + "?archived=true&archived=false").expectStatus(200).body())
-                .as("두 번 주면 첫 값").isEqualTo(asTrue);
-        String boardTrue = viewer.get(boardPath(project) + "?unassigned=true").expectStatus(200).body();
-        for (String spelling : List.of("yes", "on", "1")) {
-            softly.assertThat(viewer.get(boardPath(project) + "?unassigned=" + spelling).expectStatus(200).body())
-                    .as("unassigned=%s (현재 동작 — true 와 같다)", spelling).isEqualTo(boardTrue);
-        }
-        softly.assertThat(boardTrue).contains(unassignedTask);
-        // 범위는 넓어지지 않는다 — 다른 사람(읽을 수 없는 사용자)에게는 어떤 철자로도 404
-        for (String spelling : List.of("yes", "1", "on")) {
-            softly.assertThat(world.client(OTHER).get(milestonesPath(project) + "?archived=" + spelling).code())
-                    .as("OTHER × archived=%s", spelling).isEqualTo("RESOURCE_NOT_FOUND");
+                .as("두 번 주면 첫 값 — true").isEqualTo(asTrue);
+        softly.assertThat(viewer.get(milestonesPath(project) + "?archived=false&archived=true").expectStatus(200).body())
+                .as("두 번 주면 첫 값 — false").isEqualTo(asFalse);
+        fieldError(softly, "첫 값이 철자 밖", viewer.get(milestonesPath(project) + "?archived=yes&archived=true"), "archived",
+                "INVALID_FORMAT");
+        fieldError(softly, "첫 값이 빈 값", viewer.get(milestonesPath(project) + "?archived=&archived=true"), "archived",
+                "INVALID_FORMAT");
+        softly.assertThat(viewer.get(boardPath(project) + "?unassigned=true").expectStatus(200).body())
+                .contains(unassignedTask);
+        // 쿼리 검사는 리소스 접근보다 먼저 — 읽을 수 없는 사용자·무작위 프로젝트에도 같은 400(존재 오라클 없음)
+        for (String target : List.of(project, UUID.randomUUID().toString())) {
+            fieldError(softly, "OTHER × archived=yes × " + target,
+                    world.client(OTHER).get(milestonesPath(target) + "?archived=yes"), "archived", "INVALID_FORMAT");
+            fieldError(softly, "NONMEM × unassigned= × " + target,
+                    world.client(NONMEM).get(boardPath(target) + "?unassigned="), "unassigned", "INVALID_FORMAT");
         }
         softly.assertAll();
     }

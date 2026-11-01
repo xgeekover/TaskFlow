@@ -39,7 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 두 Task 의 활동 이력.
  * <ul>
  *   <li>그래프·개수의 정본은 프로젝트의 간선 <b>전부</b>(보관된 Task 의 간선 포함 — 복원은 간선을 만들지 않으므로 빼면 복원하는 순간
- *       순환이 생긴다, ADR-009 §3.2). 한 번 읽어 중복·순환·개수를 모두 그 집합으로 판정한다.</li>
+ *       순환이 생긴다, ADR-009 §3.2). 다만 판정에 필요한 간선만, 두 열(선행·후행)만 읽는다(D-069 P5-S-04 — 예전에는 프로젝트 간선 전부를
+ *       행 전체로 읽어 간선 98,725 그래프에서 추가 한 건이 약 190 ms·할당 109 MB 였다): 중복·개수는 두 Task 에 닿는 간선 한 문장, 순환은
+ *       새 간선의 후행에서 도달 가능한 부분만 단계별로({@link ReachableSuccessors}).</li>
  *   <li>422 끼리의 순서(계약이 정하지 않음 — ADR-009 §3.2·§8 "구현에서 정해 테스트로 고정"): <b>순환이 상한보다 먼저</b>. 순환·자기
  *       참조는 그 간선 자체가 어떤 경우에도 만들 수 없다는 판정이라, 상한을 먼저 알리면 사용자가 자리를 비운 뒤에도 같은 요청이 다시
  *       거부된다(자기 참조 A→A 도 A 가 100개든 아니든 {@code DEPENDENCY_CYCLE}).</li>
@@ -47,11 +49,13 @@ import org.springframework.transaction.annotation.Transactional;
  *       두 Task 의 보관 여부가 커밋까지 그대로다. Task 행은 잠그지 않는다(바꾸지 않으므로).</li>
  * </ul>
  *
- * <h2>삭제</h2>
+ * <h2>삭제 — 판정 순서와 잠금 (D-069 P5-S-01)</h2>
  * 경로 Task 404 → 그 Task 의 의존성이 아님 404(다른 Task·프로젝트의 의존성 ID 는 없는 ID 와 같은 본문 — 리소스 접근이 역할보다 먼저,
- * README §2.2) → 역할 403 → 409 {@code PROJECT_ARCHIVED} → (다시 읽어) 두 Task 중 보관 409 {@code TASK_ARCHIVED} → DELETE(그 사이 다른
- * 요청이 지웠으면 404) → 두 Task 의 활동 이력. 삭제는 순환을 만들 수 없어 프로젝트 행을 배타 잠금하지 않는다(ADR-009 §3.2·D-064 —
- * {@code requireWritable} 의 공유 잠금만).
+ * README §2.2) → 역할 403(잠금 전에) → <b>프로젝트 행 {@code FOR UPDATE}</b>(추가와 같은 자리 — {@code requireWritable} 의 공유 잠금보다
+ * 먼저) → 409 {@code PROJECT_ARCHIVED} → (잠근 뒤 다시 읽어) 두 Task 중 보관 409 {@code TASK_ARCHIVED} → DELETE(그 사이 다른 요청이
+ * 지웠으면 404) → 두 Task 의 활동 이력. 삭제는 순환을 만들 수 없지만 배타 잠금이 Task 보관(프로젝트 행 공유 잠금)과 삭제를 직렬화한다 —
+ * 공유 잠금만이던 때는 판정과 DELETE 사이에 보관이 커밋돼 보관된 Task 의 의존성이 지워지고 보관 뒤에 이력이 남았다(D-066 이 남긴 위험,
+ * D-064·ADR-009 §3.2 의 "삭제는 잠금 없음"을 정정). Task 행은 잠그지 않는다 — 보관 연쇄(부모 → 하위)와 잠금 순서가 엇갈려 교착할 수 있다.
  */
 @Service
 public class TaskDependencyService {
@@ -131,16 +135,18 @@ public class TaskDependencyService {
         if (predecessor.archived()) {
             throw TaskErrors.archived();
         }
-        List<DependencyGraph.Edge> edges = dependencies.listByProject(projectId).stream().map(TaskDependency::edge)
-                .toList();
-        if (DependencyGraph.contains(edges, predecessorTaskId, successorTaskId)) {
+        List<DependencyGraph.Edge> touching = dependencies.edgesTouching(projectId,
+                List.of(successorTaskId, predecessorTaskId));
+        if (DependencyGraph.contains(touching, predecessorTaskId, successorTaskId)) {
             throw TaskErrors.dependencyAlreadyExists();
         }
-        if (DependencyGraph.wouldCreateCycle(edges, predecessorTaskId, successorTaskId)) {
+        if (DependencyGraph.wouldCreateCycle(new ReachableSuccessors(dependencies, projectId), predecessorTaskId,
+                successorTaskId)) {
             throw TaskErrors.dependencyCycle();
         }
-        if (DependencyGraph.dependencyCount(edges, successorTaskId) >= TaskPolicies.MAX_DEPENDENCIES_PER_TASK
-                || DependencyGraph.dependencyCount(edges, predecessorTaskId) >= TaskPolicies.MAX_DEPENDENCIES_PER_TASK) {
+        if (DependencyGraph.dependencyCount(touching, successorTaskId) >= TaskPolicies.MAX_DEPENDENCIES_PER_TASK
+                || DependencyGraph.dependencyCount(touching, predecessorTaskId)
+                        >= TaskPolicies.MAX_DEPENDENCIES_PER_TASK) {
             throw TaskErrors.dependencyLimitExceeded();
         }
 
@@ -157,11 +163,13 @@ public class TaskDependencyService {
                 TaskPolicies.isScheduleConflict(predecessor.dueDate(), successor.startDate()), now);
     }
 
-    /** 삭제 — 판정 순서는 클래스 설명. */
+    /** 삭제 — 판정 순서·잠금은 클래스 설명. */
     @Transactional
     public void remove(UUID actorId, UUID taskId, UUID dependencyId) {
         UUID projectId = locate(actorId, taskId);
         dependencies.findForTask(projectId, taskId, dependencyId).orElseThrow(TaskErrors::dependencyNotFound);
+        projectAccess.requireRole(actorId, projectId, ProjectRole.MEMBER);
+        projectAccess.lockForUpdate(projectId); // Task 보관(프로젝트 행 공유 잠금)과 직렬화 — D-069 P5-S-01
         projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
         DependencyRow row = dependencies.findForTask(projectId, taskId, dependencyId)
                 .orElseThrow(TaskErrors::dependencyNotFound);

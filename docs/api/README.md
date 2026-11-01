@@ -199,6 +199,7 @@
 | 필드당 활성 옵션 | 100 | 보관되지 않은 옵션 | `createCustomFieldOption`(생성 요청의 처음 `options` 는 스키마 `maxItems: 100` → 400) | `CustomFieldDefinition.options` | D-048 A-23(기존 상한 확정) |
 | Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
 | 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
+| 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
 - 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
   실제로는 넘을 수 없다 — 그래도 검사(`addProjectMember`·`addProjectMembersFromTeam` 의 422)는 방어적으로 둔다.
@@ -238,6 +239,7 @@
 - **JSON 타입은 계약 그대로만 받는다(D-063)**: 문자열 ↔ 숫자·불리언(`"0"`, `"true"`), 숫자 → 문자열(`123`), 소수 → 정수(`0.9`, `1.0`),
   숫자 → enum(서수), 공백 문자열 → null 은 모두 400 `VALIDATION_FAILED`(`INVALID_FORMAT`; enum 의 허용 목록 밖 문자열은 `INVALID_VALUE`).
   오류 위치는 그 속성 경로(`version`, `settings.decimalPlaces` …). 한 요청의 Jackson 단계 오류는 하나만 알린다.
+- **쿼리 불리언도 `true`·`false`(소문자 그대로)만 받는다(D-069)** — 모든 오퍼레이션(`archived`·`includeArchived`·`unassigned` …): `yes`·`on`·`1`·`TRUE` 등 그 밖의 값, 빈 값(`?archived=`), 값 없는 이름(`?archived`)은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, 위치 = 파라미터 이름). 같은 파라미터를 두 번 주면 첫 값을 쓴다.
 - **날짜·시각 범위(D-063)**: 본문의 날짜(`YYYY-MM-DD`)·시각(UTC `Z`) 입력은 **1000-01-01 ~ 9999-12-31**(시각은 `23:59:59.999999Z` 까지)만 받는다 —
   범위 밖 400 `OUT_OF_RANGE`, 윤초(`:60`)·`24:00`·4자리가 아닌 연도·시각이 붙은 날짜 400 `INVALID_FORMAT`(형식 검사가 범위보다 먼저).
   값을 조용히 바꾸지 않는다. 쿼리 필터(`dueBefore`·`dueAfter`)는 저장하지 않으므로 범위 검사를 하지 않는다.

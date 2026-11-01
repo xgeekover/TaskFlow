@@ -275,7 +275,10 @@ public final class TaskViews {
      *
      * @param today     요청한 사용자 시간대의 오늘(D-007 — 간트의 오늘 선, {@code overdue} 와 같은 기준)
      * @param tasks     보관되지 않은 Task(일정 없는 Task 포함), {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id}
-     * @param truncated 응답 상한을 넘어 일부 Task(와 그 간선·경고)가 빠졌는가 — 데이터 상한이 아니다(D-048 A-04)
+     * @param dependencies 양끝이 {@code tasks} 에 있는 간선 — 의존성 {@code id} 순으로 간선 응답 상한(5,000 — D-069)까지
+     * @param warnings     담긴 간선({@code dependencies}) 중 일정이 어긋난 것만, 간선 순서
+     * @param truncated    Task 응답 상한(2,000)이나 간선 응답 상한(5,000)을 넘어 일부 Task(와 그 간선·경고)나 간선(과 그 경고)이 빠졌는가
+     *                     — 데이터 상한이 아니다(D-048 A-04·D-069)
      */
     public record TimelineView(UUID projectId, LocalDate today, List<TaskSummaryView> tasks,
             List<DependencyEdgeView> dependencies, List<TimelineMilestoneView> milestones,

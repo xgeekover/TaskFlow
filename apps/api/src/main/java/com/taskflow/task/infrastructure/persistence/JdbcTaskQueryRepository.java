@@ -37,16 +37,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcTaskQueryRepository implements TaskQueryRepository {
 
+    /**
+     * 요약 열 — 하위 Task 수는 넣지 않는다(D-069 P5-S-05): 행마다 도는 상관 서브쿼리는 하위 Task 인덱스 통계에 따라(부모 없는 Task 가 많으면
+     * {@code innodb_stats_method=nulls_equal} 아래 NULL 한 묶음 — 카디널리티 2~5) 행마다 tasks 를 전부 훑는 계획이 되어 보드·타임라인·리스트가
+     * 활성 2만 Task 에서 수십 초였다. 수는 {@link #activeSubtaskCounts} 가 응답의 Task 묶음으로 한 문장에 센다.
+     */
     private static final String SUMMARY_COLUMNS = """
             t.id, t.project_id, p.name AS project_name, p.workspace_id, t.parent_task_id, pt.title AS parent_title,
             pt.status_category AS parent_status_category, pt.archived_at AS parent_archived_at, t.status_id,
             t.status_category, s.name_ko AS status_name_ko, s.name_en AS status_name_en, s.color AS status_color,
             t.title, t.assignee_id, au.display_name AS assignee_name, t.priority, t.start_date, t.due_date,
-            t.completed_at,
-            (SELECT COUNT(*) FROM tasks c
-              WHERE c.project_id = t.project_id AND c.parent_task_id = t.id AND c.parent_depth = 0
-                AND c.archived_at IS NULL) AS subtask_count,
-            t.archived_at, t.version, t.created_at, t.updated_at""";
+            t.completed_at, t.archived_at, t.version, t.created_at, t.updated_at""";
 
     private static final String SUMMARY_FROM = """
               FROM tasks t
@@ -237,6 +238,34 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         return counts;
     }
 
+    /**
+     * 하위 Task 수 — {@code parent_task_id IN (…)} + {@code GROUP BY}, 한 문장. 하위 Task 인덱스
+     * {@code ix_tasks__project_id_parent_task_id_parent_depth} 를 {@code FORCE INDEX} 로 고정한다: 묶음이 {@code eq_range_index_dive_limit}
+     * (200)을 넘으면 옵티마이저가 인덱스 통계로 비용을 매기는데, 부모 없는 Task 가 많은 테이블에서는 그 통계가 위와 같이 뭉개져 힌트 없이는
+     * tasks 전체 훑기({@code type=ALL})를 고른다(실측 — 2만 Task, ID 2,000개). 고정하면 일은 묶음의 ID 수 + 실제 하위 Task 수에 비례하고
+     * 통계와 무관하다. 세는 행은 {@code parent_depth = 0}(하위 Task 의 표지 — 스키마 CHECK) 이고 보관되지 않은 것(D-018).
+     */
+    @Override
+    public Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds) {
+        Map<UUID, Integer> counts = new HashMap<>();
+        if (parentTaskIds.isEmpty()) {
+            return counts;
+        }
+        jdbc.sql("""
+                SELECT parent_task_id, COUNT(*) AS subtask_count
+                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)
+                 WHERE project_id = :projectId AND parent_task_id IN (:ids) AND parent_depth = 0
+                   AND archived_at IS NULL
+                 GROUP BY parent_task_id
+                """)
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(parentTaskIds))
+                .query((ResultSet rs) -> {
+                    counts.put(JdbcValues.getUuid(rs, "parent_task_id"), rs.getInt("subtask_count"));
+                });
+        return counts;
+    }
+
     /** 리스트 정렬 — {@code " ORDER BY "} + {@link #sortKeys}. */
     static String orderBy(List<TaskSort> sort) {
         return " ORDER BY " + sortKeys(sort);
@@ -289,7 +318,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                 JdbcValues.getUuid(rs, "assignee_id"), rs.getString("assignee_name"),
                 Priority.valueOf(rs.getString("priority")), JdbcValues.getLocalDate(rs, "start_date"),
                 JdbcValues.getLocalDate(rs, "due_date"), JdbcValues.getInstant(rs, "completed_at"),
-                rs.getInt("subtask_count"), JdbcValues.getInstant(rs, "archived_at"), rs.getLong("version"),
+                JdbcValues.getInstant(rs, "archived_at"), rs.getLong("version"),
                 JdbcValues.getInstant(rs, "created_at"), JdbcValues.getInstant(rs, "updated_at"));
     }
 }

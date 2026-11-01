@@ -27,7 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <ul>
  *   <li><b>잠금</b>(ADR-011 §3.4·D-064): 호출자가 프로젝트 행 공유 잠금 → 마일스톤 행 {@code FOR UPDATE} 를 쥔 <b>뒤에</b> 부른다 —
- *       Task 행은 한 문장으로 {@code id} 오름차순 {@code FOR UPDATE}({@code TaskRepository.lockByIds} — 기본 키만 잠근다, §3.4 ④). 같은
+ *       Task 행은 한 문장으로 {@code id} 오름차순 {@code FOR UPDATE}({@code TaskRepository.lockByIds} — 기본 키만 잠근다, §3.4 ④). 잠그는
+ *       ID 는 이 프로젝트의 Task 로 확인된 것뿐이다(연결은 잠그기 전 소속 판정 — D-069 P5-S-02, 해제는 호출자가 연결을 먼저 확인). 같은
  *       Task 를 건드리는 연결·해제·보관·수정이 여기서 직렬화되므로, 호출자는 잠근 <b>뒤에</b> 기존 연결을 다시 읽고 판정한다.</li>
  *   <li><b>Task 행은 바꾸지 않는다</b>(D-064): 연결·해제는 관계 행만 바꾸는 증분 연산이라 {@code version}·{@code updatedAt} 이 그대로다.
  *       기록은 활동 이력 {@code UPDATED}·{@code MILESTONE}(값 {@code {"id","name"}} 또는 null — 계약 {@code TaskActivity} 표, ADR-011
@@ -47,18 +48,26 @@ public class TaskMilestoneLinks {
     }
 
     /**
-     * 연결할 Task 를 잠그고 판정한다 — 판정 순서: 하나라도 이 프로젝트의 Task 가 아니면 422 {@code TASK_NOT_IN_PROJECT}(없음·다른 프로젝트를
+     * 연결할 Task 를 판정하고 잠근다 — 판정 순서: 하나라도 이 프로젝트의 Task 가 아니면 422 {@code TASK_NOT_IN_PROJECT}(없음·다른 프로젝트를
      * 구분하지 않는다 — 다른 프로젝트 Task 의 존재·보관 여부를 드러내지 않게 보관 판정보다 먼저) → 하나라도 보관됐으면 409
      * {@code TASK_ARCHIVED}(D-018). 잠금은 호출자 트랜잭션이 끝날 때까지 남는다.
+     *
+     * <p><b>소속은 잠그기 전에</b> 잠그지 않는 읽기로 판정한다(D-069 P5-S-02): 요청한 ID 를 그대로 {@code FOR UPDATE} 하면 기본 키로 훑으며
+     * 잠근 뒤에 프로젝트로 거르므로 다른 워크스페이스 Task 의 행 잠금을 기다렸다(그 Task 가 있고 지금 쓰이는 중이라는 오라클). Task 는
+     * 프로젝트를 옮기지 않으므로 사전 판정이 곧 최종 판정이고, 잠금은 확인된(= 이 프로젝트의) ID 만 {@code id} 순으로 한 문장에 한다.
+     * 보관 판정은 잠근 값으로 한다.
      *
      * @param taskIds 요청의 Task ID(중복은 presentation 이 400 으로 먼저 거른다)
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public LockedTasks lockForLinking(UUID projectId, Collection<UUID> taskIds) {
         Set<UUID> requested = new LinkedHashSet<>(taskIds);
+        if (!tasks.idsInProject(projectId, requested).containsAll(requested)) {
+            throw notInProject();
+        }
         List<Task> locked = tasks.lockByIds(projectId, requested);
         if (locked.size() != requested.size()) {
-            throw new DomainException(ErrorCode.TASK_NOT_IN_PROJECT, ErrorCode.TASK_NOT_IN_PROJECT.defaultDetail());
+            throw notInProject(); // 방어 — Task 는 지워지지도 프로젝트를 옮기지도 않는다
         }
         if (locked.stream().anyMatch(Task::archived)) {
             throw taskArchived();
@@ -118,6 +127,10 @@ public class TaskMilestoneLinks {
 
     private static DomainException taskArchived() {
         return new DomainException(ErrorCode.TASK_ARCHIVED, ErrorCode.TASK_ARCHIVED.defaultDetail());
+    }
+
+    private static DomainException notInProject() {
+        return new DomainException(ErrorCode.TASK_NOT_IN_PROJECT, ErrorCode.TASK_NOT_IN_PROJECT.defaultDetail());
     }
 
     /** 활동 이력에 남기는 그 시점의 마일스톤(계약 {@code TaskActivity} — {@code MILESTONE}: {@code {"id","name"}}). */

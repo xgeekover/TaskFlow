@@ -7,7 +7,10 @@ import com.taskflow.task.domain.DependencyGraph.Edge;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Nested;
@@ -99,6 +102,92 @@ class DependencyGraphTest {
             List<Edge> cyclic = List.of(edge(B, C), edge(C, B));
             assertThat(DependencyGraph.wouldCreateCycle(cyclic, A, B)).isFalse();
             assertThat(DependencyGraph.wouldCreateCycle(cyclic, B, A)).isFalse();
+        }
+    }
+
+    /**
+     * 단계 조회(D-069 P5-S-04) — 판정은 새 간선의 후행 {@code S} 에서 도달 가능한 부분만 묻는다: 단계마다 처음 닿은 Task 들의 후행만, 같은
+     * Task 를 두 번 묻지 않고, 선행 {@code P} 에 닿는 단계에서 멈춘다. 자기 참조는 묻지 않고 참.
+     */
+    @Nested
+    class Stepwise {
+
+        /** 묻는 기록을 남기는 단계 조회. */
+        private final class Recording implements DependencyGraph.Successors {
+
+            private final DependencyGraph.Successors graph;
+            private final List<Set<UUID>> asked = new ArrayList<>();
+
+            Recording(List<Edge> edges) {
+                this.graph = DependencyGraph.inMemory(edges);
+            }
+
+            @Override
+            public Collection<UUID> of(Set<UUID> predecessors) {
+                asked.add(Set.copyOf(predecessors));
+                return graph.of(predecessors);
+            }
+        }
+
+        @Test
+        void selfReferenceNeedsNoLookup() {
+            Recording graph = new Recording(List.of(edge(A, B)));
+            assertThat(DependencyGraph.wouldCreateCycle(graph, A, A)).isTrue();
+            assertThat(graph.asked).isEmpty();
+        }
+
+        @Test
+        void aSuccessorWithNoSuccessorsIsOneLookup() {
+            Recording graph = new Recording(List.of(edge(A, B), edge(B, C)));
+            assertThat(DependencyGraph.wouldCreateCycle(graph, A, D)).isFalse();
+            assertThat(graph.asked).containsExactly(Set.of(D));
+        }
+
+        /** 다른 갈래(S 에서 닿지 않는 E 쪽)는 묻지 않는다 — 탐색은 S 의 아래만. */
+        @Test
+        void onlyTheReachablePartIsAskedLevelByLevel() {
+            Recording graph = new Recording(List.of(edge(A, B), edge(A, C), edge(B, D), edge(C, D), edge(E, B)));
+            assertThat(DependencyGraph.wouldCreateCycle(graph, E, A)).isFalse();
+            assertThat(graph.asked).as("A → {B, C} → {D} → 끝, D 는 한 번만")
+                    .containsExactly(Set.of(A), Set.of(B, C), Set.of(D));
+        }
+
+        @Test
+        void theSearchStopsAtTheLevelThatReachesThePredecessor() {
+            Recording graph = new Recording(List.of(edge(A, B), edge(B, C), edge(C, D), edge(D, E)));
+            assertThat(DependencyGraph.wouldCreateCycle(graph, C, A)).isTrue();
+            assertThat(graph.asked).as("A → B → C(닿음) — D·E 는 묻지 않는다").containsExactly(Set.of(A), Set.of(B));
+        }
+
+        /** 독립 판정(전이 폐포 — 플로이드·워셜)과 같은 답이다 — 무작위 DAG(30 Task)의 모든 쌍. */
+        @Test
+        void theStepwiseSearchAgreesWithTheTransitiveClosureOnEveryPair() {
+            int n = 30;
+            List<UUID> nodes = IntStream.range(0, n).mapToObj(i -> id(200 + i)).toList();
+            Random random = new Random(69);
+            boolean[][] reach = new boolean[n][n];
+            List<Edge> edges = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    if (random.nextInt(6) == 0) {
+                        edges.add(edge(nodes.get(i), nodes.get(j)));
+                        reach[i][j] = true;
+                    }
+                }
+            }
+            for (int k = 0; k < n; k++) {
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < n; j++) {
+                        reach[i][j] |= reach[i][k] && reach[k][j];
+                    }
+                }
+            }
+            for (int p = 0; p < n; p++) {
+                for (int s = 0; s < n; s++) {
+                    assertThat(DependencyGraph.wouldCreateCycle(new Recording(edges), nodes.get(p), nodes.get(s)))
+                            .as("%d → %d", p, s).isEqualTo(p == s || reach[s][p]);
+                }
+            }
         }
     }
 

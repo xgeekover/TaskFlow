@@ -2459,9 +2459,12 @@ paths:
         간트 차트용 구조화 응답. 보관되지 않은 Task(일정 없는 Task 포함 — 미배치 목록용), 양쪽 Task 가 모두 포함된 의존성,
         보관되지 않은 마일스톤(프로젝트당 활성 최대 500개 — D-048 A-23), 일정 경고를 한 번에 돌려준다.
         Task 는 **응답 상한 2,000건**(D-011) — 넘으면 `Timeline.tasks` 정렬 순서로 앞에서부터 2,000건만 담고 `truncated=true`.
-        응답 상한이지 데이터 상한이 아니다(D-048 A-04 — 프로젝트의 활성 Task 수는 제한하지 않는다).
+        의존성 간선은 **응답 상한 5,000건**(D-069) — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순(생성 순)으로 앞에서부터
+        5,000건만 담고, 넘으면 `truncated=true`. 둘 다 응답 상한이지 데이터 상한이 아니다(D-048 A-04 — 프로젝트의 활성 Task 수·
+        의존성 수는 제한하지 않는다).
         의존성과 날짜가 어긋나도(후행 `startDate` < 선행 `dueDate`) 막지 않고 `warnings` 에 `DEPENDENCY_SCHEDULE_CONFLICT` 로
-        알린다 — 자동 일정 조정은 없다(D-022). `today` 는 사용자 시간대 기준 오늘(간트의 오늘 선).
+        알린다 — 경고는 응답에 담긴 간선(`dependencies`)에서만 계산한다. 자동 일정 조정은 없다(D-022). `today` 는 사용자 시간대 기준
+        오늘(간트의 오늘 선).
       x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
@@ -6497,6 +6500,9 @@ components:
             $ref: '#/components/schemas/TaskSummary'
         dependencies:
           type: array
+          description: |
+            양쪽 Task 가 모두 `tasks` 에 있는 의존성 간선, 의존성 `id` 오름차순(생성 순). **응답 상한 5,000건**(D-069) — 넘으면 앞에서부터
+            5,000건만 담고 `truncated=true`(데이터 상한이 아니다). `warnings` 는 여기 담긴 간선에서만 계산한다.
           items:
             $ref: '#/components/schemas/DependencyEdge'
         milestones:
@@ -6511,8 +6517,9 @@ components:
         truncated:
           type: boolean
           description: |
-            응답 상한(2,000건 — D-011)을 넘어 일부 Task 가 이 응답에서 빠졌으면 true(빠진 Task 의 의존성 간선·경고도 함께 빠진다).
-            데이터 상한이 아니다(D-048 A-04).
+            응답 상한을 넘어 일부가 이 응답에서 빠졌으면 true — Task 응답 상한(2,000건 — D-011)을 넘어 일부 Task 가 빠졌거나(빠진 Task 의
+            의존성 간선·경고도 함께 빠진다), 의존성 간선 응답 상한(5,000건 — D-069)을 넘어 일부 간선이 빠졌다(`warnings` 는 담긴 간선에서만
+            계산하므로 빠진 간선의 경고도 없다). 데이터 상한이 아니다(D-048 A-04).
     # ───────────────────────────── milestone ─────────────────────────────
     MilestoneStatus:
       type: string

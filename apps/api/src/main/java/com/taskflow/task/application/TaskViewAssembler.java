@@ -91,14 +91,13 @@ class TaskViewAssembler {
         TaskSummaryRow summary = row.summary();
         List<TaskSummaryRow> subtaskRows = summary.parentTaskId() != null ? List.of()
                 : queries.findSubtasks(summary.projectId(), summary.id());
-        Map<UUID, MilestoneRef> milestones = milestonesOf(
-                Stream.concat(Stream.of(summary), subtaskRows.stream()).map(TaskSummaryRow::id).toList());
-        List<TaskSummaryView> subtasks = subtaskRows.stream().map(subtask -> summary(subtask, today, milestones))
-                .toList();
+        List<TaskSummaryRow> shown = Stream.concat(Stream.of(summary), subtaskRows.stream()).toList();
+        Lookups lookups = lookups(today, summary.projectId(), shown);
+        List<TaskSummaryView> subtasks = subtaskRows.stream().map(subtask -> summary(subtask, lookups)).toList();
         UserRef archivedBy = row.archivedById() == null ? null : new UserRef(row.archivedById(), row.archivedByName());
         List<CustomFieldValueView> values = customFieldValues.valuesFor(List.of(summary.id()))
                 .getOrDefault(summary.id(), List.of());
-        return new TaskDetailView(summary(summary, today, milestones), row.description(),
+        return new TaskDetailView(summary(summary, lookups), row.description(),
                 tasks.participants(summary.projectId(), summary.id()), subtasks, values, archivedBy,
                 row.archivedViaParent(), new UserRef(row.createdById(), row.createdByName()));
     }
@@ -109,10 +108,9 @@ class TaskViewAssembler {
         PageResult<TaskSummaryRow> rows = queries.page(scope(query.projectId(), query.filter()), query.page(),
                 query.size(), query.sort());
         List<UUID> ids = rows.items().stream().map(TaskSummaryRow::id).toList();
-        Map<UUID, MilestoneRef> milestones = milestonesOf(ids);
+        Lookups lookups = lookups(today, query.projectId(), rows.items());
         Map<UUID, List<CustomFieldValueView>> values = ids.isEmpty() ? Map.of() : customFieldValues.valuesFor(ids);
-        return rows.map(row -> new TaskListItemView(summary(row, today, milestones),
-                values.getOrDefault(row.id(), List.of())));
+        return rows.map(row -> new TaskListItemView(summary(row, lookups), values.getOrDefault(row.id(), List.of())));
     }
 
     /**
@@ -132,10 +130,10 @@ class TaskViewAssembler {
         List<TaskSummaryRow> rows = queries.boardRows(scope, statusIds, query.sort(), TaskPolicies.MAX_VIEW_TASKS + 1);
         boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
         List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
-        Map<UUID, MilestoneRef> milestones = milestonesOf(shown.stream().map(TaskSummaryRow::id).toList());
+        Lookups lookups = lookups(today, query.projectId(), shown);
         Map<UUID, List<TaskSummaryView>> cards = new HashMap<>();
         for (TaskSummaryRow row : shown) {
-            cards.computeIfAbsent(row.statusId(), id -> new ArrayList<>()).add(summary(row, today, milestones));
+            cards.computeIfAbsent(row.statusId(), id -> new ArrayList<>()).add(summary(row, lookups));
         }
         List<BoardColumnView> boardColumns = columns.stream()
                 .map(status -> new BoardColumnView(
@@ -149,44 +147,47 @@ class TaskViewAssembler {
 
     /**
      * 타임라인 — 리스트와 같은 조건의 보관되지 않은 Task(일정 없는 Task 포함)를 {@code startDate}(null 은 마지막) → {@code createdAt} →
-     * {@code id} 순으로 응답 상한까지, 양끝이 응답에 있는 의존성만(잘리거나 필터로 빠진 Task·보관된 Task 의 간선은 빠진다), 그 간선 중
-     * 일정이 어긋난 것은 경고(ADR-009 §3.3 — {@link TaskPolicies#isScheduleConflict}). 간선·경고는 의존성 생성 순({@code id}).
+     * {@code id} 순으로 응답 상한({@link TaskPolicies#MAX_VIEW_TASKS})까지, 양끝이 응답에 있는 의존성만(잘리거나 필터로 빠진 Task·보관된
+     * Task 의 간선은 빠진다)을 의존성 생성 순({@code id})으로 간선 응답 상한({@link TaskPolicies#MAX_TIMELINE_DEPENDENCIES} — D-069
+     * P5-S-04)까지, 그 <b>담긴</b> 간선 중 일정이 어긋난 것은 경고(ADR-009 §3.3 — {@link TaskPolicies#isScheduleConflict}). 경고도 간선
+     * 순서다. 두 상한 모두 하나를 넘겨 읽어 그 한 건이 있으면 잘린 것이다 — Task 는 Task 를, 간선은 간선을 읽은 같은 문장이 판정한다
+     * (D-066). 둘 중 하나라도 잘리면 {@code truncated}.
      */
     TimelineView timeline(UUID viewerId, TimelineQuery query) {
         LocalDate today = today(viewerId);
         List<TaskSummaryRow> rows = queries.timelineRows(scope(query.projectId(), query.filter()),
                 TaskPolicies.MAX_VIEW_TASKS + 1);
-        boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
-        List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
+        boolean tasksTruncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
+        List<TaskSummaryRow> shown = tasksTruncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
         Map<UUID, TaskSummaryRow> byId = new LinkedHashMap<>();
         shown.forEach(row -> byId.put(row.id(), row));
+        List<TaskDependency> among = byId.isEmpty() ? List.of()
+                : dependencies.listAmong(query.projectId(), byId.keySet(),
+                        TaskPolicies.MAX_TIMELINE_DEPENDENCIES + 1);
+        boolean edgesTruncated = among.size() > TaskPolicies.MAX_TIMELINE_DEPENDENCIES;
         List<DependencyEdgeView> edges = new ArrayList<>();
         List<TimelineWarningView> warnings = new ArrayList<>();
-        if (!byId.isEmpty()) {
-            for (TaskDependency dependency : dependencies.listByProject(query.projectId())) {
-                TaskSummaryRow predecessor = byId.get(dependency.predecessorTaskId());
-                TaskSummaryRow successor = byId.get(dependency.successorTaskId());
-                if (predecessor == null || successor == null) {
-                    continue;
-                }
-                edges.add(new DependencyEdgeView(dependency.id(), dependency.type(), predecessor.id(), successor.id()));
-                if (TaskPolicies.isScheduleConflict(predecessor.dueDate(), successor.startDate())) {
-                    warnings.add(new TimelineWarningView(TimelineWarningType.DEPENDENCY_SCHEDULE_CONFLICT,
-                            dependency.id(), predecessor.id(), successor.id()));
-                }
+        for (TaskDependency dependency : edgesTruncated ? among.subList(0, TaskPolicies.MAX_TIMELINE_DEPENDENCIES)
+                : among) {
+            TaskSummaryRow predecessor = byId.get(dependency.predecessorTaskId());
+            TaskSummaryRow successor = byId.get(dependency.successorTaskId());
+            edges.add(new DependencyEdgeView(dependency.id(), dependency.type(), predecessor.id(), successor.id()));
+            if (TaskPolicies.isScheduleConflict(predecessor.dueDate(), successor.startDate())) {
+                warnings.add(new TimelineWarningView(TimelineWarningType.DEPENDENCY_SCHEDULE_CONFLICT,
+                        dependency.id(), predecessor.id(), successor.id()));
             }
         }
-        Map<UUID, MilestoneRef> milestones = milestonesOf(byId.keySet());
-        return new TimelineView(query.projectId(), today,
-                shown.stream().map(row -> summary(row, today, milestones)).toList(), edges,
-                timelineMilestones(query.projectId(), today), warnings, truncated);
+        Lookups lookups = lookups(today, query.projectId(), shown);
+        return new TimelineView(query.projectId(), today, shown.stream().map(row -> summary(row, lookups)).toList(),
+                edges, timelineMilestones(query.projectId(), today), warnings, tasksTruncated || edgesTruncated);
     }
 
-    TaskSummaryView summary(TaskSummaryRow row, LocalDate today, Map<UUID, MilestoneRef> milestones) {
+    private TaskSummaryView summary(TaskSummaryRow row, Lookups lookups) {
         TaskRef parent = row.parentTaskId() == null ? null
                 : new TaskRef(row.parentTaskId(), row.parentTitle(), row.parentStatusCategory(),
                         row.parentArchivedAt() != null);
         UserRef assignee = row.assigneeId() == null ? null : new UserRef(row.assigneeId(), row.assigneeName());
+        LocalDate today = lookups.today();
         return new TaskSummaryView(row.id(), row.projectId(), new ProjectRef(row.projectId(), row.projectName(),
                 row.workspaceId()), row.parentTaskId(), parent, row.statusId(),
                 new StatusRef(row.statusId(), row.statusCategory(), row.statusNameKo(), row.statusNameEn(),
@@ -194,8 +195,23 @@ class TaskViewAssembler {
                 row.dueDate(), row.completedAt(),
                 TaskPolicies.isOverdue(row.dueDate(), row.statusCategory(), today),
                 TaskPolicies.isDueSoon(row.dueDate(), row.statusCategory(), today, settings.dueSoonDays()),
-                milestones.get(row.id()), row.parentTaskId() == null ? row.subtaskCount() : 0, row.archivedAt(),
-                row.version(), row.createdAt(), row.updatedAt());
+                lookups.milestones().get(row.id()), lookups.subtaskCounts().getOrDefault(row.id(), 0),
+                row.archivedAt(), row.version(), row.createdAt(), row.updatedAt());
+    }
+
+    /**
+     * 응답 하나에 담긴 Task 묶음의 표시 재료 — 묶음마다 한 번씩만 조회한다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번)과 보관되지 않은
+     * 하위 Task 수(집계 한 문장 — D-069 P5-S-05). 하위 Task 수는 <b>최상위</b> Task 만 묻는다 — 하위 Task 는 하위를 가질 수 없어(깊이 1 —
+     * D-017, 스키마 복합 FK) 0 이다. 같은 프로젝트의 Task 묶음이다(모든 Task 투영이 한 프로젝트 범위).
+     */
+    private Lookups lookups(LocalDate today, UUID projectId, Collection<TaskSummaryRow> shown) {
+        List<UUID> parents = shown.stream().filter(row -> row.parentTaskId() == null).map(TaskSummaryRow::id).toList();
+        Map<UUID, Integer> subtaskCounts = parents.isEmpty() ? Map.of() : queries.activeSubtaskCounts(projectId, parents);
+        return new Lookups(today, milestonesOf(shown.stream().map(TaskSummaryRow::id).toList()), subtaskCounts);
+    }
+
+    /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, 최상위 Task 마다 보관되지 않은 하위 Task 수. */
+    private record Lookups(LocalDate today, Map<UUID, MilestoneRef> milestones, Map<UUID, Integer> subtaskCounts) {
     }
 
     /** 그 사용자의 시간대로 본 오늘(D-007) — task 안의 한 곳({@link TaskCounting#today}). */

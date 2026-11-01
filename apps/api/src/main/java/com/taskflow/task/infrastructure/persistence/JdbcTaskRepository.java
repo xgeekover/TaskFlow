@@ -11,10 +11,12 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -54,6 +56,21 @@ public class JdbcTaskRepository implements TaskRepository {
                 .param("id", taskId)
                 .query((rs, rowNum) -> map(rs))
                 .optional();
+    }
+
+    @Override
+    public Set<UUID> idsInProject(UUID projectId, Collection<UUID> taskIds) {
+        Set<UUID> ids = new HashSet<>();
+        if (taskIds.isEmpty()) {
+            return ids;
+        }
+        jdbc.sql("SELECT id FROM tasks WHERE project_id = :projectId AND id IN (:ids)")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .query((ResultSet rs) -> {
+                    ids.add(JdbcValues.getUuid(rs, "id"));
+                });
+        return ids;
     }
 
     @Override

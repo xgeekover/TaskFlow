@@ -68,7 +68,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       부모를 기다리면 그 부모의 보관 연쇄(부모 → 하위 = 자기)와 서로를 기다린다({@code lockByIds} 가 두 행만 잠그는 이유). 새 부모는
  *       잠그기 전에도 한 번 판정한다 — "자기의 하위를 부모로" 같은 잘못된 요청이 자기(=그 하위의 부모)의 보관 연쇄(부모 → 하위)와 반대
  *       순서로 기다리지 않고 잠금 없이 끝나게.</li>
- *   <li>생성: 새 부모 행 하나. 필드 수정·참여자 교체·보관(연쇄 전): 자기 행 하나.</li>
+ *   <li>생성: 새 부모 행 하나 — 그 프로젝트의 Task 인지는 잠그기 전에 잠그지 않는 읽기로 본다(요청의 ID 를 그대로 잠그면 다른
+ *       워크스페이스 Task 의 행 잠금을 기다린다 — D-069 P5-S-02 와 같은 오라클). 필드 수정·참여자 교체·보관(연쇄 전): 자기 행 하나.</li>
  * </ul>
  * 결정(보관 여부·{@code version}·부모 판정)은 Task 행을 잠근 <b>뒤</b> 다시 한다 — READ COMMITTED 라 잠금 뒤 읽기가 최신 커밋을
  * 본다(D-042). 잠그기 전의 같은 판정은 흔한 경우(오래된 {@code version}·잘못된 부모)를 잠금보다 먼저 4xx 로 돌려주려는 사전 판정이다.
@@ -159,6 +160,11 @@ public class TaskService {
         StatusRef status = draft.statusId() == null ? workflow.defaultStatus(projectId)
                 : workflow.requireActiveStatus(projectId, draft.statusId());
         if (draft.parentTaskId() != null) {
+            // 소속은 잠그기 전에 잠그지 않는 읽기로 — 요청의 ID 를 그대로 잠그면 기본 키로 읽어 잠근 뒤 프로젝트로 거르므로 다른
+            // 워크스페이스 Task 의 행 잠금을 기다린다(D-069 P5-S-02 와 같은 오라클). Task 는 프로젝트를 옮기지 않아 이 판정이 최종이다.
+            if (!tasks.idsInProject(projectId, List.of(draft.parentTaskId())).contains(draft.parentTaskId())) {
+                throw TaskErrors.invalidParent();
+            }
             requireValidParent(projectId, tasks.lockById(projectId, draft.parentTaskId()).orElse(null));
         }
         if (draft.assigneeId() != null) {

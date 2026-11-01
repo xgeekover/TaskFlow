@@ -69,6 +69,13 @@ public interface TaskQueryRepository {
     Map<UUID, Integer> activeTaskCountsByStatus(UUID projectId);
 
     /**
+     * 그 부모 Task 들의 <b>보관되지 않은</b> 하위 Task 수(계약 {@code TaskSummary.subtaskCount}) — 응답에 담긴 Task ID 묶음에 대한 집계
+     * <b>한 문장</b>(D-069 P5-S-05: 요약 행마다 도는 상관 서브쿼리는 통계에 따라 행마다 tasks 를 전부 훑었다 — 활성 2만 Task 보드 수십 초).
+     * 문장 수는 묶음 크기와 무관하다(E-19). 하위 Task 가 없는 부모·다른 프로젝트·없는 ID 는 빠진다(→ 0).
+     */
+    Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds);
+
+    /**
      * 조회 범위 — 프로젝트 + 필터 + 마일스톤 필터를 풀어 둔 Task ID 집합. 마일스톤 연결은 milestone 모듈 소유라 task 의 SQL 은 그 테이블을
      * 읽지 않고(overview §3.4 R1), 조회 SPI 가 준 ID 집합으로만 거른다(D-064).
      *
@@ -84,16 +91,14 @@ public interface TaskQueryRepository {
     }
 
     /**
-     * 계약 {@code TaskSummary} 재료 — {@code overdue}·{@code dueSoon} 은 요청자의 "오늘"로 서비스가 계산한다.
-     *
-     * @param subtaskCount 보관되지 않은 하위 Task 수
+     * 계약 {@code TaskSummary} 재료 — {@code overdue}·{@code dueSoon} 은 요청자의 "오늘"로 서비스가 계산한다. {@code subtaskCount} 는
+     * 여기 없다 — 응답의 Task 묶음마다 {@link #activeSubtaskCounts} 한 문장으로 따로 센다(D-069 P5-S-05).
      */
     record TaskSummaryRow(UUID id, UUID projectId, String projectName, UUID workspaceId, UUID parentTaskId,
             String parentTitle, StatusCategory parentStatusCategory, Instant parentArchivedAt, UUID statusId,
             StatusCategory statusCategory, String statusNameKo, String statusNameEn, String statusColor, String title,
             UUID assigneeId, String assigneeName, Priority priority, LocalDate startDate, LocalDate dueDate,
-            Instant completedAt, int subtaskCount, Instant archivedAt, long version, Instant createdAt,
-            Instant updatedAt) {
+            Instant completedAt, Instant archivedAt, long version, Instant createdAt, Instant updatedAt) {
     }
 
     /** 계약 {@code Task}(상세) 재료. */
