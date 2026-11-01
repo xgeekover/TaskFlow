@@ -144,6 +144,27 @@ export async function shownDateTime(page: Page, instant: string, timeZone: strin
 }
 
 /**
+ * A file size as the app shows it (src/lib/format.ts `formatFileSize`): 1 KB = 1,024 bytes, whole bytes below 1 KB,
+ * otherwise at most one decimal in the UI language, with the fixed unit symbols.
+ */
+export async function shownFileSize(page: Page, bytes: number, lang: Language): Promise<string> {
+  return page.evaluate(
+    ({ size, locale }) => {
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let value = Math.max(0, size);
+      let unit = 0;
+      while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+      }
+      const number = new Intl.NumberFormat(locale, { maximumFractionDigits: unit === 0 ? 0 : 1 }).format(value);
+      return `${number} ${units[unit] ?? 'B'}`;
+    },
+    { size: bytes, locale: intlLocale(lang) },
+  );
+}
+
+/**
  * Runs `action` (a click) and resolves the response of the API request it sends — `method` on exactly `path`
  * (`/api/v1/...`). Waiting for it, not for a toast, keeps one save from being mistaken for the previous one.
  */
@@ -158,6 +179,33 @@ export async function apiResponseTo(
   );
   await action();
   return response;
+}
+
+/**
+ * Like {@link apiResponseTo} for an action that sends `count` such requests at once (several files chosen together —
+ * each is its own upload). Resolves their responses in arrival order once all have come.
+ */
+export async function apiResponsesTo(
+  page: Page,
+  method: string,
+  path: string,
+  count: number,
+  action: () => Promise<void>,
+): Promise<Response[]> {
+  const seen: Response[] = [];
+  const record = (response: Response) => {
+    if (response.request().method() === method && new URL(response.url()).pathname === path) {
+      seen.push(response);
+    }
+  };
+  page.on('response', record);
+  try {
+    await action();
+    await expect.poll(() => seen.length, { message: `${count} answers to ${method} ${path}`, timeout: 30_000 }).toBe(count);
+  } finally {
+    page.off('response', record);
+  }
+  return seen;
 }
 
 /** The status name in the UI language (D-015: the server names statuses in both). */

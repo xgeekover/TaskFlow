@@ -7,6 +7,8 @@
  * - The E2E API is started here (e2e/support/start-api.ts — it recreates `taskflow_e2e`, D-058) with `E2E_BASE_URL`
  *   too, so the password reset links it mails point at the preview origin (E2E-01). Both ports must be free: a server
  *   already listening there may have been started with other settings, and the database must not be recreated under it.
+ *   The launcher sets up everything else the same way as for `npm run e2e`: a new, temporary attachment store removed
+ *   when it stops (D-076 — stopping it below with SIGTERM lets it do that), the due-date reminder job off (D-074).
  * - `E2E_STACK=e2e` tells globalSetup/globalTeardown that the external base URL is this E2E stack: they run the same
  *   isolation checks as the default run — before the tests, a session made on the E2E API is the one the preview
  *   origin's `/api` sees and its account is a row of `taskflow_e2e`; after them, none of the run's accounts is in the

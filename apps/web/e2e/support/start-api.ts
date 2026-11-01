@@ -15,6 +15,14 @@
  *   and a later `./gradlew build`/`clean` cannot pull the jar out from under the running server.
  * - Rate limits stay **on** with raised limits (D-047 defaults are for real users; one E2E machine registers dozens of
  *   users from one IP). Values already set in the environment win.
+ * - **Attachments go to a store of this launch (D-076)**: a new, empty directory `<os tmp>/taskflow-e2e/attachments-*`
+ *   is the API's `TASKFLOW_STORAGE_DIR` — never the development path (`./data/attachments`) or anything in the
+ *   repository — and it is removed when the launcher stops (after the JVM has exited). A store left behind by a launcher
+ *   that was killed is removed at the next start, once port 8091 is known to be free. Its path is in
+ *   `<os tmp>/taskflow-e2e/attachment-store.json` while the launcher runs, so globalTeardown can say what the run stored.
+ * - **The due-date reminder job is off (D-074)**: on, it would add `TASK_DUE_SOON`/`TASK_OVERDUE` notifications in the
+ *   middle of a run (a minute after start) to any assigned task due within three days, and the header badge would count
+ *   them. Its own rules are proven by integration tests that call the service directly (testing-strategy E-14).
  * - The database and Mailpit are not started here: `docker compose up -d --wait` (repository root) comes first.
  *
  * Environment:
@@ -32,16 +40,19 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // ── The E2E stack (D-058) ─────────────────────────────────────────────────────────────────────────────────────────
@@ -68,7 +79,9 @@ const COMPOSE_FILE = join(REPOSITORY_ROOT, 'docker-compose.yml');
 
 const JAVA_MAJOR = 21;
 const API_DIR = join(REPOSITORY_ROOT, 'apps', 'api');
-const WORK_DIR = join(tmpdir(), 'taskflow-e2e');
+/** The launcher's own directory: the jar copy, the log, and the attachment store of the running launch. */
+export const E2E_WORK_DIR = join(tmpdir(), 'taskflow-e2e');
+const WORK_DIR = E2E_WORK_DIR;
 const LOG_TAIL_LINES = 60;
 
 /**
@@ -202,6 +215,117 @@ export function queryDatabase(database: typeof E2E_DATABASE | typeof DEVELOPMENT
     );
   }
   return result.stdout.split('\n').filter((line) => line !== '');
+}
+
+// ── The attachment store of a launch (D-076) ──────────────────────────────────────────────────────────────────────
+
+/** `mkdtemp` adds six letters or digits to this prefix. */
+const ATTACHMENT_STORE_PREFIX = 'attachments-';
+const ATTACHMENT_STORE_PATTERN = /^attachments-[A-Za-z0-9]{6}$/;
+/** Names the store of the launch that is running (`{ "dir": …, "pid": … }`); removed with the store. */
+export const ATTACHMENT_STORE_MARKER = join(WORK_DIR, 'attachment-store.json');
+
+/**
+ * The directory, but only if it is an attachment store of a launch: `attachments-XXXXXX` directly inside the launcher's
+ * own directory — the guard in front of the recursive removal. The development store, the repository, a parent
+ * directory or anything nested is refused.
+ */
+export function requireAttachmentStore(directory: string): string {
+  const absolute = resolve(directory);
+  if (dirname(absolute) !== resolve(WORK_DIR) || !ATTACHMENT_STORE_PATTERN.test(basename(absolute))) {
+    throw new Error(
+      `refusing to remove ${JSON.stringify(directory)}: only an attachment store of a launch ` +
+        `(${join(WORK_DIR, `${ATTACHMENT_STORE_PREFIX}XXXXXX`)}) is removed`,
+    );
+  }
+  return absolute;
+}
+
+/** Regular files under a directory, at any depth (the server keeps `<aa>/<bb>/<id>` and a `.staging` area). */
+export function countFiles(directory: string): number {
+  if (!existsSync(directory)) {
+    return 0;
+  }
+  let count = 0;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      count += countFiles(path);
+    } else if (entry.isFile()) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Removes a store (and its marker when it names that store); resolves the number of files it held. */
+export function removeAttachmentStore(directory: string): number {
+  const store = requireAttachmentStore(directory);
+  const files = countFiles(store);
+  rmSync(store, { recursive: true, force: true });
+  try {
+    const marker = JSON.parse(readFileSync(ATTACHMENT_STORE_MARKER, 'utf8')) as { dir?: string };
+    if (marker.dir === store) {
+      rmSync(ATTACHMENT_STORE_MARKER, { force: true });
+    }
+  } catch {
+    // no marker, or another launch's
+  }
+  return files;
+}
+
+/** The store named by the marker — the running launch's — or null. */
+export function currentAttachmentStore(): string | null {
+  try {
+    const { dir } = JSON.parse(readFileSync(ATTACHMENT_STORE_MARKER, 'utf8')) as { dir?: unknown };
+    return typeof dir === 'string' ? requireAttachmentStore(dir) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a process with this id is alive (signal 0 only checks). */
+function processIsAlive(pid: unknown): boolean {
+  if (typeof pid !== 'number') {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Removes stores of launches that did not stop on their own (killed). Only called while port 8091 is free; the store
+ * the marker names is kept while its launcher is alive (one still building its jar has not taken the port yet).
+ */
+function removeLeftoverStores(): void {
+  if (!existsSync(WORK_DIR)) {
+    return;
+  }
+  let running: string | null = null;
+  try {
+    const marker = JSON.parse(readFileSync(ATTACHMENT_STORE_MARKER, 'utf8')) as { dir?: string; pid?: unknown };
+    running = processIsAlive(marker.pid) && typeof marker.dir === 'string' ? marker.dir : null;
+  } catch {
+    // no marker
+  }
+  for (const entry of readdirSync(WORK_DIR, { withFileTypes: true })) {
+    if (entry.isDirectory() && ATTACHMENT_STORE_PATTERN.test(entry.name) && join(WORK_DIR, entry.name) !== running) {
+      const files = removeAttachmentStore(join(WORK_DIR, entry.name));
+      log(`removed the attachment store of an earlier launch that did not stop on its own: ${entry.name} (${files} files)`);
+    }
+  }
+}
+
+/** A new, empty store for this launch, named in the marker. */
+function newAttachmentStore(): string {
+  mkdirSync(WORK_DIR, { recursive: true });
+  const store = requireAttachmentStore(mkdtempSync(join(WORK_DIR, ATTACHMENT_STORE_PREFIX)));
+  writeFileSync(ATTACHMENT_STORE_MARKER, `${JSON.stringify({ dir: store, pid: process.pid })}\n`);
+  return store;
 }
 
 /** Resolves when nothing accepts connections on the port (IPv4 and IPv6 loopback). */
@@ -410,6 +534,19 @@ async function main(): Promise<void> {
   mkdirSync(dirname(logFile), { recursive: true });
   const output = openSync(logFile, 'w');
 
+  // Port 8091 is free, so no launcher is running: any store still here belongs to one that was killed.
+  removeLeftoverStores();
+  const store = newAttachmentStore();
+  /** Runs once, whatever ends the launch: the store goes with it (D-076). */
+  let storeRemoved = false;
+  const removeStore = () => {
+    if (!storeRemoved) {
+      storeRemoved = true;
+      const files = removeAttachmentStore(store);
+      log(`attachment store removed: ${store} (${files} files)`);
+    }
+  };
+
   // Reset links point at the web origin under test (D-044 — the API's own default is the development web 5173).
   const webOrigin = process.env['E2E_BASE_URL'] ?? E2E_WEB_ORIGIN;
   const env: NodeJS.ProcessEnv = {
@@ -419,6 +556,10 @@ async function main(): Promise<void> {
     // Never taken from the environment: a development value here would put E2E data into the development stack.
     SERVER_PORT: String(E2E_API_PORT),
     TASKFLOW_DB_NAME: E2E_DATABASE,
+    // D-076: this launch's own, empty attachment store — not the development path, not the repository.
+    TASKFLOW_STORAGE_DIR: store,
+    // D-074: no due-date notifications appearing in the middle of a run (the job is proven by integration tests).
+    TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED: 'false',
   };
   log(`JDK ${JAVA_MAJOR} from ${source}: ${java}`);
   log(`jar: ${jar}`);
@@ -428,9 +569,13 @@ async function main(): Promise<void> {
       `(${env['TASKFLOW_DB_HOST'] ?? 'localhost'}:${env['TASKFLOW_DB_PORT'] ?? '3306'}) ` +
       `TASKFLOW_APP_BASE_URL=${env['TASKFLOW_APP_BASE_URL'] ?? ''}`,
   );
+  log(
+    `TASKFLOW_STORAGE_DIR=${env['TASKFLOW_STORAGE_DIR'] ?? ''} ` +
+      `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=${env['TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED'] ?? ''}`,
+  );
 
   const child = spawn(java, ['-jar', jar], {
-    // Relative paths the API writes to (TASKFLOW_STORAGE_DIR=./data/attachments by default) stay out of the repository.
+    // Relative paths the API might write to stay out of the repository.
     cwd: WORK_DIR,
     env,
     stdio: ['ignore', output, output],
@@ -445,8 +590,13 @@ async function main(): Promise<void> {
       child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal);
     });
   }
-  child.on('error', (error) => fail(`could not start ${java}: ${error.message}`));
+  child.on('error', (error) => {
+    removeStore();
+    fail(`could not start ${java}: ${error.message}`);
+  });
   child.on('exit', (code, signal) => {
+    // The JVM is gone: nothing writes into the store any more.
+    removeStore();
     if (!stopping) {
       log(`the API exited unexpectedly (${signal ?? `exit ${code}`}). Last ${LOG_TAIL_LINES} log lines:`);
       process.stderr.write(`${logTail(logFile)}\n`);

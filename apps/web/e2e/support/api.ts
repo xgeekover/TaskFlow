@@ -35,6 +35,14 @@ export type WorkflowTransitionConfig = components['schemas']['WorkflowTransition
 export type TaskDependency = components['schemas']['TaskDependency'];
 export type TaskDependencyList = components['schemas']['TaskDependencyList'];
 export type Milestone = components['schemas']['Milestone'];
+export type Comment = components['schemas']['Comment'];
+export type CommentThread = components['schemas']['CommentThread'];
+export type CommentThreadPage = components['schemas']['CommentThreadPage'];
+export type Attachment = components['schemas']['Attachment'];
+export type Notification = components['schemas']['Notification'];
+export type NotificationPage = components['schemas']['NotificationPage'];
+export type TaskActivity = components['schemas']['TaskActivity'];
+export type TaskActivityPage = components['schemas']['TaskActivityPage'];
 
 const API = '/api/v1';
 
@@ -386,5 +394,96 @@ export async function milestoneTaskIds(
     `/projects/${projectId}/tasks?milestoneId=${milestoneId}&size=100`,
   );
   return page.items.map((task) => task.id).sort();
+}
+
+// ── Phase 6: comments, attachments, notifications, activity history ─────────────────────────────────────────────
+
+/** A file of a multipart part: its name, the part's Content-Type (the server ignores it — D-050) and its bytes. */
+export interface UploadPart {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+/**
+ * A `multipart/form-data` upload with one `file` part (contract `uploadTaskAttachment`, `uploadCommentAttachment`) —
+ * the CSRF token in the header only, like the app (D-012a), retried once on 403 `CSRF_INVALID`. The response whatever
+ * its status.
+ */
+async function upload(request: APIRequestContext, path: string, file: UploadPart): Promise<APIResponse> {
+  const send = async () =>
+    request.post(`${API}${path}`, { headers: await csrfHeaders(request), multipart: { file } });
+  let response = await send();
+  if (response.status() === 403 && (await problemCode(response)) === 'CSRF_INVALID') {
+    response = await send();
+  }
+  return response;
+}
+
+/** Uploads a file to `/tasks/{id}/attachments` or `/comments/{id}/attachments`; resolves the stored attachment. */
+export async function uploadAttachment(request: APIRequestContext, path: string, file: UploadPart): Promise<Attachment> {
+  const response = await upload(request, path, file);
+  if (response.status() !== 201) {
+    throw await failure(response, `POST ${path} (multipart)`, 201);
+  }
+  return (await response.json()) as Attachment;
+}
+
+/** An upload that is expected to be refused; resolves the problem body for the given status. */
+export async function uploadProblem(
+  request: APIRequestContext,
+  path: string,
+  file: UploadPart,
+  expected: number,
+): Promise<Problem> {
+  const response = await upload(request, path, file);
+  if (response.status() !== expected) {
+    throw await failure(response, `POST ${path} (multipart)`, expected);
+  }
+  return (await response.json()) as Problem;
+}
+
+/** One page of a task's comment threads, oldest first, each with all its replies (contract `listComments`). */
+export async function taskComments(request: APIRequestContext, taskId: string): Promise<CommentThreadPage> {
+  return apiGet<CommentThreadPage>(request, `/tasks/${taskId}/comments?size=100`);
+}
+
+/** A comment, or with `parentCommentId` a reply (contract `createComment` — the author is the session's user). */
+export async function createComment(
+  request: APIRequestContext,
+  taskId: string,
+  body: string,
+  parentCommentId?: string,
+): Promise<Comment> {
+  return apiPost<Comment>(request, `/tasks/${taskId}/comments`, { body, ...(parentCommentId ? { parentCommentId } : {}) }, 201);
+}
+
+/** Every attachment of a task that is not deleted, its comments' included, newest first (`listTaskAttachments`). */
+export async function taskAttachments(request: APIRequestContext, taskId: string): Promise<Attachment[]> {
+  return (await apiGet<components['schemas']['AttachmentList']>(request, `/tasks/${taskId}/attachments`)).items;
+}
+
+/** The bytes endpoints of an attachment, as the browser asks for them (same origin, the session's cookie). */
+export function attachmentBytesPath(attachmentId: string, kind: 'preview' | 'download'): string {
+  return `${API}/attachments/${attachmentId}/${kind}`;
+}
+
+/** My notifications, newest first (contract `listNotifications` — `createdAt desc, id desc`). */
+export async function notifications(
+  request: APIRequestContext,
+  { unreadOnly = false }: { unreadOnly?: boolean } = {},
+): Promise<Notification[]> {
+  const query = unreadOnly ? '&unreadOnly=true' : '';
+  return (await apiGet<NotificationPage>(request, `/notifications?size=100${query}`)).items;
+}
+
+/** The number the header badge shows (contract `getUnreadNotificationCount`). */
+export async function unreadNotificationCount(request: APIRequestContext): Promise<number> {
+  return (await apiGet<components['schemas']['UnreadNotificationCount']>(request, '/notifications/unread-count')).count;
+}
+
+/** A task's history, newest first (contract `listTaskActivities`). */
+export async function taskActivities(request: APIRequestContext, taskId: string): Promise<TaskActivity[]> {
+  return (await apiGet<TaskActivityPage>(request, `/tasks/${taskId}/activities?size=100`)).items;
 }
 
