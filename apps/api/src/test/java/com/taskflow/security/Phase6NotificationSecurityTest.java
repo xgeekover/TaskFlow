@@ -198,7 +198,8 @@ class Phase6NotificationSecurityTest extends IntegrationTest {
                     .isZero();
             Map<String, Object> absent = NotificationApi.markRead(lost, UUID.randomUUID().toString())
                     .problemWithoutTraceAndInstance();
-            softly.assertThat(NotificationApi.markRead(lost, hidden).problemWithoutTraceAndInstance())
+            ApiResponse hiddenRead = NotificationApi.markRead(lost, hidden);
+            softly.assertThat(hiddenRead.code() == null ? Map.of() : hiddenRead.problemWithoutTraceAndInstance())
                     .as("%s — 숨은 알림 읽음 = 없는 알림", lost.displayName()).isEqualTo(absent);
             softly.assertThat(NotificationApi.markAllRead(lost).status()).isEqualTo(204);
             softly.assertThat(readAt(hidden)).as("%s — 모두 읽음도 숨은 알림은 건드리지 않는다", lost.displayName()).isNull();
