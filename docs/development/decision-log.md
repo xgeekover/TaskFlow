@@ -286,6 +286,14 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-075 · Phase 6 프런트 협업(P6-T04) 중 확정한 것 · Accepted · 2026-11-02
+- **업로드는 XHR**(`src/api/upload.ts`): fetch 는 업로드 진행률을 주지 않는다. 기존 클라이언트와 같은 규칙 — 상대 경로 `/api/v1` 만, CSRF 토큰은 `X-XSRF-TOKEN` **헤더로만**(본문 `_csrf` 없음 — D-012a), 쿠키에 토큰이 없으면 먼저 받고 403 `CSRF_INVALID` 면 새 토큰으로 **한 번만** 다시 보낸다, 401 은 전역 처리로 로그인 화면. 취소는 `abort`.
+- **형식 판정은 서버만**: 파일 선택에 `accept` 를 두지 않는다(`.html`·`.svg` 도 서버 415 까지 가서 안내를 받는다). 크기는 20MB(20 × 1024 × 1024 바이트)를 넘으면 보내기 전에 413 과 같은 문구로 막는다(판정은 여전히 서버 — 화면은 편의). 413 은 응답이 problem 형식이 아니어도(프록시의 HTML) 상태 코드로 판단한다.
+- **화면 상태는 URL 에**: Task 상세 `tab=activity`·`commentPage`·`activityPage`, 알림 `page`·`unreadOnly`. 새 댓글은 그 글이 들어간 마지막 페이지로 옮겨 초점을 준다. 삭제 자리표시는 작성자·시각 없이 "삭제된 댓글입니다."만. 첨부 목록은 Task 첨부와 댓글 첨부를 함께 — 댓글 것은 "댓글 첨부"로 표시.
+- **폴링은 알림 배지만**(60초, 숨은 탭에서 멈춤, 다시 보이면 즉시 조회 — ADR-006 §3.3): Task 상세 댓글의 30초 폴링은 ADR-006 에서 아직 Proposed 라 넣지 않았다.
+- 활동 이력은 `USER` 가 아닌 원인만 따로 한 줄로 표시하고, 참여자 교체 뒤에도 다시 불러온다. 읽지 않은 알림은 배경색 대신 왼쪽 막대 + "읽지 않음" 텍스트(연한 배경에서 링크 대비 여유가 없었다).
+- **남긴 위험**: 실제 백엔드 연동(multipart·`Content-Disposition` 파일 이름·미리보기 헤더)은 E2E(P6-T05)에서 처음 확인한다. 서버가 본문을 다 읽기 전에 413 으로 연결을 끊으면 브라우저가 네트워크 오류로 보고할 수 있다(20MB 사전 거부가 대부분 먼저 막는다). Mantine 토스트 닫기 버튼에 접근 이름이 없다(원래부터 — Phase 8). 주 메뉴의 "알림" 링크와 헤더 배지가 같은 이름이다. 댓글·첨부·활동 이력 키가 Task 상세 키 아래라 Task 를 저장할 때마다 함께 다시 받는다(D-064 규칙대로 — 비용 수용).
+
 ## D-074 · Phase 6 백엔드 notification·활동 이력(P6-T03) 중 확정한 것 · Accepted · 2026-11-01
 - **`TaskAssigneeChanged(taskId, projectId, previousAssigneeId, newAssigneeId, actorId, taskVersion, activityId)`**: overview 의 6필드에 dedupe 재료 `activityId` 를 더했다. 발행 지점 = 배정 활동 이력 행 **직후**(생성의 담당자 지정 — `CREATED` 행, `updateTask` 의 담당자 변경 — `ASSIGNEE` 행)이고, 구성원 제거·VIEWER 강등의 해제도 `newAssigneeId = null` 로 발행한다(담당자가 바뀐 모든 쓰기에서 같은 사실 — 리스너가 거른다). 뒤 항목의 이력 쓰기가 실패하면 알림도 함께 롤백된다(E-17 두 방향 확인).
 - **task 공개 API `TaskNotificationQueries`**(D-064 의 milestone 선례): `references(taskIds)`(Task·프로젝트 요약), `audience(projectId, taskId)`(담당자 + 참여자), `dueCandidates(…)`(마감 작업 후보 — 담당자 시간대의 오늘, `TaskPolicies` 의 임박·지연 판정, `dueSoonDays` 는 대시보드와 같은 설정).
@@ -656,6 +664,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-02 | D-075(P6-T04 프런트 협업 — XHR 업로드·CSRF 헤더 1회 재시도, 형식은 서버만·20MB 사전 거부, URL 상태, 폴링은 알림 배지만, 남긴 위험) | Queen |
 | 2026-11-01 | D-074(P6-T03 notification·활동 이력 — `TaskAssigneeChanged` 필드·발행 지점, `TaskNotificationQueries`, 읽음 처리는 보이는 알림만, 응답 표현, 삽입 수 세기, 스케줄 스위치·테스트에서 끔·E2E 주의) | Queen |
 | 2026-11-01 | D-073(Phase 6 계획 — attachment → collaboration → notification 분할, `CommentCreated` 이음매, attachment → task 공개 API, ADR-008 Proposed 확정(자체 판별·저장 키·임시 파일, 치수 상한은 MVP 제외), contentType 매개변수 없음, multipart 오류, 알림 dedupe 키·작업 주기) · D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시 | Queen |
 | 2026-11-01 | D-072(Phase 5 게이트 — 받아들인 것·미룬 것: 순환 판정 문턱 32 유지, 응답 압축 Phase 8, 구성원 추가 대상 행 잠금 유지, 화면이 먼저 막는 오류 문구, 접근성 잔여·대량 렌더 미측정) | Queen |
