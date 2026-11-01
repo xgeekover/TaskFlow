@@ -1,6 +1,7 @@
 package com.taskflow.security;
 
 import static com.taskflow.support.api.AttachmentApi.attachmentPath;
+import static com.taskflow.support.api.AttachmentApi.commentAttachmentsPath;
 import static com.taskflow.support.api.AttachmentApi.downloadPath;
 import static com.taskflow.support.api.AttachmentApi.previewPath;
 import static com.taskflow.support.api.AttachmentApi.taskAttachmentsPath;
@@ -12,6 +13,7 @@ import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Binary;
 import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.Client;
+import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.NotificationApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
@@ -52,8 +54,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
- * P6-T06 — 첨부 5 오퍼레이션의 권한 매트릭스와 접근 회수(테스트 전략 §6.2 M-26 ~ M-29·M-32·M-33, TS-10 — M-30·M-31 의 댓글 첨부 업로드는
- * collaboration 이 들어온 뒤 2단계). 구현 작업자의 {@code attachment.*IntegrationTest} 는 믿지 않고 빈 열(참여자 VIEWER·워크스페이스
+ * P6-T06 — 첨부 6 오퍼레이션의 권한 매트릭스와 접근 회수(테스트 전략 §6.2 M-26 ~ M-33, TS-10). 댓글 첨부 업로드
+ * {@code uploadCommentAttachment}(M-30·M-31)는 collaboration 이 들어온 뒤(2단계) 넣었다: 작성자만 — VIEWER 작성자 허용, MANAGER·암묵 MANAGER
+ * 도 남의 댓글은 403, 판정 순서 D-076·D-077 — 작성자가 아니면 403 이 삭제·보관 409 보다 먼저. 구현 작업자의 {@code attachment.*IntegrationTest} 는 믿지 않고 빈 열(참여자 VIEWER·워크스페이스
  * ADMIN/OWNER 의 암묵적 MANAGER·<b>프로젝트에서 제거된 이전 업로더</b>·<b>워크스페이스에서 제거된 이전 업로더</b>·강등된 워크스페이스 ADMIN)과
  * HEAD·OPTIONS·저장 위치 비노출을 쳤다.
  *
@@ -85,6 +88,9 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
     private RegisteredUser departed;
     private String leaverOwn;
     private String departedOwn;
+    /** 접근을 잃기 전에 그 사람이 쓴 댓글(M-30 의 접근 회수 칸). */
+    private String leaverComment;
+    private String departedComment;
 
     @BeforeAll
     void createWorld() {
@@ -96,6 +102,10 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
                 "secret-떠난.png", Samples.png());
         departedOwn = AttachmentApi.uploadToTask(departed, TaskApi.createTask(departed, world.project, "secret-나간 이의 업무"),
                 "secret-나간.png", Samples.png());
+        leaverComment = CommentApi.createComment(leaver, TaskApi.createTask(leaver, world.project, "secret-떠난 이의 댓글 업무"),
+                "secret-떠난 이의 댓글");
+        departedComment = CommentApi.createComment(departed, TaskApi.createTask(departed, world.project,
+                "secret-나간 이의 댓글 업무"), "secret-나간 이의 댓글");
         world.manager.browser().delete("/api/v1/projects/" + world.project + "/members/" + leaver.id()).expectStatus(204);
         world.owner.browser().delete("/api/v1/workspaces/" + world.w1 + "/members/" + departed.id()).expectStatus(204);
     }
@@ -104,12 +114,20 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
 
     /**
      * 셀의 대상 — {@code task}(경로 Task), {@code attachment}(경로 첨부), {@code actor}(그 칸의 행위자를 새 사용자로 바꿀 때 — M-32 VIEWER 칸:
-     * MEMBER 로 올린 뒤 VIEWER 로 강등된 업로더, 아니면 null).
+     * MEMBER 로 올린 뒤 VIEWER 로 강등된 업로더, 아니면 null), {@code comment}(경로 댓글 — 댓글 첨부 업로드 행).
      */
-    private record Target(String task, String attachment, RegisteredUser actor) {
+    private record Target(String task, String attachment, RegisteredUser actor, String comment) {
 
         Target(String task, String attachment) {
-            this(task, attachment, null);
+            this(task, attachment, null, null);
+        }
+
+        Target(String task, String attachment, RegisteredUser actor) {
+            this(task, attachment, actor, null);
+        }
+
+        static Target comment(String task, String comment) {
+            return new Target(task, null, null, comment);
         }
     }
 
@@ -173,7 +191,28 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
                 new Row("deleteAttachment", "M-33 남의 것", this::othersAttachment, Target::attachment,
                         (client, id) -> Outcome.of(AttachmentApi.delete(client, id)), true, othersDeletion(),
                         Map.of(Who.VIEWER, "ACCESS_DENIED", Who.PARTICIPANT_VIEWER, "ACCESS_DENIED", Who.MEMBER,
-                                "ACCESS_DENIED")));
+                                "ACCESS_DENIED")),
+                // M-30 — 자기 댓글에 첨부(작성자만 — VIEWER 작성자 포함, D-044). 접근을 잃은 이전 작성자는 자기 댓글이어도 404(§6.2 각주 ²)
+                new Row("uploadCommentAttachment", "M-30 본인 댓글", this::ownComment, Target::comment,
+                        this::uploadToComment, true, ownCommentUpload(), Map.of()),
+                // M-31 — 남의 댓글에 첨부(MANAGER·암묵 MANAGER 도 403 — D-044)
+                new Row("uploadCommentAttachment", "M-31 남의 댓글", this::othersComment, Target::comment,
+                        this::uploadToComment, true, readers(403), Map.of()),
+                // D-076·D-077 판정 순서 — 삭제된 자기 댓글: 작성자 409 COMMENT_DELETED, 읽을 수 없는 사람 404(= 무작위)
+                new Row("uploadCommentAttachment", "D-077 삭제된 본인 댓글", who -> deletedComment(who, true),
+                        Target::comment, this::uploadToComment, true, authorsOnly(409), authorCodes("COMMENT_DELETED")),
+                // 같은 순서 — 삭제된 남의 댓글: 작성자가 아니면 403 이 삭제 409 보다 먼저(삭제 여부를 보기 전)
+                new Row("uploadCommentAttachment", "D-077 삭제된 남의 댓글", who -> deletedComment(who, false),
+                        Target::comment, this::uploadToComment, true, readers(403), Map.of()),
+                // 같은 순서 — 보관된 Task 의 자기 댓글: 작성자 409 TASK_ARCHIVED(D-018)
+                new Row("uploadCommentAttachment", "D-077 보관 Task 의 본인 댓글", this::archivedTaskOwnComment,
+                        Target::comment, this::uploadToComment, true, authorsOnly(409), authorCodes("TASK_ARCHIVED")));
+    }
+
+    /** 댓글 첨부 업로드 한 번(파트 이름 {@code file}, PNG). */
+    private Outcome uploadToComment(Client client, String commentId) {
+        return Outcome.of(AttachmentApi.upload(client, commentAttachmentsPath(commentId), "secret-댓글 첨부.png",
+                Samples.png()));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -203,7 +242,7 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
                             .isEqualTo(random.problem());
                 }
                 case 403 -> softly.assertThat(outcome.code()).as(label).isEqualTo("ACCESS_DENIED");
-                case 422 -> softly.assertThat(outcome.code()).as(label).isEqualTo(row.codes().get(who));
+                case 409, 422 -> softly.assertThat(outcome.code()).as(label).isEqualTo(row.codes().get(who));
                 default -> softly.assertThat(outcome.code()).as("%s — 성공 응답", label).isNull();
             }
             if (row.operationId().equals("listTaskAttachments") && expected == 200) {
@@ -227,7 +266,7 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
         softly.assertAll();
     }
 
-    /** 매트릭스가 Phase 6 의 구현된 첨부 오퍼레이션을 빠짐없이 덮는다(2단계의 {@code uploadCommentAttachment} 는 아직 planned). */
+    /** 매트릭스가 Phase 6 의 구현된 첨부 오퍼레이션을 빠짐없이 덮는다({@code uploadCommentAttachment} 포함 — P6-T02 2단계에서 implemented). */
     @Test
     void theMatrixCoversEveryImplementedAttachmentOperation() {
         Set<String> covered = rows().map(Row::operationId).collect(Collectors.toCollection(TreeSet::new));
@@ -459,6 +498,36 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
         return cells;
     }
 
+    /** 댓글을 쓸 수 있는 칸(작성자 칸) — VIEWER 도 댓글을 쓴다(D-013). */
+    private static final List<Who> AUTHORS = List.of(Who.VIEWER, Who.PARTICIPANT_VIEWER, Who.MEMBER, Who.MANAGER,
+            Who.WS_ADMIN, Who.WS_OWNER);
+
+    /** M-30 — 작성자는 지금 VIEWER 여도 201(D-044), 접근을 잃은 이전 작성자는 자기 댓글이어도 404. OTHER·NONMEM 은 해당 없음(쓴 적이 없다). */
+    private static Map<Who, Integer> ownCommentUpload() {
+        Map<Who, Integer> cells = new EnumMap<>(Who.class);
+        cells.put(Who.ANON, 401);
+        cells.put(Who.REMOVED, 404);
+        cells.put(Who.LEFT_WORKSPACE, 404);
+        AUTHORS.forEach(who -> cells.put(who, 201));
+        return cells;
+    }
+
+    /** 작성자 칸이 {@code authorStatus}, 읽을 수 없는 칸 404, 익명 401. */
+    private static Map<Who, Integer> authorsOnly(int authorStatus) {
+        Map<Who, Integer> cells = new EnumMap<>(Who.class);
+        cells.put(Who.ANON, 401);
+        cells.put(Who.OTHER, 404);
+        cells.put(Who.NONMEM, 404);
+        AUTHORS.forEach(who -> cells.put(who, authorStatus));
+        return cells;
+    }
+
+    private static Map<Who, String> authorCodes(String code) {
+        Map<Who, String> codes = new EnumMap<>(Who.class);
+        AUTHORS.forEach(who -> codes.put(who, code));
+        return codes;
+    }
+
     /** M-33 — 읽는 사람 중 MANAGER(암묵 포함)만 204. */
     private static Map<Who, Integer> othersDeletion() {
         Map<Who, Integer> cells = readers(403);
@@ -525,6 +594,48 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
         };
     }
 
+    /** 그 칸의 행위자 자신(작성자 칸) — 익명·읽을 수 없는 칸은 대신 member 가 쓴다(그 칸은 어차피 401·404). */
+    private RegisteredUser authorFor(Who who) {
+        return who == Who.ANON || STRANGERS.contains(who) ? world.member
+                : world.user(SecurityWorld.Actor.valueOf(who.name()));
+    }
+
+    /** M-30 의 대상 — 그 칸의 행위자가 쓴 댓글(접근을 잃은 칸은 접근을 잃기 전에 쓴 것). */
+    private Target ownComment(Who who) {
+        return switch (who) {
+            case REMOVED -> Target.comment(null, leaverComment);
+            case LEFT_WORKSPACE -> Target.comment(null, departedComment);
+            default -> {
+                String task = task(who, "댓글 첨부");
+                yield Target.comment(task, CommentApi.createComment(authorFor(who), task, "secret-본인 댓글"));
+            }
+        };
+    }
+
+    /** M-31 의 대상 — 남이 쓴 댓글(MEMBER 칸은 MANAGER 가, 나머지는 MEMBER 가). */
+    private Target othersComment(Who who) {
+        String task = task(who, "남의 댓글");
+        RegisteredUser author = who == Who.MEMBER ? world.manager : world.member;
+        return Target.comment(task, CommentApi.createComment(author, task, "secret-남의 댓글"));
+    }
+
+    /** 작성자가 지운 댓글 — {@code own} 이면 그 칸의 행위자가 쓴 것, 아니면 남이 쓴 것. */
+    private Target deletedComment(Who who, boolean own) {
+        String task = task(who, "삭제된 댓글");
+        RegisteredUser author = own ? authorFor(who) : who == Who.MEMBER ? world.manager : world.member;
+        String comment = CommentApi.createComment(author, task, "secret-지울 댓글");
+        CommentApi.delete(author, comment, 0).expectStatus(204);
+        return Target.comment(task, comment);
+    }
+
+    /** 그 칸의 행위자가 쓴 댓글이 있는 Task 를 보관한다. */
+    private Target archivedTaskOwnComment(Who who) {
+        String task = task(who, "보관될 업무");
+        String comment = CommentApi.createComment(authorFor(who), task, "secret-보관 전 댓글");
+        TaskApi.archive(world.member, task).expectStatus(200);
+        return Target.comment(task, comment);
+    }
+
     private Target othersAttachment(Who who) {
         String task = task(who, "남의 것 삭제");
         RegisteredUser uploader = who == Who.MEMBER ? world.manager : world.member;
@@ -554,8 +665,11 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
 
     private Snapshot snapshot(Target target) {
         String task = target.task() != null ? target.task()
-                : jdbc.sql("SELECT task_id FROM attachments WHERE id = ?").param(target.attachment()).query(String.class)
-                        .single();
+                : target.attachment() != null
+                        ? jdbc.sql("SELECT task_id FROM attachments WHERE id = ?").param(target.attachment())
+                                .query(String.class).single()
+                        : jdbc.sql("SELECT task_id FROM task_comments WHERE id = ?").param(target.comment())
+                                .query(String.class).single();
         List<String> rows = jdbc.sql("SELECT CONCAT(id, ':', COALESCE(CAST(deleted_at AS CHAR), 'active'))"
                         + " FROM attachments WHERE task_id = ? ORDER BY id")
                 .param(task).query(String.class).list();
