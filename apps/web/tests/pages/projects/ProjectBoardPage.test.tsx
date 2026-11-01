@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -137,6 +137,17 @@ function dragCard(title: string, from: string, to: string, { release = true }: {
     fireEvent.pointerUp(item, { ...MOUSE, clientX: 40, clientY: 14 });
   }
   return item;
+}
+
+/**
+ * That a gesture sent no status change. A move goes out only after its optimistic step (asynchronous), so the check
+ * waits for anything that was started by mistake to reach the server first.
+ */
+async function expectNoMove(api: { callsTo: (method: 'PATCH', path: string) => unknown[] }) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
 }
 
 /** Choose a status from a card's menu with the pointer. */
@@ -494,8 +505,7 @@ describe('dragging cards (FR-063, D-067)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.pointerUp(item, { ...MOUSE, clientX: 40, clientY: 14 });
 
-    await waitFor(() => expect(screen.queryByText("'진행 중'으로 이동했습니다")).not.toBeInTheDocument());
-    expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
+    await expectNoMove(api);
     expect(card('할 일', '로그인 화면 설계')).toBeInTheDocument();
   });
 
@@ -509,7 +519,7 @@ describe('dragging cards (FR-063, D-067)', () => {
     fireEvent.pointerUp(item, { ...MOUSE, clientX: 12, clientY: 11 });
     dragCard('로그인 화면 설계', '할 일', '할 일');
 
-    expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
+    await expectNoMove(api);
   });
 
   it('does not start a drag from the card link or its menu button: they keep their clicks and keys', async () => {
@@ -526,7 +536,7 @@ describe('dragging cards (FR-063, D-067)', () => {
       fireEvent.pointerUp(item, { ...MOUSE, clientX: 60, clientY: 10 });
     }
 
-    expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
+    await expectNoMove(api);
     expect(card('할 일', '로그인 화면 설계')).toBeInTheDocument();
   });
 
@@ -535,7 +545,7 @@ describe('dragging cards (FR-063, D-067)', () => {
 
     dragCard('로그인 화면 설계', '할 일', '진행 중');
 
-    expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
+    await expectNoMove(api);
     expect(card('할 일', '로그인 화면 설계')).toBeInTheDocument();
   });
 
@@ -549,7 +559,7 @@ describe('dragging cards (FR-063, D-067)', () => {
     fireEvent.pointerMove(item, { ...touch, clientX: 60, clientY: 10 });
     fireEvent.pointerUp(item, { ...touch, clientX: 60, clientY: 10 });
 
-    expect(api.callsTo('PATCH', '/tasks/:taskId/status')).toHaveLength(0);
+    await expectNoMove(api);
   });
 });
 
