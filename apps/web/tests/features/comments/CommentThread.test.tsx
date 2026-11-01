@@ -6,7 +6,15 @@ import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
-import { comment, installCollaboration, KIM, LEE, ME } from '../../support/fake-collaboration';
+import {
+  attachment,
+  comment,
+  installCollaboration,
+  KIM,
+  LEE,
+  ME,
+  REPLY_PREVIEW_SIZE,
+} from '../../support/fake-collaboration';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   meAsProjectMember,
@@ -17,23 +25,39 @@ import {
   TASK_ID,
   teamWorkspace,
   transitionConfig,
+  USER,
   workflowStatuses,
 } from '../../support/fixtures';
 import { normalizeSpaces, renderRoute } from '../../test-utils';
 
+type Attachment = components['schemas']['Attachment'];
 type Comment = components['schemas']['Comment'];
+type CurrentUser = components['schemas']['CurrentUser'];
 type ProjectRole = components['schemas']['ProjectRole'];
+type UserSummary = components['schemas']['UserSummary'];
 
 interface Setup {
   role?: ProjectRole;
   archived?: boolean;
   projectArchived?: boolean;
   comments?: Comment[];
+  /** Files of the task and its comments (each comment shows its own). */
+  attachments?: Attachment[];
   path?: string;
+  /** The signed-in user (an English account to see the screen in English). */
+  user?: CurrentUser;
 }
 
-async function openTask({ role = 'MANAGER', archived = false, projectArchived = false, comments = [], path }: Setup = {}) {
-  const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+async function openTask({
+  role = 'MANAGER',
+  archived = false,
+  projectArchived = false,
+  comments = [],
+  attachments = [],
+  path,
+  user = USER,
+}: Setup = {}) {
+  const api = installFakeApi({ user, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on(
     'GET',
     '/tasks/:taskId',
@@ -45,7 +69,7 @@ async function openTask({ role = 'MANAGER', archived = false, projectArchived = 
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
   api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
   api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig()));
-  const server = installCollaboration(api, { role, archived, comments });
+  const server = installCollaboration(api, { role, archived, comments, attachments });
   const view = renderRoute(path ?? `/tasks/${TASK_ID}`);
   await screen.findByRole('heading', { level: 1, name: task().title });
   return { api, server, ...view, user: userEvent.setup() };
@@ -384,5 +408,314 @@ describe('comment threads (SCR-15, TS-11)', () => {
     expect(created).toHaveTextContent('스물한 번째');
     expect(router.state.location.search).toBe('?commentPage=2');
     await waitFor(() => expect(created).toHaveFocus());
+  });
+});
+
+/** `at` + `minutes`, as the server writes times (`…:00Z`). */
+function minutesAfter(at: string, minutes: number): string {
+  return new Date(Date.parse(at) + minutes * 60_000).toISOString().replace('.000Z', 'Z');
+}
+
+/** 김철수's comment and `count` replies to it a minute apart, oldest first: "답글 1" …, by 이영희 unless `by` says. */
+function longThread(count: number, by: (index: number) => UserSummary = () => LEE) {
+  const parent = comment({ body: '부모 의견', author: KIM, createdAt: '2026-11-01T01:00:00Z' });
+  const replies = Array.from({ length: count }, (_, index) =>
+    comment({
+      body: `답글 ${index + 1}`,
+      author: by(index),
+      parentCommentId: parent.id,
+      createdAt: minutesAfter('2026-11-01T02:00:00Z', index),
+    }),
+  );
+  return { parent, replies, comments: [parent, ...replies] };
+}
+
+function repliesList(name = '김철수 님 댓글의 답글') {
+  return within(commentsPanel()).getByRole('list', { name });
+}
+
+/** The texts of the replies a list shows, in order ("답글 N" — deleted ones show none). */
+function shownReplies(list: HTMLElement): string[] {
+  return within(list)
+    .queryAllByText(/^답글 \d+$/)
+    .map((item) => item.textContent ?? '');
+}
+
+function texts(from: number, to: number): string[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => `답글 ${from + index}`);
+}
+
+function replyCalls(api: { callsTo: (method: 'GET', path: string) => { path: string; query: URLSearchParams }[] }) {
+  return api
+    .callsTo('GET', '/comments/:commentId/replies')
+    .map((call) => `${call.path}?page=${call.query.get('page')}&size=${call.query.get('size')}`);
+}
+
+/** A response the test lets go when it wants: the replies of the thread, all on one page. */
+function heldReplies(replies: Comment[]) {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const respond = async () => {
+    await held;
+    return json({ items: replies, page: 0, size: 100, totalElements: replies.length, totalPages: 1 });
+  };
+  return { respond, release: () => release() };
+}
+
+describe('long threads: the first replies and "답글 N개 더 보기" (D-080, P6-S-04)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  it('shows the first five replies and a button naming the rest; Tab reaches it, Enter reads them in place', async () => {
+    const { parent, comments } = longThread(8);
+    const { api, user } = await openTask({ comments });
+
+    await article(/^김철수 님의 댓글/);
+    const list = repliesList();
+    expect(shownReplies(list)).toEqual(texts(1, REPLY_PREVIEW_SIZE));
+    const more = within(commentsPanel()).getByRole('button', { name: '답글 3개 더 보기' });
+    // Its name is the text on it and nothing else (WCAG 2.5.3 — the mistake of DEF-20261102-01).
+    expect(more).not.toHaveAttribute('aria-label');
+    expect(more).toHaveAccessibleName(more.textContent);
+    // It is not a reply: the list of replies still holds the five replies only.
+    expect(within(list).queryByRole('button', { name: '답글 3개 더 보기' })).not.toBeInTheDocument();
+    expect(replyCalls(api)).toEqual([]);
+
+    // Keyboard only: from the last reply shown (as MANAGER its only control is "삭제"), Tab, then Enter.
+    const fifth = within(list).getAllByRole('article')[REPLY_PREVIEW_SIZE - 1];
+    if (!fifth) throw new Error('no fifth reply');
+    within(fifth).getByRole('button', { name: '삭제' }).focus();
+    await user.tab();
+    expect(more).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(shownReplies(repliesList())).toEqual(texts(1, 8)));
+    expect(within(commentsPanel()).queryByRole('button', { name: /더 보기/ })).not.toBeInTheDocument();
+    // The first reply that was not shown before takes the focus; nothing moved on the page.
+    const sixth = within(repliesList()).getAllByRole('article')[REPLY_PREVIEW_SIZE];
+    await waitFor(() => expect(sixth).toHaveFocus());
+    expect(sixth).toHaveTextContent('답글 6');
+    expect(replyCalls(api)).toEqual([`/comments/${parent.id}/replies?page=0&size=100`]);
+  });
+
+  it('shows deleted, edited and attached replies past the first five as it shows the first ones', async () => {
+    const { parent, replies } = longThread(8);
+    const [r1, r2, r3, r4, r5, r6, r7, r8] = replies;
+    if (!r1 || !r2 || !r3 || !r4 || !r5 || !r6 || !r7 || !r8) throw new Error('eight replies');
+    const edited = { ...r6, editedAt: '2026-11-01T03:15:00Z', version: 1 };
+    const gone = { ...r7, body: '지워진 답글의 비밀', deleted: true, deletedAt: '2026-11-01T04:00:00Z', version: 1 };
+    const file = attachment({ commentId: r8.id, fileName: '회의록.pdf', contentType: 'application/pdf', previewable: false });
+    const { user } = await openTask({
+      comments: [parent, r1, r2, r3, r4, r5, edited, gone, r8],
+      attachments: [file],
+    });
+
+    await user.click(await within(commentsPanel()).findByRole('button', { name: '답글 3개 더 보기' }));
+
+    const list = repliesList();
+    await waitFor(() => expect(within(list).getAllByRole('article')).toHaveLength(8));
+    const all = within(list).getAllByRole('article');
+    expect(normalizeSpaces(all[5]?.textContent)).toContain('수정됨 (2026. 11. 1. 오후 12:15)');
+    expect(all[6]).toHaveAccessibleName('삭제된 댓글');
+    expect(all[6]).toHaveTextContent('삭제된 댓글입니다.');
+    expect(commentsPanel()).not.toHaveTextContent('지워진 답글의 비밀');
+    expect(within(all[6] as HTMLElement).queryAllByRole('button')).toHaveLength(0);
+    const files = within(all[7] as HTMLElement).getByRole('list', { name: '이 댓글의 첨부 파일' });
+    expect(within(files).getByRole('link', { name: /회의록\.pdf/ })).toBeInTheDocument();
+  });
+
+  it('keeps the button, busy, and the focus on it while the replies come — pressing it again asks nothing more', async () => {
+    const { comments, replies } = longThread(7);
+    const { api, user } = await openTask({ comments });
+    const held = heldReplies(replies);
+    api.on('GET', '/comments/:commentId/replies', held.respond);
+
+    const more = await within(commentsPanel()).findByRole('button', { name: '답글 2개 더 보기' });
+    more.focus();
+    await user.keyboard('{Enter}');
+
+    expect(await within(commentsPanel()).findByText('답글을 불러오는 중…')).toBeInTheDocument();
+    expect(more).toHaveAttribute('aria-disabled', 'true');
+    expect(more).toHaveFocus();
+    expect(more).toHaveAccessibleName('답글 2개 더 보기');
+    await user.keyboard('{Enter}');
+    await user.click(more);
+    expect(replyCalls(api)).toHaveLength(1);
+
+    held.release();
+    await waitFor(() => expect(shownReplies(repliesList())).toEqual(texts(1, 7)));
+    await waitFor(() => expect(within(repliesList()).getAllByRole('article')[5]).toHaveFocus());
+    expect(within(commentsPanel()).queryByText('답글을 불러오는 중…')).not.toBeInTheDocument();
+  });
+
+  it('says why the replies did not come and tries again from the same button, which keeps the focus', async () => {
+    const { comments, replies } = longThread(8);
+    const { api, user } = await openTask({ comments });
+    api.on('GET', '/comments/:commentId/replies', problem(500, 'INTERNAL_ERROR', { traceId: 'trace-replies' }));
+
+    const more = await within(commentsPanel()).findByRole('button', { name: '답글 3개 더 보기' });
+    more.focus();
+    await user.keyboard('{Enter}');
+
+    expect(await within(commentsPanel()).findByText('답글을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(commentsPanel()).toHaveTextContent('서버에서 예상하지 못한 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    expect(commentsPanel()).toHaveTextContent('오류 추적 ID: trace-replies');
+    // The same element, now "다시 시도": the focus never dropped to the page.
+    const retry = within(commentsPanel()).getByRole('button', { name: '다시 시도' });
+    expect(retry).toBe(more);
+    expect(retry).toHaveFocus();
+    expect(retry).not.toHaveAttribute('aria-label');
+    // The page's first five stay meanwhile.
+    expect(shownReplies(repliesList())).toEqual(texts(1, REPLY_PREVIEW_SIZE));
+
+    const held = heldReplies(replies);
+    api.on('GET', '/comments/:commentId/replies', held.respond);
+    await user.keyboard('{Enter}');
+
+    // Retrying is a new attempt: the same button, busy again as the first time, the reason gone until the answer.
+    expect(await within(commentsPanel()).findByText('답글을 불러오는 중…')).toBeInTheDocument();
+    expect(retry).toHaveAccessibleName('답글 3개 더 보기');
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    expect(within(commentsPanel()).queryByText('답글을 불러오지 못했습니다.')).not.toBeInTheDocument();
+    held.release();
+
+    await waitFor(() => expect(shownReplies(repliesList())).toEqual(texts(1, 8)));
+    expect(within(commentsPanel()).queryByText('답글을 불러오지 못했습니다.')).not.toBeInTheDocument();
+    expect(within(commentsPanel()).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    await waitFor(() => expect(within(repliesList()).getAllByRole('article')[5]).toHaveFocus());
+  });
+
+  it.each([
+    ['five replies — mine is the sixth', 5],
+    ['seven replies — already cut', 7],
+  ])('opens a thread when my reply does not fit its first five (%s) and focuses the new reply', async (_case, count) => {
+    const { parent, comments } = longThread(count);
+    const { api, user } = await openTask({ comments });
+
+    await user.click(within(await article(/^김철수 님의 댓글/)).getByRole('button', { name: '답글' }));
+    await user.type(await within(commentsPanel()).findByRole('textbox', { name: '답글 작성' }), '마지막 답글');
+    await user.click(within(commentsPanel()).getByRole('button', { name: '답글 등록' }));
+
+    expect(await screen.findByText('답글을 등록했습니다.')).toBeInTheDocument();
+    const created = await within(repliesList()).findByRole('article', { name: /^홍길동 님의 답글/ });
+    expect(created).toHaveTextContent('마지막 답글');
+    await waitFor(() => expect(created).toHaveFocus());
+    expect(shownReplies(repliesList())).toEqual(texts(1, count));
+    expect(within(repliesList()).getAllByRole('article')).toHaveLength(count + 1);
+    expect(within(commentsPanel()).queryByRole('button', { name: /더 보기/ })).not.toBeInTheDocument();
+    expect(replyCalls(api)).toEqual([`/comments/${parent.id}/replies?page=0&size=100`]);
+  });
+
+  it('shows no button for five replies or fewer, and asks for no replies: such threads look as before', async () => {
+    const five = longThread(REPLY_PREVIEW_SIZE);
+    const alone = comment({ body: '답글 없는 의견', author: LEE, createdAt: '2026-11-01T05:00:00Z' });
+    const { api, user } = await openTask({ comments: [...five.comments, alone] });
+
+    await article(/^이영희 님의 댓글/);
+    expect(shownReplies(repliesList())).toEqual(texts(1, REPLY_PREVIEW_SIZE));
+    expect(within(commentsPanel()).queryByRole('button', { name: /더 보기/ })).not.toBeInTheDocument();
+    expect(within(commentsPanel()).queryByRole('status')).not.toBeInTheDocument();
+    // Only the thread list and the five's replies are lists (the attachments of a comment would be one too).
+    expect(within(commentsPanel()).getAllByRole('list')).toHaveLength(2);
+
+    // A reply that still fits the first five does not open anything either.
+    await user.click(within(await article(/^이영희 님의 댓글/)).getByRole('button', { name: '답글' }));
+    await user.type(await within(commentsPanel()).findByRole('textbox', { name: '답글 작성' }), '첫 답글');
+    await user.click(within(commentsPanel()).getByRole('button', { name: '답글 등록' }));
+    const created = await within(repliesList('이영희 님 댓글의 답글')).findByRole('article', { name: /^홍길동 님의 답글/ });
+    await waitFor(() => expect(created).toHaveFocus());
+    expect(replyCalls(api)).toEqual([]);
+  });
+
+  it('edits a reply past the first five with its version; a conflict reapplies on the opened thread\'s latest (D-009)', async () => {
+    const { comments, replies } = longThread(7, (index) => (index === 6 ? ME : LEE));
+    const mine = replies[6];
+    if (!mine) throw new Error('no seventh reply');
+    const { api, server, user } = await openTask({ comments });
+
+    await user.click(await within(commentsPanel()).findByRole('button', { name: '답글 2개 더 보기' }));
+    const item = await within(repliesList()).findByRole('article', { name: /^홍길동 님의 답글/ });
+    await user.click(within(item).getByRole('button', { name: '수정' }));
+    server.touch(mine.id, { body: '다른 탭에서 고침' });
+    const box = within(item).getByRole('textbox', { name: '댓글 수정' });
+    await user.clear(box);
+    await user.type(box, '내가 고친 답글');
+    await user.click(within(item).getByRole('button', { name: '저장' }));
+    const dialog = await screen.findByRole('dialog', { name: '다른 곳에서 먼저 변경되었습니다' });
+    await user.click(within(dialog).getByRole('button', { name: '내 변경 다시 적용' }));
+
+    expect(await screen.findByText('댓글을 수정했습니다.')).toBeInTheDocument();
+    expect(api.callsTo('PATCH', '/comments/:commentId').map((call) => call.body)).toEqual([
+      { version: 0, body: '내가 고친 답글' },
+      { version: 1, body: '내가 고친 답글' },
+    ]);
+    const saved = await within(repliesList()).findByRole('article', { name: /^홍길동 님의 답글/ });
+    await waitFor(() => expect(saved).toHaveTextContent('내가 고친 답글'));
+    expect(saved).toHaveTextContent('수정됨');
+    // Every write reloads the opened thread with the page (its key is below the task's comments).
+    expect(replyCalls(api).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('deletes a reply past the first five with the latest version after a conflict; its placeholder takes the focus', async () => {
+    const { comments, replies } = longThread(7, (index) => (index === 6 ? ME : LEE));
+    const mine = replies[6];
+    if (!mine) throw new Error('no seventh reply');
+    const { api, server, user } = await openTask({ comments });
+
+    await user.click(await within(commentsPanel()).findByRole('button', { name: '답글 2개 더 보기' }));
+    const item = await within(repliesList()).findByRole('article', { name: /^홍길동 님의 답글/ });
+    await user.click(within(item).getByRole('button', { name: '삭제' }));
+    const dialog = await screen.findByRole('dialog', { name: '댓글 삭제' });
+    server.touch(mine.id, { body: '그사이 고친 답글' });
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+    expect(
+      await within(dialog).findByText('다른 곳에서 먼저 변경되었습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요.'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+
+    expect(await screen.findByText('댓글을 삭제했습니다.')).toBeInTheDocument();
+    expect(api.callsTo('DELETE', '/comments/:commentId').map((call) => call.query.get('version'))).toEqual(['0', '1']);
+    await waitFor(() =>
+      expect(within(repliesList()).getAllByRole('article')[6]).toHaveAccessibleName('삭제된 댓글'),
+    );
+    await waitFor(() => expect(within(repliesList()).getAllByRole('article')[6]).toHaveFocus());
+  });
+
+  it('leaves the focus where I moved it while the replies came', async () => {
+    const { comments, replies } = longThread(6);
+    const { api, user } = await openTask({ comments });
+    const held = heldReplies(replies);
+    api.on('GET', '/comments/:commentId/replies', held.respond);
+
+    await user.click(await within(commentsPanel()).findByRole('button', { name: '답글 1개 더 보기' }));
+    await within(commentsPanel()).findByText('답글을 불러오는 중…');
+    const box = within(commentsPanel()).getByRole('textbox', { name: '댓글 작성' });
+    await user.click(box);
+    held.release();
+
+    await waitFor(() => expect(shownReplies(repliesList())).toEqual(texts(1, 6)));
+    expect(box).toHaveFocus();
+  });
+
+  it('speaks English: "Show N more replies", one "reply", and the failure', async () => {
+    await changeLanguage('en');
+    const one = longThread(6);
+    const three = longThread(8);
+    const { api, user } = await openTask({ comments: [...one.comments, ...three.comments], user: { ...USER, locale: 'en' } });
+    const panel = () => screen.getByRole('tabpanel', { name: 'Comments' });
+
+    const single = await within(panel()).findByRole('button', { name: 'Show 1 more reply' });
+    const several = within(panel()).getByRole('button', { name: 'Show 3 more replies' });
+    expect(single).toHaveAccessibleName(single.textContent);
+    expect(several).toHaveAccessibleName(several.textContent);
+
+    api.on('GET', '/comments/:commentId/replies', problem(500, 'INTERNAL_ERROR'));
+    await user.click(several);
+    expect(await within(panel()).findByText("Couldn't load the replies.")).toBeInTheDocument();
+    expect(within(panel()).getByRole('button', { name: 'Try again' })).toBe(several);
   });
 });

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
+import { REPLIES_PAGE_SIZE } from '@/features/comments/api';
 import { FIELD_KEY_PATTERN } from '@/features/custom-fields/schemas';
 import { LIMITS } from '@/lib/limits';
 
@@ -17,6 +18,7 @@ interface Schema {
   pattern?: string;
   description?: string;
   properties?: Record<string, Schema>;
+  allOf?: Schema[];
 }
 
 interface Operation {
@@ -55,6 +57,17 @@ function constraint(
   return property(schemaName, propertyName)[keyword];
 }
 
+/** A property one of the `allOf` parts of a schema adds (e.g. `CommentThread` = `Comment` + its replies). */
+function addedProperty(schemaName: string, propertyName: string): Schema {
+  for (const part of contract.components.schemas[schemaName]?.allOf ?? []) {
+    const found = part.properties?.[propertyName];
+    if (found) {
+      return found;
+    }
+  }
+  throw new Error(`contracts/openapi.yaml has no allOf part of ${schemaName} with the property ${propertyName}`);
+}
+
 /**
  * The length range of the `fieldKey` pattern `^[a-z][a-z0-9_]{1,49}$`: one leading letter plus the quantifier's bounds.
  */
@@ -80,7 +93,8 @@ function operation(operationId: string): Operation {
  * `pattern` in `text`, markdown emphasis and thousands separators removed.
  */
 function stated(text: string | undefined, pattern: RegExp): number | undefined {
-  const match = pattern.exec((text ?? '').replaceAll('**', ''));
+  // Prose wraps wherever the YAML line ends: a line break reads as the space it stands for.
+  const match = pattern.exec((text ?? '').replaceAll('**', '').replace(/\s+/g, ' '));
   return match?.[1] === undefined ? undefined : Number(match[1].replaceAll(',', ''));
 }
 
@@ -318,6 +332,9 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
   repliesPerCommentMax: () => [
     stated(operation('createComment').description, /최상위 댓글당 대댓글은 최대 ([\d,]+)개/),
     stated(operation('listComments').description, /최상위 댓글당 대댓글은 삭제된 것을 포함해 최대 ([\d,]+)개/),
+    // D-080: a thread's replies come page by page; how many there are in all is `replyCount`.
+    stated(operation('listCommentReplies').description, /`CommentThread\.replyCount`, 최대 ([\d,]+)/),
+    addedProperty('CommentThread', 'replyCount').maximum,
   ],
   attachmentFileMaxMb: () => [
     stated(operation('uploadTaskAttachment').description, /파일 최대 (\d+)MB/),
@@ -333,6 +350,14 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     stated(property('Comment', 'attachments').description, /최대 ([\d,]+)개/),
   ],
 };
+
+describe('paging the replies of a thread matches contracts/openapi.yaml (D-080)', () => {
+  it('asks listCommentReplies for the largest page its `size` takes', () => {
+    expect(takesParameter('listCommentReplies', 'Size')).toBe(true);
+    expect(takesParameter('listCommentReplies', 'Page')).toBe(true);
+    expect(parameterSchema('Size').maximum).toBe(REPLIES_PAGE_SIZE);
+  });
+});
 
 describe('input patterns match contracts/openapi.yaml', () => {
   it('checks fieldKey with the contract pattern (D-021)', () => {

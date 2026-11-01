@@ -4,6 +4,7 @@ import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { taskKeys } from '@/features/tasks/keys';
 import { refreshAfterRefusal } from '@/features/tasks/refusals';
+import { LIMITS } from '@/lib/limits';
 
 export type Comment = components['schemas']['Comment'];
 export type CommentThread = components['schemas']['CommentThread'];
@@ -13,10 +14,18 @@ export type CreateCommentRequest = components['schemas']['CreateCommentRequest']
 /** Top-level comments per page (the contract's default `size`). */
 export const COMMENTS_PAGE_SIZE = 20;
 
+/** Replies per `listCommentReplies` request: the contract's largest `size` (parameter `Size`). */
+export const REPLIES_PAGE_SIZE = 100;
+
+/** The most pages a thread can have: 500 replies at most, deleted ones included (D-049) — 5 requests of 100. */
+const MAX_REPLY_PAGES = Math.ceil(LIMITS.repliesPerCommentMax / REPLIES_PAGE_SIZE);
+
 /**
- * One page of a task's top-level comments, oldest first (the contract default), each with all its replies — one level
- * (D-024); deleted comments keep their place as `deleted=true`, `body=null` (contract `listComments`). `page` is
- * 0-based. Kept under the task's detail key (D-064).
+ * One page of a task's top-level comments, oldest first (the contract default), each with the first few of its
+ * replies (a server setting, 5 by default) and how many it has in all, `replyCount` — one level (D-024). Only the
+ * first few, because a page with every reply had no size limit (P6-S-04, D-080): the rest come from
+ * {@link commentRepliesQuery}. Deleted comments keep their place as `deleted=true`, `body=null` (contract
+ * `listComments`). `page` is 0-based. Kept under the task's detail key (D-064).
  */
 export function commentsQuery(taskId: string, page: number) {
   return queryOptions({
@@ -29,6 +38,36 @@ export function commentsQuery(taskId: string, page: number) {
         }),
       ),
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * Every reply of one top-level comment, oldest first (`createdAt` → `id`), deleted ones as placeholders — contract
+ * `listCommentReplies`, read page by page when someone opens a thread whose page showed only its first few; the
+ * screen then shows this list in their place. A reply arriving meanwhile lands at the end, so the pages never skip
+ * one; the last page is the one the latest response names, and no thread takes more than {@link MAX_REPLY_PAGES}
+ * requests whatever a response claims. Kept under the task's comments key (D-064): every comment or file write
+ * reloads an opened thread too.
+ */
+export function commentRepliesQuery(taskId: string, commentId: string) {
+  return queryOptions({
+    queryKey: taskKeys.commentReplies(taskId, commentId),
+    queryFn: async ({ signal }) => {
+      const replies: Comment[] = [];
+      for (let page = 0; page < MAX_REPLY_PAGES; page += 1) {
+        const result = unwrap(
+          await api.GET('/comments/{commentId}/replies', {
+            params: { path: { commentId }, query: { page, size: REPLIES_PAGE_SIZE } },
+            signal,
+          }),
+        );
+        replies.push(...result.items);
+        if (page + 1 >= result.totalPages) {
+          break;
+        }
+      }
+      return replies;
+    },
   });
 }
 
@@ -89,8 +128,21 @@ export function useDeleteComment(task: TaskRefs) {
   });
 }
 
-/** A comment of the page, top-level or reply, by id. */
-export function findComment(page: CommentThreadPage | undefined, commentId: string): Comment | undefined {
+/**
+ * A comment on screen by id: among the replies of the opened threads (every reply — {@link commentRepliesQuery}),
+ * then the page's threads and the first replies the page carries.
+ */
+export function findComment(
+  page: CommentThreadPage | undefined,
+  commentId: string,
+  openedReplies: readonly (readonly Comment[] | undefined)[] = [],
+): Comment | undefined {
+  for (const replies of openedReplies) {
+    const reply = replies?.find((item) => item.id === commentId);
+    if (reply) {
+      return reply;
+    }
+  }
   for (const thread of page?.items ?? []) {
     if (thread.id === commentId) {
       return thread;

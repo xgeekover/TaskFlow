@@ -111,6 +111,12 @@ export const taskKeys = {
    */
   comments: (taskId: string) => [...taskKeys.detail(taskId), 'comments'] as const,
   commentPage: (taskId: string, page: number) => [...taskKeys.comments(taskId), { page }] as const,
+  /**
+   * Every reply of one thread (`listCommentReplies` — a comment page carries only the first few, D-080), asked for
+   * when someone opens the thread. Below the comments, so a comment or file write reloads an opened thread as well.
+   */
+  commentReplies: (taskId: string, commentId: string) =>
+    [...taskKeys.comments(taskId), 'replies', commentId] as const,
   attachments: (taskId: string) => [...taskKeys.detail(taskId), 'attachments'] as const,
   activities: (taskId: string) => [...taskKeys.detail(taskId), 'activities'] as const,
   activityPage: (taskId: string, page: number) => [...taskKeys.activities(taskId), { page }] as const,

@@ -14,6 +14,12 @@ type FieldErrorCode = components['schemas']['FieldErrorCode'];
 const EMPTY_PAGE = { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 };
 
 /**
+ * Replies a comment page carries in each thread: the server setting `taskflow.collaboration.reply-preview-size`, 5 by
+ * default (D-080). The rest come from `listCommentReplies`.
+ */
+export const REPLY_PREVIEW_SIZE = 5;
+
+/**
  * The task screen loads its comments and attachments (SCR-15, P6-T04), and the history when its tab opens. Tests about
  * other parts of the screen answer with none — the requests are still made and answered, so no test reaches an
  * unmocked endpoint.
@@ -129,12 +135,15 @@ function checkBody(body: unknown): Response | null {
 const RASTER = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /**
- * Comments (`listComments`, `createComment`, `updateComment`, `deleteComment`) and attachments (`listTaskAttachments`,
- * `uploadTaskAttachment`, `uploadCommentAttachment`, `deleteAttachment`) and the history (`listTaskActivities`) of one
- * task, with the contract's rules: one level of replies, deleted comments kept as placeholders (`body=null`,
- * `attachments=[]`) whose deletion is 204 again, the author alone edits, the author or a MANAGER deletes, `version` on
- * both, VIEWERs comment and attach to their own comments but not to the task, uploader or MANAGER deletes a file
- * (gone → 404), 100 files per task and 10 per comment, archived tasks refuse every write.
+ * Comments (`listComments`, `listCommentReplies`, `createComment`, `updateComment`, `deleteComment`) and attachments
+ * (`listTaskAttachments`, `uploadTaskAttachment`, `uploadCommentAttachment`, `deleteAttachment`) and the history
+ * (`listTaskActivities`) of one task, with the contract's rules: one level of replies — a comment page carries the
+ * first {@link REPLY_PREVIEW_SIZE} of each thread and `replyCount`, the rest are paged by `listCommentReplies` (oldest
+ * first, a reply's id → an empty page, an unknown id → 404 — D-080) — deleted comments kept as placeholders
+ * (`body=null`, `attachments=[]`) whose deletion is 204 again, the author alone edits, the author or a MANAGER
+ * deletes, `version` on both, VIEWERs comment and attach to their own comments but not to the task, uploader or
+ * MANAGER deletes a file (gone → 404), 100 files per task and 10 per comment, archived tasks refuse every write. A
+ * page `size` outside 1–100 is 400, as the contract's `Size` says.
  */
 export function installCollaboration(api: FakeApi, options: FakeCollaborationOptions = {}): FakeCollaboration {
   const taskId = options.taskId ?? TASK_ID;
@@ -171,9 +180,19 @@ export function installCollaboration(api: FakeApi, options: FakeCollaborationOpt
   const shown = (item: Comment): Comment =>
     item.deleted ? { ...item, body: null, attachments: [] } : { ...item, attachments: filesOf(item.id) };
   const findComment = (id: string) => state.comments.find((item) => item.id === id);
+  const repliesOf = (threadId: string) =>
+    state.comments.filter((item) => item.parentCommentId === threadId).sort(byCreation);
   const pageOf = (query: URLSearchParams) => ({
     page: Number(query.get('page') ?? '0'),
     size: Number(query.get('size') ?? '20'),
+  });
+  /** One page of `all` as the contract's `PageMeta` + `items`. */
+  const paged = <T>(all: T[], page: number, size: number) => ({
+    items: all.slice(page * size, page * size + size),
+    page,
+    size,
+    totalElements: all.length,
+    totalPages: Math.ceil(all.length / size),
   });
 
   api.on('GET', '/tasks/:taskId/comments', (call: ApiCall, params) => {
@@ -181,15 +200,29 @@ export function installCollaboration(api: FakeApi, options: FakeCollaborationOpt
       return problem(404, 'RESOURCE_NOT_FOUND');
     }
     const { page, size } = pageOf(call.query);
+    if (size < 1 || size > 100) {
+      return invalid('size', 'OUT_OF_RANGE');
+    }
     const top = state.comments.filter((item) => item.parentCommentId === null).sort(byCreation);
-    const items: CommentThread[] = top.slice(page * size, page * size + size).map((thread) => ({
-      ...shown(thread),
-      replies: state.comments
-        .filter((item) => item.parentCommentId === thread.id)
-        .sort(byCreation)
-        .map(shown),
-    }));
-    return json({ items, page, size, totalElements: top.length, totalPages: Math.ceil(top.length / size) });
+    const threads: CommentThread[] = top.map((thread) => {
+      const replies = repliesOf(thread.id);
+      return { ...shown(thread), replies: replies.slice(0, REPLY_PREVIEW_SIZE).map(shown), replyCount: replies.length };
+    });
+    return json(paged(threads, page, size));
+  });
+
+  api.on('GET', '/comments/:commentId/replies', (call: ApiCall, params) => {
+    const target = findComment(params['commentId'] ?? '');
+    if (!target) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    const { page, size } = pageOf(call.query);
+    if (size < 1 || size > 100) {
+      return invalid('size', 'OUT_OF_RANGE');
+    }
+    // A reply has no replies (one level — D-024): its id is an empty page, not an error.
+    const replies = target.parentCommentId === null ? repliesOf(target.id).map(shown) : [];
+    return json(paged(replies, page, size));
   });
 
   api.on('POST', '/tasks/:taskId/comments', (call: ApiCall, params) => {
@@ -369,14 +402,7 @@ export function installCollaboration(api: FakeApi, options: FakeCollaborationOpt
       return problem(404, 'RESOURCE_NOT_FOUND');
     }
     const { page, size } = pageOf(call.query);
-    const all = state.activities;
-    return json({
-      items: all.slice(page * size, page * size + size),
-      page,
-      size,
-      totalElements: all.length,
-      totalPages: Math.ceil(all.length / size),
-    });
+    return json(paged(state.activities, page, size));
   });
 
   return state;

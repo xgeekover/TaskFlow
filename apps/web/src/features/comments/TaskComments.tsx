@@ -1,5 +1,5 @@
-import { Box, Button, Group, Paper, Skeleton, Stack, Text, VisuallyHidden } from '@mantine/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Box, Button, Group, Loader, Paper, Skeleton, Stack, Text, VisuallyHidden } from '@mantine/core';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
@@ -24,6 +24,7 @@ import { readPage, withParam } from '@/lib/search-params';
 
 import {
   type Comment,
+  commentRepliesQuery,
   COMMENTS_PAGE_SIZE,
   type CommentThread,
   type CommentThreadPage,
@@ -45,8 +46,23 @@ function commentArticleId(commentId: string): string {
   return `comment-${commentId}`;
 }
 
-function controlId(commentId: string, control: 'reply' | 'edit' | 'upload' | 'files'): string {
+function controlId(commentId: string, control: 'reply' | 'edit' | 'upload' | 'files' | 'more'): string {
   return `comment-${commentId}-${control}`;
+}
+
+/**
+ * What gets the focus after a write or a load, once the screen shows it: an element by id, or — when the id is only
+ * known then (the first reply "show more" brought) — a function giving it.
+ */
+interface FocusRequest {
+  target: string | (() => string | undefined);
+  /** The comment page the element is on. */
+  page: number;
+  /**
+   * A thread whose replies are being read: wait for them. If they bring no such element, the focus stays on the
+   * thread — its "show more" (now "retry") button, else its comment. Someone who moved the focus on meanwhile keeps it.
+   */
+  thread?: string;
 }
 
 /** Refusals of a reply or an edit in this section's words (FR-203~205); the rest keep the error code's text. */
@@ -62,11 +78,12 @@ interface TaskCommentsProps {
 }
 
 /**
- * SCR-15 comment threads (FR-201~207): top-level comments oldest first by page, each with all its replies one level
- * down (a reply has no "Reply"), a deleted comment kept as "deleted comment" so its replies stay. The text is plain
- * text, shown as text — markup in it never becomes elements (D-024, NFR-014). Everyone in the project writes and
- * replies (viewers too); only the author edits ("edited" with the time), the author or a manager deletes. Edits and
- * deletions carry the comment's `version`: a newer one is a conflict, never overwritten (D-009).
+ * SCR-15 comment threads (FR-201~207): top-level comments oldest first by page, each with its replies one level down
+ * (a reply has no "Reply"), a deleted comment kept as "deleted comment" so its replies stay. A page carries only the
+ * first few replies of a thread (D-080): "show N more replies" reads the rest, which then take their place. The text
+ * is plain text, shown as text — markup in it never becomes elements (D-024, NFR-014). Everyone in the project writes
+ * and replies (viewers too); only the author edits ("edited" with the time), the author or a manager deletes. Edits
+ * and deletions carry the comment's `version`: a newer one is a conflict, never overwritten (D-009).
  */
 export function TaskComments({ task, project }: TaskCommentsProps) {
   const { t } = useTranslation('comment');
@@ -85,15 +102,26 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
   const [deleting, setDeleting] = useState<Comment | null>(null);
   const [conflict, setConflict] = useState<{ commentId: string; body: string } | null>(null);
   const [formError, setFormError] = useState<{ form: string; error: unknown } | null>(null);
-  // After a write the list re-renders: the comment (or control) it concerns gets the focus once the page that holds
-  // it is on screen — a new comment may be on another page, reached through the URL (a router transition).
-  const focusAfter = useRef<{ id: string; page: number } | null>(null);
+  // Threads someone opened ("show more", or a reply past the first few): every reply of those on this page is read
+  // (`listCommentReplies`) and shown instead of the page's first few, and reloaded with the page after each write.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  // After a write or a load the list re-renders: the comment (or control) it concerns gets the focus once the page that
+  // holds it is on screen — a new comment may be on another page, reached through the URL (a router transition), a
+  // new reply in a thread whose replies are still coming.
+  const focusAfter = useRef<FocusRequest | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const data = comments.data;
   const writable = canComment(project, task);
+  const openedOnPage = (data?.items ?? []).filter((thread) => opened.has(thread.id)).map((thread) => thread.id);
+  const openedReplies = useQueries({
+    queries: openedOnPage.map((threadId) => commentRepliesQuery(task.id, threadId)),
+  });
 
-  const requestFocus = (id: string, onPage: number = page) => {
-    focusAfter.current = { id, page: onPage };
+  /** All the replies of an opened thread on this page (its query), or `undefined` for a thread showing the page's few. */
+  const repliesOf = (threadId: string) => openedReplies[openedOnPage.indexOf(threadId)];
+
+  const requestFocus = (target: FocusRequest['target'], where: { page?: number; thread?: string } = {}) => {
+    focusAfter.current = { target, page: where.page ?? page, thread: where.thread };
     setFocusRequest((count) => count + 1);
   };
 
@@ -102,9 +130,37 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
     if (!pending || pending.page !== page || comments.isPlaceholderData || comments.isFetching) {
       return;
     }
+    const thread = pending.thread;
+    if (thread !== undefined && openedReplies[openedOnPage.indexOf(thread)]?.isFetching) {
+      return;
+    }
     focusAfter.current = null;
-    document.getElementById(pending.id)?.focus();
-  }, [focusRequest, data, editing, replyTo, page, comments.isPlaceholderData, comments.isFetching]);
+    if (thread !== undefined) {
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && focused.id !== controlId(thread, 'more')) {
+        return;
+      }
+    }
+    const id = typeof pending.target === 'string' ? pending.target : pending.target();
+    const candidates = thread === undefined ? [id] : [id, controlId(thread, 'more'), commentArticleId(thread)];
+    for (const candidate of candidates) {
+      const element = candidate === undefined ? null : document.getElementById(candidate);
+      if (element) {
+        element.focus();
+        return;
+      }
+    }
+  }, [
+    focusRequest,
+    data,
+    editing,
+    replyTo,
+    page,
+    comments.isPlaceholderData,
+    comments.isFetching,
+    openedOnPage,
+    openedReplies,
+  ]);
 
   const goToPage = (next: number) =>
     setSearchParams((current) => withParam(current, COMMENT_PAGE_PARAM, next > 1 ? String(next) : null), {
@@ -113,6 +169,36 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
 
   /** The page as the server sent it last — already reloaded when a write's own callbacks run. */
   const latestPage = () => queryClient.getQueryData<CommentThreadPage>(taskKeys.commentPage(task.id, page - 1));
+
+  /** A comment as the server sent it last: in an opened thread's replies (reloaded with the page) or on the page. */
+  const latestComment = (commentId: string) =>
+    findComment(
+      latestPage(),
+      commentId,
+      openedOnPage.map((threadId) => queryClient.getQueryData(commentRepliesQuery(task.id, threadId).queryKey)),
+    );
+
+  /** Opens a thread — every reply read, in place of the page's first few; already open, reads it again. */
+  const openThread = (threadId: string) => {
+    const replies = repliesOf(threadId);
+    if (replies) {
+      void replies.refetch();
+    } else {
+      setOpened((current) => new Set(current).add(threadId));
+    }
+  };
+
+  /** "Show N more replies" (or "retry"): the first reply the screen did not show yet gets the focus once it is there. */
+  const showMore = (threadId: string, shown: number) => {
+    openThread(threadId);
+    requestFocus(
+      () => {
+        const reply = queryClient.getQueryData(commentRepliesQuery(task.id, threadId).queryKey)?.[shown];
+        return reply ? commentArticleId(reply.id) : undefined;
+      },
+      { thread: threadId },
+    );
+  };
 
   const refusedOutright = (error: unknown) =>
     isApiError(error, 'TASK_ARCHIVED') || isApiError(error, 'PROJECT_ARCHIVED') || isApiError(error, 'ACCESS_DENIED');
@@ -128,7 +214,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
           // New comments come last (oldest first): show the page that has it and give it the focus.
           const total = Math.max(latestPage()?.totalElements ?? 0, 1);
           const last = Math.ceil(total / COMMENTS_PAGE_SIZE);
-          requestFocus(commentArticleId(saved.id), last);
+          requestFocus(commentArticleId(saved.id), { page: last });
           if (last !== page) {
             goToPage(last);
           }
@@ -150,7 +236,13 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
         onSuccess: (saved) => {
           setReplyTo(null);
           notifySuccess(t('replied'));
-          requestFocus(commentArticleId(saved.id));
+          // New replies come last: past the thread's first few the page does not carry it, so the thread opens (every
+          // reply read) and the new one gets the focus when it is there — like a new comment on a later page.
+          const latest = latestPage()?.items.find((item) => item.id === thread.id);
+          if (latest && !latest.replies.some((reply) => reply.id === saved.id) && !repliesOf(thread.id)) {
+            openThread(thread.id);
+          }
+          requestFocus(commentArticleId(saved.id), { thread: thread.id });
         },
         onError: (error) => {
           if (isApiError(error, 'COMMENT_DELETED') || refusedOutright(error)) {
@@ -209,7 +301,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
     if (!conflict) {
       return;
     }
-    const latest = findComment(latestPage(), conflict.commentId);
+    const latest = latestComment(conflict.commentId);
     if (!latest || latest.deleted) {
       setConflict(null);
       setEditing(null);
@@ -221,7 +313,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
 
   const confirmDelete = async (target: Comment) => {
     // The latest version the screen knows: after a conflict the list was reloaded, so a second try can succeed.
-    const latest = findComment(latestPage(), target.id) ?? target;
+    const latest = latestComment(target.id) ?? target;
     await remove.mutateAsync({ commentId: target.id, version: latest.version });
     setDeleting(null);
     notifySuccess(t('removed'));
@@ -284,53 +376,72 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
         </Group>
       ) : (
         <Stack component="ol" gap="md" aria-label={t('list.label')} m={0} p={0} style={{ listStyle: 'none' }}>
-          {data.items.map((thread) => (
-            <li key={thread.id}>
-              <Stack gap="xs">
-                <CommentView comment={thread} isReply={false} {...viewProps} />
-                {thread.replies.length > 0 ? (
-                  <Stack
-                    component="ol"
-                    gap="xs"
-                    aria-label={
-                      thread.deleted
-                        ? t('list.deletedRepliesLabel')
-                        : t('list.repliesLabel', { author: thread.author.displayName })
-                    }
-                    m={0}
-                    ml={{ base: 'sm', sm: 'xl' }}
-                    pl="md"
-                    style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-gray-4)' }}
-                  >
-                    {thread.replies.map((reply) => (
-                      <li key={reply.id}>
-                        <CommentView comment={reply} isReply {...viewProps} />
-                      </li>
-                    ))}
-                  </Stack>
-                ) : null}
-                {replyTo === thread.id && canReply(thread, project, task) ? (
-                  <Box ml={{ base: 'sm', sm: 'xl' }} pl="md">
-                    <CommentForm
-                      id={`${controlId(thread.id, 'reply')}-text`}
-                      label={t('form.replyLabel')}
-                      submitLabel={t('form.replySubmit')}
-                      pending={create.isPending}
-                      error={formError?.form === controlId(thread.id, 'reply') ? formError.error : null}
-                      errorOverrides={FORM_ERRORS}
-                      focusOnMount
-                      onCancel={() => {
-                        setReplyTo(null);
-                        setFormError(null);
-                        requestFocus(controlId(thread.id, 'reply'));
-                      }}
-                      onSubmit={(body, form) => submitReply(thread, body, form)}
+          {data.items.map((thread) => {
+            const all = repliesOf(thread.id);
+            // An opened thread shows every reply once they are read; until then (or if reading failed) the first few.
+            const replies = all?.data ?? thread.replies;
+            const loading = all?.isFetching ?? false;
+            // Reading them failed. A retry is a new attempt: without replies shown it starts over as loading.
+            const failed = all?.isError === true;
+            const hidden = thread.replyCount - replies.length;
+            return (
+              <li key={thread.id}>
+                <Stack gap="xs">
+                  <CommentView comment={thread} isReply={false} {...viewProps} />
+                  {replies.length > 0 ? (
+                    <Stack
+                      component="ol"
+                      gap="xs"
+                      aria-label={
+                        thread.deleted
+                          ? t('list.deletedRepliesLabel')
+                          : t('list.repliesLabel', { author: thread.author.displayName })
+                      }
+                      m={0}
+                      ml={{ base: 'sm', sm: 'xl' }}
+                      pl="md"
+                      style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-gray-4)' }}
+                    >
+                      {replies.map((reply) => (
+                        <li key={reply.id}>
+                          <CommentView comment={reply} isReply {...viewProps} />
+                        </li>
+                      ))}
+                    </Stack>
+                  ) : null}
+                  {/* Not while an opened thread reloads the replies it shows (the page may already count a new one). */}
+                  {failed || (hidden > 0 && !(loading && all?.data)) ? (
+                    <MoreReplies
+                      id={controlId(thread.id, 'more')}
+                      count={hidden}
+                      loading={loading}
+                      error={failed ? all.error : null}
+                      onShow={() => showMore(thread.id, replies.length)}
                     />
-                  </Box>
-                ) : null}
-              </Stack>
-            </li>
-          ))}
+                  ) : null}
+                  {replyTo === thread.id && canReply(thread, project, task) ? (
+                    <Box ml={{ base: 'sm', sm: 'xl' }} pl="md">
+                      <CommentForm
+                        id={`${controlId(thread.id, 'reply')}-text`}
+                        label={t('form.replyLabel')}
+                        submitLabel={t('form.replySubmit')}
+                        pending={create.isPending}
+                        error={formError?.form === controlId(thread.id, 'reply') ? formError.error : null}
+                        errorOverrides={FORM_ERRORS}
+                        focusOnMount
+                        onCancel={() => {
+                          setReplyTo(null);
+                          setFormError(null);
+                          requestFocus(controlId(thread.id, 'reply'));
+                        }}
+                        onSubmit={(body, form) => submitReply(thread, body, form)}
+                      />
+                    </Box>
+                  ) : null}
+                </Stack>
+              </li>
+            );
+          })}
         </Stack>
       )}
       <LabelledPagination label={t('list.pagination')} page={page} totalPages={data.totalPages} onChange={goToPage} />
@@ -376,6 +487,51 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
         }}
         onClose={() => setConflict(null)}
       />
+    </Stack>
+  );
+}
+
+interface MoreRepliesProps {
+  /** The button's id (focused after a failed load, the first reply it brings otherwise). */
+  id: string;
+  /** Replies of the thread the screen does not show. */
+  count: number;
+  /** Its replies are being read. */
+  loading: boolean;
+  /** Why the last attempt to read them failed (the button then tries again), or `null`. */
+  error: unknown;
+  onShow: () => void;
+}
+
+/**
+ * "Show N more replies" under the replies of a thread whose page carried only its first few (D-080). One button through
+ * every state, so the focus never drops: busy while the replies come (`aria-disabled` and a spinner — a native
+ * `disabled`, as Mantine's `loading` sets, would throw the focus out), "Retry" under the reason when they did not come.
+ * Its name is its visible text (WCAG 2.5.3 — no `aria-label`); the loading note is a status, the failure an alert.
+ */
+function MoreReplies({ id, count, loading, error, onShow }: MoreRepliesProps) {
+  const { t } = useTranslation('comment');
+  const { t: tCommon } = useTranslation();
+  const failed = error !== null;
+
+  return (
+    <Stack gap="xs" ml={{ base: 'sm', sm: 'xl' }} pl="md">
+      {failed && !loading ? <ErrorAlert error={error} title={t('list.repliesFailed')} /> : null}
+      <Group gap="xs">
+        <Button
+          id={id}
+          size="compact-sm"
+          variant="subtle"
+          aria-disabled={loading || undefined}
+          rightSection={loading ? <Loader size={12} aria-hidden="true" /> : undefined}
+          onClick={loading ? undefined : onShow}
+        >
+          {failed ? tCommon('actions.retry') : t('list.moreReplies', { count })}
+        </Button>
+        <Text size="xs" role="status">
+          {loading ? t('list.repliesLoading') : null}
+        </Text>
+      </Group>
     </Stack>
   );
 }
