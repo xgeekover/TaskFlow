@@ -137,7 +137,9 @@
   9. ✅ P5-T03 **공용 선행 커밋**(`9010e41` → main `9823e8d`): 한도 상수·`ProjectViewNav`·Task 투영 쿼리 키. Queen 재실행 프런트 lint 0 · typecheck 0 · **test 489**(42 파일) · build. P5-T03 에 드래그 결정 전달.
   10. 🔧 **P5-T04** 간트·마일스톤·Task 상세 의존성/마일스톤 배정(격리 worktree, `9823e8d` 기준).
   11. ✅ **P5-T03 프런트 리스트·칸반·허브**(worktree `7fb60f0`·`57f8b0b` → main `d178319`·`0ad77d3`): SCR-09 리스트(필터·정렬·페이지·열 URL, 잘못된 주소 안내, 빈 상태 2종), SCR-10 보드(메뉴 + 포인터 드래그 — D-067, 낙관적 이동·원위치·낭독·`truncated`·이동 불가 표시·VIEWER 비활성), 뷰 허브, 지연·임박 라벨, 날짜 min/max. 가드 깨뜨려 보기 14곳 빨강(작업자). Queen: 금지 경로 변경 0, main 의 `apps/web` = 브랜치 끝과 동일, **재실행 lint 0 · typecheck 0 · test 583(48 파일) · build**(보드 청크 gzip 6.89 kB). 확정 사항 D-068. 접근 이름 = 스크래치 `p5-t03/e2e-access-names.md`. worktree 정리.
-  12. 🔧 **P5-T07** 성능 배정(격리 worktree, `0ad77d3` 기준). P5-T04 에 main 반영·rebase 안내.
+  12. ⏸ P5-T07 성능 — 첫 배정 작업자가 5시간 사용량 한도로 진행 0 에서 멈추고 worktree 도 자동 정리됨 → 보안 수정(P5-FIX-B1) 뒤 기계가 조용할 때 다시 배정(2만 Task·밀집 그래프 시나리오 추가).
+  13. ✅ **P5-T06 보안 검토**(worktree `d7d5051` → main `b9aec3c`): **CRITICAL/HIGH 0, MEDIUM 2·LOW 3 CONFIRMED** — P5-S-04 타임라인 간선·경고 배열 무제한(간선 98,725 → 응답 40.8 MB·테스트 JVM OOM), P5-S-05 `subtask_count` 상관 서브쿼리가 전체 훑기(2만 Task 보드 44~58 s), P5-S-01 의존성 삭제 ↔ 보관 경쟁, P5-S-02 연결이 남의 Task 행 잠금을 기다림, P5-S-03 쿼리 불리언 관대. 반증: 권한 매트릭스 126셀·경로 IDOR 134셀·남의 ID 94사례·`milestoneId` 필터·CSRF 50셀·대량 할당·JSON 엄격·원자성. 새 테스트 146(재현 4개는 현재 동작 고정 — 수정 때 뒤집음), 가드 깨뜨려 보기 21건. **Queen 재실행 main `clean build` 1452 통과(133 스위트)**. 결정 **D-069**(다섯 건 모두 수정). 중간에 사용량 한도로 멈춰 SendMessage 로 재개.
+  14. 🔧 **P5-FIX-B1** 보안 수정(backend, 메인 트리 — 미커밋 변경 = 수정 진행분).
   - 세션이 끊기면: worktree 는 `git worktree list`(P5-T03·P5-T06), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
 
 ## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
