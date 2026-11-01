@@ -36,6 +36,7 @@ function installProjectViews(api: FakeApi): FakeApi {
   api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
   installTasks(api);
   installTimeline(api);
+  api.on('GET', '/projects/:projectId/milestones', json({ items: [] }));
   return api;
 }
 
@@ -81,7 +82,6 @@ describe('routing', () => {
   it.each([
     ['/', koPages.dashboard.title, 7],
     ['/my-tasks', koPages.myTasks.title, 7],
-    [`${PROJECT}/milestones`, koPages.projectMilestones.title, 5],
     ['/notifications', koPages.notifications.title, 6],
   ])('registers %s for signed-in users', async (path, title, phase) => {
     installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
@@ -150,11 +150,12 @@ describe('routing', () => {
     expect(document.title).toBe(`${koPages.projectFieldSettings.title} · TaskFlow`);
   });
 
-  // Built in Phase 5: the task list (SCR-09), the board (SCR-10) and the timeline (SCR-11).
+  // Built in Phase 5: the task list (SCR-09), the board (SCR-10), the timeline (SCR-11) and the milestones (SCR-12).
   it.each([
     [`${PROJECT}/list`, koPages.projectTaskList.title],
     [`${PROJECT}/board`, koPages.projectBoard.title],
     [`${PROJECT}/timeline`, koPages.projectTimeline.title],
+    [`${PROJECT}/milestones`, koPages.projectMilestones.title],
   ])('registers %s', async (path, title) => {
     installProjectViews(installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] }));
     renderRoute(path);

@@ -4,6 +4,7 @@ import enAuth from './en/auth.json';
 import enCommon from './en/common.json';
 import enCustomField from './en/customField.json';
 import enErrors from './en/errors.json';
+import enMilestone from './en/milestone.json';
 import enNav from './en/nav.json';
 import enPages from './en/pages.json';
 import enProject from './en/project.json';
@@ -19,6 +20,7 @@ import koAuth from './ko/auth.json';
 import koCommon from './ko/common.json';
 import koCustomField from './ko/customField.json';
 import koErrors from './ko/errors.json';
+import koMilestone from './ko/milestone.json';
 import koNav from './ko/nav.json';
 import koPages from './ko/pages.json';
 import koProject from './ko/project.json';
@@ -49,6 +51,7 @@ const ko = {
   workflow: koWorkflow,
   customField: koCustomField,
   timeline: koTimeline,
+  milestone: koMilestone,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -68,6 +71,7 @@ const en = {
   workflow: enWorkflow,
   customField: enCustomField,
   timeline: enTimeline,
+  milestone: enMilestone,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;
