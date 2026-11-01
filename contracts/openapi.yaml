@@ -2012,7 +2012,8 @@ paths:
         - 필터끼리는 AND, 같은 필터를 반복하면 OR (예 `priority=HIGH&priority=URGENT`). `unassigned=true` 는 담당자 필터에
           "담당자 없음"을 더한다(`assigneeId` 와 OR — FR-082).
         - 항목마다 담당자 표시 이름·상태(카테고리 포함)·마일스톤·활성 필드 값이 들어 있어 N+1 호출이 필요 없다.
-        - 필터·정렬은 Phase 3 에서 모두 동작한다(D-057). 단 `milestoneId` 는 마일스톤 기능(Phase 5) 전까지 항상 빈 결과다.
+        - 필터·정렬은 모두 동작한다(D-057). `milestoneId` 는 그 마일스톤에 연결된 Task 만 — 없는 마일스톤·다른 프로젝트의 마일스톤 ID 는
+          빈 결과다(존재를 드러내지 않는다, D-064).
       x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:

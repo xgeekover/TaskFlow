@@ -18,9 +18,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 타임라인 마일스톤 응답 모양의 계약 대조 — 실제 응답의 {@code Timeline.milestones} 는 마일스톤 배선(P5-T02 2단계) 전까지 늘 비어 있어 응답
- * 검증 게이트가 항목 스키마({@code Milestone} — {@code taskCounts} 포함)를 아직 보지 못한다. 앱의 {@link JsonMapper}(응답과 같은 설정)로
- * 항목이 있는 타임라인을 직렬화해 계약 {@code Timeline} 스키마로 검증해 둔다 — 배선이 이 표현을 채우기만 하면 계약과 맞는다.
+ * 타임라인 마일스톤 응답 모양의 계약 대조 — 앱의 {@link JsonMapper}(응답과 같은 설정)로 항목이 있는 타임라인(진행률 0.5·null, 상태 두
+ * 가지)을 직렬화해 계약 {@code Timeline} 스키마({@code Milestone} — {@code taskCounts} 포함)로 검증한다. 배선(P5-T02 2단계) 뒤에는 실제
+ * 응답도 응답 검증 게이트를 지나지만({@code task.TaskMilestoneWiringIntegrationTest} 등), 이 테스트는 검증기가 항목을 실제로 본다는 것
+ * (잘못된 상태 코드 → 위반)까지 고정한다.
  */
 class TaskViewResponsesContractTest extends IntegrationTest {
 

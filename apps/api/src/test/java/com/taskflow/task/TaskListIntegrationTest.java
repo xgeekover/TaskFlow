@@ -165,7 +165,7 @@ class TaskListIntegrationTest extends IntegrationTest {
         assertThat(ids(actor, world, "?statusCategory=DONE")).hasSize(1);
         assertThat(ids(actor, world, "?statusId=" + UUID.randomUUID())).as("일치 없음 = 빈 결과(404 아님)").isEmpty();
         assertThat(ids(actor, world, "?assigneeId=" + world.outsider().id())).isEmpty();
-        assertThat(ids(actor, world, "?milestoneId=" + UUID.randomUUID())).as("마일스톤 연결은 Phase 5 — 없다").isEmpty();
+        assertThat(ids(actor, world, "?milestoneId=" + UUID.randomUUID())).as("없는 마일스톤 = 빈 결과(404 아님)").isEmpty();
     }
 
     /** AC-085: dueAfter·dueBefore 는 경계 포함이고 마감일 없는 Task 는 빠진다. */

@@ -11,6 +11,7 @@ import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.SqlStatementCounter;
 import com.taskflow.support.SqlStatementCounter.Measured;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
@@ -45,8 +46,11 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>페이지가 있는 목록({@code listProjects}·{@code listTasks}·{@code listWorkspaceMembers})은 101건 이상인 같은 범위를
  * {@code size=20}·{@code size=100} 으로, 페이지 없는 목록({@code listProjectMembers}·{@code listTeams}·{@code listTeamMembers})은 20건·
  * 100건인 두 범위로 잰다. 보드·타임라인({@code getBoard}·{@code getTimeline} — 페이지 없는 구조화 응답, P5-T01)은 Task 20개인 "프로젝트 20"
- * 과 "프로젝트 100" 을 같은 검색어({@code q=crowd-task-0} — 각각 20·100건)로 잰다(카드·막대마다 담당자·상태·부모·하위 수, 타임라인은
- * 의존성 간선·경고까지). 픽스처는 공개 API 로 만든다(DI-4 — 사용자 101명·팀 120개·프로젝트 100개·Task 130개·의존성 36개, 클래스당 한 번).
+ * 과 "프로젝트 100" 을 같은 검색어({@code q=crowd-task-0} — 각각 20·100건)로 잰다(카드·막대마다 담당자·상태·부모·하위 수·마일스톤,
+ * 타임라인은 의존성 간선·경고와 {@code Timeline.milestones} 의 집계까지). 두 프로젝트의 그 20·100건은 모두 마일스톤 하나에 연결돼 있어
+ * ({@code TaskSummary.milestone}·집계가 행마다 조회되면 100 쪽이 커진다 — P5-T02 2단계) 같은 마일스톤의 {@code milestoneId} 필터로도
+ * 리스트·보드·타임라인을 잰다(필터의 Task ID 집합 20·100). 픽스처는 공개 API 로 만든다(DI-4 — 사용자 101명·팀 120개·프로젝트 100개·
+ * Task 130개·의존성 36개·마일스톤 2개(연결 20·100), 클래스당 한 번).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("NFR-124")
@@ -71,6 +75,8 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
     private String smallTeam;
     private String bigProject;
     private String smallProject;
+    private String bigMilestone;
+    private String smallMilestone;
 
     /**
      * 워크스페이스 W: OWNER + ADMIN 3명·MEMBER 97명(구성원 101), 팀 100개(그중 "팀 100" 은 100명·"팀 20" 은 20명), 프로젝트 100개(그중
@@ -115,13 +121,19 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
             }
         }
         List<String> bigTopLevel = createTasks(people);
-        List<String> smallTopLevel = createSmallProjectTasks(people);
+        List<String> smallAll = new ArrayList<>();
+        List<String> smallTopLevel = createSmallProjectTasks(people, smallAll);
         for (int i = 0; i < 30; i++) {
             TaskApi.dependency(lead, bigTopLevel.get(i), bigTopLevel.get(i + 1));
         }
         for (int i = 0; i < 6; i++) {
             TaskApi.dependency(lead, smallTopLevel.get(i), smallTopLevel.get(i + 1));
         }
+        // 보드·타임라인이 재는 crowd-task-0xx 전부(20·100)를 마일스톤 하나에 — 연결 요청 한 번에 최대 100개(계약)
+        smallMilestone = MilestoneApi.createMilestone(lead, smallProject, "crowd 20", "2026-12-01");
+        MilestoneApi.link(lead, smallMilestone, smallAll).expectStatus(200);
+        bigMilestone = MilestoneApi.createMilestone(lead, bigProject, "crowd 100", "2026-12-01");
+        MilestoneApi.link(lead, bigMilestone, bigTopLevel).expectStatus(200);
     }
 
     @Test
@@ -184,16 +196,56 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 "$.tasks[*]");
     }
 
+    /**
+     * 연결이 많은 타임라인 — 막대 20·100 이 전부 마일스톤에 연결돼 있다: 막대마다 {@code TaskSummary.milestone}(ID 묶음 한 번), 마일스톤의
+     * {@code taskCounts} 는 연결 20·100건의 집계(SPI 2문장 + 집계 1문장 — 연결 수와 무관).
+     */
+    @Test
+    void getTimelineWithManyMilestoneLinks() throws Exception {
+        String query = "/timeline?q=crowd-task-0";
+        List<ApiResponse> responses = assertConstant("getTimeline (연결 20·100 + 마일스톤 집계)", lead,
+                projectPath(smallProject) + query, projectPath(bigProject) + query, "$.tasks[*]");
+        for (int i = 0; i < 2; i++) {
+            ApiResponse timeline = responses.get(i);
+            String milestone = i == 0 ? smallMilestone : bigMilestone;
+            int linked = i == 0 ? FEW : MANY;
+            assertThat(timeline.<List<String>>json("$.milestones[*].id")).containsExactly(milestone);
+            assertThat(timeline.<Integer>json("$.milestones[0].taskCounts.total")).as("연결 %d건의 집계", linked)
+                    .isEqualTo(linked);
+            assertThat(timeline.<List<String>>json("$.tasks[*].milestone.id")).as("막대마다 연결된 마일스톤")
+                    .hasSize(linked).containsOnly(milestone);
+        }
+    }
+
+    /**
+     * 마일스톤 필터({@code milestoneId} — SPI 가 준 Task ID 20·100건으로 거른다, D-064)가 있는 리스트·보드·타임라인. 리스트는 같은
+     * 마일스톤(연결 100)을 {@code size=20}·{@code size=100} 으로, 보드·타임라인은 두 프로젝트의 마일스톤(연결 20·100)으로 잰다.
+     */
+    @Test
+    void milestoneFilteredViews() throws Exception {
+        String list = projectPath(bigProject) + "/tasks?milestoneId=" + bigMilestone + "&size=";
+        assertConstant("listTasks (milestoneId)", lead, list + FEW, list + MANY);
+        assertConstant("getBoard (milestoneId)", lead, projectPath(smallProject) + "/board?milestoneId=" + smallMilestone,
+                projectPath(bigProject) + "/board?milestoneId=" + bigMilestone, "$.columns[*].tasks[*]");
+        List<ApiResponse> timelines = assertConstant("getTimeline (milestoneId)", lead,
+                projectPath(smallProject) + "/timeline?milestoneId=" + smallMilestone,
+                projectPath(bigProject) + "/timeline?milestoneId=" + bigMilestone, "$.tasks[*]");
+        assertThat(timelines.getLast().<List<String>>json("$.tasks[*].milestone.id")).containsOnly(bigMilestone);
+    }
+
     // ── 측정 ───────────────────────────────────────────────────────────────────────
 
     /** 결과 20행·100행 요청이 같은 수의 SQL(세션 저장소 문장 제외)을 실행한다 — 다르면 문장별 실행 횟수를 보여 준다. */
-    private void assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath)
+    private List<ApiResponse> assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath)
             throws Exception {
-        assertConstant(operation, viewer, fewPath, manyPath, "$.items");
+        return assertConstant(operation, viewer, fewPath, manyPath, "$.items");
     }
 
-    /** @param rowsPath 응답에서 "행"을 고르는 JsonPath(목록은 {@code $.items}, 보드는 열의 카드, 타임라인은 막대) */
-    private void assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath,
+    /**
+     * @param rowsPath 응답에서 "행"을 고르는 JsonPath(목록은 {@code $.items}, 보드는 열의 카드, 타임라인은 막대)
+     * @return 측정한 두 응답(20행, 100행 순)
+     */
+    private List<ApiResponse> assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath,
             String rowsPath) throws Exception {
         viewer.browser().get(fewPath).expectStatus(200);
         viewer.browser().get(manyPath).expectStatus(200);
@@ -209,6 +261,7 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                         Math.min(sql.length(), 40))).toList());
         assertThat(manyQueries).as("%s — SQL 수가 결과 행 수에 비례한다(N+1)%n20행: %s%n100행: %s", operation,
                 few.histogram(), many.histogram()).hasSameSizeAs(fewQueries);
+        return List.of(few.result(), many.result());
     }
 
     /** 세션 저장소(Spring Session JDBC) 문장을 뺀다 — 응답 크기에 따라 흔들린다(클래스 설명). */
@@ -262,9 +315,10 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
 
     /**
      * 프로젝트 20 의 Task 20개(보드·타임라인 E-19 의 "20행") — 제목 {@code crowd-task-000~019}, 프로젝트 100 과 같은 모양(담당자·참여자·
-     * 상태 둘·우선순위 HIGH/LOW·마감일·일부 시작일)에 하위 4개(부모 = 처음 넷). 최상위 16개의 ID 를 생성 순으로 돌려준다.
+     * 상태 둘·우선순위 HIGH/LOW·마감일·일부 시작일)에 하위 4개(부모 = 처음 넷). 최상위 16개의 ID 를 생성 순으로 돌려주고, 20개 전부는
+     * {@code all} 에 담는다.
      */
-    private List<String> createSmallProjectTasks(List<RegisteredUser> people) {
+    private List<String> createSmallProjectTasks(List<RegisteredUser> people, List<String> all) {
         Map<String, UUID> statuses = new LinkedHashMap<>();
         jdbc.sql("SELECT id, category FROM workflow_statuses WHERE project_id = :p AND archived_at IS NULL ORDER BY position")
                 .param("p", UUID.fromString(smallProject))
@@ -286,6 +340,7 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 fields.put("parentTaskId", topLevel.get(i - 16));
             }
             String id = TaskApi.createTask(lead, smallProject, "crowd-task-%03d".formatted(i), fields).json("$.id");
+            all.add(id);
             if (i < 16) {
                 topLevel.add(id);
             }

@@ -1,6 +1,5 @@
 package com.taskflow.task.application.port;
 
-import com.taskflow.project.application.spi.ProjectTaskCounts;
 import com.taskflow.shared.application.PageResult;
 import com.taskflow.task.application.TaskViews.TaskFilter;
 import com.taskflow.task.application.TaskViews.TaskSort;
@@ -49,12 +48,22 @@ public interface TaskQueryRepository {
     List<TaskSummaryRow> timelineRows(TaskScope scope, int limit);
 
     /**
-     * 프로젝트별 <b>보관되지 않은</b> Task 집계(계약 {@code TaskCounts} — {@code ProjectTaskStatistics} 구현용). Task 가 없는 프로젝트는
-     * 빠진다.
+     * 프로젝트별 <b>보관되지 않은</b> Task 집계(계약 {@code Project.taskCounts}). Task 가 없는 프로젝트는 빠진다. 판정식은
+     * {@link #countsByTask} 와 <b>같은 집계 SQL 조각</b>이다(묶음 키만 다르다 — {@code Project}·{@code Milestone}·
+     * {@code Timeline.milestones[]} 의 {@code taskCounts} 가 같은 규칙, D-064).
      *
      * @param dueSoonUntil 마감 임박의 끝(포함) = {@code today + dueSoonDays}
      */
-    Map<UUID, ProjectTaskCounts> countsByProject(Collection<UUID> projectIds, LocalDate today, LocalDate dueSoonUntil);
+    Map<UUID, TaskCountsRow> countsByProject(Collection<UUID> projectIds, LocalDate today, LocalDate dueSoonUntil);
+
+    /**
+     * 그 프로젝트의 <b>보관되지 않은</b> Task 중 {@code taskIds} 에 있는 것 — Task 마다 한 행({@link #countsByProject} 와 같은 판정식,
+     * 값은 0 또는 1). 묶음별 합(마일스톤의 연결 Task — {@code Milestone.taskCounts}·{@code Timeline.milestones[].taskCounts})은
+     * application 이 한다: 연결은 milestone 모듈 소유라 task 의 SQL 은 그 테이블을 읽지 않는다(overview §3.4 R1, D-064). 다른 프로젝트의
+     * Task·없는 ID·보관된 Task 는 빠진다(세지 않는다).
+     */
+    Map<UUID, TaskCountsRow> countsByTask(UUID projectId, Collection<UUID> taskIds, LocalDate today,
+            LocalDate dueSoonUntil);
 
     /** 그 프로젝트의 상태별 보관되지 않은 Task 수(계약 {@code WorkflowStatus.taskCount}). Task 가 없는 상태는 빠진다. */
     Map<UUID, Integer> activeTaskCountsByStatus(UUID projectId);
@@ -90,5 +99,18 @@ public interface TaskQueryRepository {
     /** 계약 {@code Task}(상세) 재료. */
     record TaskDetailRow(TaskSummaryRow summary, String description, UUID archivedById, String archivedByName,
             boolean archivedViaParent, UUID createdById, String createdByName) {
+    }
+
+    /**
+     * 집계 SQL 한 행(묶음 키 하나 — 프로젝트 또는 Task)의 카테고리별·지연·임박 수(계약 {@code TaskCounts} 의 재료 — {@code total}·
+     * {@code progress} 는 만드는 쪽이 계산한다). 지연·임박은 동시에 세지지 않는다(경계가 겹치지 않는다).
+     */
+    record TaskCountsRow(int notStarted, int inProgress, int done, int cancelled, int overdue, int dueSoon) {
+
+        public TaskCountsRow {
+            if (notStarted < 0 || inProgress < 0 || done < 0 || cancelled < 0 || overdue < 0 || dueSoon < 0) {
+                throw new IllegalArgumentException("Task 수는 음수가 아니다");
+            }
+        }
     }
 }

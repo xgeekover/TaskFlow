@@ -93,7 +93,7 @@ final class TaskViewResponses {
         }
     }
 
-    /** 계약 {@code Milestone} — 타임라인의 마일스톤(P5-T02 배선 전까지 목록이 비어 있다). */
+    /** 계약 {@code Milestone} — 타임라인의 마일스톤(보관되지 않은 것, {@code taskCounts} 는 task 가 센다 — D-064). */
     @JsonPropertyOrder({"id", "projectId", "name", "description", "dueDate", "status", "taskCounts", "archived",
             "archivedAt", "version", "createdAt", "updatedAt"})
     record MilestoneResponse(UUID id, UUID projectId, String name, String description, LocalDate dueDate,

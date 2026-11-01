@@ -1,5 +1,6 @@
 package com.taskflow.task;
 
+import static com.taskflow.support.api.MilestoneApi.createMilestone;
 import static com.taskflow.support.api.TaskApi.boardPath;
 import static com.taskflow.support.api.TaskApi.createSubtask;
 import static com.taskflow.support.api.TaskApi.createTask;
@@ -12,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
@@ -38,7 +40,9 @@ import org.springframework.test.web.servlet.MockMvc;
  * 항목(일정 없는 Task 포함)이고, Task 마다 요약({@code TaskSummary} — 상태·날짜·담당자·지연 표시까지)이 셋에서 같다. 보관된 Task 는 셋 다
  * 빠진다. 보드 카드는 자기 상태의 열에만 있고 열 개수의 합 = 리스트의 {@code totalElements}.
  *
- * <p>마일스톤 필터는 P5-T02 배선 전이라 셋 다 빈 결과(D-057) — 배선 단계에서 이 테스트에 실제 연결 사례를 더한다(D-064).
+ * <p>마일스톤 필터({@code milestoneId} — D-064: 조회 SPI 가 준 Task ID 집합으로 거른다)도 같다: 세 뷰가 같은 집합이고 그 집합은 마일스톤에
+ * 연결된 Task 에서 보관된 것을 뺀 것이다(보관된 마일스톤의 연결도 그대로 거른다). 다른 프로젝트의 마일스톤·임의 UUID 는 셋 다 빈
+ * 결과. 요약의 {@code milestone} 도 셋에서 같다.
  */
 @Tag("TS-12")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -49,11 +53,18 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
 
     private ProjectWorld world;
     private final Set<String> archived = new LinkedHashSet<>();
+    /** 마일스톤 → 연결한 Task(보관된 것 포함). */
+    private final Map<String, Set<String>> linked = new LinkedHashMap<>();
+    private String milestone;
+    private String archivedMilestone;
+    private String foreignMilestone;
 
     /**
      * 시드(읽기 전용 — DI-2): 상태 5(시드 4 + "검토"), 최상위 24 · 하위 4, 우선순위 5종 × 담당자 3종(pmember1·manager1·없음), 날짜는
      * 있음·시작일만·마감일만·없음이 섞이고, 지난 마감(지연)도 있다. 보관 4(하위를 가진 부모 → 하위 연쇄 1 포함, 따로 보관한 하위 1). 상태·
-     * 일정은 일부를 Phase 5 전용 API({@code changeTaskStatus}·{@code changeTaskSchedule})로 바꿨고 의존성도 몇 개 있다.
+     * 일정은 일부를 Phase 5 전용 API({@code changeTaskStatus}·{@code changeTaskSchedule})로 바꿨고 의존성도 몇 개 있다. 마일스톤 둘 —
+     * "일관성"(최상위 6 + 하위 3, 그중 4개는 나중에 보관된다)과 "보관된 마일스톤"(최상위 3, 마일스톤 자체를 보관) — 그리고 같은
+     * 워크스페이스의 다른 프로젝트에 마일스톤 하나(연결 1).
      */
     @BeforeAll
     void seed() {
@@ -98,13 +109,25 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         dependency(actor, top.get(4), top.get(8));
         dependency(actor, top.get(1), children.get(1));
 
+        milestone = createMilestone(world.manager1(), world.p1(), "일관성", "2026-12-01");
+        linked.put(milestone, new LinkedHashSet<>(List.of(top.get(0), top.get(1), top.get(2), top.get(3), top.get(5),
+                top.get(10), children.get(0), children.get(1), children.get(3))));
+        archivedMilestone = createMilestone(world.manager1(), world.p1(), "보관된 마일스톤", "2026-12-02");
+        linked.put(archivedMilestone, new LinkedHashSet<>(List.of(top.get(4), top.get(6), top.get(8))));
+        linked.forEach((id, tasks) -> MilestoneApi.link(actor, id, List.copyOf(tasks)).expectStatus(200));
+        MilestoneApi.archive(world.manager1(), world.p1(), archivedMilestone).expectStatus(200);
+        String other = ProjectWorld.createProject(world.manager1(), world.w1(), "viewsame 다른 프로젝트");
+        foreignMilestone = createMilestone(world.manager1(), other, "남의 마일스톤", "2026-12-03");
+        MilestoneApi.link(world.manager1(), foreignMilestone, TaskApi.createTask(world.manager1(), other, "남의 보고서"))
+                .expectStatus(200);
+
         TaskApi.archive(actor, top.get(3)).expectStatus(200); // 하위 children[3] 이 함께 보관된다
         TaskApi.archive(actor, top.get(10)).expectStatus(200);
         TaskApi.archive(actor, children.get(0)).expectStatus(200);
         archived.addAll(List.of(top.get(3), children.get(3), top.get(10), children.get(0)));
     }
 
-    /** 같은 필터면 세 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤. */
+    /** 같은 필터면 세 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤(+ 조합). */
     @Test
     void theListTheBoardAndTheTimelineShowTheSameTasks() {
         String pm = world.pmember1().id().toString();
@@ -112,7 +135,10 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         SoftAssertions softly = new SoftAssertions();
         for (String query : List.of("", "assigneeId=" + pm, "unassigned=true", "assigneeId=" + pm + "&unassigned=true",
                 "assigneeId=" + pm + "&assigneeId=" + mgr, "priority=HIGH&priority=URGENT", "q=보고서", "q=report",
-                "assigneeId=" + mgr + "&priority=LOW", "unassigned=true&q=점검", "milestoneId=" + UUID.randomUUID())) {
+                "assigneeId=" + mgr + "&priority=LOW", "unassigned=true&q=점검", "milestoneId=" + UUID.randomUUID(),
+                "milestoneId=" + milestone, "milestoneId=" + archivedMilestone, "milestoneId=" + foreignMilestone,
+                "milestoneId=" + milestone + "&priority=NONE&priority=LOW&priority=HIGH",
+                "milestoneId=" + milestone + "&q=보고서", "milestoneId=" + milestone + "&assigneeId=" + pm)) {
             Map<String, Map<String, Object>> list = listAllPages(query);
             Map<String, Map<String, Object>> board = boardCards(query, softly);
             Map<String, Map<String, Object>> timeline = timelineTasks(query);
@@ -127,6 +153,38 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
             }
         }
         softly.assertAll();
+    }
+
+    /**
+     * 마일스톤 필터의 집합 = 그 마일스톤에 연결한 Task − 보관된 Task(세 뷰 모두 — 위 테스트가 셋이 같음을 본다), 보관된 마일스톤도
+     * 연결대로. 다른 프로젝트의 마일스톤은 빈 결과. 필터 없는 리스트에서 Task 마다 {@code milestone} 이 연결한 마일스톤(이름 포함)이다.
+     */
+    @Test
+    void theMilestoneFilterIsExactlyTheLinkedActiveTasks() {
+        SoftAssertions softly = new SoftAssertions();
+        for (Map.Entry<String, Set<String>> entry : linked.entrySet()) {
+            Set<String> expected = new LinkedHashSet<>(entry.getValue());
+            expected.removeAll(archived);
+            assertThat(expected).as("전제: 연결 중 남는 Task 가 있다").isNotEmpty();
+            String query = "milestoneId=" + entry.getKey();
+            softly.assertThat(listAllPages(query).keySet()).as("리스트 [%s]", query)
+                    .containsExactlyInAnyOrderElementsOf(expected);
+            softly.assertThat(boardCards(query, softly).keySet()).as("보드 [%s]", query)
+                    .containsExactlyInAnyOrderElementsOf(expected);
+            softly.assertThat(timelineTasks(query).keySet()).as("타임라인 [%s]", query)
+                    .containsExactlyInAnyOrderElementsOf(expected);
+        }
+        softly.assertAll();
+        assertThat(linked.get(milestone)).as("전제: 보관된 Task 도 연결돼 있다").containsAnyElementsOf(archived);
+        assertThat(listAllPages("milestoneId=" + foreignMilestone)).isEmpty();
+        Map<String, String> names = Map.of(milestone, "일관성", archivedMilestone, "보관된 마일스톤");
+        for (Map.Entry<String, Map<String, Object>> task : listAllPages("").entrySet()) {
+            Map<String, Object> expected = linked.entrySet().stream()
+                    .filter(entry -> entry.getValue().contains(task.getKey())).findFirst()
+                    .map(entry -> Map.<String, Object>of("id", entry.getKey(), "name", names.get(entry.getKey())))
+                    .orElse(null);
+            assertThat(task.getValue().get("milestone")).as("%s 의 milestone", task.getKey()).isEqualTo(expected);
+        }
     }
 
     /** 기준선: 필터 없음의 집합은 보관되지 않은 Task 전부(최상위 22 + 하위 2)이고, 보관된 것은 리스트 {@code archived=true} 에만 있다. */

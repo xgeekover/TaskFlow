@@ -24,7 +24,8 @@ import tools.jackson.databind.annotation.JsonSerialize;
 /**
  * task 응답 본문 — 계약 스키마와 필드명·nullable 이 같다(필드는 항상 존재, 값이 없으면 null — D-028). {@code TaskListItem}·{@code Task}
  * 는 {@code TaskSummary} 의 모든 필드에 몇 개를 더한 것이라 요약을 펼쳐(unwrapped) 넣는다. 사용자 정의 필드 값은 계약의
- * {@code fieldType} 판별 유니온 그대로 유형마다 다른 레코드로 낸다. 마일스톤은 Phase 5 부터(항상 null).
+ * {@code fieldType} 판별 유니온 그대로 유형마다 다른 레코드로 낸다. 마일스톤은 연결된 것({@code {id, name}} — 보관된 마일스톤 포함),
+ * 없으면 null(D-064).
  */
 final class TaskResponses {
 

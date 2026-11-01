@@ -6,8 +6,9 @@ package com.taskflow.task.application;
  * 섞지 않는다, {@code overdue}·{@code dueSoon} 은 요청자 시간대의 "오늘" 기준이고 DONE·CANCELLED 제외, {@code progress = done ÷ (total −
  * cancelled)}(0~1 비율), 분모가 0 이면(Task 없음·전부 CANCELLED) null.
  *
- * <p>task 의 공개 application API — milestone 이 {@code Milestone.taskCounts} 에, (2단계) task 가 {@code Timeline.milestones[].taskCounts}
- * 에 쓴다. 만드는 곳은 {@link TaskMilestoneStatistics}.
+ * <p>task 의 공개 application API — milestone 이 {@code Milestone.taskCounts} 에, task 가 {@code Timeline.milestones[].taskCounts} 에
+ * 쓴다(같은 값 — 둘 다 {@link TaskCounting#byGroup} 이 만든다). {@code total}·{@code progress} 를 계산하는 task 안의 한 곳이 {@link #of}
+ * 다({@code Project.taskCounts} 는 project 가 같은 식으로 계산한다).
  */
 public record TaskMilestoneCounts(int total, int notStarted, int inProgress, int done, int cancelled, int overdue,
         int dueSoon, Double progress) {

@@ -24,9 +24,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 상향 조회 SPI {@link TaskMilestoneLookup} 의 milestone 구현 (overview §3.3 T9·§4.2 E8, D-064) — 2단계에서 task 가 {@code TaskSummary.milestone}
- * ·{@code Timeline.milestones}·{@code milestoneId} 필터를 이것으로 채운다. 구현은 정확히 하나, ID 묶음 단위(문장 수가 묶음 크기와 무관),
- * 보관된 마일스톤의 연결도 돌려주고(연결 유지 — FR-123), 프로젝트 범위 메서드는 다른 프로젝트의 마일스톤 ID 에 빈 결과다(존재 비노출).
+ * 상향 조회 SPI {@link TaskMilestoneLookup} 의 milestone 구현 (overview §3.3 T9·§4.2 E8, D-064) — task 가 {@code TaskSummary.milestone}
+ * ·{@code Timeline.milestones}·{@code milestoneId} 필터를 이것으로 채운다(배선은 {@code task.TaskMilestoneWiringIntegrationTest}). 구현은
+ * 정확히 하나, ID 묶음 단위(문장 수가 묶음 크기와 무관), 보관된 마일스톤의 연결도 돌려주고(연결 유지 — FR-123), 프로젝트 범위 메서드는
+ * 다른 프로젝트의 마일스톤 ID 에 빈 결과다(존재 비노출).
  */
 class TaskMilestoneLookupProviderIntegrationTest extends IntegrationTest {
 

@@ -43,8 +43,9 @@ public final class TaskViews {
     }
 
     /**
-     * 계약 {@code MilestoneRef} — 연결된 마일스톤(보관돼도 그대로 보인다 — D-064). 연결은 milestone 모듈 소유라 조회 SPI 로만 채운다
-     * (P5-T02 배선 전까지 항상 null — {@link TaskViewAssembler} 의 "마일스톤 자리").
+     * 계약 {@code MilestoneRef} — 연결된 마일스톤(보관돼도 그대로 보인다 — D-064·FR-123, 연결이 없으면 {@code TaskSummary.milestone} 이
+     * null). 연결은 milestone 모듈 소유라 조회 SPI({@code task.application.spi.TaskMilestoneLookup})로만 채운다 — {@link TaskViewAssembler}
+     * 의 "마일스톤 자리".
      */
     public record MilestoneRef(UUID id, String name) {
     }
@@ -126,8 +127,9 @@ public final class TaskViews {
      * OR — FR-082). 보드·타임라인은 담당자·미배정·우선순위·마일스톤·검색어만 받고 보관되지 않은 Task 만 본다({@link #ofView}).
      *
      * @param archived    false = 보관되지 않은 것만, true = 보관된 것만(D-018 — 리스트만 true 를 받는다)
-     * @param milestoneId 이 마일스톤에 연결된 Task 만 — 연결은 milestone 모듈의 조회 SPI 가 준 Task ID 집합으로 거른다(D-064). 그
-     *                    배선 전(P5-T02)까지는 항상 빈 결과(D-057)
+     * @param milestoneId 이 마일스톤에 연결된 Task 만 — 연결은 milestone 모듈의 조회 SPI 가 준 Task ID 집합으로 거른다(D-064 — D-057
+     *                    의 "실제 조인"을 정정). 보관된 마일스톤이어도 연결대로 거르고, 없는 마일스톤·다른 프로젝트의 마일스톤은 빈
+     *                    결과(존재를 드러내지 않는다)
      * @param search      제목 부분 일치(대소문자 무시) 또는 null
      * @param dueBefore   {@code dueDate ≤ dueBefore}(마감일 없는 Task 제외) 또는 null
      * @param dueAfter    {@code dueDate ≥ dueAfter}(마감일 없는 Task 제외) 또는 null
@@ -258,8 +260,8 @@ public final class TaskViews {
 
     /**
      * 계약 {@code Milestone} 의 타임라인 항목 — 보관되지 않은 마일스톤({@code dueDate} → {@code id}). milestone 모듈 소유 데이터라 조회
-     * SPI 로만 채우고 {@code taskCounts} 는 task 가 센다(D-064 — {@code Project.taskCounts} 와 같은 규칙). P5-T02 배선 전까지 타임라인의
-     * 목록은 항상 비어 있다.
+     * SPI 로만 채우고 {@code taskCounts} 는 task 가 센다(D-064 — {@code Project.taskCounts}·{@code listMilestones} 의
+     * {@code Milestone.taskCounts} 와 같은 판정식, 타임라인 필터와 무관하게 마일스톤 전체 기준).
      *
      * @param status 계약 {@code MilestoneStatus} 코드({@code OPEN}·{@code COMPLETED}) — 상태 enum 은 milestone 모듈의 것이라 코드로 받는다
      */

@@ -8,6 +8,7 @@ import com.taskflow.support.SqlStatementCounter;
 import com.taskflow.support.SqlStatementCounter.Measured;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.ProjectWorld;
+import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
 import java.time.LocalDate;
@@ -27,7 +28,8 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * {@code listMilestones} 의 SQL 수가 항목 수에 비례하지 않는다 (NFR-124 "N+1 없음", 테스트 전략 E-19 — 방법은
  * {@code shared.infrastructure.persistence.ListSqlStatementCountIntegrationTest} 와 같다: 결과 20행·100행 요청의 SQL 문장 수(세션 저장소
- * 문장 제외)가 같다). 항목마다 {@code taskCounts} 가 있다 — 연결 조회 1문장 + 집계 1문장(D-064: task 가 센다).
+ * 문장 제외)가 같다). 항목마다 {@code taskCounts} 가 있다 — 연결 조회 1문장 + 집계 1문장(D-064: task 가 센다). 같은 픽스처로
+ * {@code getTimeline} 의 {@code Timeline.milestones}(20·100개 — 같은 집계)와 막대마다의 {@code TaskSummary.milestone} 도 잰다(P5-T02 2단계).
  *
  * <p>픽스처(클래스당 한 번, SQL — DI-4 예외): 마일스톤 20개·100개인 두 프로젝트, 마일스톤마다 연결 Task 2개(그중 하나 DONE). 보관 목록도
  * 같은 크기로 잰다.
@@ -68,6 +70,20 @@ class MilestoneListSqlStatementCountIntegrationTest extends IntegrationTest {
         List<Map<String, Object>> items = many.json("$.items");
         assertThat(items).hasSize(MANY).allSatisfy(item -> assertThat(item.get("taskCounts").toString())
                 .contains("total=2").contains("done=1").contains("progress=0.5"));
+    }
+
+    /**
+     * 타임라인 — 마일스톤 20·100개(마일스톤마다 연결 2 — 집계), 막대 80·400개(보관된 마일스톤의 Task 포함, 전부 연결돼 있어 막대마다
+     * {@code milestone}). SPI 2문장 + 집계 1문장 + 막대의 마일스톤 1문장 — 마일스톤·막대 수와 무관.
+     */
+    @Test
+    void timelineWithManyMilestones() throws Exception {
+        ApiResponse many = assertConstant("getTimeline (Timeline.milestones)", TaskApi.timelinePath(fewProject),
+                TaskApi.timelinePath(manyProject));
+        List<Map<String, Object>> milestones = many.json("$.milestones");
+        assertThat(milestones).hasSize(MANY).allSatisfy(item -> assertThat(item.get("taskCounts").toString())
+                .contains("total=2").contains("done=1").contains("progress=0.5"));
+        assertThat(many.<List<String>>json("$.tasks[*].milestone.id")).as("막대마다 연결된 마일스톤").hasSize(MANY * 4);
     }
 
     @Test

@@ -26,7 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * {@code Milestone.taskCounts} (TS-07·AC-125, D-015·D-026a·D-055·D-064) — task 가 {@code Project.taskCounts} 와 같은 판정식으로 센다:
  * 보관된 Task 제외, 완료(DONE)와 취소(CANCELLED)를 섞지 않음, 이름이 "완료"여도 IN_PROGRESS 면 진행 중, 진행률 = done ÷ (total −
  * cancelled) — 분모 0 이면 null(A-08), 지연·임박은 DONE·CANCELLED 제외이고 "오늘"은 <b>요청자의 시간대</b>(D-007). 같은 시드에서
- * {@code Project.taskCounts} 와 같은 값이다(2단계에서 {@code Timeline.milestones[].taskCounts} 까지 셋을 묶는다).
+ * {@code Project.taskCounts}·{@code Timeline.milestones[].taskCounts} 와 같은 값이다(셋을 경계 시드로 묶는 것은
+ * {@code task.TaskCountsConsistencyIntegrationTest}).
  */
 class MilestoneTaskCountsIntegrationTest extends IntegrationTest {
 
@@ -72,6 +73,8 @@ class MilestoneTaskCountsIntegrationTest extends IntegrationTest {
         Map<String, Object> expected = counts(5, 0, 2, 2, 1, 1, 1, 0.5);
         assertThat(MilestoneApi.taskCounts(world.viewer1(), world.p1(), milestone)).isEqualTo(expected);
         assertThat(projectCounts(world.viewer1(), world.p1())).as("같은 시드의 Project.taskCounts 와 같다")
+                .isEqualTo(expected);
+        assertThat(timelineCounts(world.viewer1(), world.p1(), milestone)).as("같은 시드의 Timeline.milestones[].taskCounts")
                 .isEqualTo(expected);
         assertThat(linked.<Map<String, Object>>json("$.taskCounts")).as("연결 응답(보관 전 — 보관 Task 도 진행 중·지연)")
                 .isEqualTo(counts(6, 0, 3, 2, 1, 2, 1, 0.4));
@@ -136,6 +139,8 @@ class MilestoneTaskCountsIntegrationTest extends IntegrationTest {
             Map<String, Object> eastCounts = MilestoneApi.taskCounts(east, world.p1(), milestone);
             Map<String, Object> westProject = projectCounts(west, world.p1());
             Map<String, Object> eastProject = projectCounts(east, world.p1());
+            Map<String, Object> westTimeline = timelineCounts(west, world.p1(), milestone);
+            Map<String, Object> eastTimeline = timelineCounts(east, world.p1(), milestone);
             if (!westToday.equals(LocalDate.now(ZoneId.of("Pacific/Pago_Pago")))) {
                 MilestoneApi.unlink(world.pmember1(), milestone, task).expectStatus(204);
                 TaskApi.archive(world.pmember1(), task).expectStatus(200);
@@ -143,8 +148,8 @@ class MilestoneTaskCountsIntegrationTest extends IntegrationTest {
             }
             assertThat(westCounts).containsEntry("dueSoon", 1).containsEntry("overdue", 0);
             assertThat(eastCounts).containsEntry("dueSoon", 0).containsEntry("overdue", 1);
-            assertThat(westCounts).isEqualTo(westProject);
-            assertThat(eastCounts).isEqualTo(eastProject);
+            assertThat(westCounts).isEqualTo(westProject).isEqualTo(westTimeline);
+            assertThat(eastCounts).isEqualTo(eastProject).isEqualTo(eastTimeline);
             return;
         }
         throw new AssertionError("두 번 모두 측정 중에 날짜가 바뀌었다");
@@ -174,6 +179,16 @@ class MilestoneTaskCountsIntegrationTest extends IntegrationTest {
 
     private static Map<String, Object> projectCounts(RegisteredUser viewer, String projectId) {
         return viewer.browser().get("/api/v1/projects/" + projectId).expectStatus(200).json("$.taskCounts");
+    }
+
+    /** 타임라인의 그 마일스톤 항목의 {@code taskCounts}(요청자 시간대의 오늘 — 응답 {@code today} 와 같은 기준). */
+    private static Map<String, Object> timelineCounts(RegisteredUser viewer, String projectId, String milestoneId) {
+        List<Map<String, Object>> milestones = TaskApi.timeline(viewer, projectId).json("$.milestones");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> counts = (Map<String, Object>) milestones.stream()
+                .filter(item -> milestoneId.equals(item.get("id"))).findFirst()
+                .orElseThrow(() -> new AssertionError("타임라인에 없는 마일스톤: " + milestoneId)).get("taskCounts");
+        return counts;
     }
 
     private static void setTimeZone(RegisteredUser user, String zone) {

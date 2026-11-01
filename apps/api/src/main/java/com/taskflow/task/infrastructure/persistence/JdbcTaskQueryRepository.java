@@ -1,6 +1,5 @@
 package com.taskflow.task.infrastructure.persistence;
 
-import com.taskflow.project.application.spi.ProjectTaskCounts;
 import com.taskflow.shared.application.PageResult;
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.shared.infrastructure.persistence.JdbcValues;
@@ -30,6 +29,10 @@ import org.springframework.stereotype.Repository;
  * 접근 판정은 서비스가 먼저 했고, 조건은 셋 다 {@link TaskFilterSql} 하나로 만든다(같은 필터 = 같은 SQL — 뷰 간 일관성). 정렬 열은
  * 허용 목록의 열만 문자열로 들어간다(사용자 입력 없음). 리스트 기본 정렬 {@code createdAt,desc → id desc} 는
  * {@code ix_tasks__project_id_archived_at_created_at} 이 받친다(D-051). 보드·타임라인은 응답 상한(2,000 — D-011)만큼만 읽는다.
+ *
+ * <h2>집계 (계약 {@code TaskCounts})</h2>
+ * 프로젝트별({@link #countsByProject})과 Task 별({@link #countsByTask} — 마일스톤 묶음의 재료)이 판정식 하나({@link #COUNT_COLUMNS})와
+ * 문장 하나({@link #counts})를 함께 쓴다 — 묶음 키만 다르다.
  */
 @Repository
 public class JdbcTaskQueryRepository implements TaskQueryRepository {
@@ -52,6 +55,24 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
               LEFT JOIN tasks pt ON pt.project_id = t.project_id AND pt.id = t.parent_task_id
               LEFT JOIN users au ON au.id = t.assignee_id
             """;
+
+    /**
+     * <b>집계 판정식의 한 곳</b>(계약 {@code TaskCounts} — D-015·D-026a·D-064): {@code Project.taskCounts}({@link #countsByProject})와
+     * {@code Milestone.taskCounts}·{@code Timeline.milestones[].taskCounts}({@link #countsByTask} → application 의 묶음별 합)가 이 조각을
+     * 함께 쓴다. 카테고리는 Task 의 상태 카테고리 사본({@code status_category} — 완료 판정은 카테고리만, 이름 무관), 지연 = 끝나지 않음
+     * (NOT_STARTED·IN_PROGRESS) AND {@code due_date < today}, 임박 = 끝나지 않음 AND {@code today ≤ due_date ≤ dueSoonUntil}(경계 포함 —
+     * 둘은 겹치지 않는다). {@code due_date} 가 NULL 이면 식이 NULL 이라 {@code SUM} 이 건너뛴다(묶음 전체가 NULL 이면 {@code SUM} 이
+     * NULL → {@code getInt} 0). 세는 행(보관되지 않은 Task)은 {@link #counts} 가 정한다. Task 하나의 {@code overdue}·{@code dueSoon}
+     * 표시({@code TaskSummary})는 같은 규칙의 Java 식 {@code TaskPolicies.isOverdue}·{@code isDueSoon} 이다.
+     */
+    private static final String COUNT_COLUMNS = """
+            SUM(t.status_category = 'NOT_STARTED') AS not_started,
+            SUM(t.status_category = 'IN_PROGRESS') AS in_progress,
+            SUM(t.status_category = 'DONE') AS done,
+            SUM(t.status_category = 'CANCELLED') AS cancelled,
+            SUM(t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date < :today) AS overdue,
+            SUM(t.status_category IN ('NOT_STARTED', 'IN_PROGRESS')
+                AND t.due_date BETWEEN :today AND :dueSoonUntil) AS due_soon""";
 
     private final JdbcClient jdbc;
 
@@ -156,31 +177,45 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                 .list();
     }
 
+    /** 프로젝트별 — {@link #COUNT_COLUMNS} 를 {@code t.project_id} 로 묶는다(계약 {@code Project.taskCounts}). */
     @Override
-    public Map<UUID, ProjectTaskCounts> countsByProject(Collection<UUID> projectIds, LocalDate today,
+    public Map<UUID, TaskCountsRow> countsByProject(Collection<UUID> projectIds, LocalDate today,
             LocalDate dueSoonUntil) {
-        Map<UUID, ProjectTaskCounts> counts = new HashMap<>();
         if (projectIds.isEmpty()) {
-            return counts;
+            return new HashMap<>();
         }
-        jdbc.sql("""
-                SELECT project_id,
-                       SUM(status_category = 'NOT_STARTED') AS not_started,
-                       SUM(status_category = 'IN_PROGRESS') AS in_progress,
-                       SUM(status_category = 'DONE') AS done,
-                       SUM(status_category = 'CANCELLED') AS cancelled,
-                       SUM(status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND due_date < :today) AS overdue,
-                       SUM(status_category IN ('NOT_STARTED', 'IN_PROGRESS')
-                           AND due_date BETWEEN :today AND :dueSoonUntil) AS due_soon
-                  FROM tasks
-                 WHERE project_id IN (:projectIds) AND archived_at IS NULL
-                 GROUP BY project_id
-                """)
-                .param("projectIds", List.copyOf(projectIds))
+        return counts("t.project_id", "t.project_id IN (:ids)", Map.of("ids", List.copyOf(projectIds)), today,
+                dueSoonUntil);
+    }
+
+    /**
+     * Task 별 — 같은 {@link #COUNT_COLUMNS} 를 {@code t.id} 로 묶는다(한 행 = Task 하나, 값은 0·1). 묶음(마일스톤의 연결 Task)별 합은
+     * application 이 한다 — 이 SQL 은 {@code milestone_tasks} 를 읽지 않는다(R1, D-064).
+     */
+    @Override
+    public Map<UUID, TaskCountsRow> countsByTask(UUID projectId, Collection<UUID> taskIds, LocalDate today,
+            LocalDate dueSoonUntil) {
+        if (taskIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        return counts("t.id", "t.project_id = :projectId AND t.id IN (:ids)",
+                Map.of("projectId", projectId, "ids", List.copyOf(taskIds)), today, dueSoonUntil);
+    }
+
+    /**
+     * 집계 한 문장 — {@code groupKey} 별 {@link #COUNT_COLUMNS}, 세는 행은 {@code scope} 안의 <b>보관되지 않은</b> Task(D-018). 묶음 키·범위는
+     * 이 클래스의 상수 문자열이다(사용자 입력이 SQL 에 들어가지 않는다 — 값은 바인딩).
+     */
+    private Map<UUID, TaskCountsRow> counts(String groupKey, String scope, Map<String, ?> params, LocalDate today,
+            LocalDate dueSoonUntil) {
+        Map<UUID, TaskCountsRow> counts = new HashMap<>();
+        jdbc.sql("SELECT " + groupKey + " AS group_key, " + COUNT_COLUMNS
+                        + " FROM tasks t WHERE " + scope + " AND t.archived_at IS NULL GROUP BY " + groupKey)
+                .params(params)
                 .param("today", today)
                 .param("dueSoonUntil", dueSoonUntil)
                 .query((ResultSet rs) -> {
-                    counts.put(JdbcValues.getUuid(rs, "project_id"), new ProjectTaskCounts(rs.getInt("not_started"),
+                    counts.put(JdbcValues.getUuid(rs, "group_key"), new TaskCountsRow(rs.getInt("not_started"),
                             rs.getInt("in_progress"), rs.getInt("done"), rs.getInt("cancelled"), rs.getInt("overdue"),
                             rs.getInt("due_soon")));
                 });

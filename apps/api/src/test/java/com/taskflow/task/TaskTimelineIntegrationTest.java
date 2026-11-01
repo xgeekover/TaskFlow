@@ -28,8 +28,9 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * 타임라인 (계약 {@code getTimeline} — 간트, D-007·D-011·D-018·D-022·D-064, ADR-009 §3.3·§3.4, AC-101·AC-110, 테스트 전략 §3.2 사용자
  * 시간대·§13.6·M-38). 보관되지 않은 Task(일정 없는 Task 포함)를 {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id} 순으로,
- * 양끝이 응답에 있는 의존성만, 어긋난 일정은 경고({@code DEPENDENCY_SCHEDULE_CONFLICT}), {@code today} 는 요청자 시간대. 마일스톤은
- * P5-T02 배선 전까지 {@code []}. 응답 상한은 {@code TaskViewLimitIntegrationTest}.
+ * 양끝이 응답에 있는 의존성만, 어긋난 일정은 경고({@code DEPENDENCY_SCHEDULE_CONFLICT}), {@code today} 는 요청자 시간대. 마일스톤
+ * ({@code Timeline.milestones}·{@code TaskSummary.milestone}·{@code milestoneId} 필터)은 {@code TaskMilestoneWiringIntegrationTest}·
+ * {@code TaskCountsConsistencyIntegrationTest}. 응답 상한은 {@code TaskViewLimitIntegrationTest}.
  */
 class TaskTimelineIntegrationTest extends IntegrationTest {
 
@@ -64,7 +65,7 @@ class TaskTimelineIntegrationTest extends IntegrationTest {
 
         ApiResponse timeline = TaskApi.timeline(world.viewer1(), world.p1());
         assertThat(timeline.<List<String>>json("$.tasks[*].id")).containsExactly(t1, t5, t2, t3, t6, child);
-        assertThat(timeline.<List<Object>>json("$.milestones")).as("마일스톤은 P5-T02 배선 전까지 없다").isEmpty();
+        assertThat(timeline.<List<Object>>json("$.milestones")).as("마일스톤이 없는 프로젝트 — 빈 목록").isEmpty();
         assertThat(timeline.<Boolean>json("$.truncated")).isFalse();
         assertThat(timeline.<String>json("$.projectId")).isEqualTo(world.p1());
         assertThat(timeline.<Map<String, Object>>json("$.tasks[0]")).containsEntry("startDate", "2026-10-26")
