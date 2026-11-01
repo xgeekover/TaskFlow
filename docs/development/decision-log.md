@@ -286,6 +286,16 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-073 · Phase 6(협업) 계획 결정 — 모듈 분할·이음매·첨부 세부·알림 키 · Accepted · 2026-11-01
+- **분할(overview §3.1·T7·T8)**: attachment(P6-T01 — `attachments`·`FileStorage`·형식 판별·미리보기/다운로드) → collaboration(P6-T02 — 댓글 4 오퍼레이션 + **`POST /comments/{id}/attachments` 도 collaboration 이 처리**하고 attachment 의 공개 API(`storeForComment`·`softDeleteByComment`·`listByComments`)를 부른다 — 댓글 작성자 검증이 필요하므로, AR-07: collaboration → attachment), notification + task 활동 이력 조회(P6-T03 — `listTaskActivities` 는 `task_activities` 소유자인 task, 알림은 `TaskAssigneeChanged`(task 가 발행 — P6-T03 이 추가)·`CommentCreated`(collaboration 이 발행) 구독 + 마감 임박·지연 스케줄 작업).
+- **이음매(Queen 이 계획 커밋에 둔다)**: 이벤트 `collaboration.application.event.CommentCreated(commentId, taskId, projectId, authorId, parentCommentId, parentAuthorId)` — 발행자(P6-T02)와 구독자(P6-T03)를 병렬로 만들 수 있게. 필드를 바꾸면 두 쪽을 함께 고친다.
+- **attachment → task 는 task 의 새 공개 API 로**(D-064 의 milestone 선례 — 새 파일만, 이름 `TaskAttachment*`): Task 의 프로젝트·보관 여부 판정, 활동 이력 `ATTACHMENT_ADDED`·`ATTACHMENT_DELETED`. 첨부 삭제의 감사 로그는 `shared` 의 감사 기록기(기존)로.
+- **ADR-008 의 Proposed 항목 확정**: 형식 판별은 **자체 시그니처 판별**(추가 의존성 없음 — Tika 기각 이유는 ADR-008 §4), 저장 키 `<aa>/<bb>/<attachmentId>`(UUID 의 무작위 끝자리 — §3.2), 파일 I/O 는 DB 트랜잭션 밖에서 임시 파일 → 판정 → 원자적 이동, 실패하면 임시 파일·옮긴 파일 정리(§3.3). **이미지 치수 상한(§3.6)은 MVP 에 넣지 않는다** — 계약에 없는 거부이고, 서버는 이미지를 디코드하지 않아 서버 측 위험이 없다(브라우저 쪽은 미리보기를 눌러야 열린다) — 위험 수용, Phase 8 재검토.
+- **`contentType` 은 매개변수 없이 저장**한다(`text/plain`·`text/csv` 등 — 계약 설명과 DB CHECK `ck_attachments__content_type_format` 가 `;` 를 허용하지 않는다. ADR-008 §3.4 표의 `; charset=utf-8` 은 저장값이 아니다). 텍스트 다운로드 응답 헤더에 charset 을 붙일지는 구현에서 정해 기록.
+- **multipart**: 깨진 multipart 400 `MALFORMED_REQUEST`(D-049 — 지금 500), 크기 초과 413 `PAYLOAD_TOO_LARGE`, 413 과 경로 404 의 실제 순서를 테스트로 고정해 계약 README §2.2 에 예외로 적는다(D-052). CSRF 는 헤더 전용(D-012a — 이미 전역).
+- **알림 dedupe 키·작업(ADR-012 의 Proposed 확정)**: `TASK_ASSIGNED` = `task_assigned:<taskId>:<activityId>`(D-052), `TASK_COMMENTED` = `commented:<commentId>`, `COMMENT_REPLIED` = `replied:<commentId>`, 마감 키는 D-026·README 그대로. 지연 알림 회수 창 7일, 작업 주기 `fixedDelay` 15분·`initialDelay` 1분(설정값 — 테스트에서는 꺼 두고 서비스를 직접 부른다), 보존(삭제) 작업은 MVP 에 없다(ADR-012 §3.9 — P1 이후). 삽입은 `INSERT … ON DUPLICATE KEY UPDATE id = id`(ADR-012 §3.4).
+- **진행 규칙**: 동시 작업자 최대 3(D-064 와 같은 이유). `application.yml` 은 P6-T01(multipart·첨부 절)과 P6-T03(알림 작업 절)이 각자 자기 절만 고치고 Queen 이 병합한다.
+
 ## D-072 · Phase 5 게이트(P5-T08) 결정 — 받아들인 것·미룬 것 · Accepted · 2026-11-01
 게이트 통과(current-status "Phase 5 게이트" 표 — Queen 재실행 main `23b1c4f`). 아래는 결함이 아니라고 판단해 받아들이거나 다음 단계로 미룬 것이다.
 - **의존성 순환 판정 문턱 32 유지**: 깊이 33 부터 프로젝트 간선 전체를 한 번 읽어 판정 시간이 약 60 → 113 ms 로 뛴다(P5-T07). 64 로 올리면 밀집 그래프 54~69 ms 지만 깊고 가는 사슬이 3~4 ms 늘어난다. 측정한 모든 경우 HTTP p95 121 ms 이하라 지금은 바꾸지 않는다 — Phase 7 대표 규모 성능 시나리오에서 다시 본다.
@@ -486,7 +496,7 @@ CRITICAL/HIGH 0, MEDIUM 2·LOW 3 CONFIRMED(`security-review.md` Phase 5 절). �
 - **"구현 채택" 항목 등록**: P1-T06 이식으로 빌드가 이미 강제하는 규칙 — 모듈 허용 목록(AR-07, 간선 42개 = architecture-overview §3.1 = ADR-001 = `ArchitectureRulesTest`), 이벤트 리스너 규칙(AR-11: 동기·같은 트랜잭션, application 계층, `@Async` 금지), 조회 SPI 규칙(AR-15: SPI 구현은 소유 모듈을 되부르지 않음, spi 패키지에는 인터페이스만) — 을 결정으로 승인(architecture-overview §13 P-1·P-3·P-12 → Accepted).
 - **잠금 설계 승인(ADR-011 §3.4)**: 개수 상한마다 잠글 부모 행 표, 잠금 순서(워크스페이스 → 프로젝트 → 상태 행 → Task 행, `users`·설정 행·`task_comments` 포함한 확장 순서)를 기준으로 채택. 구현 단계에서 동시성 테스트로 확인하고, 다르게 해야 하면 decision-log 에 기록.
 - **필드 보관 ↔ 그 필드에 값 쓰기 경쟁은 잠그지 않는다(위험 수용)**: 결과는 보관된 필드에 숨겨진 값 1건(무결성 위반 아님, 보관된 필드 값은 응답에서 숨김) — 비용 대비 이득이 작다.
-- **의존성 추가의 422 검사 순서**: `LIMIT_EXCEEDED`(개수, 싸다) → `DEPENDENCY_CYCLE`(그래프 탐색). Phase 5 에서 계약 설명에 반영.
+- ~~**의존성 추가의 422 검사 순서**: `LIMIT_EXCEEDED`(개수, 싸다) → `DEPENDENCY_CYCLE`(그래프 탐색). Phase 5 에서 계약 설명에 반영.~~ **Superseded — D-066**: 구현(P5-T01)은 순환(자기 참조 포함)을 상한보다 먼저 판정한다(순환 간선은 자리를 비워도 만들 수 없으므로). 계약 `addTaskDependency` 설명에 그 순서를 적었다(Phase 6 계획 커밋).
 - **`TASK_ASSIGNED` dedupe 키** = `task_assigned:<taskId>:<activityId>`(배정 활동 행이 사건의 원천 — 명세 예시 채택, ADR-012 의 `<taskVersion>` 표기는 이것으로 맞춘다 — Phase 6).
 - **multipart 413 과 경로 404 의 순서**: 크기 초과가 컨테이너 단계에서 먼저 나올 수 있다 — Phase 6 테스트로 실제 순서를 고정한 뒤 계약 README §2.2 에 예외로 기록.
 
@@ -638,6 +648,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-01 | D-073(Phase 6 계획 — attachment → collaboration → notification 분할, `CommentCreated` 이음매, attachment → task 공개 API, ADR-008 Proposed 확정(자체 판별·저장 키·임시 파일, 치수 상한은 MVP 제외), contentType 매개변수 없음, multipart 오류, 알림 dedupe 키·작업 주기) · D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시 | Queen |
 | 2026-11-01 | D-072(Phase 5 게이트 — 받아들인 것·미룬 것: 순환 판정 문턱 32 유지, 응답 압축 Phase 8, 구성원 추가 대상 행 잠금 유지, 화면이 먼저 막는 오류 문구, 접근성 잔여·대량 렌더 미측정) | Queen |
 | 2026-11-01 | D-071(P5-FIX-B1 — FORCE INDEX 고정, 간선 상한 상수, 단계별 도달 탐색, 쿼리 불리언 원값 판정, 부모 Task 소속 확인 뒤 잠금, 남은 workflow 상태 공유 잠금 오라클 → P5-FIX-B2) | Queen |
 | 2026-11-01 | D-070(P5-T04 간트·마일스톤 — 간트 필터, 일정 변경 실패 처리·즉시 원위치, 연결 409 사전 확인 흐름, 드래그 범위, truncated 문구, 남긴 것) | Queen |

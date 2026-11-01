@@ -2575,7 +2575,8 @@ paths:
           `SELECT … FOR UPDATE` 로 잠근 뒤 그래프를 탐색한다(동시 A→B·B→A 경쟁 방지).
         - 같은 쌍이 이미 있으면 409 `DEPENDENCY_ALREADY_EXISTS`. 둘 중 하나라도 보관된 Task 면 409 `TASK_ARCHIVED`.
         - Task 당 의존성(선행+후행, 보관된 상대 포함)은 최대 100개(D-049) — 경로 Task 와 선행 Task 중 어느 쪽이든 이미 100개면
-          422 `LIMIT_EXCEEDED`(새 의존성은 양쪽 Task 의 목록에 모두 나타나므로 둘 다 검사한다).
+          422 `LIMIT_EXCEEDED`(새 의존성은 양쪽 Task 의 목록에 모두 나타나므로 둘 다 검사한다). 422 끼리는 `DEPENDENCY_CYCLE`(자기 참조 포함)을
+          `LIMIT_EXCEEDED` 보다 먼저 판정한다 — 순환 간선은 자리를 비워도 만들 수 없기 때문이다(D-066).
         - 일정이 어긋나도 만든다(`scheduleConflict=true`). 추가·삭제는 증분 연산이라 `version` 을 받지 않는다(README).
         - 두 Task 모두에 활동 이력 `DEPENDENCY_ADDED`.
       x-taskflow-status: implemented

@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4·5 게이트 통과**. 다음은 Phase 6(협업 — 댓글·첨부·활동 이력·알림) 카드화.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4·5 게이트 통과**, Phase 6(협업) 카드화 완료(`implementation-plan.md` §5E·D-073). 다음은 1차 작업 P6-T01 ∥ P6-T03 ∥ P6-T04.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-072) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-073) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -45,6 +45,7 @@
     - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
 - **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
+- **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — 🔧 카드화 완료 (2026-11-01, `implementation-plan.md` §5E, 결정 D-073). 진행은 아래 "다음 작업" 절
 
 ### Phase 5 게이트 (P5-T08 — 원본 §11 Phase 5 + 카드 §5D) — ✅ 통과 (Queen, 2026-11-01)
 | 기준 | 결과 (Queen 재실행 — main `23b1c4f`) |
@@ -135,7 +136,9 @@
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
 ## 다음 작업 (Phase 6 — 협업: 댓글·첨부(P0), 활동 이력·알림(P1))
-1. ⏳ **다음 = Phase 6 카드화**: `taskflow-plan` 으로 `implementation-plan.md` §5E 신설. 대상은 계약 `x-taskflow-phase: 6`(15 오퍼레이션 — 댓글·첨부·활동 이력·알림).
+1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
+   - 순서: 1차 **P6-T01(worktree) ∥ P6-T03(메인 트리) ∥ P6-T04(worktree)** → P6-T01 병합 뒤 P6-T02 → 백엔드 병합 뒤 P6-T06 ∥ 전체 병합 뒤 P6-T05 → 수정 → P6-T07. 동시 작업자 최대 3.
+   - 진행 기록: (아직 없음 — 작업자 배정 전)
 2. 넘겨받을 것: P5-T06 검토 제안(활동 이력 API 가 `DEPENDENCY_*`·`MILESTONE` 스냅샷을 누구에게 보이는지, P5-S-01 이전의 "보관 뒤 이력"), 깨진 multipart → 400 `MALFORMED_REQUEST`(D-049·D-052), Phase 6 의존성(프런트 업로드 등) 점검, 응답 압축·쓰기 레이트 리밋(Phase 8 — 첨부가 커지기 전에 검토), Mantine 대화상자·메뉴 axe moderate/critical(열린 상태) — Phase 8 접근성 전수 점검, D-072 의 남긴 것.
 
 ## Phase 5 진행 기록 (완료 — 카드: `implementation-plan.md` §5D)
