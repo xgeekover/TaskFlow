@@ -136,6 +136,8 @@
   8. ✅ **P5-T00 스파이크**(이어하기 작업자 — 보고서 스크래치 `p5-t00/spike-report.md`): 간트·칸반 드래그 모두 **자체 구현, 추가 패키지 없음** → **D-067**(커밋 `336acca` — D-002 표·ADR-009 §1·§3.6 Accepted·§4.2 결과 반영). Queen 확인: frappe-gantt 막대 이름 `innerHTML`(`bar.js:226`)·SVAR 무료판 기능 차단 코드 실재, 앱 날짜 입력이 네이티브라 대화상자 방식과 일치.
   9. ✅ P5-T03 **공용 선행 커밋**(`9010e41` → main `9823e8d`): 한도 상수·`ProjectViewNav`·Task 투영 쿼리 키. Queen 재실행 프런트 lint 0 · typecheck 0 · **test 489**(42 파일) · build. P5-T03 에 드래그 결정 전달.
   10. 🔧 **P5-T04** 간트·마일스톤·Task 상세 의존성/마일스톤 배정(격리 worktree, `9823e8d` 기준).
+  11. ✅ **P5-T03 프런트 리스트·칸반·허브**(worktree `7fb60f0`·`57f8b0b` → main `d178319`·`0ad77d3`): SCR-09 리스트(필터·정렬·페이지·열 URL, 잘못된 주소 안내, 빈 상태 2종), SCR-10 보드(메뉴 + 포인터 드래그 — D-067, 낙관적 이동·원위치·낭독·`truncated`·이동 불가 표시·VIEWER 비활성), 뷰 허브, 지연·임박 라벨, 날짜 min/max. 가드 깨뜨려 보기 14곳 빨강(작업자). Queen: 금지 경로 변경 0, main 의 `apps/web` = 브랜치 끝과 동일, **재실행 lint 0 · typecheck 0 · test 583(48 파일) · build**(보드 청크 gzip 6.89 kB). 확정 사항 D-068. 접근 이름 = 스크래치 `p5-t03/e2e-access-names.md`. worktree 정리.
+  12. 🔧 **P5-T07** 성능 배정(격리 worktree, `0ad77d3` 기준). P5-T04 에 main 반영·rebase 안내.
   - 세션이 끊기면: worktree 는 `git worktree list`(P5-T03·P5-T06), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
 
 ## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
