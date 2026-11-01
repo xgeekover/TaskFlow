@@ -140,6 +140,7 @@
   12. ⏸ P5-T07 성능 — 첫 배정 작업자가 5시간 사용량 한도로 진행 0 에서 멈추고 worktree 도 자동 정리됨 → 보안 수정(P5-FIX-B1) 뒤 기계가 조용할 때 다시 배정(2만 Task·밀집 그래프 시나리오 추가).
   13. ✅ **P5-T06 보안 검토**(worktree `d7d5051` → main `b9aec3c`): **CRITICAL/HIGH 0, MEDIUM 2·LOW 3 CONFIRMED** — P5-S-04 타임라인 간선·경고 배열 무제한(간선 98,725 → 응답 40.8 MB·테스트 JVM OOM), P5-S-05 `subtask_count` 상관 서브쿼리가 전체 훑기(2만 Task 보드 44~58 s), P5-S-01 의존성 삭제 ↔ 보관 경쟁, P5-S-02 연결이 남의 Task 행 잠금을 기다림, P5-S-03 쿼리 불리언 관대. 반증: 권한 매트릭스 126셀·경로 IDOR 134셀·남의 ID 94사례·`milestoneId` 필터·CSRF 50셀·대량 할당·JSON 엄격·원자성. 새 테스트 146(재현 4개는 현재 동작 고정 — 수정 때 뒤집음), 가드 깨뜨려 보기 21건. **Queen 재실행 main `clean build` 1452 통과(133 스위트)**. 결정 **D-069**(다섯 건 모두 수정). 중간에 사용량 한도로 멈춰 SendMessage 로 재개.
   14. 🔧 **P5-FIX-B1** 보안 수정(backend, 메인 트리 — 미커밋 변경 = 수정 진행분).
+  15. ✅ **P5-T04 프런트 간트·마일스톤·Task 상세 섹션**(worktree 6 커밋 → main fast-forward `fbd6c0a`, 두 번 rebase 충돌 없음): SCR-11 간트(자체 구현 ARIA grid·포인터 드래그·키보드 일정 대화상자·화살표·경고·마커·일정 없음 목록·필터), SCR-12 마일스톤(CRUD·완료·보관/복원·연결/해제·409 사전 확인), SCR-14 마일스톤·의존성 섹션. 가드 깨뜨려 보기 7종 빨강(첫 시도에서 녹색이던 롤백 가드 → 결함 수정 `b758f4d`). 실제 Chromium 점검(1440·800 px, 서울·LA) axe serious/critical 0(작업자). Queen: 금지 경로 변경 0, 기존 테스트는 가짜 응답만 추가·라우트 단언은 자리 표시 → 실제 화면으로 이동, **재실행 lint 0 · typecheck 0 · test 659(55 파일) · build**(간트 청크 gzip 9.64 kB + CSS 1.27 kB). 확정 사항 D-070. 접근 이름 = 스크래치 `p5-t04/e2e-access-names.md`. → **Phase 5 프런트 화면 완료.**
   - 세션이 끊기면: worktree 는 `git worktree list`(P5-T03·P5-T06), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
 
 ## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
