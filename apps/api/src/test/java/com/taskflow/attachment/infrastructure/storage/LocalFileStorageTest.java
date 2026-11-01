@@ -105,6 +105,22 @@ class LocalFileStorageTest {
         assertThat(storage.resolve("ab/cd/x").startsWith(storage.root())).isTrue();
     }
 
+    /** {@code root.resolve(key).normalize()} 재확인은 키 형식 검사와 따로 동작한다(형식 규칙이 느슨해져도 루트 밖을 막는 두 번째 방어선). */
+    @Test
+    void normalisedPathMustStayInsideTheRootIndependentlyOfTheKeyFormat() {
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("root"));
+        Path root = storage.root();
+
+        for (String escape : new String[] {"../escape", "ab/../../escape", "ab/../..", ".", ".staging/upload.part",
+            "ab/../.staging/x"}) {
+            assertThatThrownBy(() -> storage.contained(root.resolve(escape))).as(escape)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> storage.contained(temp.resolve("outside/ab/cd/x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(storage.contained(root.resolve("ab/./cd/x"))).isEqualTo(root.resolve("ab/cd/x"));
+    }
+
     /** 이중 방어 — 키 형식이 맞아도 실제 경로(심볼릭 링크를 따라간 뒤)가 루트 밖이면 쓰지도 읽지도 않는다. */
     @Test
     void symbolicLinksThatLeaveTheRootAreRejected() throws Exception {

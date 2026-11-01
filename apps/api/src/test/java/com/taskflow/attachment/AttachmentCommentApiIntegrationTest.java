@@ -275,6 +275,19 @@ class AttachmentCommentApiIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void storeForCommentRefusesToRunInsideACallersTransaction() {
+        UUID task = task("트랜잭션 안 호출");
+        UUID comment = comment(task, world.pmember1());
+        Set<String> before = StorageFiles.all();
+
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> attachments.storeForComment(
+                world.pmember1().id(), file("a.png", Samples.png()), target(world.pmember1(), comment))))
+                .as("파일 I/O 는 트랜잭션 밖(D-073) — 바깥 롤백을 모르는 정리를 막는다").isInstanceOf(IllegalStateException.class);
+        assertThat(rows(task)).isZero();
+        assertThat(StorageFiles.all()).isEqualTo(before);
+    }
+
+    @Test
     void softDeleteByCommentRequiresTheCallersTransaction() {
         UUID task = task("트랜잭션 필수");
         UUID comment = comment(task, world.pmember1());

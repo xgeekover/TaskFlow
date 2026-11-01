@@ -132,11 +132,19 @@ public class LocalFileStorage implements FileStorage {
         if (!StorageKeys.isValid(storageKey)) {
             throw new IllegalArgumentException("저장 키 형식이 아니다");
         }
-        Path target = root.resolve(storageKey).normalize();
-        if (!target.startsWith(root) || target.equals(root) || target.startsWith(staging)) {
+        return contained(root.resolve(storageKey));
+    }
+
+    /**
+     * {@code root.resolve(key).normalize()} 재확인(D-073 — 키 형식 검사와 따로 두는 두 번째 방어선): 정규화한 경로가 루트 안이고 루트 자신·
+     * 임시 영역이 아니어야 한다. 형식 검사가 이미 {@code ..}·절대 경로를 막지만, 형식 규칙이 바뀌어도 루트 밖을 가리키지 못하게 한다.
+     */
+    Path contained(Path candidate) {
+        Path normalized = candidate.toAbsolutePath().normalize();
+        if (!normalized.startsWith(root) || normalized.equals(root) || normalized.startsWith(staging)) {
             throw new IllegalArgumentException("저장 키가 저장소 루트 밖을 가리킨다");
         }
-        return target;
+        return normalized;
     }
 
     /** 이미 있는 가장 가까운 상위 디렉터리(루트는 늘 있다). */

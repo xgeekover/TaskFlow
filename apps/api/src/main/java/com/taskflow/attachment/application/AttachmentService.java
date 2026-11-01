@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -102,6 +103,7 @@ public class AttachmentService {
 
     /** Task 에 파일 첨부 — MEMBER 이상(D-044). 트랜잭션 밖에서 부른다(파일 I/O — 클래스 설명 "처리 단계"). */
     public AttachmentView uploadToTask(UUID actorId, UUID taskId, UploadedFile file) {
+        requireNoTransaction();
         try (Prepared prepared = prepare(file)) {
             ProjectAccess access = reader.locateTask(actorId, taskId);
             if (!access.isAtLeast(ProjectRole.MEMBER)) {
@@ -116,13 +118,15 @@ public class AttachmentService {
 
     /**
      * 댓글에 파일 첨부 — collaboration 이 {@code POST /comments/{commentId}/attachments} 를 처리하며 <b>트랜잭션 밖에서</b> 부른다(파일
-     * I/O 는 트랜잭션 밖 — D-073). 파일 판정·저장·잠금·개수 상한(댓글 10·Task 100)·활동 이력·실패 정리는 여기서, 댓글 판정(404·403·409
+     * I/O 는 트랜잭션 밖 — D-073, 트랜잭션 안에서 부르면 {@link IllegalStateException}). 파일 판정·저장·잠금·개수 상한(댓글 10·Task 100)·
+     * 활동 이력·실패 정리는 여기서, 댓글 판정(404·403·409
      * {@code COMMENT_DELETED})은 {@code target} 이 한다 — 호출 순서는 {@link CommentAttachmentTarget} 설명. 작성자만 올릴 수 있다(VIEWER
      * 작성자 포함 — D-044): 프로젝트 쓰기 판정의 최소 역할은 VIEWER 이고, 작성자 판정은 {@code target} 의 몫이다.
      *
      * @return 계약 {@code Attachment}({@code commentId} 가 채워진다) — 201 본문
      */
     public AttachmentView storeForComment(UUID actorId, UploadedFile file, CommentAttachmentTarget target) {
+        requireNoTransaction();
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(target.commentId(), "target.commentId");
         try (Prepared prepared = prepare(file)) {
@@ -321,6 +325,16 @@ public class AttachmentService {
             return tasks.lockForAttachmentWrite(projectId, taskId);
         } catch (DomainException e) {
             throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
+        }
+    }
+
+    /**
+     * 업로드는 트랜잭션 밖에서만 — 바깥 트랜잭션 안에서 부르면 큰 파일 동안 커넥션을 쥐고(overview §7.1), 바깥이 나중에 롤백해도 옮긴 파일을
+     * 지울 수 없다(이 서비스의 실패 정리는 자기 트랜잭션의 실패만 안다 — D-073). 그런 호출은 설계 결함이라 바로 실패시킨다.
+     */
+    private static void requireNoTransaction() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("첨부 업로드는 트랜잭션 밖에서 부른다(파일 I/O — D-073)");
         }
     }
 
