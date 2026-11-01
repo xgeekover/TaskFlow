@@ -104,6 +104,7 @@ public class LocalFileStorage implements FileStorage {
             throw new IllegalArgumentException("이 저장소가 만든 임시 파일이 아니다");
         }
         Path target = resolve(storageKey);
+        requireInside(nearestExisting(target.getParent()).toRealPath()); // 루트 밖으로 이어진 링크 아래에 디렉터리를 만들지 않는다
         Path parent = createDirectories(target.getParent());
         requireInside(parent.toRealPath());
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -136,6 +137,15 @@ public class LocalFileStorage implements FileStorage {
             throw new IllegalArgumentException("저장 키가 저장소 루트 밖을 가리킨다");
         }
         return target;
+    }
+
+    /** 이미 있는 가장 가까운 상위 디렉터리(루트는 늘 있다). */
+    private Path nearestExisting(Path directory) {
+        Path current = directory;
+        while (current != null && !Files.exists(current)) {
+            current = current.getParent();
+        }
+        return current == null ? root : current;
     }
 
     /** 실제 경로(심볼릭 링크를 따라간 뒤)가 루트 안이고 임시 영역 밖인가 — 아니면 거부한다. */
