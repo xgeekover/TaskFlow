@@ -2951,7 +2951,7 @@ paths:
         삭제된 댓글도 자리를 지키도록 포함된다(`deleted=true`, `body=null`, `attachments=[]`) — 대댓글이 유지되기 때문이다.
         `totalElements` 는 최상위 댓글 수다. 최상위 댓글당 대댓글은 삭제된 것을 포함해 최대 500개라(D-049, `createComment` 에서 강제)
         `replies` 는 최대 500건이다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -2986,7 +2986,7 @@ paths:
         - 보관된 Task → 409 `TASK_ARCHIVED`(D-018).
         - 알림: `TASK_COMMENTED`(담당자·참여자), 대댓글이면 `COMMENT_REPLIED`(부모 작성자). 자기 자신에게는 보내지 않는다(D-026).
         - 첨부는 댓글을 만든 뒤 `POST /comments/{commentId}/attachments` 로 올린다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3033,7 +3033,7 @@ paths:
       description: |
         **작성자만** 수정한다(그 외 403 — D-013). `version` 필수(D-009). 수정하면 `editedAt` 이 설정된다.
         삭제된 댓글 → 409 `COMMENT_DELETED`, 보관된 Task → 409 `TASK_ARCHIVED`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
@@ -3078,7 +3078,7 @@ paths:
         - **이미 삭제된 댓글이면 `version` 과 관계없이 204(멱등)** — 삭제된 댓글은 대댓글을 지키려고 목록에 자리 표시(`deleted=true`,
           `body=null`)로 계속 보이는 리소스라, 다시 지워도 목표 상태가 이미 이뤄진 것으로 본다. 이미 삭제된 첨부를 지우면 404 인
           `deleteAttachment` 와의 차이는 의도된 것이다(삭제된 첨부는 어디에도 보이지 않는다 — D-048 A-17).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
