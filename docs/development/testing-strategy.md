@@ -150,6 +150,16 @@
 > - **UI 가 보내기 전에 막는 거부**(E2E-04 방식): `INVALID_SCHEDULE` 은 일정 대화상자의 검사(`validation:scheduleOrder`)가 먼저 막고 드래그는 `start ≤ due` 를 유지한다(`layout.ts dragSchedule`) — 서버 422 문구가 화면에 나오는 경로가 없으므로 E2E 는 화면 문구·요청 0건·막대 그대로 + API 헬퍼로 같은 날짜를 보내 422 를 단언한다(서버 문구 표시는 RTL). `TASK_ALREADY_IN_MILESTONE` 도 같다(D-070: 연결 전 확인 단계, 409 는 API 강제).
 > - 필수 입력의 라벨에는 `*` 가 붙어 `getByLabel(…, { exact: true })` 로는 못 찾는다(접근 이름에는 없으므로 `getByRole(…, { exact: true })` 는 된다). 간트 경고의 접근 설명은 숨은 상세가 별도 요소라 Chromium 이 "일정 충돌 : …" 처럼 콜론 앞에 공백을 넣는다 — 낱말은 정확 비교하고 그 공백만 허용한다.
 
+> **Phase 6 반영(2026-11-02, P6-T05 — D-074·D-076)**: 흐름 추가 `e2e-10-comments-attachments`(ko)·`e2e-notifications`(ko — SCR-16, 필수 13 밖), E2E-12 의 Phase 6 단계(ko·`@en`). 전체 28 테스트(ko 21 + en 7).
+> - **E2E API 의 실행 설정 두 가지 — 런처(`e2e/support/start-api.ts`)가 환경 변수보다 우선해 강제**: ① `TASKFLOW_STORAGE_DIR` = 런처 기동마다 새 빈 디렉터리 `<os tmp>/taskflow-e2e/attachments-XXXXXX`(D-076 — 개발 경로 `./data/attachments`·저장소 어디에도 쓰지 않는다). 런처가 멈출 때 JVM 이 끝난 뒤 지운다(`[e2e-api] attachment store removed: … (N files)`), 죽은(SIGKILL) 런처의 잔여는 다음 기동이 8091 이 빈 것을 확인한 뒤 지운다. 지우는 대상은 `requireAttachmentStore` 가드(런처 작업 디렉터리 바로 아래 `attachments-` + 6자만 — `e2e-isolation.spec.ts` 의 D-076 테스트가 개발 저장소·저장소 루트·상위·중첩 경로 거부를 확인). ② `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false`(D-074 — 켜져 있으면 기동 1분 뒤 첫 실행이 3일 안 마감·담당자 있는 Task 에 `TASK_DUE_SOON` 을 만들어 배지 숫자가 흔들린다; 작업 자체는 통합 테스트가 서비스를 직접 불러 검증 — E-14). ⚠ 이 변경 전 런처는 저장소 경로를 넘기지 않아 API 가 런처 작업 디렉터리(cwd)의 `data/attachments` 에 썼다(D-076 이 말한 "작업 디렉터리" — 저장소 밖 os tmp). preview 실행기는 같은 런처를 써서 같다. 재사용(`npm run e2e:api`) 모드는 그 런처의 저장소를 계속 쓴다(DB 를 다시 만들지 않는 것과 같다).
+> - **teardown 확인 추가**(런처가 marker `<os tmp>/taskflow-e2e/attachment-store.json` 에 저장소·pid·API 로그 경로를 남긴다): `taskflow_e2e` 의 첨부 행 수 ≤ 실행 저장소의 파일 수(`.staging` 제외 — 소프트 삭제된 첨부도 행·파일이 남으므로 둘은 같이 간다; 적으면 API 가 다른 곳에 썼다 → 실패), API 로그에 `due-reminder run` 0줄(아니면 실패 — 첫 실행이 기동 1분 뒤라 1분보다 짧은 실행은 덜 증명한다). 출력 예: `[e2e] attachments: 7 rows in taskflow_e2e, 7 files in the launch's store … (0 in .staging; …)` · `[e2e] due-date reminder runs in the E2E API's log: 0 (D-074: must be 0)`.
+> - 지원 코드: `files.ts`(실제 바이트 — zlib 로 만든 디코드 가능한 PNG·교차 참조 표가 맞는 PDF·UTF-8 TXT·스크립트 든 HTML·`onload` SVG), `api.ts`(댓글·첨부 multipart — CSRF 는 헤더만(D-012a), `CSRF_INVALID` 면 한 번 재시도·`uploadProblem`·알림·미읽음 수·활동 이력·`attachmentBytesPath`), `ui.ts`(`shownFileSize` — 앱의 `formatFileSize` 와 같은 표시, `apiResponsesTo` — 파일 여러 개를 한 번에 골라 업로드가 여럿일 때).
+> - **파일 선택**: `page.waitForEvent('filechooser')` → 버튼 클릭(또는 버튼 포커스 + Enter — K-5) → `setFiles(FilePayload[])` — 화면에 `accept` 필터가 없어(D-075) `.html`·`.svg` 도 서버 415 까지 간다. **다운로드**: `waitForEvent('download')` → `suggestedFilename()` + `download.path()` 의 바이트를 원본과 비교, 응답 헤더(`Content-Disposition: attachment; filename*=UTF-8''…`)는 `page.request` 로 따로. **미리보기**: 대화상자 안 `img` 의 `naturalWidth`(같은 오리진 프록시·세션 쿠키로 실제로 받아 디코드했는지) + `page.request` 로 헤더(`nosniff`·CSP `sandbox; default-src 'none'`·`inline`·`no-store` — 프록시가 헤더를 보존하는지).
+> - **헤더 배지**는 60초 폴링 — 즉시 보려면 새로고침(마운트 시 조회). 주 메뉴에 같은 이름 링크가 있어 `getByRole('banner')` 안에서 찾는다(D-075). 이름 = `common:header.notificationsUnread`(미읽음 n) / `common:header.notifications`(0).
+> - **주소가 상태인 체크박스**(알림 "읽지 않은 알림만 보기" — `unreadOnly` 가 URL): `locator.check()` 는 클릭 직후 상태를 보아 "Clicking the checkbox did not change its state" 로 실패한다(라우터 갱신 다음 렌더에 체크됨) → `click()` + `toHaveURL` + `toBeChecked()`.
+> - **404 본문의 `instance`** 는 요청 경로를 되풀이한다(RFC 9457) — "본문에 첨부 ID 가 없다" 는 단언하지 않는다(요청자가 직접 친 주소다). 대신 파일 이름·Task·프로젝트 정보가 없고 **없는 ID 의 404 와 같은 본문**(traceId·instance 제외)인지 본다.
+> - 여러 사람(관리자·구성원·열람자)이 한 Task 를 보는 흐름에서 다른 사람의 쓰기는 폴링 없이는 화면에 오지 않는다 — 그 사람의 화면으로 돌아올 때 `reload()` 한 뒤 단언한다(배지 표시가 결정적이 되는 효과도 있다).
+
 ```
 Playwright ─▶ Web :5173 (Vite dev) 또는 :4173 (vite preview) ─ /api 프록시 ─▶ API :8090 (Spring Boot) ─▶ MariaDB 12.3 :3306 (compose)
                                                                               └─▶ Mailpit SMTP :1025 / UI :8025
@@ -252,8 +262,8 @@ E2E 자동 감시 (위반하면 그 테스트가 실패한다):
 | 기능 (`src/features/<feature>/**`, D-008 — 생기면) | `tests/features/<feature>/` | `<대상>.test.ts(x)` |
 | 순수 유틸 (`src/lib/**`) | `tests/lib/` | `<대상>.test.ts` (예: 진행률 표시 포맷·날짜 포맷) |
 | 공용 도구 | `tests/setup.ts` (전역 설정), `tests/test-utils.tsx` (렌더·가짜 `fetch`·QueryClient 헬퍼) | — |
-| E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) |
-| E2E 지원 | `e2e/support/` | `api.ts`, `fixtures.ts`, `i18n.ts` |
+| E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) — 있음 01~10·12 (2026-11-02). 필수 13 밖: `e2e-isolation.spec.ts` (D-058·D-076 가드, 브라우저 없음), `e2e-notifications.spec.ts` (SCR-16 알림 흐름 — Phase 6) |
+| E2E 지원 | `e2e/support/` | `api.ts`, `fixtures.ts`, `i18n.ts`, `ui.ts`, `files.ts` (첨부용 실제 바이트), `mail.ts`, `start-api.ts` (E2E API 런처), `run-preview.ts`, `global-setup.ts`, `global-teardown.ts` |
 
 - 규칙: `tests/` 아래 폴더 이름은 대상이 있는 `src/` 최상위 폴더 이름을 따르고, 여러 곳에 걸친 관심사 (`forms`, i18n 정합) 는 주제 이름을 쓴다.
 - 테스트 제목은 영어 (D-034: 코드는 영어) 로 쓰고 ID 로 시작하며 태그를 단다: `test('E2E-07 moves a card to Done and keeps it after reload', { tag: ['@E2E-07', '@en'] }, …)`.
@@ -397,7 +407,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 
 #### TS-10 — 권한 없는 사용자의 파일 미리보기·다운로드 차단
 - 오퍼레이션: `previewAttachment`·`downloadAttachment`·`listTaskAttachments`·`deleteAttachment`
-- 예정: `security.AttachmentAccessSecurityTest`, `attachment.AttachmentDownloadIntegrationTest`, E2E-10, E2E-12
+- 구현 (Phase 6 — 이름은 실제 코드, D-076: 예정했던 `security.AttachmentAccessSecurityTest`·`attachment.AttachmentDownloadIntegrationTest` 대신): `attachment.AttachmentAccessIntegrationTest` (M-26 ~ M-29·M-32·M-33 + WS-ADMIN, 보관·삭제·권한 변경 즉시 반영), `attachment.AttachmentPathlessIdorIntegrationTest` (경로에 프로젝트가 없는 `/attachments/{id}/*` 대상 상태 전부 — 비래스터도 404), `attachment.presentation.rest.AttachmentContentResponsesTest` (`Content-Disposition`·`Content-Type` 만들기), E2E-10 (프록시 경유 미리보기 헤더·한글 이름 다운로드 바이트 일치), E2E-12 Phase 6 단계 (주소 직접 열기 404·로그아웃 401)
 - 핵심 단언
   - preview·download 모두: 비로그인 401 `AUTHENTICATION_REQUIRED`, 다른 워크스페이스·같은 워크스페이스 비구성원 404 `RESOURCE_NOT_FOUND`, VIEWER 200 (M-27·M-28).
   - 소프트 삭제된 첨부 → 404, 프로젝트에서 제거된 사용자 → 404 (AC-232). 보관된 Task 의 첨부는 미리보기·다운로드 허용. 이미 삭제된 첨부를 다시 `deleteAttachment` → 404 (삭제된 첨부는 보이지 않으므로 — 댓글의 204 와 의도된 차이, D-048 A-17).
@@ -407,7 +417,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 
 #### TS-11 — 댓글·대댓글의 작성자·부모 관계
 - 오퍼레이션: `createComment`·`updateComment`·`deleteComment`·`listComments`·`uploadCommentAttachment`
-- 예정: `collaboration.domain.CommentTest`, `collaboration.CommentThreadIntegrationTest`, `migration.CollaborationConstraintMigrationTest`, `apps/web/tests/features/comments/CommentThread.test.tsx`
+- 구현 (Phase 6 — 이름은 실제 코드, D-077): `collaboration.domain.CommentDomainTest` (예정 이름 `CommentTest`), `collaboration.CommentThreadIntegrationTest`, `collaboration.CommentAccessIntegrationTest` (M-20 ~ M-25·IDOR — 예정했던 `security.CommentAccessSecurityTest` 대신), `collaboration.CommentArchivedTaskIntegrationTest` (TS-12), `collaboration.CommentAttachmentIntegrationTest` (M-30·M-31·L-10), `collaboration.CommentAttachmentCascadeIntegrationTest`, `collaboration.CommentBodyConcealmentIntegrationTest` (본문 카나리 — DB·로그·이력), `collaboration.CommentReplyLimitIntegrationTest` (L-13), `migration.CollaborationConstraintsTest` (예정 이름 `CollaborationConstraintMigrationTest`), `apps/web/tests/features/comments/CommentThread.test.tsx`, E2E-10
 - 핵심 단언
   - 작성자 = 세션 사용자. 본문에 `authorId` 를 넣으면 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD` — 요청 본문은 `additionalProperties: false`).
   - 최상위 댓글에 답글 → `parentCommentId` 설정. 답글에 답글, 다른 Task 의 댓글, 존재하지 않는 댓글을 부모로 → 422 `INVALID_PARENT_COMMENT` (+ 다른 Task 는 DB 복합 FK 도 거부). **삭제된** 최상위 댓글에 답글 → 409 `COMMENT_DELETED` (계약 `createComment`, FR-205).
@@ -451,7 +461,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 
 #### TS-14 — 대시보드의 접근 불가 데이터 비노출
 - 오퍼레이션: `getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`·`listProjects` (`taskCounts`)·`listNotifications`·`getUnreadNotificationCount`
-- 예정: `security.DashboardAccessSecurityTest`, `dashboard.DashboardAggregationIntegrationTest`, `notification.NotificationVisibilityIntegrationTest`, E2E-11
+- 예정: `security.DashboardAccessSecurityTest`, `dashboard.DashboardAggregationIntegrationTest`, E2E-11. 알림 부분은 구현됨 (Phase 6): `notification.NotificationApiIntegrationTest` (N-05 — 접근을 잃은 프로젝트의 알림이 목록·미읽음 수에서 빠지고 행은 남음; 예정 이름 `notification.NotificationVisibilityIntegrationTest` 대신)
 - 핵심 단언
   - 시드: 사용자 U 는 P1 구성원. P2 (같은 워크스페이스, 비구성원)·P3 (다른 워크스페이스)·P4 (U 가 구성원인 보관 프로젝트) 에 지연·임박 Task.
   - `overview`·`my-tasks`·`overdue` 의 모든 항목 `projectId ∈ {P1}`, `myTasks`·`allTasks` 집계와 `totalElements` 가 P1 기준 오라클 값과 정확히 일치 (보관 Task·보관 프로젝트 제외).
@@ -485,12 +495,12 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-07 | 칸반에서 상태 변경 | 5 | — | ko·en | AC-064 | `e2e-07-kanban-status-change.spec.ts` |
 | E2E-08 | 간트에서 일정 변경 | 5 | — | ko | AC-102 | `e2e-08-gantt-schedule.spec.ts` |
 | E2E-09 | 마일스톤 및 의존성 관리 | 5 | — | ko | AC-105, AC-121, AC-124 (AC-106) | `e2e-09-milestones-dependencies.spec.ts` |
-| E2E-10 | 댓글 및 파일 첨부 | 6 | — | ko | AC-201, AC-202, AC-221 | `e2e-10-comments-attachments.spec.ts` |
+| E2E-10 | 댓글 및 파일 첨부 | 6 | — | ko | AC-201, AC-202, AC-221 (AC-203, AC-205, AC-206, AC-225, AC-226, AC-228) | `e2e-10-comments-attachments.spec.ts` (있음 — P6-T05) |
 | E2E-11 | 지연 업무 대시보드 확인 | 7 | — | ko | AC-265 | `e2e-11-overdue-dashboard.spec.ts` |
-| E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
+| E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 (구현됨 — P6-T05, AC-227) | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
 | E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 | `e2e-13-english-main-flow.spec.ts` |
 
-Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다.
+Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다. 필수 13 밖의 Phase 6 흐름: `e2e-notifications.spec.ts` (SCR-16 알림 — 배정 → 배지 → 목록 → Task, 답글 알림, ko — §5.4 끝).
 
 ### 5.4 E2E 상세
 
@@ -562,6 +572,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: A 댓글 → B 답글 → (답글에 답글 UI 없음) → A 수정 ("수정됨" 표시) → B 화면에 A 댓글 수정 메뉴 없음 → PNG 첨부·미리보기 → PDF 첨부·다운로드 → `.html`·`.svg` 첨부 시도 → C 가 자기 댓글에 첨부 → 댓글 삭제.
 - 검증 포인트: 작성자 표시 정확 · `<script>alert(1)</script>` 댓글이 텍스트로 보이고 `dialog` 이벤트 없음 · 다운로드 파일 이름 (한글)·크기 일치 (`download.suggestedFilename()`) · 차단 형식 → `FILE_TYPE_NOT_ALLOWED` 메시지 · PDF 에는 미리보기 버튼 없음 (`previewable=false`) · 삭제 후 "삭제된 댓글" 자리표시·답글 유지 · C: 미리보기 가능, Task 첨부 업로드 컨트롤 없음 (API 강제 시 403 `ACCESS_DENIED`), 자기 댓글 첨부는 가능.
 - 언어: ko.
+- **구현 메모(P6-T05, 2026-11-02)**: 세 사람이 각자 브라우저(가입 = 그 브라우저 로그인) — A(MANAGER·소유자)·B(MEMBER)·C(VIEWER), Task 는 담당자·참여자 없이 API 로. ① A 댓글 → 글(article) 이름 = `comment:item.label`(작성자 + **계정 시간대의 작성 시각** — 응답의 `createdAt` 을 앱과 같은 포맷으로), 새 글에 포커스, "댓글 1개(답글 제외)", API 의 `author.id` = A(AC-201). ② B 답글은 **키보드만**(K-5: "답글" 포커스 + Enter → 답글 입력에 포커스 → 입력 → Tab → "답글 등록" → Enter) → 답글 목록 `comment:list.repliesLabel` 안의 답글 글 — 답글에는 "답글" 버튼 없음·B 자신의 수정·삭제는 있음, B 화면의 A 댓글에는 수정·삭제·첨부 버튼 없음, API `parentCommentId` = A 댓글·작성자 = B(AC-202). ③ B 가 `<script>alert(1)</script><img src=x onerror=alert(2)>` 를 댓글로 — 저장 원문 그대로, 글 안에 그 문자열이 텍스트로 있고 `script`·`img` 요소 0(AC-203); 세 브라우저 모두 `dialog` 리스너를 걸어 끝에 0건 단언. ④ A 가 돌아와 새로고침(헤더 `알림 (읽지 않은 알림 1개)` — B 의 답글이 A 에게 `COMMENT_REPLIED`) → 수정(입력에 포커스·원문) → `PATCH` 200·`version`+1 → "수정됨 (시각)" + 새 본문, 포커스는 "수정" 버튼으로 → B 새로고침: 새 본문·"수정됨", 수정·삭제 버튼 여전히 없음(AC-205). ⑤ A 가 Task 에 PNG(48×48 실제 이미지) — 응답 메타데이터(AC-221: 이름·`image/png`·실제 바이트 수·`previewable`·업로더), 표 행의 크기(앱 포맷)·형식·올린 사람·시각, "미리보기: 설계도.png" → 대화상자 이름 = 파일 이름, `img.naturalWidth` = 48 → 닫기 → 미리보기 버튼에 포커스 복귀; `page.request` 로 미리보기 응답 = 원본 바이트 + `image/png`·`nosniff`·CSP `sandbox; default-src 'none'`·`inline`·`no-store`(AC-225 — 프록시 경유). ⑥ A 가 자기 댓글에 `회의록 최종.pdf` — 댓글의 "이 댓글의 첨부 파일" 목록과 표("댓글 첨부" 표시)에 있고 **미리보기 버튼은 어디에도 없음**, 다운로드: 저장 이름 = 한글 원래 이름·바이트 동일, 응답 `attachment; filename*=UTF-8''…`(AC-226), API 미리보기 422 `PREVIEW_NOT_SUPPORTED`. ⑦ `.html`·`.svg` 를 **한 번에** 골라 업로드 둘 → 둘 다 415 `FILE_TYPE_NOT_ALLOWED` → 파일마다 `role=alert` 안내("'안내문.html' 파일을 올리지 못했습니다. 허용되지 않는 파일 형식입니다…"), API 목록 불변 → 안내 닫기 → "파일 첨부" 에 포커스. ⑧ C: 열람자 안내 문구, "파일 첨부" 없음, 남의 파일 삭제 버튼 없음, PNG 미리보기 가능(Esc 로 닫힘), C 의 댓글 → "이 댓글에 파일 첨부" 를 **포커스 + Enter** 로 → TXT 201(AC-228), 남의 댓글에는 답글만, API 로 Task 업로드 강제 → 403 `ACCESS_DENIED`·목록 불변. ⑨ A 가 자기 댓글 삭제(확인 대화상자) → `DELETE …?version=<수정 뒤 version>` 204 → 자리표시 글 "삭제된 댓글"("삭제된 댓글입니다.", 버튼 없음, 포커스) + `comment:list.deletedRepliesLabel` 아래 B 답글 유지, 본문·PDF 링크가 화면에서 사라짐, API `deleted=true·body=null·attachments=[]`·답글 유지·첨부 목록에서 PDF 빠짐·**올린 A 에게도** 다운로드 404(AC-206). ⑩ "활동 이력" 탭(`?tab=activity`) — 첨부 추가 3·삭제 1·생성 문장, 어느 댓글 본문도 화면·API 이력에 없음(D-046). axe 8화면(§11). 가드: §13.7 GB-1 ~ GB-3.
 
 #### E2E-11 지연 업무 대시보드 확인
 - 선행 데이터: 먼저 `GET /dashboard/overview` 로 U (시간대 `Asia/Seoul`) 의 `today`·`dueSoonDays` 를 읽고, 그 값 기준으로 U 담당 Task — 지연 (`today − 3`) 1, 마감 임박 (`today + 1`) 1, `today − 3` 이지만 DONE 1, CANCELLED 1, 보관된 지연 1. U 가 접근할 수 없는 프로젝트 (다른 사용자 소유) 의 지연 Task.
@@ -575,6 +586,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: B·N 이 A 의 프로젝트·Task URL 을 직접 입력 → (Phase 6 확장) 첨부 다운로드 URL 직접 요청 → 로그아웃 상태로 보호 URL → 로그인 후 원래 URL 복귀 → `returnTo` 에 외부 주소를 넣은 로그인 URL → V 가 Task 편집 시도.
 - 검증 포인트: "찾을 수 없거나 접근 권한이 없습니다" 화면이 존재하지 않는 ID 의 화면과 같음 (FR-347) · 다운로드 404 `RESOURCE_NOT_FOUND` · 비로그인 → 로그인 화면, 로그인 뒤 접근 가능한 원래 URL 로 복귀 · 외부 `returnTo` (`https://evil.example`, `//evil.example`) 는 대시보드로 (V-15) · V: 편집 컨트롤 숨김·비활성, API 강제 요청 → 403 `ACCESS_DENIED` 안내 · 자동 감시 (일부러 일으킨 4xx 는 제외 목록).
 - 언어: ko·en.
+- **구현 메모(P6-T05, 2026-11-02) — Phase 6 단계**(ko·`@en`, 같은 테스트의 한 step — "비구성원 N" 단계 뒤): 소유자 A 가 Task 에 PNG·PDF 를 API 로 올려 둔다(첨부는 Task `version` 을 바꾸지 않는다 — 뒤 단계의 `version` 단언 그대로). 대조군: A 는 preview·download 4개 주소 모두 200(PDF preview 만 422 — AC-225). B(다른 워크스페이스)와 N(같은 워크스페이스 비구성원)이 각 주소를 **주소창으로 직접 열면** 404 — 화면 텍스트에 파일 이름·Task ID·Task 제목·프로젝트 이름 없음, API 본문 `RESOURCE_NOT_FOUND` 이고 **없는 무작위 ID 의 404 와 같은 본문**(traceId·instance 제외 — PDF 의 preview 도 422 가 아니라 404: 접근 판정이 형식보다 먼저, TS-10), 로그아웃 상태 4개 모두 401 `AUTHENTICATION_REQUIRED`·본문에 파일 정보 없음(AC-227). 404 의 `instance` 는 요청 경로라 첨부 ID 를 "비밀" 로 보지 않는다(§3.4 Phase 6 메모). 가드: §13.7 GB-6.
 - **구현 메모(P3-T04, 2026-10-31)**: Phase 6 첨부 단계 제외. B(다른 워크스페이스)는 실제 프로젝트·Task ID, 무작위 UUID, UUID 형식이 아닌 ID, AC-344 주소(`/projects/{p}/tasks/{t}` → `/tasks/{t}`) 모두 같은 화면(`main` 텍스트·문서 제목 동일)이고 API 404 본문(traceId·instance 제외)도 같다 + 워크스페이스 ID 로 목록 요청 404(V-14). N(같은 워크스페이스 비구성원)은 프로젝트 목록이 비고 같은 화면. 비로그인 → `/login?returnTo=…` → V 로그인 → 원래 Task URL. V 는 구성원으로 시작해 **편집 중 열람자로 강등**(추가 단계) → 저장 403 `ACCESS_DENIED` 안내 → 화면이 읽기 전용으로 바뀜; 새로 읽은 열람자 화면은 편집 입력 전부 비활성·저장/참여자 편집/하위 추가/보관 버튼 없음, 프로젝트 화면에 새 업무·구성원 추가·설정 탭 없음; API 강제(PATCH·참여자 PUT·보관·생성) 모두 403, Task 불변. 외부 `returnTo` 3종(`https://evil.example`·`//evil.example`·`javascript:alert(1)`) → 대시보드, 외부 요청·dialog 0.
 
 #### E2E-13 영어로 전환 후 주요 흐름 실행
@@ -582,6 +594,12 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 흐름: 계정 설정에서 English 선택 (`updateCurrentUser`, 새로고침 없이 즉시 전환 — FR-323) → 새로고침·재로그인 후 유지 확인 → 프로젝트 생성 → Task 생성 (담당자·마감일) → 칸반 상태 변경 → 댓글 → 대시보드 → 한국어로 복귀.
 - 검증 포인트: 화면 크롬에 한글·번역 키 원문 없음 (§10 I-8) · 날짜·숫자가 en 형식 · 상태 이름 = `nameEn` · 서버 오류 코드의 영어 메시지 (일부러 `INVALID_SCHEDULE` 을 유발) · 한국어 복귀 정상.
 - 언어: en (전환 흐름 자체가 검증 대상).
+
+#### (필수 13 밖) SCR-16 알림 흐름 — `e2e-notifications.spec.ts` (Phase 6, P6-T05)
+- 선행 데이터: A (MANAGER — API 만 사용), B (MEMBER — 브라우저), 담당자·참여자 없는 Task 1개 (API).
+- 흐름 (ko, 2026-11-02 구현): 알림 없음 — 헤더 `알림` (숫자 없음)·"새 알림이 없습니다"·"모두 읽음으로 표시" 비활성, 미읽음 0 → A 가 B 를 담당자로 (`updateTask`) → B 대시보드 (마운트 시 조회 — 폴링 60초라 이동·새로고침으로 확인) → 헤더 `알림 (읽지 않은 알림 1개)`, 보이는 숫자 "1"; API 1건 `TASK_ASSIGNED`·미읽음·`actor` = A·Task·프로젝트 요약·`commentId` null, **A 에게는 0건** (행위자 제외 — AC-283) → 헤더 링크 → 목록 1항목: `notification:type.TASK_ASSIGNED` 문구 링크·"읽지 않음"·"프로젝트: …"·시각 (계정 시간대)·"읽음으로 표시: …" → A 가 그 알림 ID 로 읽음 처리 → 404 `RESOURCE_NOT_FOUND`, B 의 것은 미읽음 그대로 (AC-288) → 링크 클릭 → `POST …/read` 204 → `/tasks/{id}` → 헤더 `알림`·API 읽음·`readAt`·미읽음 0 → B 가 화면에서 댓글 → A 가 그 댓글에 답글 (API) → 새로고침 → 헤더 1개 → API 최신순 [`COMMENT_REPLIED` 미읽음 (`commentId` = 답글), `TASK_ASSIGNED` 읽음] **딱 2건** — 답글은 B 의 Task 에 단 댓글이기도 하지만 `TASK_COMMENTED` 는 생기지 않는다 (한 사건에 수신자당 하나·`COMMENT_REPLIED` 우선 — AC-284), A 는 여전히 0건 → 목록 2항목 순서·읽음 표시 → "읽지 않은 알림만 보기" → 주소 `?unreadOnly=true`·1항목, 새로고침에도 체크·1항목 → "모두 읽음으로 표시" → `POST /notifications/read-all` 204·"모든 알림을 읽음으로 표시했습니다."·"읽지 않은 알림이 없습니다."·헤더 `알림`·버튼 비활성, API 미읽음 0·전부 읽음 → "모든 알림 보기" → 주소에서 빠지고 2항목.
+- axe 3화면 (알림 없음·미읽음 1·모두 읽음 뒤). 가드: §13.7 GB-4.
+- 언어: ko.
 
 ## 6. 보안 부정 테스트 매트릭스
 
@@ -762,7 +780,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 | U-03 | SVG (`<svg onload=…>`) | **415** `FILE_TYPE_NOT_ALLOWED` |
 | U-04 | HTML, JS, 셸 스크립트 (`#!/bin/sh`), 실행 파일 (MZ·ELF 헤더) | **415** `FILE_TYPE_NOT_ALLOWED`. 요청 자체가 multipart 가 아닌 415 `UNSUPPORTED_MEDIA_TYPE` (U-17) 와 코드로 구분된다 |
 | U-05 | 다중 형식 (GIF + JS) | 허용되더라도 preview 응답 `nosniff` + CSP `sandbox; default-src 'none'`, download 는 `attachment` |
-| U-06 | 경로 탐색 파일명: `../../etc/passwd`, `..\..\win.ini`, 절대 경로, `a.png%00.html`, NUL·제어 문자, RTL 문자 (`U+202E`) | 저장 키는 서버 UUID — 저장소 루트 밖에 생긴 파일 0 (임시 저장소 디렉터리 전수 확인). 저장된 `fileName` 에 `/`·`\`·제어 문자 (유니코드 Cc) 가 없다 (U-18), `Content-Disposition` 에 제어 문자·개행 없음. `U+202E` 는 서식 문자 (Cf) 라 계약상 **지우지 않는다** — `fileName` 에 남는 것을 확인하고, 화면에서 확장자를 위장해 보이는지 (예: `invoice<U+202E>fdp.exe`) 는 security-reviewer 검토 항목 (§16.1 Q-19) |
+| U-06 | 경로 탐색 파일명: `../../etc/passwd`, `..\..\win.ini`, 절대 경로, `a.png%00.html`, NUL·제어 문자, RTL 문자 (`U+202E`) | 저장 키는 서버 UUID — 저장소 루트 밖에 생긴 파일 0 (임시 저장소 디렉터리 전수 확인). 저장된 `fileName` 에 `/`·`\`·제어 문자 (유니코드 Cc) 가 없다 (U-18), `Content-Disposition` 에 제어 문자·개행 없음. **`U+202E` 같은 서식 문자 (Cf — 양방향 재정의 U+202A–U+202E·U+2066–U+2069, 영폭 문자) 도 지운다** (계약 `uploadTaskAttachment` 정규화 ②·`Attachment.fileName`, D-050 — RTLO 확장자 위장 방지; 짝 없는 서로게이트 Cs 도 — D-076): `abc<U+202E>gnp.pdf` → `abcgnp.pdf` (AC-233(g)), 확장자 검사는 정규화된 이름 기준이라 `report<U+202E>fdp.exe` 는 `reportfdp.exe` → 415. (정정 2026-11-02, D-076: 이전 판의 "`U+202E` 는 서식 문자라 지우지 않는다" 는 D-049 시점 문구로 D-050·계약과 어긋났다.) 구현: `attachment.domain.AttachmentFileNamesTest` (Cf 19종·RTLO), `attachment.AttachmentUploadIntegrationTest` |
 | U-07 | 파일명 CRLF 헤더 주입 (`a\r\nSet-Cookie: x=y.png`) | 응답 헤더 주입 없음 |
 | U-08 | 크기: 정확히 20MB | 201 — multipart 봉투 때문에 413 이 나면 결함 (D-025). **실제 HTTP** 로 (E-10) |
 | U-09 | 크기: 20MB + 1바이트 | 413 `PAYLOAD_TOO_LARGE` — 실제 HTTP |
@@ -810,7 +828,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 | M-01 ~ M-12, M-16 (상태 목록) | `ProjectAccessSecurityTest`, `TaskAccessSecurityTest` | 3 |
 | M-16 (전환 규칙) ~ M-19 | 구현됨 (테스트 소스로 행·셀 확인): `WorkflowStatusAccessSecurityTest` — M-16 (`getWorkflowTransitions`)·M-17 (`createWorkflowStatus`·`updateWorkflowStatus`·`archiveWorkflowStatus`·`replaceWorkflowTransitions`) 매트릭스 `everyWorkflowOperationAnswersEveryActorAsTheMatrixSays` (+ WS-ADMIN·WS-OWNER 열), `CustomFieldAccessSecurityTest` — M-18 (`listCustomFields`)·M-19 (정의·옵션 관리 7개) 매트릭스 `everyCustomFieldOperationAnswersEveryActorAsTheMatrixSays` | 4 |
 | M-11 (상태·일정 변경), M-13 ~ M-14, M-34 ~ M-38 | 구현됨 (P5-T06 — 예정했던 `TaskAccessSecurityTest` 확장·`MilestoneAccessSecurityTest`·`ViewAccessSecurityTest` 를 **한 매트릭스로 합침**, D-069): `Phase5AccessMatrixSecurityTest` (Phase 5 14 오퍼레이션 × §6.1 행위자 + 참여자 VIEWER + 암묵 MANAGER 2종, 대조군·부작용 없음·404 = 무작위 UUID). 같은 Phase 의 반증 묶음: `Phase5PathlessIdorSecurityTest` (경로에 프로젝트가 없는 Task·의존성·마일스톤 엔드포인트의 대상 상태 전부·다른 프로젝트/워크스페이스 참조·`milestoneId` 필터·거부 본문에 다른 엔터티 없음), `Phase5InputSecurityTest` (CSRF 새 쓰기 10종 × 위조 5가지·대량 할당·스칼라 강제 변환·D-063 날짜 범위·쿼리 남용·불리언 쿼리 `true`/`false` 만 — D-071), `Phase5AtomicityRaceSecurityTest` (E-17 쓰기 원자성·경쟁 직렬화·의존성 삭제 ↔ 보관·소속 확인 뒤 잠금 — D-069·D-071), `Phase5ResourceBoundsSecurityTest` (보드·타임라인 응답 상한 — 타임라인 간선 5,000 포함, D-069·D-071) | 5 |
-| M-15, M-20 ~ M-33, N, U | `CommentAccessSecurityTest`, `AttachmentAccessSecurityTest`, `AttachmentUploadAttackSecurityTest` (+ 크기 경계는 `attachment.AttachmentUploadLimitHttpIntegrationTest`), `NotificationAccessSecurityTest` | 6 |
+| M-15, M-20 ~ M-33, N, U | 구현됨 (Phase 6) — 예정했던 `security.*SecurityTest` 이름 대신 **모듈 패키지** (D-076·D-077, 테스트 소스로 행 확인): M-20 ~ M-25 `collaboration.CommentAccessIntegrationTest` (매트릭스 + 경로에 프로젝트 없는 `/comments/{id}` IDOR), M-26 ~ M-29·M-32·M-33 `attachment.AttachmentAccessIntegrationTest` + `attachment.AttachmentPathlessIdorIntegrationTest`, M-30·M-31 `collaboration.CommentAttachmentIntegrationTest`, M-15 `task.TaskActivityListIntegrationTest`, N-01 ~ N-05 `notification.NotificationApiIntegrationTest` (수신자 규칙은 `notification.NotificationAssignmentIntegrationTest`·`NotificationCommentIntegrationTest`·`collaboration.CommentNotificationIntegrationTest`), U-01 ~ U-07·U-10·U-17·U-18 `attachment.AttachmentUploadIntegrationTest`, U-08·U-09·U-10 (깨진 multipart)·U-12 `attachment.AttachmentUploadLimitHttpIntegrationTest` (실제 HTTP), U-15 `attachment.AttachmentAtomicityIntegrationTest`, U-19 `attachment.AttachmentLimitIntegrationTest`. 반증 검토 (P6-T06, security-reviewer) 가 `com.taskflow.security` 에 더하는 클래스는 그 작업의 보고·`security-review.md` Phase 6 절에 | 6 |
 | M-39 ~ M-40 | `DashboardAccessSecurityTest` | 7 |
 | C | 구현됨: `contract.ContractSecurityCrossCheckTest` (P-18 — 모든 비GET 오퍼레이션의 토큰 없음 403 = C-01, P1-T06)·`identity.infrastructure.security.SecurityChainTest` (C-02·C-06·D-012a 기본형). 예정: `CsrfProtectionSecurityTest` (C-03 ~ C-05·C-07 — 실제 로그인 세션이 생기는 Phase 2) | 1 ~ 2 |
 | S | `SessionLifecycleSecurityTest`, `PasswordPolicySecurityTest` | 2 |
@@ -972,6 +990,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - **자동 점검 도구 (D-045 P-11 채택, D-002 표 추가 — D-047)**: `@axe-core/playwright` **4.14.0** — 라이선스 **MPL-2.0** (의존하는 `axe-core` 4.14.0 도 MPL-2.0), peer `playwright-core >= 1.0.0` 이라 1.64.1 과 호환된다 (2026-10-25 npm 레지스트리 확인함). MPL-2.0 은 파일 단위의 약한 copyleft 다 — 테스트 전용 devDependency (제품 번들에 들어가지 않음) 로 쓰고 axe 파일을 수정·배포하지 않으면 우리 코드에 의무가 생기지 않는다. 설치는 frontend 가 **Phase 5** (보드·리스트 등 주요 화면이 생기는 시점) 에 하고 E2E 에 연결한다. 4.14.0 은 2026-10-15 공개로 아주 최근이라 설치할 때 버전·라이선스를 다시 확인하고, 문제가 있으면 4.13.0 (2026-08-11) 으로 바꾸되 D-002 갱신을 Queen 에 요청한다.
   - 기준: 대상 화면 (로그인·대시보드·프로젝트 상세·Task 리스트·칸반·Task 상세·필드 설정·알림·계정 설정) 에서 WCAG 2.1 A/AA 태그 위반 중 `critical`·`serious` 0건 — Phase 5 부터 그때 있는 화면에, Phase 8 게이트에서 전 화면에 적용. 예외는 규칙 ID·화면·사유를 기록한다.
   - **Phase 5 적용 (P5-T05, 2026-11-01 — `checkScreen`, 실행마다)**: 업무 리스트(필터 적용·보드 이동 뒤)·칸반 보드(처음·상태 메뉴 열림·거부 안내)·간트(처음·일정 대화상자·시작 > 마감 오류·경고 — 서울·LA)·마일스톤(목록·새 마일스톤 대화상자·연결 업무 패널·이동 확인 단계)·간트의 마일스톤·Task 상세의 의존 관계(추가 뒤·순환 거부) — 실행마다 25검사(E2E-02 의 필터 리스트 ko·en 2 + E2E-07 ko·en 8 + E2E-08 두 시간대 8 + E2E-09 7) **serious/critical 0**. 기록(게이트 밖, moderate): Mantine 대화상자 전부의 `landmark-no-duplicate-banner`·`landmark-unique`(E2E-03~06 대화상자와 같음), 열린 메뉴·드롭다운의 `region` — Phase 8 전수 점검 대상. 키보드 흐름 K-3·K-4 는 E2E-07·08 이 실행한다(§3.4 Phase 5 메모).
+- **Phase 6 적용 (P6-T05, 2026-11-02 — `checkScreen`, 실행마다)**: Task 상세의 댓글·첨부 (구성원 — 답글 있음 / 관리자 — Task·댓글 첨부 / 열람자), 첨부 미리보기 대화상자, 거부된 업로드 안내 2건, 댓글 삭제 확인 대화상자, 삭제 뒤 자리표시, 활동 이력 탭 (E2E-10 8검사) + 알림 화면 (없음·미읽음 1·모두 읽음 뒤 — 알림 흐름 3검사) = 11검사. **결과: DEF-1** — 헤더 알림 링크의 `label-content-name-mismatch` (serious) 가 **미읽음 배지가 보이는 모든 화면**에서 나온다 (E2E-10 의 A 화면 6곳·알림 "미읽음 1"·기존 E2E-04 "project overview (member)"; §13.7 결함 기록). DEF-1 을 빼면 Phase 6 새 화면의 serious/critical 0. 단언은 그대로 둔다 (soft — 흐름은 끝까지 간다). 기록 (게이트 밖, moderate): 미리보기·댓글 삭제 대화상자의 `landmark-no-duplicate-banner`·`landmark-unique` (기존 Mantine 대화상자와 같음). 키보드: K-5 (B 의 답글 — "답글" 포커스 + Enter → 입력 → Tab → Enter, C 의 댓글 첨부 — 버튼 포커스 + Enter 로 파일 선택 창), 미리보기 대화상자 Esc 로 닫기 (K-6 일부).
 - **Phase 8 점검**: 17개 화면 ko/en 점검표 (NFR-064), 360px 폭에서 긴 영어 문구가 겹치거나 넘치지 않음 (NFR-065), 뷰포트 스모크·터치 대상 (§3.4, NFR-101 ~ NFR-104), 200% 확대에서 핵심 흐름, 스크린 리더 스모크 (VoiceOver, 선택). 결과를 기록한다.
 
 ## 12. 성능 점검 (대표 데이터 규모 — NFR-121 ~ NFR-124)
@@ -1191,7 +1210,12 @@ cd apps/api && ./gradlew perfTest                                      # 검증�
 
 원본 통과 기준: 리소스 권한에 따른 파일 접근 제한 · 업로드 검증 · 댓글 및 파일 연결 무결성 · 알림 중복 생성 방지.
 
-명령: Phase 5 와 같음 [미검증·P6].
+```bash
+cd apps/web && npm run e2e                                             # 실행함 (P6-T05, 2026-11-02) — 28 테스트 (ko 21 + en 7): 25 통과·3 실패 = 전부 DEF-1 (아래)
+cd apps/web && npm run e2e:preview                                     # Phase 6 에서는 아직 실행하지 않음 — DEF-1 수정 뒤 게이트 (P6-T07, Queen) 에서
+cd apps/api && ./gradlew build                                         # Phase 6 백엔드 테스트 — P6-T01 ~ T03·P6-T06 이 실행 (P6-T05 범위 밖)
+cd apps/api && ./gradlew perfTest                                      # P6-T07 (Queen) — 회귀 없음 확인
+```
 
 - TS-10 (비래스터 preview 422 `PREVIEW_NOT_SUPPORTED`, 삭제된 첨부 DELETE 404 — D-048 A-17), TS-11 (삭제된 댓글에 답글 409 `COMMENT_DELETED`, 이미 삭제된 댓글 DELETE 204 — D-048 A-17, 삭제 뒤 DB 본문 NULL — D-048 A-01), TS-09 (댓글 version — 삭제는 쿼리), TS-12 (댓글·첨부 오퍼레이션의 보관 표).
 - 업로드 U-01 ~ U-19 (형식 거부 415 `FILE_TYPE_NOT_ALLOWED`, 빈 파일 400·파일명 정규화 — D-048 A-20, 첨부 개수 상한 — D-048 A-23, 깨진 multipart 400 — 현재 500 을 이 Phase 에서 고친다, D-049. 최상위 댓글당 대댓글 500 상한 L-13 — D-049. 크기 경계 U-08·U-09 는 실제 HTTP, U-15 는 저장소 설계에 따라).
@@ -1200,7 +1224,29 @@ cd apps/api && ./gradlew perfTest                                      # 검증�
 - 활동 이력 조회 (`listTaskActivities`, M-15): Phase 3·4 에서 SQL 로 확인한 `cause` (`USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`) 가 API 응답에 그대로 나오고 `null` 이 없다 (D-048 A-02), `description` 변경 이력의 `oldValue`·`newValue` 가 null (D-044), 삭제된 댓글 본문이 이력에 없다.
 - 보안: M-15, M-20 ~ M-33, N 표.
 - 프런트 RTL: 댓글 스레드 (일반 텍스트 렌더링, 한 단계, 삭제 자리표시), 첨부 업로드·미리보기 (`previewable` 일 때만)·다운로드 화면, 업로드 거부 메시지 (`FILE_TYPE_NOT_ALLOWED` 415·`PAYLOAD_TOO_LARGE` 413·`LIMIT_EXCEEDED`), 알림 폴링 60초 + 탭이 백그라운드면 멈춤 (가짜 타이머 + `visibilitychange`, FR-287, NFR-126).
-- E2E-10 (D-047), E2E-12 확장 (첨부 다운로드 URL).
+- E2E-10 (D-047), E2E-12 확장 (첨부 다운로드 URL) — **구현됨** (P6-T05, §5.4 구현 메모) + 필수 13 밖 알림 흐름 (`e2e-notifications.spec.ts`, §5.4 끝). 환경 변경 (실행마다 임시 첨부 저장소·마감 알림 작업 끔·teardown 확인) 은 §3.4 Phase 6 메모.
+- **실행 결과 (P6-T05, 2026-11-02 — worktree, 기준 main `293cc48`, 로컬 Chromium 1280×800, 5 워커, 재시도 0)**:
+
+  | 실행 | 명령 | 결과 | teardown 증거 |
+  |---|---|---|---|
+  | 기준선 (01:21, 새 spec 을 쓰기 전 — `293cc48` 그대로) | `npm run e2e` | 25 중 24 통과·1 실패 — E2E-04 "project overview (member)" 의 axe DEF-1 (B 가 배정 알림 1건을 가진 상태). 다른 기존 spec 은 Phase 6 화면 (댓글·첨부 섹션, 헤더 배지) 에서도 그대로 통과 | `39 accounts in taskflow_e2e, 0 in taskflow`. 이때 런처는 저장소 경로를 넘기지 않아 런처 작업 디렉터리에 빈 `data/attachments/.staging` 이 생겼다 (지움) |
+  | as-is #1 (01:42) | `npm run e2e` (+ JSON 리포터) | 28: expected 25 · unexpected 3 · flaky 0 · skipped 0, 89.3 s — 실패 3건의 단언 8개 모두 DEF-1 | `44 accounts in taskflow_e2e, 0 in taskflow` · `7 rows … 7 files in the launch's store` · 런처 종료 때 `attachment store removed: … (7 files)` |
+  | **최종** (07:06, 커밋 `c7503bd`) | `npm run e2e` (+ JSON 리포터) | 28: expected 25 · **unexpected 3 · flaky 0 · skipped 0**, 86.7 s — 단언 8개 모두 DEF-1 (E2E-04 1 · E2E-10 6 · 알림 흐름 1), 그 밖의 실패 0. 부하: 1분 평균 3.3 → 최고 14.4 (10코어 — 동시에 Gradle·Testcontainers 작업자 2명), 시간 초과 0 | `44 accounts in taskflow_e2e, 0 in taskflow` · `7 rows in taskflow_e2e, 7 files in the launch's store … (0 in .staging)` · `due-date reminder runs in the E2E API's log: 0` · `attachment store removed: … (7 files)`. 실행 뒤 런처 작업 디렉터리에 저장소·marker·`data/` 없음, worktree 에 첨부 파일 없음 |
+
+  - **연속 2회 + preview 는 이 작업에서 돌리지 않았다** (Queen 지시 — DEF-1 수정 뒤 P6-T07 게이트에서). Phase 6 E2E 게이트는 **DEF-1 수정 대기**.
+  - 단언 완화 0, 지운 단언 0. 기존 spec 은 고치지 않았다 (E2E-04 의 실패는 제품 결함 — 단언 유지). E2E-12 는 Phase 6 단계를 더했을 뿐이다.
+  - **DEF-20261102-01 (= DEF-1) 헤더 알림 링크 — axe `label-content-name-mismatch` (serious)** · 발견 P6-T05 · E2E-04/E2E-10/알림 흐름 (`checkScreen`) · 원인 분류 `코드` (프런트, `src/features/notifications/NotificationBell.tsx` — P6-T04) · 심각도 `보통` (WCAG 2.5.3 Label in Name — 게이트 기준 serious 0 위반). 재현: 미읽음 알림이 1건 이상인 사용자로 아무 로그인 화면 → `checkScreen` (axe 4.14.0). 링크의 `aria-label` = "알림 (읽지 않은 알림 1개)" (en "Notifications (1 unread)"), 보이는 텍스트 = 배지 숫자 "1". axe 4.14 의 `isLabelContainedInName` 은 이름에서 **괄호 안을 지우고** (`removeParentheticals`) 단어 토큰으로 비교한다 → 이름 토큰 ["알림"] 이 보이는 토큰 ["1"] 을 담지 않는다; 보이는 텍스트는 화면 표시 기준 (`_isVisibleOnScreen`) 이라 배지에 `aria-hidden` 을 달아도 판정은 같다. 미읽음 0 이면 배지가 꺼져 (Indicator `disabled`) 나오지 않는다 — 그래서 P6-T04 의 RTL·기존 E2E 에서 안 보였다. 권고 방향: 보이는 숫자가 괄호 밖의 독립된 낱말로 이름에 들어가게 (예: "알림, 읽지 않음 1" / "Notifications, 1 unread" — 한국어 "1개" 는 한 낱말이라 "1" 과 다르다), 99 를 넘는 "99+" 표시도 같은 규칙으로. E2E 는 이름을 `common:header.notificationsUnread` 로 찾으므로 문구를 바꾸면 따라간다. 상태 열림 (프런트 수정 → Queen 게이트 재실행).
+  - 가드 깨뜨려 보기 7곳 — 모두 빨강 → 원복 (`shasum -c` 9파일 OK, `git diff -- apps/web/src` 비어 있음, 커밋하지 않음). worktree (이 작업만 쓰는 사본) 에서 했다:
+
+  | 일시 | 가드 (파일 — 무엇을 막는가) | 부순 방법 | 실패한 테스트 | 실패 지점이 기대와 일치? | 원복 확인 |
+  |---|---|---|---|---|---|
+  | 11-02 01:48 | GB-1 `src/features/attachments/AttachmentListing.tsx` — 래스터가 아니면 미리보기 버튼 없음 | 미리보기 조건에 `\|\| contentType === 'application/pdf'` | E2E-10 | 예 — "PDF 에는 미리보기 없음" `toHaveCount(0)`: Expected 0 · Received 2 | sha1 일치 |
+  | 01:48 | GB-2 `src/features/comments/TaskComments.tsx` — 본문은 텍스트로만 (D-024) | 본문을 `dangerouslySetInnerHTML` 로 | E2E-10 | 예 — 마크업 댓글의 `toContainText(<원문>)` (문자열이 요소가 됨) | sha1 일치 |
+  | 01:49 | GB-3 `src/features/attachments/permissions.ts` — 열람자는 Task 업로드 컨트롤 없음 | `canUploadTaskAttachment` 를 역할과 무관하게 | E2E-10 | 예 — 열람자 단계의 안내 문구 `toBeVisible` (업로드 버튼이 대신 나옴) | sha1 일치 |
+  | 01:50 | GB-4 `src/features/notifications/api.ts` — 읽음 뒤 배지·목록을 다시 받음 | `useMarkNotificationRead` 의 `onSettled` 무효화를 끔 | 알림 흐름 | 예 — "누르면 읽음·배지 감소" 의 헤더 `알림` 링크 `toBeVisible` (배지 1 그대로) | sha1 일치 |
+  | 01:51 | GB-5 `e2e/support/start-api.ts` — 첨부 저장소 = 실행 저장소 (D-076) | `TASKFLOW_STORAGE_DIR` 전달 줄 제거 | 실행 전체 (teardown) | 예 — `3 attachment rows but only 0 files in the launch's store` (API 가 런처 작업 디렉터리 `data/attachments` 에 씀 — 그 디렉터리 지움) | sha1 일치 |
+  | 01:51 | GB-6 `e2e/e2e-12-unauthorized-access.spec.ts` (단언) — 외부인의 PDF preview 는 404 | 기대값을 422 로 | E2E-12 ko | 예 — `another workspace's user: preview of …pdf`: Expected 422 · Received 404 | sha1 일치 |
+  | 01:52 | GB-7 `e2e/support/start-api.ts` — 마감 알림 작업 끔 (D-074) | `…DUEREMINDER_ENABLED=false` 제거 + 첫 실행 5 s | 실행 전체 (teardown) | 예 — `the due-date reminder job ran in the E2E API (1×)` | sha1 일치 |
 
 ### 13.8 Phase 7 — 통합 대시보드
 
@@ -1378,7 +1424,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | Q-16 | 성능 NFR (대표 규모·기준) | §12 | NFR-121 ~ NFR-124 (A-34) | 요구사항 가정 — §12 를 맞춤 |
 | Q-17 | "마감 임박" 기준 | TS-07, TS-14, E2E-11 | `today ≤ dueDate ≤ today + dueSoonDays` (기본 3 — D-026a), `overdue` 와 동시에 참이 아님 | 해소 |
 | Q-18 | `CUSTOM_FIELD_NOT_IN_PROJECT` (없음·다른 프로젝트 필드) 의 `fieldErrors[].field` — 이 프로젝트에 `fieldKey` 가 없는데 (당시) 계약은 "필드 오류는 항상 `customFieldValues.<fieldKey>`" 라고 했다 | TS-05 | **D-050**: 제출한 `fieldId` 그대로 `customFieldValues.<제출한 fieldId>` — 클라이언트가 보낸 값이라 다른 프로젝트 필드의 존재·`fieldKey` 를 드러내지 않는다 (계약 `FieldError.field` 반영). 접근 확인 전 400 도 같은 `fieldId` 경로라는 점을 포함해 D-060 으로 문서를 정리 (TS-05 규칙 ① ~ ④) | 해소 (D-050·D-060) |
-| Q-19 | 첨부 파일명 정규화 세부 (D-048 A-20): ① 정규화 뒤 빈 이름의 `fieldErrors[].code` ② "제어 문자" 에 서식 문자 (Cf — `U+202E` RTL override 등) 가 들어가는지 | U-06, U-18 | ① `INVALID_VALUE` (빈 파일은 `REQUIRED`) ② 제어 문자 = 유니코드 **Cc 만** — Cf 는 남는다 (계약 `uploadTaskAttachment`, README §17.4-14, D-049 승인) | 해소 (D-049). 남은 위험: Cf 로 확장자를 위장한 표시 — security-reviewer 검토 항목 (U-06) |
+| Q-19 | 첨부 파일명 정규화 세부 (D-048 A-20): ① 정규화 뒤 빈 이름의 `fieldErrors[].code` ② "제어 문자" 에 서식 문자 (Cf — `U+202E` RTL override 등) 가 들어가는지 | U-06, U-18 | ① `INVALID_VALUE` (빈 파일은 `REQUIRED`) ② ~~제어 문자 = 유니코드 Cc 만 — Cf 는 남는다~~ (D-049 시점) → **Cc 와 서식 문자 Cf 를 모두 지운다** (D-050 보강 — 계약 `uploadTaskAttachment` ②, 짝 없는 서로게이트 Cs 도 — D-076) | 해소 (D-049 → D-050). RTLO 확장자 위장은 정규화가 막는다 (U-06 — 2026-11-02 정정) |
 | Q-20 | 첨부 개수 상한 (Task 100·댓글 10 — D-048 A-23) 에 소프트 삭제된 첨부를 세는가 | U-19, L-10 | 세지 않는다 — **삭제되지 않은** 첨부만 (계약 `uploadTaskAttachment`·`uploadCommentAttachment`), Task 100 은 그 Task 의 **댓글 첨부 포함** (D-049 승인) | 해소 (D-049·계약) |
 | Q-21 | `CUSTOM_FIELD_ARCHIVED` 의 상태 — 보관된 필드 자신·그 옵션의 수정 (원칙 ③) 은 원칙상 409 인데 계약은 422 였다 | TS-05, TS-13, §13.5, 부록 A | **D-049 (README §17.2 의 A안)**: `CUSTOM_FIELD_ARCHIVED` = 409 (보관된 필드 자신·옵션 수정·추가·보관), 보관된 필드에 값 쓰기 = 422 `CUSTOM_FIELD_NOT_IN_PROJECT` | 해소 (D-049) — 계약 반영됨 (P0-T08-API, `ErrorCode` 표 409) |
 | Q-22 | 경로가 섞인 첨부 파일명 (`..\..\notes.txt`) 의 정규화 결과 | U-18 | 구분자 문자만 제거 → `....notes.txt` (계약 ②) — AC-233(d) 도 같은 날 이 값으로 맞춰졌다 | 해소 (계약·AC) |
@@ -1529,3 +1575,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-10-31 | **P4-T06 — Phase 4 구현 반영 (D-059 ~ D-062)**: TS-04 의 예정 클래스를 실제 테스트로 바꿈 (`task.TaskCreateIntegrationTest`·`task.TaskUpdateIntegrationTest`·`security.TaskAccessSecurityTest`·`workflow.WorkflowStatusArchiveIntegrationTest`·`workflow.WorkflowTransitionIntegrationTest`·`security.WorkflowStatusAccessSecurityTest`·`workflow.StatusArchiveRaceIntegrationTest`·`migration.TaskConstraintsTest` — 없는 이름 `task.TaskStatusReferenceIntegrationTest`·`migration.TaskConstraintMigrationTest` 제거) 와 A-07 안쪽 방어선 메모 (D-061 — 배리어 경쟁으로는 안 보이고 결정적 테스트에서만), TS-09 알려진 차이 (문자열 `version` 강제 변환 — 결정 대기, P4-T05), §6.9 M-16 (전환 규칙) ~ M-19 구현됨 (`security.WorkflowStatusAccessSecurityTest`·`security.CustomFieldAccessSecurityTest`), §6.10 L-06·L-07·L-08 (옵션 추가 쪽) 구현됨. 테스트 소스를 열어 시나리오를 확인한 것만 "구현됨" 으로 적었다. 이 작업에서 실행한 테스트 없음 (문서 갱신 — Gradle 은 같은 트리의 E2E 빌드와 겹쳐 실행하지 않음) | solution-architect |
 | 2026-11-01 | **P5-T05 — Phase 5 E2E**: E2E-07 (ko·en)·E2E-08 (ko, 브라우저 `Asia/Seoul` + `America/Los_Angeles`)·E2E-09 (ko) 신규, E2E-02 Phase 5 확장 (리스트 완료 필터·주소 유지), 누적 회귀 — §5.4 구현 메모 4개, §3.4 "Phase 5 반영" 메모 (preview 실행기 `npm run e2e:preview`·`E2E_STACK=e2e` 격리 확인, 드래그·키보드 헬퍼, 날짜 입력 Tab 정지, `locator.evaluate` 문자열 함정, 서버 `today` 기준 날짜, 보내기 전에 막는 거부의 단언 방식), 모드 표의 preview 행 (4175, 검증됨), §11 Phase 5 axe 적용 (새 화면 25검사 serious/critical 0, moderate 기록), §6.9 Phase 5 보안 클래스를 실제 이름으로 (`Phase5AccessMatrixSecurityTest` 외 4 — D-069), §13.6 명령의 `[미검증·P5]` 정리 (E2E·preview 검증됨, perfTest 는 P5-T07 몫으로 남김)·실행 결과 표. 실행: `npm run e2e` 연속 2회 각 25 통과·preview 25 통과 (재시도 0, teardown 0 in taskflow), 가드 7곳 빨강 확인 | qa-engineer |
 | 2026-11-01 | **P5-T07 — 성능 태그 분리·`perfTest`·NFR-123 기록**: `build.gradle` — 테스트 태스크 공통 설정을 `tasks.withType(Test).configureEach` 로 옮기고 `test` 는 `excludeTags 'performance'`, 새 `perfTest` (`Test`, `includeTags 'performance'`, 기록 위치 시스템 속성, 매번 실행) — §3.1·§12·§15.1 P-14·§15.2 G-04 "적용됨". 성능 패키지 `com.taskflow.performance` (기반 `PerformanceTestBase` — RANDOM_PORT, 실제 로그인 `HttpBrowser`, SQL 시드 `PerformanceSeed`, 기록 `PerformanceReport`·`LoadAverage`·`PerformanceEnvironment`) + `BoardTimelinePerformanceTest` (NFR-123 판정 1 + 기록 4) + `DependencyAddPerformanceTest` (의존성 추가·문턱 모의 3) — §4.1·§16.4. §12 에 구현 방식·Phase 5 실행 결과 (환경·표·의존성·문턱 모의·권고·위험) 를, §13.6 에 명령 "검증됨"·판정 결과를 적음. 실행: `./gradlew clean build` 1,471 테스트 (변화 없음), `./gradlew perfTest` 연속 2회 + 최종 코드 확인 1회 각 8 통과 (판정 p95 board 28.7 / 33.2 / 34.4 · timeline 46.2 / 47.7 / 48.0 ms), 가드 1곳 (판정 기준 1 ms) 빨강 → 원복 | qa-engineer |
+| 2026-11-02 | **P6-T05 — Phase 6 E2E**: E2E-10 신규 (ko — 세 사람·키보드 답글 K-5·마크업 텍스트·수정됨·PNG 미리보기 (프록시 경유 헤더)·한글 PDF 다운로드 바이트 일치·`.html`/`.svg` 415 안내·열람자 자기 댓글 첨부·API 강제 403·삭제 자리표시·활동 이력에 본문 없음), E2E-12 Phase 6 단계 (ko·en — 첨부 주소 직접 열기 404·없는 ID 와 같은 본문·PDF preview 도 404·로그아웃 401), 필수 13 밖 SCR-16 알림 흐름 (`e2e-notifications.spec.ts`). E2E 런처: 실행마다 임시 첨부 저장소 (`TASKFLOW_STORAGE_DIR`, 멈출 때 삭제 — D-076)·마감 알림 작업 끔 (D-074) 강제, teardown 이 행 ≤ 파일·작업 미실행을 확인 (§3.4 Phase 6 메모), `e2e-isolation.spec.ts` 저장소 삭제 가드. §5.2 TS-10·TS-11·TS-14, §6.9 의 Phase 6 클래스를 실제 이름으로 (`collaboration.CommentAccessIntegrationTest` — D-077, `attachment.*` — D-076, `notification.*`, `task.TaskActivityListIntegrationTest`), §4.2 E2E 파일 목록, U-06·Q-19 의 "`U+202E` (Cf) 는 지우지 않는다" 를 계약·D-050 대로 "서식 문자도 지운다" 로 정정 (D-076), §11 Phase 6 axe, §13.7 명령·실행 결과·DEF-20261102-01·가드 7곳. 실행: 기준선 24/25 (E2E-04 DEF-1), `npm run e2e` 2회 (as-is·최종) 각 28 중 25 통과·3 실패 = 전부 DEF-1 (flaky·skipped 0), teardown 0 in taskflow·첨부 7 행 = 7 파일·저장소 삭제. 연속 2회·preview 는 DEF-1 수정 뒤 게이트로 미룸 (Queen 지시) | qa-engineer |
