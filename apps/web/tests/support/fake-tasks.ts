@@ -1,0 +1,331 @@
+import type { components } from '@/api/generated/schema';
+
+import { type ApiCall, type FakeApi, json, problem } from './fake-api';
+import { PROJECT_ID, task as taskFixture, workflowStatuses } from './fixtures';
+
+type TaskListItem = components['schemas']['TaskListItem'];
+type TaskListItemPage = components['schemas']['TaskListItemPage'];
+type Task = components['schemas']['Task'];
+type Board = components['schemas']['Board'];
+type StatusRef = components['schemas']['StatusRef'];
+type WorkflowStatus = components['schemas']['WorkflowStatus'];
+type WorkflowTransition = components['schemas']['WorkflowTransition'];
+type Priority = components['schemas']['Priority'];
+type FieldErrorCode = components['schemas']['FieldErrorCode'];
+type ChangeTaskStatusRequest = components['schemas']['ChangeTaskStatusRequest'];
+
+const NOW = '2026-11-01T03:00:00Z';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PRIORITIES: readonly Priority[] = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'];
+const LIST_SORT = new Set(['title', 'priority', 'status', 'startDate', 'dueDate', 'createdAt', 'updatedAt']);
+const BOARD_SORT = new Set(['title', 'priority', 'startDate', 'dueDate', 'createdAt', 'updatedAt']);
+
+export interface FakeTasksOptions {
+  projectId?: string;
+  /** Every task of the project, archived ones included. */
+  tasks?: TaskListItem[];
+  /** The project's active statuses (board columns), in board order. */
+  statuses?: WorkflowStatus[];
+  enforceTransitions?: boolean;
+  transitions?: WorkflowTransition[];
+  /** The board's response limit (2,000 in the contract — D-011); a small one lets a test see `truncated`. */
+  boardLimit?: number;
+  /** Status changes are refused with 403 `ACCESS_DENIED` (a viewer, or a role that changed meanwhile). */
+  denyWrites?: boolean;
+}
+
+/** The fake server's tasks of one project; tests read and change it to check what the screens asked for. */
+export interface FakeTasks {
+  tasks: TaskListItem[];
+  statuses: WorkflowStatus[];
+  config: { enforceTransitions: boolean; transitions: WorkflowTransition[] };
+  denyWrites: boolean;
+  byTitle(title: string): TaskListItem;
+  /** Someone else saved the task meanwhile: its `version` moves on, so a change with the old one is 409. */
+  touch(title: string, changes?: Partial<TaskListItem>): void;
+  /** Holds every status change until the returned function is called (to see the screen before the answer). */
+  hold(): () => void;
+}
+
+function invalid(field: string, code: FieldErrorCode): Response {
+  return problem(400, 'VALIDATION_FAILED', { fieldErrors: [{ field, code, message: code }] });
+}
+
+/** The query checks of `listTasks`/`getBoard` (P5-T01's controllers): the 400s the screens must cope with. */
+function checkQuery(query: URLSearchParams, sortFields: ReadonlySet<string>): Response | null {
+  for (const name of ['statusId', 'assigneeId']) {
+    const values = query.getAll(name);
+    if (values.length > 50) {
+      return invalid(name, 'TOO_LONG');
+    }
+    if (values.some((value) => !UUID.test(value))) {
+      return invalid(name, 'INVALID_FORMAT');
+    }
+    if (new Set(values).size !== values.length) {
+      return invalid(name, 'DUPLICATE');
+    }
+  }
+  const priorities = query.getAll('priority');
+  if (priorities.some((value) => !PRIORITIES.some((priority) => priority === value))) {
+    return invalid('priority', 'INVALID_VALUE');
+  }
+  if (new Set(priorities).size !== priorities.length) {
+    return invalid('priority', 'DUPLICATE');
+  }
+  for (const name of ['dueBefore', 'dueAfter']) {
+    const value = query.get(name);
+    if (value !== null && !DATE.test(value)) {
+      return invalid(name, 'INVALID_FORMAT');
+    }
+  }
+  const q = query.get('q');
+  if (q !== null && (Array.from(q).length < 1 || Array.from(q).length > 100)) {
+    return invalid('q', q === '' ? 'TOO_SHORT' : 'TOO_LONG');
+  }
+  const sort = query.getAll('sort');
+  if (sort.length > 3) {
+    return invalid('sort', 'TOO_LONG');
+  }
+  if (sort.some((item) => !/^[A-Za-z]+(,(asc|desc))?$/.test(item) || !sortFields.has(item.split(',')[0] ?? ''))) {
+    return invalid('sort', 'INVALID_VALUE');
+  }
+  const size = query.get('size');
+  if (size !== null && (Number(size) < 1 || Number(size) > 100)) {
+    return invalid('size', 'OUT_OF_RANGE');
+  }
+  return null;
+}
+
+/** The shared filters (assignee with "unassigned", priority, title, milestone) — the same in the list and the board. */
+function matchesViewFilters(task: TaskListItem, query: URLSearchParams): boolean {
+  const assignees = query.getAll('assigneeId');
+  const unassigned = query.get('unassigned') === 'true';
+  if (assignees.length > 0 || unassigned) {
+    const byAssignee = task.assigneeId !== null && assignees.includes(task.assigneeId);
+    if (!byAssignee && !(unassigned && task.assigneeId === null)) {
+      return false;
+    }
+  }
+  const priorities = query.getAll('priority');
+  if (priorities.length > 0 && !priorities.includes(task.priority)) {
+    return false;
+  }
+  const q = query.get('q');
+  if (q !== null && !task.title.toLowerCase().includes(q.toLowerCase())) {
+    return false;
+  }
+  const milestoneId = query.get('milestoneId');
+  return milestoneId === null || task.milestone?.id === milestoneId;
+}
+
+function matchesList(task: TaskListItem, query: URLSearchParams): boolean {
+  if (task.archived !== (query.get('archived') === 'true')) {
+    return false;
+  }
+  const statuses = query.getAll('statusId');
+  if (statuses.length > 0 && !statuses.includes(task.statusId)) {
+    return false;
+  }
+  const dueAfter = query.get('dueAfter');
+  const dueBefore = query.get('dueBefore');
+  if (dueAfter !== null && (task.dueDate === null || task.dueDate < dueAfter)) {
+    return false;
+  }
+  if (dueBefore !== null && (task.dueDate === null || task.dueDate > dueBefore)) {
+    return false;
+  }
+  return matchesViewFilters(task, query);
+}
+
+/** `sort` keys → comparator: missing dates last in either direction, `id` last in the direction of the last key. */
+function comparator(
+  sort: readonly string[],
+  statusPosition: (statusId: string) => number,
+): (a: TaskListItem, b: TaskListItem) => number {
+  const keys = sort.map((item) => {
+    const [field = '', direction] = item.split(',');
+    return { field, descending: direction === 'desc' };
+  });
+  const rank = (priority: Priority) => PRIORITIES.indexOf(priority);
+  const compare = (x: string | number, y: string | number) => (x < y ? -1 : x > y ? 1 : 0);
+  return (a, b) => {
+    for (const { field, descending } of keys) {
+      let order = 0;
+      if (field === 'startDate' || field === 'dueDate') {
+        const [x, y] = [a[field], b[field]];
+        if (x === null || y === null) {
+          if (x !== y) {
+            return x === null ? 1 : -1;
+          }
+          continue;
+        }
+        order = compare(x, y);
+      } else if (field === 'priority') {
+        order = rank(a.priority) - rank(b.priority);
+      } else if (field === 'status') {
+        order = statusPosition(a.statusId) - statusPosition(b.statusId);
+      } else if (field === 'title') {
+        order = compare(a.title.toLowerCase(), b.title.toLowerCase());
+      } else if (field === 'createdAt' || field === 'updatedAt') {
+        order = compare(a[field], b[field]);
+      }
+      if (order !== 0) {
+        return descending ? -order : order;
+      }
+    }
+    const byId = compare(a.id, b.id);
+    return keys.at(-1)?.descending ? -byId : byId;
+  };
+}
+
+function statusRefOf(status: WorkflowStatus): StatusRef {
+  return { id: status.id, category: status.category, nameKo: status.nameKo, nameEn: status.nameEn, color: status.color };
+}
+
+/**
+ * `listTasks`, `getBoard` and `changeTaskStatus` of one project as an in-memory server with the contract's rules
+ * (P5-T01): the query checks (400 with the parameter as `field`), filters (AND across, OR within, `unassigned` OR'ed
+ * with the assignees), the allowed sorts with `id` last, pages; board columns in status order with the FR-065 card
+ * order, the response limit (`truncated`, actual `taskCount`) and the transition rules; status changes with the checks
+ * in the documented order (403 → 409 archived → 409 version → 422 status → same status 200 → 422 transition).
+ */
+export function installTasks(api: FakeApi, options: FakeTasksOptions = {}): FakeTasks {
+  const projectId = options.projectId ?? PROJECT_ID;
+  let gate: Promise<void> | null = null;
+  const state: FakeTasks = {
+    tasks: (options.tasks ?? []).map((task) => ({ ...task })),
+    statuses: (options.statuses ?? workflowStatuses(projectId)).map((status) => ({ ...status })),
+    config: { enforceTransitions: options.enforceTransitions ?? false, transitions: options.transitions ?? [] },
+    denyWrites: options.denyWrites ?? false,
+    byTitle(title) {
+      const found = state.tasks.find((task) => task.title === title);
+      if (!found) {
+        throw new Error(`No task ${title}`);
+      }
+      return found;
+    },
+    touch(title, changes = {}) {
+      const found = state.byTitle(title);
+      Object.assign(found, changes, { version: found.version + 1, updatedAt: NOW });
+    },
+    hold() {
+      let release: () => void = () => undefined;
+      gate = new Promise((resolve) => {
+        release = () => {
+          gate = null;
+          resolve();
+        };
+      });
+      return release;
+    },
+  };
+  const position = (statusId: string) => state.statuses.findIndex((status) => status.id === statusId);
+
+  api.on('GET', '/projects/:projectId/tasks', (call: ApiCall) => {
+    const refused = checkQuery(call.query, LIST_SORT);
+    if (refused) {
+      return refused;
+    }
+    const sort = call.query.getAll('sort');
+    const page = Number(call.query.get('page') ?? '0');
+    const size = Number(call.query.get('size') ?? '20');
+    const matching = state.tasks
+      .filter((task) => matchesList(task, call.query))
+      .sort(comparator(sort.length > 0 ? sort : ['createdAt,desc'], position));
+    const body: TaskListItemPage = {
+      items: matching.slice(page * size, page * size + size),
+      page,
+      size,
+      totalElements: matching.length,
+      totalPages: Math.ceil(matching.length / size),
+    };
+    return json(body);
+  });
+
+  api.on('GET', '/projects/:projectId/board', (call: ApiCall) => {
+    const refused = checkQuery(call.query, BOARD_SORT);
+    if (refused) {
+      return refused;
+    }
+    const sort = call.query.getAll('sort');
+    const order = comparator(sort.length > 0 ? sort : ['priority,desc', 'dueDate,asc', 'createdAt,asc'], position);
+    const limit = options.boardLimit ?? 2000;
+    let room = limit;
+    let total = 0;
+    const columns = state.statuses.map((status) => {
+      const tasks = state.tasks
+        .filter((task) => !task.archived && task.statusId === status.id && matchesViewFilters(task, call.query))
+        .sort(order);
+      total += tasks.length;
+      const shown = tasks.slice(0, Math.max(room, 0));
+      room -= shown.length;
+      return {
+        status: statusRefOf(status),
+        isDefault: status.isDefault,
+        taskCount: tasks.length,
+        tasks: shown,
+      };
+    });
+    const body: Board = {
+      projectId,
+      enforceTransitions: state.config.enforceTransitions,
+      transitions: state.config.transitions,
+      columns,
+      truncated: total > limit,
+    };
+    return json(body);
+  });
+
+  api.on('PATCH', '/tasks/:taskId/status', async (call: ApiCall, { taskId = '' }) => {
+    if (gate) {
+      await gate;
+    }
+    const body = call.body as Partial<ChangeTaskStatusRequest> | null;
+    if (typeof body?.version !== 'number') {
+      return invalid('version', 'REQUIRED');
+    }
+    if (typeof body.statusId !== 'string' || !UUID.test(body.statusId)) {
+      return invalid('statusId', 'INVALID_FORMAT');
+    }
+    const found = state.tasks.find((task) => task.id === taskId);
+    if (!found) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    if (state.denyWrites) {
+      return problem(403, 'ACCESS_DENIED');
+    }
+    if (found.archived) {
+      return problem(409, 'TASK_ARCHIVED');
+    }
+    if (body.version !== found.version) {
+      return problem(409, 'VERSION_CONFLICT', { currentVersion: found.version });
+    }
+    const target = state.statuses.find((status) => status.id === body.statusId && !status.archived);
+    if (!target) {
+      return problem(422, 'INVALID_STATUS');
+    }
+    if (target.id !== found.statusId) {
+      const allowed = state.config.transitions.some(
+        (transition) => transition.fromStatusId === found.statusId && transition.toStatusId === target.id,
+      );
+      if (state.config.enforceTransitions && !allowed) {
+        return problem(422, 'TRANSITION_NOT_ALLOWED');
+      }
+      const closed = target.category === 'DONE' || target.category === 'CANCELLED';
+      Object.assign(found, {
+        statusId: target.id,
+        status: statusRefOf(target),
+        completedAt: target.category === 'DONE' ? NOW : null,
+        version: found.version + 1,
+        updatedAt: NOW,
+        ...(closed ? { overdue: false, dueSoon: false } : {}),
+      });
+    }
+    const { customFieldValues, ...summary } = found;
+    const response: Task = taskFixture({ ...summary, customFieldValues });
+    return json(response);
+  });
+
+  return state;
+}

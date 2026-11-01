@@ -48,5 +48,6 @@
   "customFieldNumberInvalid": "Enter a number (e.g. 1234.5, no commas).",
   "customFieldNumberOutOfRange": "Up to {{customFieldNumberDigitsMax}} significant digits and {{customFieldNumberFractionMax}} digits after the point.",
   "customFieldDateTimeInvalid": "Enter a valid date and time.",
-  "customFieldMultiSelectTooMany": "Choose at most {{customFieldMultiSelectMax}}."
+  "customFieldMultiSelectTooMany": "Choose at most {{customFieldMultiSelectMax}}.",
+  "dateOutOfRange": "Enter a date between {{dateMin}} and {{dateMax}}."
 }

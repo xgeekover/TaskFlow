@@ -201,3 +201,32 @@ export function SubtaskIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+/** "Not allowed" (a move the transition rules forbid — FR-068): a circle struck through, always shown with its text. */
+export function BlockedIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.6 5.6 12.8 12.8" />
+    </StrokeIcon>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </StrokeIcon>
+  );
+}
+
+export function CalendarIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="4" y="5" width="16" height="15" rx="1.5" />
+      <path d="M4 10h16" />
+      <path d="M8.5 3v4" />
+      <path d="M15.5 3v4" />
+    </StrokeIcon>
+  );
+}

@@ -13,6 +13,7 @@
   },
   "statusLabel": "상태: {{status}}",
   "myRole": "내 역할: {{role}}",
+  "viewOf": "프로젝트: {{name}}",
   "ownerLabel": "소유자: {{name}}",
   "teamLabel": "팀: {{name}}",
   "memberCount_other": "구성원 {{count}}명",

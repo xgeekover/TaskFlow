@@ -49,12 +49,12 @@ export type CreateTaskValues = z.infer<typeof createTaskSchema>;
  * The whole create form: the basic fields and an input per active custom field of the project (FR-168~170), checked
  * against the definitions loaded with the form.
  */
-export function createTaskFormSchema(definitions: readonly CustomFieldDefinition[]) {
+export function createTaskFormSchema(definitions: readonly CustomFieldDefinition[], timeZone?: string) {
   return z
     .object({
       ...taskFields,
       participantIds: participantIdsSchema,
-      customFieldValues: customFieldValuesSchema(definitions),
+      customFieldValues: customFieldValuesSchema(definitions, timeZone),
     })
     .superRefine((values, context) => checkSchedule(values.startDate, values.dueDate, context));
 }

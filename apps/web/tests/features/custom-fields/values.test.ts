@@ -160,8 +160,22 @@ describe('custom field values in a task form (FR-170, D-021)', () => {
     expect(issues({ ...valid, points: '12abc' })).toEqual(['points:validation:customFieldNumberInvalid']);
     expect(issues({ ...valid, due_at: '2026-02-30T10:00' })).toEqual(['due_at:validation:customFieldDateTimeInvalid']);
     expect(issues({ ...valid, launch_date: '2026-02-30' })).toEqual(['launch_date:validation:dateInvalid']);
+    expect(issues({ ...valid, launch_date: '0999-12-31' })).toEqual(['launch_date:validation:dateOutOfRange']);
     const ids = Array.from({ length: 51 }, (_, index) => `option-${index}`);
     expect(issues({ ...valid, labels: ids })).toEqual(['labels:validation:customFieldMultiSelectTooMany']);
+  });
+
+  it('judges a date and time by its UTC instant against the stored range (D-063)', () => {
+    const schema = customFieldValuesSchema([field('due_at')], SEOUL);
+    const problems = (value: string) => {
+      const result = schema.safeParse({ due_at: value });
+      return result.success ? [] : result.error.issues.map((issue) => issue.message);
+    };
+
+    // Just after midnight in Seoul is still the day before in UTC: the wall clock says 1000, the instant 0999.
+    expect(problems('1000-01-01T00:30')).toEqual(['validation:dateOutOfRange']);
+    expect(problems('1000-01-02T00:00')).toEqual([]);
+    expect(problems('9999-12-31T23:59')).toEqual([]);
   });
 
   it('offers archived fields no input; an archived option the task holds is sent as it is (D-062)', () => {

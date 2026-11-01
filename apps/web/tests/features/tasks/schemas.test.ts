@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createTaskSchema, type CreateTaskValues, editTaskSchema, participantIdsSchema } from '@/features/tasks/schemas';
-import { blankToNull, isIsoDate } from '@/lib/form-values';
+import { blankToNull, isDateInRange, isInstantInRange, isIsoDate } from '@/lib/form-values';
 
 const VALID: CreateTaskValues = {
   title: '로그인 화면 설계',
@@ -50,6 +50,12 @@ describe('task form rules (contract CreateTaskRequest, AC-042)', () => {
     expect(issues({ dueDate: '2026-02-30' })).toEqual([{ path: 'dueDate', message: 'validation:dateInvalid' }]);
   });
 
+  it('keeps dates in the range the server stores, 1000-01-01 ~ 9999-12-31 (D-063)', () => {
+    expect(issues({ startDate: '1000-01-01', dueDate: '9999-12-31' })).toEqual([]);
+    expect(issues({ startDate: '0999-12-31' })).toEqual([{ path: 'startDate', message: 'validation:dateOutOfRange' }]);
+    expect(issues({ dueDate: '0001-01-01' })).toEqual([{ path: 'dueDate', message: 'validation:dateOutOfRange' }]);
+  });
+
   it('allows at most 50 participants (D-047)', () => {
     const ids = (count: number) => Array.from({ length: count }, (_, index) => `user-${index}`);
     expect(issues({ participantIds: ids(50) })).toEqual([]);
@@ -68,6 +74,16 @@ describe('task form rules (contract CreateTaskRequest, AC-042)', () => {
 });
 
 describe('form value helpers', () => {
+  it('tells the stored date and instant range (D-063)', () => {
+    expect(isDateInRange('1000-01-01')).toBe(true);
+    expect(isDateInRange('9999-12-31')).toBe(true);
+    expect(isDateInRange('0999-12-31')).toBe(false);
+    expect(isInstantInRange('1000-01-01T00:00:00Z')).toBe(true);
+    expect(isInstantInRange('9999-12-31T23:59:59Z')).toBe(true);
+    expect(isInstantInRange('0999-12-31T23:59:59Z')).toBe(false);
+    expect(isInstantInRange('not a time')).toBe(false);
+  });
+
   it('recognises real YYYY-MM-DD dates only', () => {
     expect(isIsoDate('2026-11-03')).toBe(true);
     expect(isIsoDate('2028-02-29')).toBe(true);

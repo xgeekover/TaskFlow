@@ -135,5 +135,9 @@
     "archiveConfirm": "옵션 '{{label}}'을(를) 보관할까요?",
     "archiveConsequences": "이 옵션은 더 이상 고를 수 없습니다. 이미 이 옵션을 가진 업무에는 이름이 그대로 보입니다. 보관한 옵션은 되돌릴 수 없습니다.",
     "archiveSubmit": "보관"
+  },
+  "display": {
+    "yes": "예",
+    "no": "아니요"
   }
 }

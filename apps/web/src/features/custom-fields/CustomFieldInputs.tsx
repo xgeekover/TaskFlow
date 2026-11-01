@@ -221,6 +221,8 @@ function FieldInput({
           ref={inputRef}
           name={name}
           type="date"
+          min={LIMITS.dateMin}
+          max={LIMITS.dateMax}
           value={textOf(value)}
           onChange={(event) => onChange(event.currentTarget.value)}
         />
@@ -232,6 +234,9 @@ function FieldInput({
           ref={inputRef}
           name={name}
           type="datetime-local"
+          // The stored range (D-063) as wall-clock bounds; the exact check is on the UTC instant (`valueProblem`).
+          min={`${LIMITS.dateMin}T00:00`}
+          max={`${LIMITS.dateMax}T23:59`}
           // Shown and typed in the account's time zone, saved as a UTC instant (D-007).
           description={t('values.dateTimeHint', { timeZone })}
           value={textOf(value)}

@@ -150,7 +150,7 @@ describe('project overview (SCR-08)', () => {
     expect(within(first).getByRole('link', { name: '결제 연동' })).toHaveAttribute('href', `/tasks/${TASK_ID}`);
     const second = rowOf(table, '카드 등록');
     expect(second).toHaveTextContent('상위 업무: 결제 연동');
-    expect(second).toHaveTextContent('담당자 없음');
+    expect(second).toHaveTextContent('미배정');
   });
 
   it('keeps the archived-task view in the URL and asks the API for archived tasks only (D-018)', async () => {

@@ -165,12 +165,16 @@ export function CreateProjectModal({ workspace, opened, onClose, onCreated }: Cr
             <TextInput
               type="date"
               label={t('form.startDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               error={translate(errors.startDate?.message)}
               {...form.register('startDate')}
             />
             <TextInput
               type="date"
               label={t('form.dueDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               error={translate(errors.dueDate?.message)}
               {...form.register('dueDate')}
             />

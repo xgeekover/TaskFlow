@@ -236,6 +236,8 @@ function ProjectDetailsForm({ project }: { project: Project }) {
             <TextInput
               type="date"
               label={t('form.startDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               disabled={disabled}
               error={translate(errors.startDate?.message)}
               {...form.register('startDate')}
@@ -243,6 +245,8 @@ function ProjectDetailsForm({ project }: { project: Project }) {
             <TextInput
               type="date"
               label={t('form.dueDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               disabled={disabled}
               error={translate(errors.dueDate?.message)}
               {...form.register('dueDate')}

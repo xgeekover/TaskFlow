@@ -136,5 +136,9 @@
     "archiveConfirm": "Archive the option '{{label}}'?",
     "archiveConsequences": "It can no longer be chosen. Tasks that already have it keep showing its name. An archived option cannot be restored.",
     "archiveSubmit": "Archive"
+  },
+  "display": {
+    "yes": "Yes",
+    "no": "No"
   }
 }

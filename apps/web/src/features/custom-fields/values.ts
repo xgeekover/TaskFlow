@@ -4,7 +4,7 @@ import { ApiError, type ErrorCode } from '@/api/errors';
 import { validationMessage, type ValidationMessage } from '@/i18n/messages';
 import { parseDecimalInput, toPlainDecimal } from '@/lib/decimal';
 import { type EditBase, sameValue } from '@/lib/edit-base';
-import { isIsoDate } from '@/lib/form-values';
+import { isDateInRange, isInstantInRange, isIsoDate } from '@/lib/form-values';
 import { LIMITS } from '@/lib/limits';
 import { codePointLength } from '@/lib/text';
 import { fromZonedInputValue, isZonedInputValue, toZonedInputValue } from '@/lib/zoned-time';
@@ -118,9 +118,14 @@ export function isEmptyValue(definition: CustomFieldDefinition, value: unknown):
 
 /**
  * What is wrong with an input's content, as a validation message key — the contract's rules (FR-168~170), checked
- * before sending. `null` when it can be saved.
+ * before sending. `null` when it can be saved. Dates must lie in the stored range (D-063); a DATETIME is judged by its
+ * UTC instant, so `timeZone` is the one the input is read in (the account's).
  */
-export function valueProblem(definition: CustomFieldDefinition, value: unknown): ValidationMessage | null {
+export function valueProblem(
+  definition: CustomFieldDefinition,
+  value: unknown,
+  timeZone?: string,
+): ValidationMessage | null {
   if (isEmptyValue(definition, value)) {
     return definition.required ? validationMessage('customFieldRequired') : null;
   }
@@ -136,10 +141,21 @@ export function valueProblem(definition: CustomFieldDefinition, value: unknown):
       }
       return parsed.kind === 'outOfRange' ? validationMessage('customFieldNumberOutOfRange') : null;
     }
-    case 'DATE':
-      return isIsoDate(asText(value).trim()) ? null : validationMessage('dateInvalid');
-    case 'DATETIME':
-      return isZonedInputValue(asText(value).trim()) ? null : validationMessage('customFieldDateTimeInvalid');
+    case 'DATE': {
+      const date = asText(value).trim();
+      if (!isIsoDate(date)) {
+        return validationMessage('dateInvalid');
+      }
+      return isDateInRange(date) ? null : validationMessage('dateOutOfRange');
+    }
+    case 'DATETIME': {
+      const local = asText(value).trim();
+      const instant = isZonedInputValue(local) ? fromZonedInputValue(local, timeZone) : null;
+      if (instant === null) {
+        return validationMessage('customFieldDateTimeInvalid');
+      }
+      return isInstantInRange(instant) ? null : validationMessage('dateOutOfRange');
+    }
     case 'MULTI_SELECT':
       return asList(value).length > LIMITS.customFieldMultiSelectMax
         ? validationMessage('customFieldMultiSelectTooMany')
@@ -152,10 +168,10 @@ export function valueProblem(definition: CustomFieldDefinition, value: unknown):
 const formValueSchema = z.union([z.string(), z.boolean(), z.array(z.string())]);
 
 /** The `customFieldValues` part of a task form, checked against the project's active fields. */
-export function customFieldValuesSchema(definitions: readonly CustomFieldDefinition[]) {
+export function customFieldValuesSchema(definitions: readonly CustomFieldDefinition[], timeZone?: string) {
   return z.record(z.string(), formValueSchema).superRefine((values, context) => {
     for (const definition of definitions) {
-      const problem = valueProblem(definition, values[definition.fieldKey]);
+      const problem = valueProblem(definition, values[definition.fieldKey], timeZone);
       if (problem) {
         context.addIssue({ code: 'custom', path: [definition.fieldKey], message: problem });
       }

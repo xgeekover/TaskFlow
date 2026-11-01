@@ -14,7 +14,7 @@
   },
   "priorityLabel": "우선순위: {{priority}}",
   "categoryLabel": "상태 분류: {{category}}",
-  "unassigned": "담당자 없음",
+  "unassigned": "미배정",
   "overdue": "지연",
   "dueSoon": "마감 임박",
   "archivedBadge": "보관됨",
@@ -37,7 +37,9 @@
     "emptyArchived": "보관된 업무가 없습니다.",
     "pagination": "업무 목록 페이지",
     "total_other": "총 {{count}}개",
-    "laterNote": "필터와 정렬은 업무 리스트 보기에서 제공될 예정입니다."
+    "columnStart": "시작일",
+    "overviewNote": "필터·정렬·사용자 정의 필드 열은 업무 리스트에서 쓸 수 있습니다.",
+    "openList": "업무 리스트에서 보기"
   },
   "quickAdd": {
     "label": "할 일 추가",
@@ -115,5 +117,95 @@
     "restored": "업무를 복원했습니다.",
     "restoreBlocked": "상위 업무가 보관되어 있어 이 업무만 복원할 수 없습니다. 먼저 상위 업무를 복원하세요.",
     "restoreNote": "상위 업무와 함께 보관된 하위 업무는 같이 복원됩니다."
+  },
+  "filters": {
+    "title": "필터",
+    "hint": "서로 다른 필터는 모두 만족하는 업무를, 한 필터에 고른 여러 값은 그중 하나에 해당하는 업무를 보여 줍니다.",
+    "status": "상태",
+    "assignee": "담당자",
+    "unassigned": "미배정",
+    "priority": "우선순위",
+    "any": "전체",
+    "dueAfter": "마감일(부터)",
+    "dueBefore": "마감일(까지)",
+    "dueHint": "두 날짜 모두 포함합니다. 마감일 범위를 정하면 마감일이 없는 업무는 빠집니다.",
+    "search": "제목 검색",
+    "searchHint": "제목의 일부, 대소문자 무시(최대 {{searchQueryMax}}자)",
+    "searchSubmit": "검색",
+    "reset": "필터 초기화",
+    "nothingFound": "일치하는 항목이 없습니다"
+  },
+  "sort": {
+    "title": "정렬",
+    "hint": "위의 기준이 먼저 적용됩니다. 날짜가 없는 업무는 방향과 관계없이 맨 뒤에 옵니다.",
+    "field": "정렬 기준 {{position}}",
+    "direction": "정렬 방향 {{position}}",
+    "add": "정렬 기준 추가",
+    "remove": "정렬 기준 {{position}} 삭제",
+    "fields": {
+      "createdAt": "만든 시각",
+      "updatedAt": "수정한 시각",
+      "title": "제목",
+      "status": "상태(보드 순서)",
+      "priority": "우선순위",
+      "startDate": "시작일",
+      "dueDate": "마감일"
+    },
+    "directions": {
+      "asc": "오름차순",
+      "desc": "내림차순"
+    }
+  },
+  "listView": {
+    "emptyFilteredTitle": "조건에 맞는 업무가 없습니다",
+    "emptyFilteredDescription": "필터를 바꾸거나 초기화하세요.",
+    "invalidTitle": "주소의 조건을 쓸 수 없습니다",
+    "invalidDescription": "주소에 올바르지 않은 값이 있습니다: {{names}}. 기본값으로 되돌리면 업무를 볼 수 있습니다.",
+    "restoreDefaults": "기본값으로 복구",
+    "param": {
+      "statusId": "상태",
+      "assigneeId": "담당자",
+      "unassigned": "미배정",
+      "priority": "우선순위",
+      "dueAfter": "마감일(부터)",
+      "dueBefore": "마감일(까지)",
+      "q": "검색어",
+      "sort": "정렬"
+    },
+    "pageEmpty": "이 페이지에는 업무가 없습니다.",
+    "firstPage": "첫 페이지로",
+    "columns": "사용자 정의 필드 열",
+    "columnsHint": "표에 함께 보여 줄 필드를 고르세요.",
+    "columnsEmpty": "고를 수 있는 필드가 없습니다"
+  },
+  "board": {
+    "description": "상태별 열에서 업무 흐름을 보고, 카드의 '상태 변경' 메뉴로 상태를 바꿉니다.",
+    "columns": "보드 열",
+    "count_other": "{{number}}개",
+    "countShown": "{{total}}개 중 {{shown}}개 표시",
+    "emptyColumn": "카드 없음",
+    "cards": "'{{status}}' 카드",
+    "assignee": "담당자",
+    "priority": "우선순위",
+    "due": "마감일",
+    "statusMenu": "상태 변경",
+    "statusMenuFor": "'{{title}}' 상태 변경",
+    "menuTitle": "옮길 상태",
+    "notAllowed": "이동 불가",
+    "notAllowedItem": "{{name}} (이동 불가)",
+    "moved": {
+      "ro": "'{{status}}'로 이동했습니다",
+      "euro": "'{{status}}'으로 이동했습니다",
+      "either": "'{{status}}'(으)로 이동했습니다"
+    },
+    "moveFailed": "'{{title}}' 업무를 옮기지 못했습니다",
+    "reverted": "카드를 원래 열로 되돌렸습니다.",
+    "conflict": "다른 사용자가 먼저 변경했습니다. 최신 보드를 다시 불러왔으니 확인한 뒤 다시 옮기세요.",
+    "dismiss": "안내 닫기",
+    "truncatedTitle": "일부만 표시됩니다 — 리스트 뷰에서 필터를 사용하세요",
+    "truncatedDescription": "보드에는 업무를 최대 {{max}}개까지 보여 줍니다. 열의 개수는 실제 전체 개수입니다.",
+    "openList": "업무 리스트에서 보기",
+    "readOnlyViewer": "열람자는 업무 상태를 바꿀 수 없습니다.",
+    "transitionsOn": "전환 규칙이 켜져 있어 허용된 상태로만 옮길 수 있습니다. 허용되지 않는 상태와 열은 '이동 불가'로 표시됩니다."
   }
 }

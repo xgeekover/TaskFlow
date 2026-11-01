@@ -27,3 +27,25 @@ export function withParam(current: URLSearchParams, key: string, value: string |
   }
   return next;
 }
+
+/**
+ * A copy of `current` with a repeated parameter (`key=a&key=b`, the contract's `explode: true` form) set to `values`
+ * in their order, or removed when there are none.
+ */
+export function withValues(current: URLSearchParams, key: string, values: readonly string[]): URLSearchParams {
+  const next = new URLSearchParams(current);
+  next.delete(key);
+  for (const value of values) {
+    next.append(key, value);
+  }
+  return next;
+}
+
+/** A copy of `current` without these parameters. */
+export function withoutParams(current: URLSearchParams, keys: readonly string[]): URLSearchParams {
+  const next = new URLSearchParams(current);
+  for (const key of keys) {
+    next.delete(key);
+  }
+  return next;
+}

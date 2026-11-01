@@ -60,8 +60,8 @@ export function TaskCustomFields({ task, project, definitions, members, editable
   const [formError, setFormError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<CustomFieldValueInput[] | null>(null);
   const schema = useMemo(
-    () => z.object({ customFieldValues: customFieldValuesSchema(definitions) }),
-    [definitions],
+    () => z.object({ customFieldValues: customFieldValuesSchema(definitions, timeZone) }),
+    [definitions, timeZone],
   );
   const server = useMemo<EditBase<CustomFieldFormValues>>(
     () => ({ version: task.version, values: formValuesFor(definitions, task.customFieldValues, timeZone) }),

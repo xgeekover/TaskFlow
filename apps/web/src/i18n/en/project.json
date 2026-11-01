@@ -13,6 +13,7 @@
   },
   "statusLabel": "Status: {{status}}",
   "myRole": "My role: {{role}}",
+  "viewOf": "Project: {{name}}",
   "ownerLabel": "Owner: {{name}}",
   "teamLabel": "Team: {{name}}",
   "memberCount_one": "{{count}} member",

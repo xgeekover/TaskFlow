@@ -104,7 +104,7 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
   const members = useQuery({ ...projectMembersQuery(projectId), enabled: opened });
   const fields = useQuery({ ...customFieldsQuery(projectId), enabled: opened });
   const definitions = useMemo(() => activeDefinitions(fields.data ?? []), [fields.data]);
-  const schema = useMemo(() => createTaskFormSchema(definitions), [definitions]);
+  const schema = useMemo(() => createTaskFormSchema(definitions, timeZone), [definitions, timeZone]);
   const create = useCreateTask(projectId);
   const [formError, setFormError] = useState<unknown>(null);
   const form = useForm<CreateTaskFormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
@@ -288,12 +288,16 @@ export function TaskFormModal({ opened, onClose, projectId, parent = null, onCre
             <TextInput
               type="date"
               label={t('form.startDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               error={translate(errors.startDate?.message)}
               {...form.register('startDate')}
             />
             <TextInput
               type="date"
               label={t('form.dueDate')}
+              min={LIMITS.dateMin}
+              max={LIMITS.dateMax}
               error={translate(errors.dueDate?.message)}
               {...form.register('dueDate')}
             />

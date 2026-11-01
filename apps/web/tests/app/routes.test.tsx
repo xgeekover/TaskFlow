@@ -5,7 +5,8 @@ import { changeLanguage } from '@/i18n/i18n';
 import koErrors from '@/i18n/ko/errors.json';
 import koPages from '@/i18n/ko/pages.json';
 
-import { installFakeApi, json } from '../support/fake-api';
+import { type FakeApi, installFakeApi, json } from '../support/fake-api';
+import { installTasks } from '../support/fake-tasks';
 import {
   meAsMember,
   meAsProjectMember,
@@ -25,6 +26,16 @@ import { renderRoute, withRootRoute } from '../test-utils';
 
 const PROJECT = '/projects/0192f5d0-0000-7000-8000-000000000002';
 const TEAM = teamWorkspace();
+
+/** What the project's list and board ask for: the project, its statuses, members and fields, tasks and board. */
+function installProjectViews(api: FakeApi): FakeApi {
+  api.on('GET', '/projects/:projectId', json(project()));
+  api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+  api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
+  api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+  installTasks(api);
+  return api;
+}
 
 describe('routing', () => {
   beforeEach(async () => {
@@ -68,8 +79,6 @@ describe('routing', () => {
   it.each([
     ['/', koPages.dashboard.title, 7],
     ['/my-tasks', koPages.myTasks.title, 7],
-    [`${PROJECT}/list`, koPages.projectTaskList.title, 5],
-    [`${PROJECT}/board`, koPages.projectBoard.title, 5],
     [`${PROJECT}/timeline`, koPages.projectTimeline.title, 5],
     [`${PROJECT}/milestones`, koPages.projectMilestones.title, 5],
     ['/notifications', koPages.notifications.title, 6],
@@ -140,6 +149,19 @@ describe('routing', () => {
     expect(document.title).toBe(`${koPages.projectFieldSettings.title} · TaskFlow`);
   });
 
+  // Built in Phase 5: the task list (SCR-09) and the board (SCR-10).
+  it.each([
+    [`${PROJECT}/list`, koPages.projectTaskList.title],
+    [`${PROJECT}/board`, koPages.projectBoard.title],
+  ])('registers %s', async (path, title) => {
+    installProjectViews(installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] }));
+    renderRoute(path);
+
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
+    expect(document.title).toBe(`${title} · TaskFlow`);
+  });
+
   it('registers /tasks/:taskId', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/tasks/:taskId', json(task()));
@@ -165,7 +187,7 @@ describe('routing', () => {
   });
 
   it('marks the current section in the main navigation without relying on colour', async () => {
-    installFakeApi();
+    installProjectViews(installFakeApi());
     renderRoute(`${PROJECT}/board`);
     await screen.findByRole('heading', { level: 1, name: koPages.projectBoard.title });
 

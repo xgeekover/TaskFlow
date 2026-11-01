@@ -42,6 +42,18 @@ export function formatTime(instant: Date, language: AppLanguage, timeZone?: stri
 }
 
 /**
+ * A number in the UI language (`1,234.5`). With `decimalPlaces` (a NUMBER field's display hint — D-021) exactly that
+ * many decimals are shown; without, the value as stored (at most 9 decimals — D-021b).
+ */
+export function formatNumber(value: number, language: AppLanguage, decimalPlaces: number | null = null): string {
+  const options: Intl.NumberFormatOptions =
+    decimalPlaces === null
+      ? { maximumFractionDigits: 9 }
+      : { minimumFractionDigits: decimalPlaces, maximumFractionDigits: decimalPlaces };
+  return new Intl.NumberFormat(toIntlLocale(language), options).format(value);
+}
+
+/**
  * A 0–1 ratio as a whole percentage in the UI language — `0.375` → `38%` (AC-325, A-08: rounded to an integer).
  */
 export function formatPercent(ratio: number, language: AppLanguage): string {

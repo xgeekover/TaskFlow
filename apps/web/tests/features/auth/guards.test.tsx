@@ -6,7 +6,8 @@ import { CSRF_HEADER_NAME } from '@/api/csrf';
 import { changeLanguage, getCurrentLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, noContent, problem } from '../../support/fake-api';
-import { USER } from '../../support/fixtures';
+import { installTasks } from '../../support/fake-tasks';
+import { meAsProjectMember, project, USER } from '../../support/fixtures';
 import { passwordInput, textbox } from '../../support/forms';
 import { renderRoute } from '../../test-utils';
 
@@ -26,6 +27,10 @@ describe('authentication guards (FR-309, FR-310)', () => {
   it('sends a signed-out visitor to sign-in and back to the requested page afterwards (AC-307)', async () => {
     const api = installFakeApi({ user: null });
     api.on('POST', '/auth/login', json(USER));
+    // The board itself, once signed in.
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
+    installTasks(api);
     const { router } = renderRoute(BOARD);
 
     expect(await screen.findByRole('heading', { level: 1, name: '로그인' })).toBeInTheDocument();

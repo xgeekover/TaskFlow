@@ -38,7 +38,9 @@
     "pagination": "Task list pages",
     "total_one": "{{count}} task in total",
     "total_other": "{{count}} tasks in total",
-    "laterNote": "Filters and sorting will come with the task list view."
+    "columnStart": "Start date",
+    "overviewNote": "Filters, sorting and custom field columns are in the task list.",
+    "openList": "Open the task list"
   },
   "quickAdd": {
     "label": "Add a to-do",
@@ -118,5 +120,96 @@
     "restored": "Task restored.",
     "restoreBlocked": "The parent task is archived, so this task can't be restored on its own. Restore the parent task first.",
     "restoreNote": "Subtasks archived together with this task are restored with it."
+  },
+  "filters": {
+    "title": "Filters",
+    "hint": "Tasks must match every filter; several values of one filter match any of them.",
+    "status": "Status",
+    "assignee": "Assignee",
+    "unassigned": "Unassigned",
+    "priority": "Priority",
+    "any": "Any",
+    "dueAfter": "Due from",
+    "dueBefore": "Due until",
+    "dueHint": "Both dates are included. With a due date range, tasks without a due date are left out.",
+    "search": "Search titles",
+    "searchHint": "Part of the title, ignoring case (up to {{searchQueryMax}} characters)",
+    "searchSubmit": "Search",
+    "reset": "Reset filters",
+    "nothingFound": "Nothing matches"
+  },
+  "sort": {
+    "title": "Sort",
+    "hint": "Higher keys decide first. Tasks without the date come last in either direction.",
+    "field": "Sort key {{position}}",
+    "direction": "Sort direction {{position}}",
+    "add": "Add sort key",
+    "remove": "Remove sort key {{position}}",
+    "fields": {
+      "createdAt": "Created",
+      "updatedAt": "Updated",
+      "title": "Title",
+      "status": "Status (board order)",
+      "priority": "Priority",
+      "startDate": "Start date",
+      "dueDate": "Due date"
+    },
+    "directions": {
+      "asc": "Ascending",
+      "desc": "Descending"
+    }
+  },
+  "listView": {
+    "emptyFilteredTitle": "No tasks match the filters",
+    "emptyFilteredDescription": "Change the filters or reset them.",
+    "invalidTitle": "The address has conditions that cannot be used",
+    "invalidDescription": "The address has values that are not valid: {{names}}. Restore the defaults to see the tasks.",
+    "restoreDefaults": "Restore defaults",
+    "param": {
+      "statusId": "Status",
+      "assigneeId": "Assignee",
+      "unassigned": "Unassigned",
+      "priority": "Priority",
+      "dueAfter": "Due from",
+      "dueBefore": "Due until",
+      "q": "Search",
+      "sort": "Sort"
+    },
+    "pageEmpty": "There are no tasks on this page.",
+    "firstPage": "Go to the first page",
+    "columns": "Custom field columns",
+    "columnsHint": "Choose the fields to show in the table as well.",
+    "columnsEmpty": "No fields to choose"
+  },
+  "board": {
+    "description": "See the flow of work by status, and change a status with a card's 'Change status' menu.",
+    "columns": "Board columns",
+    "count_one": "{{number}} task",
+    "count_other": "{{number}} tasks",
+    "countShown": "{{shown}} of {{total}} shown",
+    "emptyColumn": "No cards",
+    "cards": "Cards in '{{status}}'",
+    "assignee": "Assignee",
+    "priority": "Priority",
+    "due": "Due",
+    "statusMenu": "Change status",
+    "statusMenuFor": "Change status of '{{title}}'",
+    "menuTitle": "Move to",
+    "notAllowed": "Not allowed",
+    "notAllowedItem": "{{name}} (not allowed)",
+    "moved": {
+      "ro": "Moved to '{{status}}'",
+      "euro": "Moved to '{{status}}'",
+      "either": "Moved to '{{status}}'"
+    },
+    "moveFailed": "Could not move '{{title}}'",
+    "reverted": "The card is back in its column.",
+    "conflict": "Someone else changed it first. The latest board has been loaded; check it and move the card again.",
+    "dismiss": "Dismiss",
+    "truncatedTitle": "Only part of the board is shown — use filters in the list view",
+    "truncatedDescription": "The board shows up to {{max}} tasks. Column counts are the actual totals.",
+    "openList": "Open in the task list",
+    "readOnlyViewer": "Viewers cannot change task statuses.",
+    "transitionsOn": "Transition rules are on: a task moves only to allowed statuses. The others, and their columns, are marked 'Not allowed'."
   }
 }

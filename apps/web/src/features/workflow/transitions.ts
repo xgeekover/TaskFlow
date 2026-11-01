@@ -12,10 +12,11 @@ export function parseTransitionKey(key: string): WorkflowTransition | null {
 
 /**
  * The statuses a task in `fromStatusId` may move to under the project's rules (D-015): `null` when the rules are not
- * enforced (or not known), so every status is allowed. Staying in the same status is not a transition.
+ * enforced (or not known), so every status is allowed. Staying in the same status is not a transition. The rules come
+ * from `getWorkflowTransitions` or with the board (`Board.enforceTransitions`·`transitions`).
  */
 export function allowedTargets(
-  config: WorkflowTransitionConfig | undefined,
+  config: Pick<WorkflowTransitionConfig, 'enforceTransitions' | 'transitions'> | undefined,
   fromStatusId: string,
 ): ReadonlySet<string> | null {
   if (!config?.enforceTransitions) {

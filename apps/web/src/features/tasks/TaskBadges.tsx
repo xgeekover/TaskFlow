@@ -57,6 +57,12 @@ export function TaskStatusBadge({ status }: { status: StatusRef }) {
   );
 }
 
+/** The shape that tells a status category (D-015) — decorative: the status name next to it says the rest. */
+export function StatusCategoryIcon({ category, size = 14 }: { category: StatusCategory; size?: number }) {
+  const Icon = CATEGORY_ICONS[category];
+  return <Icon size={size} />;
+}
+
 /** A status category on its own (the workflow settings): the category's icon and its translated name (D-015). */
 export function StatusCategoryBadge({ category }: { category: StatusCategory }) {
   const { t } = useTranslation('task');

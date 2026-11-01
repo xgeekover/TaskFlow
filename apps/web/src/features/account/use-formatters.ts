@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useKnownSessionUser } from '@/features/auth/session';
 import { toAppLanguage } from '@/i18n/config';
-import { formatDate, formatDateTime, formatPercent, formatTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatNumber, formatPercent, formatTime } from '@/lib/format';
 
 /**
  * Date and time formatting in the current UI language and the signed-in user's time zone (D-007, FR-324) — the same
@@ -20,6 +20,7 @@ export function useFormatters() {
       date: (isoDate: string) => formatDate(isoDate, language),
       time: (instant: Date) => formatTime(instant, language, timeZone),
       percent: (ratio: number) => formatPercent(ratio, language),
+      number: (value: number, decimalPlaces: number | null = null) => formatNumber(value, language, decimalPlaces),
     }),
     [language, timeZone],
   );

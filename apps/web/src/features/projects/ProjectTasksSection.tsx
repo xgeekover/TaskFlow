@@ -1,40 +1,28 @@
-import {
-  Anchor,
-  Button,
-  Group,
-  SegmentedControl,
-  Skeleton,
-  Stack,
-  Table,
-  Text,
-  Title,
-  VisuallyHidden,
-} from '@mantine/core';
+import { Anchor, Button, Group, SegmentedControl, Skeleton, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { ErrorAlert } from '@/components/ErrorAlert';
-import { SubtaskIcon } from '@/components/icons';
 import { LabelledPagination } from '@/components/LabelledPagination';
 import { Section } from '@/components/Section';
-import { projectTasksQuery, type TaskListItem, taskListParams } from '@/features/tasks/api';
+import { projectTasksQuery, taskListParams } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
 import { QuickAddTask } from '@/features/tasks/QuickAddTask';
-import { DueDate, PriorityBadge, TaskStatusBadge } from '@/features/tasks/TaskBadges';
 import { TaskFormModal } from '@/features/tasks/TaskFormModal';
+import { TaskTable } from '@/features/tasks/TaskTable';
 import { notifySuccess } from '@/lib/notify';
 import { ARCHIVED_PARAM, PAGE_PARAM, readArchived, readPage, withParam } from '@/lib/search-params';
 
 import type { Project } from './api';
+import { projectViewPath } from './paths';
 import { canWriteTasks, isPersonalProject } from './permissions';
-import { ArchivedBadge } from './ProjectBadges';
 
 /**
  * The project's tasks on its overview (SCR-08): a simple list, newest first, with "new task" for MEMBER and above
  * and the quick add box in a personal project (FR-042). Archived tasks are a separate view (`?archived=true`, D-018);
- * the page is in the URL too. Filters and sorting are the list view's job (Phase 5).
+ * the page is in the URL too. Filters, sorting and custom field columns are the task list's (SCR-09), linked here.
  */
 export function ProjectTasksSection({ project }: { project: Project }) {
   const { t } = useTranslation('task');
@@ -57,7 +45,14 @@ export function ProjectTasksSection({ project }: { project: Project }) {
     <Section
       id="project-tasks"
       title={t('list.title')}
-      description={t('list.laterNote')}
+      description={
+        <>
+          {t('list.overviewNote')}{' '}
+          <Anchor component={Link} to={projectViewPath(project.id, 'list')}>
+            {t('list.openList')}
+          </Anchor>
+        </>
+      }
       actions={
         canWrite ? (
           <Group>
@@ -101,25 +96,7 @@ export function ProjectTasksSection({ project }: { project: Project }) {
       ) : (
         <>
           <Text size="sm">{t('list.total', { count: tasks.data.totalElements })}</Text>
-          <Table.ScrollContainer minWidth={640}>
-            <Table striped verticalSpacing="xs">
-              <Table.Caption>{t('list.tableCaption')}</Table.Caption>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th scope="col">{t('list.columnTitle')}</Table.Th>
-                  <Table.Th scope="col">{t('list.columnStatus')}</Table.Th>
-                  <Table.Th scope="col">{t('list.columnAssignee')}</Table.Th>
-                  <Table.Th scope="col">{t('list.columnPriority')}</Table.Th>
-                  <Table.Th scope="col">{t('list.columnDue')}</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {tasks.data.items.map((task) => (
-                  <TaskRow key={task.id} task={task} />
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
+          <TaskTable tasks={tasks.data.items} caption={t('list.tableCaption')} />
           <LabelledPagination
             label={t('list.pagination')}
             page={page}
@@ -145,40 +122,5 @@ export function ProjectTasksSection({ project }: { project: Project }) {
         }}
       />
     </Section>
-  );
-}
-
-function TaskRow({ task }: { task: TaskListItem }) {
-  const { t } = useTranslation('task');
-
-  return (
-    <Table.Tr>
-      <Table.Th scope="row" fw={500}>
-        <Stack gap={2}>
-          <Group gap="xs" wrap="wrap">
-            <Anchor component={Link} to={taskPath(task.id)}>
-              {task.title}
-            </Anchor>
-            {task.archived ? <ArchivedBadge label={t('archivedBadge')} /> : null}
-          </Group>
-          {task.parentTask ? (
-            <Group gap={4} wrap="nowrap">
-              <SubtaskIcon size={14} />
-              <Text size="xs">{t('parentLabel', { title: task.parentTask.title })}</Text>
-            </Group>
-          ) : null}
-        </Stack>
-      </Table.Th>
-      <Table.Td>
-        <TaskStatusBadge status={task.status} />
-      </Table.Td>
-      <Table.Td>{task.assignee?.displayName ?? t('unassigned')}</Table.Td>
-      <Table.Td>
-        <PriorityBadge priority={task.priority} />
-      </Table.Td>
-      <Table.Td>
-        <DueDate task={task} />
-      </Table.Td>
-    </Table.Tr>
   );
 }
