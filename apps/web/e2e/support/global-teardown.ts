@@ -65,7 +65,7 @@ export default function globalTeardown(): void {
     }
     const logLines = launch.log ? readFileSync(launch.log, 'utf8').split('\n') : [];
     const dueRuns = logLines.filter((line) => DUE_REMINDER_RUN_LOG.test(line));
-    console.log(`[e2e] due-date reminder runs in the E2E API's log: ${dueRuns.length} (D-074: the job is off)`);
+    console.log(`[e2e] due-date reminder runs in the E2E API's log: ${dueRuns.length} (D-074: must be 0)`);
     if (dueRuns.length > 0) {
       problems.push(`the due-date reminder job ran in the E2E API (${dueRuns.length}×) — it must be off (D-074)`);
     }

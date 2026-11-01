@@ -223,7 +223,9 @@ jobs:
       # Vite dev 서버(:5174, /api → :8091 — TASKFLOW_API_PROXY_TARGET)를 띄우고 헬스를 기다린다(D-058: 개발 포트 8090·5173 은
       # 쓰지 않는다). globalSetup 은 테스트 전에 "웹 → E2E API → taskflow_e2e" 배선을, globalTeardown 은 이번 실행의 계정이
       # 개발 DB(taskflow)에 하나도 없음을 확인한다. CI 는 떠 있는 서버를 재사용하지 않고(reuseExistingServer: false)
-      # 재시도 없이(retries: 0, failOnFlakyTests) ko 전체 + en(@en 태그) 을 돈다.
+      # 재시도 없이(retries: 0, failOnFlakyTests) ko 전체 + en(@en 태그) 을 돈다. 런처는 API 에 실행마다 새 임시 첨부 저장소
+      # (TASKFLOW_STORAGE_DIR — 멈출 때 삭제, D-076)를 주고 마감 알림 작업을 끈다(D-074) — globalTeardown 이 첨부 행 수 ≤ 저장소
+      # 파일 수와 API 로그(E2E_API_LOG)에 작업 실행이 없음을 확인한다.
       - name: E2E (ko + en)
         working-directory: apps/web
         env:
