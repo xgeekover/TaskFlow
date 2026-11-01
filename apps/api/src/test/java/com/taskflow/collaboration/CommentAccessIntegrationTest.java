@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.AttachmentApi;
+import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.Client;
 import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.ProjectWorld;
@@ -19,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.assertj.core.api.SoftAssertions;
@@ -167,10 +170,14 @@ class CommentAccessIntegrationTest extends IntegrationTest {
         forged.post(commentsPath(task), Map.of("body", "위조 작성")).expectProblem(403, "CSRF_INVALID");
         forged.patch(commentPath(own), Map.of("version", 0, "body", "위조 수정")).expectProblem(403, "CSRF_INVALID");
         forged.delete(deletePath(own, 0)).expectProblem(403, "CSRF_INVALID");
+        AttachmentApi.send(forged, AttachmentApi.commentAttachmentsPath(own),
+                AttachmentApi.filePart("file", "위조.txt", "text/plain", Samples.text("x")),
+                AttachmentApi.textPart("_csrf", world.pmember1().browser().csrfToken()))
+                .expectProblem(403, "CSRF_INVALID"); // multipart 의 _csrf 필드는 읽지 않는다 — 헤더 전용(D-012a)
 
         assertThat(commentCount(task)).isEqualTo(1);
         assertThat(CommentApi.find(world.viewer1(), task, own)).containsEntry("body", "CSRF 대상")
-                .containsEntry("deleted", false).containsEntry("version", 0);
+                .containsEntry("deleted", false).containsEntry("version", 0).containsEntry("attachments", List.of());
     }
 
     // ── IDOR ─────────────────────────────────────────────────────────────────────
@@ -270,6 +277,50 @@ class CommentAccessIntegrationTest extends IntegrationTest {
         }
         softly.assertAll();
         assertThat(commentRows()).isEqualTo(before);
+    }
+
+    /**
+     * 경로에 프로젝트가 없는 {@code POST /comments/{id}/attachments} — 대상 상태 전부(활성·답글·삭제된 댓글·보관 Task·보관 프로젝트·다른
+     * 프로젝트·다른 워크스페이스·다른 종류의 ID) × OTHER·NONMEM → 무작위 UUID 와 같은 404(본문·이름 없음), 첨부 행·저장 파일이 생기지 않는다.
+     * 같은 대상에 읽을 수 있는 VIEWER(작성자 아님)는 상태와 무관하게 403 — 작성자 판정이 상태 판정보다 먼저다.
+     */
+    @Test
+    @Tag("TS-10")
+    @Tag("IDOR")
+    void commentAttachmentUploadsHideEveryTargetStateExactlyLikeRandomIds() {
+        Foreign foreign = foreignWorld();
+        List<Target> targets = new ArrayList<>(foreign.comments());
+        targets.addAll(foreign.otherIds());
+        long attachmentsBefore = attachmentRows();
+        Set<String> filesBefore = CommentAttachmentIntegrationTest.storedFiles();
+
+        SoftAssertions softly = new SoftAssertions();
+        for (Actor actor : List.of(Actor.OTHER, Actor.NONMEM)) {
+            Client browser = client(actor);
+            Map<String, Object> absent = AttachmentApi.uploadToComment(browser, UUID.randomUUID().toString(), "x.txt",
+                    Samples.text("x")).expectProblem(404, "RESOURCE_NOT_FOUND").problemWithoutTraceAndInstance();
+            for (Target target : targets) {
+                if (actor == Actor.OTHER && target.outsiders()) {
+                    continue;
+                }
+                String cell = "uploadCommentAttachment × " + actor + " × " + target.label();
+                ApiResponse response = AttachmentApi.uploadToComment(browser, target.id(), "엿보기.txt",
+                        Samples.text("x"));
+                softly.assertThat(response.status()).as("%s — %s", cell, response.body()).isEqualTo(404);
+                softly.assertThat(response.problemWithoutTraceAndInstance()).as("%s — 무작위 UUID 와 같은 problem", cell)
+                        .isEqualTo(absent);
+                softly.assertThat(response.body()).as("%s — 본문·이름 없음", cell).doesNotContain("secret");
+            }
+        }
+        for (Target target : foreign.readableByViewer()) {
+            ApiResponse response = AttachmentApi.uploadToComment(world.viewer1().browser(), target.id(), "남의.txt",
+                    Samples.text("x"));
+            softly.assertThat(response.code()).as("VIEWER × %s — 작성자 판정이 먼저: %s", target.label(), response.body())
+                    .isEqualTo("ACCESS_DENIED");
+        }
+        softly.assertAll();
+        assertThat(attachmentRows()).as("첨부 행이 생기지 않았다").isEqualTo(attachmentsBefore);
+        assertThat(CommentAttachmentIntegrationTest.storedFiles()).as("파일이 남지 않았다").isEqualTo(filesBefore);
     }
 
     /**
@@ -383,6 +434,10 @@ class CommentAccessIntegrationTest extends IntegrationTest {
                 SELECT id, task_id, parent_comment_id, body, version, edited_at, deleted_at, updated_at
                   FROM task_comments ORDER BY id
                 """).query().listOfRows();
+    }
+
+    private long attachmentRows() {
+        return jdbc.sql("SELECT COUNT(*) FROM attachments").query(Long.class).single();
     }
 
     private long commentCount(String taskId) {

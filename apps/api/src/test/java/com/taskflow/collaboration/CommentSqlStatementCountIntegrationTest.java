@@ -6,6 +6,8 @@ import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.SqlStatementCounter;
 import com.taskflow.support.SqlStatementCounter.Measured;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.AttachmentApi;
+import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
@@ -26,7 +28,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * 문장은 응답 크기에 따라 달라질 수 있어 뺀다(notification·milestone 의 같은 테스트와 같은 이유).
  *
  * <p>픽스처(클래스당 한 번, 공개 API): 최상위 댓글 110개 — 작성자 넷(manager1·pmember1·viewer1·owner1)을 돌려 쓰고, 셋 중 하나에는 다른
- * 작성자의 답글 2개, 다섯 중 하나는 삭제(자리 표시도 같은 문장으로 나온다).
+ * 작성자의 답글 2개, 다섯 중 하나는 삭제(자리 표시도 같은 문장으로 나온다). 첨부(P6-T02 2단계): 셋 중 하나의 최상위 댓글과 여섯 중 하나의
+ * 첫 답글에 작성자가 파일 하나씩 — 올린 사람이 넷으로 섞인다(Task 첨부 100 안).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("NFR-124")
@@ -50,9 +53,16 @@ class CommentSqlStatementCountIntegrationTest extends IntegrationTest {
         for (int i = 0; i < ROWS; i++) {
             RegisteredUser author = authors.get(i % authors.size());
             String comment = CommentApi.createComment(author, task, "댓글 %03d".formatted(i));
+            if (i % 3 == 1) {
+                AttachmentApi.uploadToComment(author, comment, "첨부 %03d.txt".formatted(i), Samples.text("a" + i));
+            }
             if (i % 3 == 0) {
-                CommentApi.reply(authors.get((i + 1) % authors.size()), task, comment, "답글 1");
+                RegisteredUser replier = authors.get((i + 1) % authors.size());
+                String first = CommentApi.reply(replier, task, comment, "답글 1");
                 CommentApi.reply(authors.get((i + 2) % authors.size()), task, comment, "답글 2");
+                if (i % 6 == 0) {
+                    AttachmentApi.uploadToComment(replier, first, "답글 첨부 %03d.txt".formatted(i), Samples.text("r"));
+                }
             }
             if (i % 5 == 0) {
                 CommentApi.delete(author, comment, 0).expectStatus(204);
@@ -77,6 +87,10 @@ class CommentSqlStatementCountIntegrationTest extends IntegrationTest {
         assertThat(few.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 20행").hasSize(FEW);
         assertThat(many.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 100행").hasSize(MANY);
         assertThat(many.result().<List<Object>>json("$.items[*].replies[*]")).as("전제: 답글도 담겼다").hasSizeGreaterThan(50);
+        assertThat(many.result().<List<Object>>json("$.items[*].attachments[*]")).as("전제: 첨부도 담겼다")
+                .hasSizeGreaterThan(20);
+        assertThat(many.result().<List<Object>>json("$.items[*].replies[*].attachments[*]")).as("전제: 답글 첨부도")
+                .hasSizeGreaterThan(5);
         List<String> fewQueries = withoutSessionStore(few.statements());
         List<String> manyQueries = withoutSessionStore(many.statements());
         System.out.printf("E-19 %-34s 20행 %d문장(+세션 %d) · 100행 %d문장(+세션 %d)%n", operation, fewQueries.size(),
