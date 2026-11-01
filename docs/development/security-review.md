@@ -359,3 +359,140 @@ worktree 안에서 최소 변경(표식 `// GUARD-BREAK Gn`) → 해당 테스�
 | (관찰) G19 의미 변화 | 강제 변환이 꺼져 빈 문자열 `""` 은 이제 앞 단계에서 `INVALID_FORMAT` 이다 — G19 의 `@JsonSetter(nulls = FAIL)` 는 명시적 `null` 경로(`multiline: null` → 400 `REQUIRED`, 없으면 500)를 지킨다 | 수정 라운드의 G19 재확인(애너테이션 제거 → 1건 빨강) |
 
 Phase 4 게이트 시점 결과(Queen 재실행, 2026-11-01): 백엔드 `./gradlew clean build` **1175 테스트 통과**(104 스위트 — 이 단계 보안 테스트: 구현 작업자 매트릭스 `WorkflowStatusAccessSecurityTest` 45·`CustomFieldAccessSecurityTest` 69 + 검토자 4클래스 19 + 수정 라운드의 강제 변환·날짜 범위 테스트), 프런트 469, E2E 19 연속 2회(axe serious/critical 0). 운영 의존성 `npm audit --omit=dev --audit-level=high` 0, 개발 의존성 moderate 15(`minimatch` — eslint 계열, Phase 8). Java 의존성 취약점 점검은 여전히 **미검증**. 남은 위험: 요청 본문 크기 상한·쓰기 레이트 리밋 없음(Phase 8), 옵션·값·정의 쓰기 교착 부하 재현 안 함(UNVERIFIED), 쿼리 필터 날짜는 범위 검사 제외(D-063 — 저장하지 않음).
+
+---
+
+# Phase 5 (P5-T06) — 업무 뷰: 리스트·칸반·간트·의존성·마일스톤 (반증형)
+
+> 작성: security-reviewer (P5-T06) · 2026-11-01 · 기준 커밋 `38c0595`(백엔드는 `00be452` — P5-T01 `02096f5` + P5-T02 1단계 `4efbe2f` + 2단계 `00be452`, 그 뒤 main 은 프런트·문서만) · git worktree `worktree-agent-a1f54481f1fb0e788` · 방식: 반증("뚫어 보자") — `.claude/skills/taskflow-security-review`.
+> 근거 결정: D-010, D-011, D-012·D-012a, D-013·D-013a, D-018, D-019, D-022, D-023, D-042, D-047, D-048 A-04·A-18·A-23, D-049, D-059, D-063, D-064, D-065, D-066, ADR-009 §3.2·§3.3, ADR-011 §3.4.
+> 운영 코드는 고치지 않았다 — 가드 깨뜨려 보기 21건(가드 19 + 권고안 검증 FIX-PROBE 2)의 임시 변경은 실행기가 원래 바이트로 되돌렸고, 끝에 대상 14개 파일 sha1 일치(`shasum -c` 14/14 OK), `GUARD-BREAK` 0, `git diff -- apps/api/src/main` 비어 있음을 확인했다. 구현 작업자의 Phase 5 테스트(`MilestoneAccessIntegrationTest`·`TaskDependencyIntegrationTest`·`MilestoneTaskLinkIntegrationTest`·`TaskMilestoneWiringIntegrationTest` 등)는 믿지 않고, 덮지 않은 대상 상태·우회 경로를 새 클래스 5개로 쳤다(기존 테스트는 손대지 않음).
+> 앞 절의 수용된 위험(S-02·S-03·P3-S-02·D-063 관찰)은 다시 보고하지 않는다 — 같은 성격이 새 엔드포인트에 있으면 "관찰"에 적는다.
+
+## P5-1. 검토 범위 — Phase 5 의 14 오퍼레이션 + `listTasks` 의 `milestoneId`
+
+| 묶음 | 오퍼레이션 (필요한 역할 — 계약 설명·D-013·D-047) |
+|---|---|
+| task 뷰 (2) | `getBoard`·`getTimeline` — 프로젝트 경로, 읽을 수 있으면 누구나(VIEWER 포함 — M-38) |
+| task 쓰기·의존성 (5) | `changeTaskStatus`·`changeTaskSchedule`(**경로에 프로젝트 없음** `/tasks/{id}/status`·`/schedule`, MEMBER — M-11) · `listTaskDependencies`(읽기 — M-13) · `addTaskDependency`·`removeTaskDependency`(`/tasks/{id}/dependencies(/{dependencyId})`, MEMBER — M-14) |
+| milestone (7) | `listMilestones`(읽기 — M-34) · `createMilestone`(MANAGER — M-35) · `updateMilestone`·`archiveMilestone`·`restoreMilestone`(**경로에 프로젝트 없음** `/milestones/{id}`, MANAGER — M-35·M-36) · `linkMilestoneTasks`·`unlinkMilestoneTask`(`/milestones/{id}/tasks(/{taskId})`, MEMBER — M-37) |
+| 기존 오퍼레이션의 변경 | `listTasks`·`getBoard`·`getTimeline` 의 `milestoneId` 필터, 모든 Task 투영의 `TaskSummary.milestone`, `Timeline.milestones` — 조회 SPI `task.application.spi.TaskMilestoneLookup`(milestone 이 구현, D-064) |
+
+코드 검토: task 의 `TaskDependencyService`·`TaskService.changeStatus/changeSchedule`(→ `update` 와 같은 경로)·`TaskQueryService`·`TaskViewAssembler`·`TaskCounting`·`TaskMilestoneLinks`·`TaskMilestoneStatistics`·`DependencyGraph`·JDBC(`JdbcTaskDependencyRepository`·`JdbcTaskQueryRepository`·`TaskFilterSql`·`JdbcTaskRepository.lockByIds`)·컨트롤러 3·요청 DTO, milestone 모듈 전부(`MilestoneService`·`MilestoneTaskService`·`MilestoneReader`·`MilestoneQueryService`·`TaskMilestoneLookupProvider`·JDBC 2·요청 DTO), `ProjectAccessService`, `HeaderOnlyCsrfTokenRequestHandler`, `JsonInputConfiguration`·`application.yml`, 스키마 V5(`task_dependencies`·`task_activities`)·V7(`milestones`·`milestone_tasks` 복합 FK). Phase 5 모듈에 로그 출력 없음(검색), DB 오류 문구는 제약 판별에만 쓰고 응답에 싣지 않는다.
+
+## P5-2. 가설별 판정
+
+| # | 가설 (반증 시도) | 판정 | 근거(테스트) |
+|---|---|---|---|
+| 1 | 권한 매트릭스 — 14 오퍼레이션 × ANON·OTHER·NONMEM·VIEWER·참여자 VIEWER·MEMBER·MANAGER·WS-ADMIN·WS-OWNER(암묵 MANAGER), 상태 + 코드, 대조군, 부작용 없음, 404 = 무작위 UUID 필드 단위 | **결함 없음** | `Phase5AccessMatrixSecurityTest` 126셀 + 계약 대조 가드(Phase 5 implemented 14 = 행 14). 참여자 VIEWER 도 상태·일정·의존성·연결 쓰기 403(D-020), 암묵 MANAGER 는 마일스톤 생성·보관·복원 허용(D-013) |
+| 2 | IDOR — 경로에 프로젝트가 없는 Task 엔드포인트 5종 × 대상 상태(활성·보관·하위·의존성 있음·보관된 후행·**보관 프로젝트**의 활성·보관 Task) + 다른 종류 ID(마일스톤·상태·의존성·프로젝트·사용자) × OTHER·NONMEM | **결함 없음** | `Phase5PathlessIdorSecurityTest#pathlessTaskEndpointsHideEveryTargetStateExactlyLikeRandomIds` — 120셀 + 삭제 경로의 의존성 부분 14셀이 무작위 UUID 와 problem 필드 단위로 같고 이름 없음·DB 불변. 같은 대상에 VIEWER 쓰기는 대상 상태와 무관하게 403(역할이 먼저), MEMBER·MANAGER·WS-OWNER 는 보관 프로젝트에서 `PROJECT_ARCHIVED`, 활성 프로젝트의 보관 Task 에서 `TASK_ARCHIVED`. 경로 Task 의 의존성이 아니면 읽을 수 있는 사람에게도 404 가 역할보다 먼저(D-066 — 그 Task 의 의존성은 이미 읽을 수 있으므로 정보 없음) |
+| 3 | IDOR — 경로에 프로젝트가 없는 마일스톤 엔드포인트(`/milestones/{id}…`) | **결함 없음** | 구현 작업자 `MilestoneAccessIntegrationTest#pathlessMilestoneEndpointsHideEveryTargetStateExactlyLikeRandomIds`(대상 상태 4 × 5종)를 코드로 확인하고 매트릭스 404 셀(필드 단위)로 다시 덮었다. 다층 방어: `MilestoneReader.locate` 를 부수면 `requireWritable` 이 404 를 유지하지만 `detail` 이 "Project was not found." 로 달라진다 → 필드 단위 비교가 잡는다(G2) |
+| 4 | 참조의 존재·보관 비노출(D-065·D-066 "참조 판정이 보관 판정보다 먼저") — 선행 Task·연결 Task·대상 상태·해제할 Task·삭제할 의존성 ID 에 다른 프로젝트(읽을 수 있는 P2 포함)·워크스페이스·보관 프로젝트의 활성/보관 Task, 다른 마일스톤에 연결된 남의 Task, 다른 종류 ID | **결함 없음** | `#foreignReferencesAreIndistinguishableFromMissingOnes` — 선행 17·연결 48(단독 + P1 의 보관 Task·다른 마일스톤에 연결된 Task·연결 가능한 Task 와 섞어서)·상태 6·해제 16·의존성 7 이 모두 없는 ID 와 같은 problem(422 `TASK_NOT_IN_PROJECT`·422 `INVALID_STATUS`·404). 섞은 목록에서 P1 의 Task 는 연결되지 않는다(전부/전무). 대조군: 남의 ID 를 빼면 P1 판정(409 `TASK_ARCHIVED`·`TASK_ALREADY_IN_MILESTONE`)이 보인다. 순서를 뒤집으면 빨강(G3b·G4) |
+| 5 | `milestoneId` 필터·`TaskSummary.milestone`·`Timeline.milestones` 로 남의 마일스톤·연결 Task 노출 | **결함 없음 — 두 층 방어** | `#milestoneFilterNeverRevealsForeignMilestones` — 남의 마일스톤 5종(읽을 수 있는 P2 의 활성·보관, P3, W2, 보관 프로젝트 P4 — 모두 연결 Task 있음)·다른 종류 ID 3종 × 리스트·보드·타임라인 응답 **전체**가 무작위 UUID 와 같다, `Timeline.milestones` 는 이 프로젝트 것만. SPI 의 프로젝트 범위만 부수면 SQL `t.project_id` 가 막아 녹색(G5a), 둘 다 부숴야 빨강(G5b). `TaskSummary.milestone` 의 SPI 조회(`milestonesOfTasks`)는 프로젝트로 거르지 않지만 응답 Task 가 이미 그 프로젝트 것이고 복합 FK `(project_id, task_id)`·`(project_id, milestone_id)` 가 같은 프로젝트를 강제한다 |
+| 6 | 오류 본문의 다른 엔터티 노출(D-065 — 409 `TASK_ALREADY_IN_MILESTONE` 등) | **결함 없음** | `#rejectionBodiesNameNoOtherEntity` — 9종(`TASK_ALREADY_IN_MILESTONE`·`TASK_NOT_IN_PROJECT` 2·`TASK_ARCHIVED` 2·`MILESTONE_ARCHIVED`·`DEPENDENCY_CYCLE`·`DEPENDENCY_ALREADY_EXISTS`·`INVALID_STATUS`)의 problem(`traceId`·`instance` 제외)에 UUID·이름 0, `fieldErrors` 비어 있음(G15) |
+| 7 | CSRF — 새 쓰기 10종(실재 대상) × 헤더 없음·틀린 토큰·`_csrf` 쿼리·다른 세션의 토큰·폼 본문 `_csrf` | **결함 없음** | `Phase5InputSecurityTest#forgedWritesOnRealTargetsAreRejectedAndChangeNothing` — 50셀 403 `CSRF_INVALID`·부작용 0, 대조군(헤더 있음) 10종 2xx(G6) |
+| 8 | 대량 할당 — 서버 소유·모르는 속성(생성의 `status`·`version`·`id`·`projectId`·`archived(At)`·`taskCounts`, 수정의 내부 표시 `descriptionSent`, 일정의 `startDateSent`, 의존성의 `version`·`successorTaskId`·`createdBy` 등 23종) | **결함 없음** | `#serverOwnedAndUnknownPropertiesNeverBind` — 23종 400 `UNKNOWN_FIELD`(그 경로)·바인딩 0(G7) |
+| 9 | D-063 이 새 요청 DTO 에도 걸리는가 — 스칼라 강제 변환·enum 서수·날짜 형식·범위(1000~9999) | **결함 없음** | `#phase5RequestBodiesAreStrictAboutTypesAndDates` — 34종 400(`INVALID_FORMAT`·`OUT_OF_RANGE`·`INVALID_VALUE`·`REQUIRED`·`DUPLICATE` — 대소문자만 다른 UUID 중복 포함, enum 상수 이름 `DEFAULT` 거부), `long` 을 넘는 `version` → 400(500 아님), DB 불변(G8·G18) |
+| 10 | 쿼리 남용 — 정렬 키 4·보드에 없는 `status` 정렬·SQL 조각·대문자 방향·담당자 51·중복·우선순위 중복·`q` 0자/101자·UUID 아닌·두 번 준 `milestoneId`·불리언 아닌 값 | **결함 없음**(검사 순서 포함) + **P5-S-03** | `#viewQueriesAreBoundedAndValidatedBeforeAccess` — 보드 12·타임라인 8 사례 × 실재/무작위 프로젝트 × VIEWER·OTHER·NONMEM 모두 같은 400(쿼리 검사가 리소스 접근보다 먼저 — 존재 오라클 없음), `q` 는 코드 포인트(4바이트 문자 100개 200)(G9). 쿼리 불리언의 관대한 해석은 아래 P5-S-03 |
+| 11 | 원자성(E-17) — 의존성 추가·삭제(두 번째 이력), 연결(세 번째 연결 행·두 번째 이력), 해제(이력), 상태·일정(이력 — 일정은 두 번째 필드), 마일스톤 수정·보관 | **결함 없음** | `Phase5AtomicityRaceSecurityTest` E-17 6종 — 아무것도 남지 않음 + 500 은닉(카나리·SQL 0). `noRollbackFor` 로 부수면 여러 문장 쓰기 5종 빨강, 단일 UPDATE 인 마일스톤 쓰기는 녹색(원자성이 자명 — G10) |
+| 12 | 경쟁 — 순환 검사 우회(2·3 Task), Task 당 100 상한, 활성 마일스톤 500 상한, 같은 Task 를 두 마일스톤에 | **결함 없음** | 결정적(프로젝트 행을 잡아 두고 `LockWaits` 로 두 요청의 대기를 확인한 뒤 놓기): 99개에서 두 추가 → 201 하나 + 422 `LIMIT_EXCEEDED`(100 유지), A→B 가 있을 때 B→C·C→A → 201 하나 + 422 `DEPENDENCY_CYCLE`(`#theLimitAndThreeTaskCyclesHoldUnderConcurrentAdds`, G11). 2 Task 순환 50회·500 상한·두 마일스톤 20회는 구현 작업자 테스트(`TaskDependencyLockIntegrationTest`·`MilestoneLimitIntegrationTest`·`MilestoneLinkConcurrencyIntegrationTest`)를 코드로 확인하고 전체 빌드에서 녹색 |
+| 13 | D-066 남긴 위험 "의존성 삭제 ↔ Task 보관" 의 실제 영향 | **P5-S-01 (LOW, CONFIRMED)** | 아래 P5-3 |
+| 14 | 연결의 Task 행 잠금이 읽을 수 없는 Task 에 닿는가 | **P5-S-02 (LOW, CONFIRMED)** | 아래 P5-3 |
+| 15 | 자원 소모 — 응답 상한 2,000 이 응답 크기·DB 작업을 실제로 묶는가, 의존성 그래프 비용, 큰 마일스톤의 IN 목록 | **P5-S-04 (MEDIUM, CONFIRMED)** · **P5-S-05 (MEDIUM, CONFIRMED — 운영 분포는 PLAUSIBLE)** | 아래 P5-3. IN 목록 자체는 선형(2만 연결: `listTasks?milestoneId` 438 ms·`listMilestones` 181 ms)이라 결함으로 보지 않는다 |
+| 16 | 의존성 | **Phase 5 백엔드 변경 없음** | P5-7 |
+
+## P5-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P5-S-01 | LOW | **CONFIRMED** | `apps/api/src/main/java/com/taskflow/task/application/TaskDependencyService.java:162-181`(`remove` — 보관 판정 `:168` 은 잠그지 않는 읽기이고 DELETE `:171` 이 그 뒤, Task 행 잠금 없음 — D-066 이 남긴 위험) | `security.Phase5AtomicityRaceSecurityTest#p5s01ADependencyRemovalCommitsOnATaskArchivedWhileItWaited` — **현재 동작을 고정한 녹색**(204 와 "보관 뒤 이력"을 단언 — 고치면 기대를 409 로 바꾼다) | A→B 의존성 d. 별도 연결이 d 행을 `FOR UPDATE` 로 쥔다 → MEMBER 의 `DELETE /tasks/A/dependencies/d` 가 보관 판정을 지나 DELETE 에서 기다린다(`LockWaits`) → 그동안 MANAGER 가 B 를 보관(200 — 보관은 프로젝트 공유 잠금 + B 행만이라 막히지 않는다) → 쥔 연결을 놓으면 삭제 **204**, B 의 이력 끝이 `ARCHIVED → DEPENDENCY_REMOVED`. 계약 `removeTaskDependency` "둘 중 하나라도 보관된 Task 면 409 `TASK_ARCHIVED`"·D-018(보관 = 읽기 전용) 위반. 영향: 권한 우회 없음(MEMBER 의 정당한 삭제가 몇 ms 늦게 커밋될 뿐), 고아 간선 없음, 이력은 사실대로. 창은 삭제 요청의 판정 → DELETE 사이(보통 ms) | ① 수용을 유지한다면 계약 설명·D-066 에 "동시 보관과 겹치면 삭제가 커밋될 수 있다"를 적는다. ② 고친다면 DELETE 뒤 같은 트랜잭션에서 두 Task 행을 `lockByIds`(한 문장, id 순)로 잠가 다시 판정 → 보관이면 409 로 롤백. FIX-PROBE G16 으로 검증: 재현 테스트가 409 로 바뀌고 기존 의존성 테스트(`TaskDependencyIntegrationTest`·`TaskDependencyLockIntegrationTest`)는 녹색(P5-5). 남는 위험: 보관 연쇄(부모 → 하위)와 잠금 순서가 어긋나는 재배치된 부모·하위 쌍의 교착 → 500(ADR-011 정책 — 재현 안 함) | backend (P5-T01) · Queen(수용 여부) |
+| P5-S-02 | LOW | **CONFIRMED** | `apps/api/src/main/java/com/taskflow/task/application/TaskMilestoneLinks.java:57-61`(`lockForLinking` — 소속 판정 `:60` 이 잠금 `:59` 뒤), `apps/api/src/main/java/com/taskflow/task/infrastructure/persistence/JdbcTaskRepository.java:78-88`(`FORCE INDEX (PRIMARY)` + `id IN (…)` `FOR UPDATE` — 요청한 ID 를 기본 키로 훑으며 잠근 뒤 `project_id` 로 거른다) | `security.Phase5AtomicityRaceSecurityTest#p5s02LinkingLocksRowsOfTasksTheCallerCannotReadBeforeCheckingTheProject` — **현재 동작을 고정한 녹색**(고치면 앞부분 기대를 "기다리지 않고 422" 로 바꾼다) | 다른 워크스페이스(W2)의 Task T 행을 별도 연결이 `FOR UPDATE` 로 쥔다 → P1 의 MEMBER 가 자기 마일스톤에 `[내 Task, T]` 연결 → 요청이 **T 의 행 잠금을 기다린다**(`LockWaits` 1, 응답 없음) → 놓으면 422 `TASK_NOT_IN_PROJECT`(본문은 없는 ID 와 같다). 뒷부분: 내 Task 행에서 기다리는 동안 T 행은 `NOWAIT` 로 바로 잠긴다 — READ COMMITTED 가 조건 불일치 행의 잠금을 곧바로 놓으므로 남의 행을 **붙잡지는 않는다**. 영향: 읽을 수 없는 Task 의 "존재 + 지금 쓰기 중" 오라클(UUIDv7 을 알아야 한다 — D-059 의 응답 시간 오라클과 같은 성격이나 대기라 더 결정적), 남의 트랜잭션에 요청이 묶인다. 데이터·권한 영향 없음. 교착은 프로젝트를 가로지르는 쓰기(워크스페이스 구성원 제거 연쇄)와만 이론상 — 재현 안 함 | `lockForLinking` 에서 잠그기 **전에** 잠그지 않는 읽기(일관 읽기 — 기다리지 않음, 예: `SELECT id FROM tasks WHERE project_id = ? AND id IN (…)`)로 소속을 판정해 422 를 먼저 내고 통과한 ID 만 잠근다. Task 는 프로젝트를 옮기지 않으므로 사전 판정이 곧 최종 판정이다(부모 변경의 "사전 판정 → 잠금" 과 같은 방식 — `TaskService.update`). FIX-PROBE G17 로 검증(P5-5) | backend (P5-T02 — `TaskMilestoneLinks`) |
+| P5-S-03 | LOW | **CONFIRMED** | 쿼리 불리언 — `apps/api/src/main/java/com/taskflow/milestone/presentation/rest/MilestoneController.java:62`(`archived`), `apps/api/src/main/java/com/taskflow/task/presentation/rest/TaskViewController.java:47·60`(`unassigned`), 같은 모양의 Phase 2~4 파라미터(`TaskController.java:102·103` 등) — Spring 기본 `StringToBooleanConverter` | `security.Phase5InputSecurityTest#p5s03QueryBooleansAcceptSpringSpellingsButMapToTheSameTwoValues` — **현재 동작을 고정한 녹색**(고치면 400 으로 바꾼다) | `archived=yes·on·1·TRUE·True` = true, `no·off·0·FALSE` = false, `archived=`(빈 값) = 기본값, 두 번 주면 첫 값(`archived=true&archived=false` = true), 그 밖(`maybe`·`2`·`true,false`)만 400 `INVALID_FORMAT`. 계약 `type: boolean`(`true`/`false`)보다 넓다(D-065 가 P5-T06 판단으로 넘긴 것). 권한·범위 영향 없음 — 두 값 중 하나로만 바뀌고, 읽을 수 없는 사용자에게는 어떤 철자로도 404(테스트). 앞단 프록시·캐시가 없어 매개변수 오염(HPP) 효과도 없다 | D-063(JSON 엄격)과 같은 원칙으로 쿼리 불리언도 `true`/`false` 만 받는 전역 변환기(`Converter<String, Boolean>` — Phase 2~5 전 엔드포인트)를 두고 나머지는 400 `INVALID_FORMAT`. 받아들이기로 하면 계약 README §3 에 "쿼리 불리언은 Spring 표기도 받는다"를 적는다. Queen 결정 | backend (shared) · Queen |
+| P5-S-04 | MEDIUM | **CONFIRMED** | `apps/api/src/main/java/com/taskflow/task/application/TaskViewAssembler.java:155-183`(타임라인 — `:166` 프로젝트 간선 **전부**를 순회해 양끝이 응답에 있는 것을 모두 `:172` 간선·`:174` 경고로 담는다, 상한은 Task 만), 계약 `Timeline.dependencies`·`warnings`(maxItems 없음), `apps/api/src/main/java/com/taskflow/task/application/TaskDependencyService.java:134`(의존성 추가마다 프로젝트 간선 전부 읽기 — 프로젝트 행 배타 잠금 아래) | `security.Phase5ResourceBoundsSecurityTest#p5s04TimelineEdgesAndWarningsGrowFiftyfoldBeyondTheTaskCount` — **현재 동작을 고정한 녹색**(Task 200 → 간선 8,726 + 경고 8,726 = Task 의 87배 항목, 응답 > 1.5 MB). 규모 측정은 스크래치(커밋하지 않음 — 실행 수십 초, 512 MB 테스트 JVM 을 죽인다) | 앱이 그대로 만들 수 있는 그래프(Task 2,000 × 앞 이웃 50 — 각 Task 의존성 ≤ 100, 순환 없음, 일정이 모두 겹쳐 모든 간선이 경고)에서: `getTimeline` 200·**40.8 MB**·약 1.0 s, 간선 98,725 + 경고 98,725. 서비스 단(HTTP 제외) 조립 0.65 s·할당 119 MB(붙잡는 힙 약 12 MB), 스트리밍 직렬화 할당 57 MB, MockMvc 경유 요청 하나의 할당 0.73 GB(응답 버퍼 포함). **기본 512 MB 힙의 테스트 JVM(앱 컨텍스트 포함)이 두 번째 타임라인 요청 근처에서 `OutOfMemoryError: Java heap space` 로 죽었다**(MockMvc 가 응답 본문 전체를 버퍼링하므로 Tomcat 스트리밍보다 불리한 조건 — 운영 메모리 영향은 부분 미검증). 의존성 추가 1건 ≈ 175–195 ms·할당 약 109 MB(간선 98,725 전부 읽음 — 그동안 프로젝트 행 배타 잠금이라 그 프로젝트의 모든 쓰기가 기다린다), 그래프 전체를 도는 순환 판정도 같은 비용(180 ms). 공격자 조건: 아무 가입자(개인 워크스페이스의 자기 프로젝트면 충분 — 다른 권한 불필요), 준비 요청 약 10만(추가마다 O(E) — 수 시간, 쓰기 레이트 리밋 없음 D-059). 그 뒤 동시 GET 몇 개로 힙 압박 → 서비스 전체 가용성 저하 | Queen 결정(계약·상한): ① `Timeline.dependencies`·`warnings` 에도 응답 상한(예: 간선 10,000 + `truncated`) **또는** 프로젝트당 의존성 데이터 상한(D-049 계열 — 예: 10,000) ② `warnings` 는 간선과 같은 정보(선행·후행 ID)를 되풀이한다 — `dependencyId` 만 담거나 간선의 `scheduleConflict` 로 합쳐 크기를 절반으로 ③ 의존성 추가의 그래프 판정을 프로젝트 간선 전부가 아니라 도달 가능한 부분만(재귀 CTE 또는 노드별 인접 조회 — Task 당 100 이 한 걸음을 묶는다) ④ Phase 8 의 쓰기 레이트 리밋·요청 동시성·힙 상한(운영 설정)과 함께 P5-T07 성능 시나리오에 "최악 그래프"를 넣는다 | backend (P5-T01) · Queen(계약) · qa (P5-T07) |
+| P5-S-05 | MEDIUM | **CONFIRMED**(테스트 환경 측정) / 운영 데이터 분포에서는 **PLAUSIBLE** | `apps/api/src/main/java/com/taskflow/task/infrastructure/persistence/JdbcTaskQueryRepository.java:46-48`(`SUMMARY_COLUMNS` 의 `subtask_count` 상관 서브쿼리), `:154-164`(`boardRows` — `ORDER BY s.position, s.id, …` 가 조인 테이블 열이라 `LIMIT` 전에 모든 행의 서브쿼리를 계산), `:171-178`(`timelineRows`) | 스크래치 측정(커밋하지 않음 — 실행 수십 초이고 계획이 통계에 달려 CI 테스트로 고정하면 불안정하다) | 한 프로젝트에 활성 Task 20,000(부모 없음 — 가장 흔한 모양) + `ANALYZE TABLE`. `ix_tasks__project_id_parent_task_id_parent_depth` 통계가 `innodb_stats_method=nulls_equal` 아래 NULL 묶음 하나로 잡혀(카디널리티 2) 옵티마이저가 `subtask_count` 서브쿼리를 **`type=ALL`(tasks 테이블 전체 훑기, 행 추정 19,894)** 로 고른다(EXPLAIN). 측정: **`getBoard` 44–58 s**(HTTP — 열 4개, 행마다 서브쿼리), 보드 SQL(열 1개) 4,043 ms → 서브쿼리를 빼면 21 ms, 서브쿼리에 `FORCE INDEX` 를 주면 20 ms, `getTimeline` 4.0–4.6 s, `listTasks` 20건 41–64 ms(서브쿼리가 20행만). 응답 상한 2,000 은 응답 크기만 묶고 DB 작업(행 × 테이블 전체)은 묶지 않는다. VIEWER 누구나 보드를 열 때마다 DB CPU 를 수십 초 쓰고 연결 하나를 쥔다 — 풀(Hikari 기본 10)보다 많은 동시 요청이면 서비스 전체가 기다린다. 운영에서 같은 계획이 나오려면 테이블이 소수의 큰 프로젝트(부모 없는 Task 다수)로 이뤄져야 한다(단일 팀 배포·초기에 해당, 한 사용자가 자기 프로젝트에 Task 를 대량으로 만들어 전역 통계를 기울이는 경우는 재현 안 함) | `subtask_count` 를 상관 서브쿼리 대신 응답 Task ID 묶음에 대한 집계 한 문장(`SELECT parent_task_id, COUNT(*) … WHERE project_id = ? AND parent_task_id IN (:ids) AND parent_depth = 0 AND archived_at IS NULL GROUP BY parent_task_id` — E-19 의 문장 수 일정 유지)으로 바꾸거나 서브쿼리에 `FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)`. 보드는 열 순서 정렬을 서브쿼리 없는 문장에서. P5-T07 에 2만 Task 시나리오와 EXPLAIN 확인을 넣는다(NFR-123·124) | backend (P5-T01 · Phase 3 조회 SQL) · qa (P5-T07) |
+
+CRITICAL·HIGH 결함은 없다. MEDIUM 2건(P5-S-04·05)은 둘 다 가용성(자원 소모)이고 권한·데이터 노출은 없다 — 운영의 쓰기 레이트 리밋·힙·동시성 설정이 없으면(지금 상태) 영향이 커지므로 Phase 5 게이트 전에 Queen 이 상한·수정 범위를 정해야 한다. 재현 테스트 4개는 **현재 동작을 단언한 녹색**이다(`@Disabled` 아님 — 빌드 녹색 유지, 테스트 이름에 결함 ID). 고치면 그 단언을 바꾸는 것이 수정의 일부다.
+
+### 관찰 (결함 아님 — 수용된 성격이거나 계약·결정대로)
+- **응답 시간 존재 오라클(D-059·D-063 수용과 같은 성격)**: `/milestones/{id}…` 의 "있지만 읽을 수 없는" 404 는 본문이 없는 ID 와 같지만(검증) 조회가 2회(`findProjectId` + 접근), 없는 ID 는 1회. `/tasks/{id}/status·schedule·dependencies…` 는 Phase 3 의 Task 와 같다. 재지 않음.
+- **빈 `milestoneId=`** 는 400 이 아니라 "필터 없음"(전체 목록)이다 — Spring 이 빈 문자열을 null 로 바꾼다. 읽을 수 있는 범위 안이라 노출은 없지만, 같은 모양의 `assigneeId=` 는 400 이라 일관되지 않다(정리 후보).
+- **계약에 없는 쿼리 파라미터는 무시된다**(`getBoard?archived=true`·`statusId=…` → 200, 필터 없음) — 클라이언트가 필터가 걸렸다고 오해할 수 있으나 범위 밖 데이터는 없다. 같은 정렬 키를 반복하면 첫 키만 쓴다(`sort=title&sort=title,desc` → title 오름차순).
+- **암묵 MANAGER(D-013)**: 워크스페이스 ADMIN·OWNER 는 프로젝트 구성원이 아니어도 마일스톤을 생성·보관·복원한다 — 매트릭스가 현 의미를 고정한다.
+- **DB 오류 문구로 고르는 최후 방어선**: `JdbcMilestoneLinkRepository.violatesPrimaryKey`("Duplicate entry"·"PRIMARY")·`JdbcTaskDependencyRepository.insert`(제약 이름)는 서버 오류 메시지 언어(`lc_messages`)가 바뀌면 409 대신 500 이 될 수 있다 — 정상 경로(잠근 뒤 판정)에서는 오지 않는 경로라 영향 없음. 오류 문구는 응답에 싣지 않는다.
+- **보관된 마일스톤 목록(`archived=true`) 상한 없음**: D-049 수용 그대로.
+
+## P5-4. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. 모든 응답은 `Client` 의 계약 검증(스키마·오퍼레이션별 오류 코드)을 거친다(자원 측정 1건만 계약 검증 없이 본문 크기를 본다). 거부 뒤 DB 상태 불변(Task·의존성·마일스톤·연결 행·활동 이력)과 problem 의 내부 정보 없음을 함께 단언한다. 기존 클래스·`SecurityWorld` 는 수정하지 않았다. 동작을 실측한 임시 탐색 클래스 3개(쿼리·본문 실측, 자원 측정, EXPLAIN)는 커밋하지 않았다 — 결과는 P5-2·P5-3 에 기록했다.
+
+| 클래스 | 내용 | 수 | 결과 |
+|---|---|---|---|
+| `Phase5AccessMatrixSecurityTest` | 14 오퍼레이션 × 9 행위자 매트릭스(M-11 상태·일정, M-13·M-14, M-34 ~ M-38) — 상태 + 코드·대조군·부작용 없음·404 필드 단위 동일·이메일/내부 정보 없음 + 계약 대조 가드 | 127 | 127 통과 |
+| `Phase5PathlessIdorSecurityTest` | 경로에 프로젝트가 없는 Task 엔드포인트 5종 × 대상 12종 × OTHER·NONMEM + 판정 순서(VIEWER 403 → 409) / 남의 참조(선행·연결·상태·해제·의존성 94 사례) / `milestoneId` 필터 3 뷰 × 8 / 오류 본문 9종 | 4 | 4 통과 |
+| `Phase5InputSecurityTest` | CSRF 10 × 5 / 대량 할당 23 / JSON 엄격·날짜 35 / 쿼리 상한·검사 순서 124 / **P5-S-03 현재 동작** | 5 | 5 통과 |
+| `Phase5AtomicityRaceSecurityTest` | E-17 6종 / 100 상한·3 Task 순환 결정적 경쟁 / **P5-S-01·P5-S-02 재현(현재 동작)** | 9 | 9 통과 |
+| `Phase5ResourceBoundsSecurityTest` | **P5-S-04 현재 동작**(Task 200 → 간선·경고 각 8,726) | 1 | 1 통과 |
+
+기존 테스트와의 관계: 마일스톤의 경로 IDOR·역할별 403·연결 판정 순서·동시 연결, 의존성의 판정 순서·순환(2 Task 50회)·상한·보관, 상태·일정의 TS-04·TS-12 기본형은 구현 작업자 테스트가 이미 덮는다 — 이번 클래스는 빈 곳(Task 엔드포인트의 보관·보관 프로젝트·다른 종류 ID 은닉, 읽을 수 있는 다른 프로젝트·보관 프로젝트의 참조와 섞은 목록, 필터의 응답 전체 동일성, 오류 본문의 UUID, 실재 대상 CSRF 5방식, Phase 5 DTO 의 대량 할당·엄격성 전수, 쿼리 검사 순서, E-17, 100 상한·3 Task 경쟁, D-066 경쟁의 실제 결과, 잠금 범위, 자원)을 채웠다.
+
+## P5-5. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+worktree 안에서 실행기(스크래치 `guard_break.py`)가 파일의 원래 바이트를 저장한 뒤 최소 변경(표식 `GUARD-BREAK Gn`) → 대상 테스트만 실행 → 결과 기록 → 원래 바이트로 되돌린다. 끝에 대상 14개 파일의 sha1 이 시작 전과 같음(`shasum -c` 14/14 OK), `grep -rn GUARD-BREAK apps/api` 0, `git diff -- apps/api/src/main` 비어 있음을 확인했고, 최종 검증은 `./gradlew clean build`(되돌린 뒤 증분 빌드의 함정 회피). G16·G17 은 가드가 아니라 **권고 수정안을 임시로 넣어 본 것(FIX-PROBE)** 이다 — 재현 테스트가 빨강이 되면(현재 동작 단언이 깨지면) 그 수정이 결함을 없앤다는 뜻이고, 함께 돌린 기존 테스트가 녹색이면 수정이 다른 동작을 깨지 않는다는 뜻이다.
+
+| # | 가드 (파일 — 무엇을 막는가) | 부순 방법 | 빨강이 된 테스트 | 실패 지점 = 기대? |
+|---|---|---|---|---|
+| G1 | `TaskDependencyService.locate` — 경로 Task 의 프로젝트를 읽을 수 없으면 Task 404 | 접근 판정 무력화 | 매트릭스 6셀(`listTaskDependencies` × OTHER·NONMEM 이 **200 — 의존성 목록 누출**, 추가·삭제는 404 지만 `detail` 이 "Project was not found.") + `pathlessTaskEndpoints…` 92건 | 예 — 목록은 이 판정 하나가 지킨다. 쓰기는 다층 방어(`requireRole`·`requireWritable`)가 404 를 유지하지만 본문이 달라져 필드 단위 비교가 잡는다 |
+| G2 | `MilestoneReader.locate` — 마일스톤의 프로젝트를 읽을 수 없으면 마일스톤 404 | 접근 판정 무력화 | 매트릭스 10셀(수정·보관·복원·연결·해제 × OTHER·NONMEM — `detail` "Project was not found.") | 예 — G1 과 같은 이유 |
+| G3 | `TaskMilestoneLinks.lockForLinking` — 하나라도 이 프로젝트 Task 가 아니면 422(전부/전무) | 개수 비교 무력화 | `foreignReferences…`(남의 ID 가 조용히 빠지고 **P1 Task 만 연결된 200**), `rejectionBodies…`, `p5s02…`(422 대신 200) | 예 |
+| G3b | 같은 곳 — 참조(422)가 보관(409)보다 먼저(D-065) | 두 판정 순서 뒤집기 | `foreignReferences…` 24건("P1 의 보관 Task + 남의 Task" 가 409 `TASK_ARCHIVED`) | 예 |
+| G4 | `TaskDependencyService.add` — 선행 Task 의 참조 판정이 보관 판정보다 먼저(D-066) | 보관 판정을 프로젝트 판정 앞으로 | `foreignReferences…` 6건(P2·P3·W2 의 보관 Task 를 선행으로 → 409 — **읽을 수 없는 Task 의 보관 여부 노출**) | 예 |
+| G5a | `TaskMilestoneLookupProvider.linkedTaskIds` — 마일스톤 필터 SPI 의 프로젝트 범위 | 마일스톤의 실제 프로젝트로 조회(범위 무시) | **없음 — 녹색** | 예 — 다층 방어: `TaskFilterSql` 의 `t.project_id` 가 남의 Task 를 거른다(약점 아님) |
+| G5b | G5a + `TaskFilterSql` 의 `t.project_id` | 마일스톤 필터가 있으면 프로젝트 조건 생략 | `milestoneFilter…` 20건(리스트·타임라인에 남의 Task — 보드는 열(이 프로젝트 상태) 범위가 한 번 더 거른다) | 예 — 두 층을 모두 부숴야 누출 |
+| G6 | `HeaderOnlyCsrfTokenRequestHandler` — 토큰은 헤더로만(D-012a) | 헤더가 없으면 `_csrf` 파라미터도 읽기 | `forgedWrites…` 40건(10 쓰기 × `_csrf` 쿼리·폼 본문이 CSRF 를 통과) | 예 |
+| G7 | `application.yml` `fail-on-unknown-properties: true` | `false` | `serverOwned…` 92건(23 사례가 2xx 로 받아들여짐) | 예 |
+| G8 | `application.yml` 강제 변환 차단 3속성(D-063) | 세 값 되돌림 | `phase5RequestBodies…` 24건 | 예 |
+| G9 | `TaskViewController` `q` ≤ 100 코드 포인트 | 상한 1000 | `viewQueries…` 48건(101자 `q` 가 200) | 예 |
+| G10 | Phase 5 쓰기 트랜잭션 경계(E-17) | 8개 메서드에 `noRollbackFor = RuntimeException.class` | 6종 중 4종 — 의존성 추가·삭제, 연결, 상태·일정 | 예 — 녹색 2종은 설명된다: 해제는 유일한 실패 지점(이력)이 `TaskMilestoneLinks.recordMilestoneChange` 의 `MANDATORY` 프록시 안이라 참여한 트랜잭션을 롤백 전용으로 표시해 여전히 원자적(P4 G18 과 같은 다층 방어), 마일스톤 수정·보관은 UPDATE 한 문장이라 원자성이 자명 |
+| G11 | `TaskDependencyService.add` 의 프로젝트 행 `FOR UPDATE`(ADR-009 §3.2) | 잠금 줄 주석 | `theLimitAndThreeTaskCycles…`(두 요청 모두 201 — 의존성 101개·순환 생성) | 예 — 공유 잠금(`requireWritable`)만으로는 직렬화되지 않는다 |
+| G12 | `ProjectAccessService.requireWritable` — 역할(403)이 보관(409)보다 먼저 | 보관 판정을 역할 앞으로 | `pathlessTaskEndpoints…` 6건(VIEWER 가 보관 프로젝트에서 409) | 예 |
+| G13 | 역할 하한 — 마일스톤 생성·복원 MANAGER, 연결·해제 MEMBER | MEMBER·VIEWER 로 낮춤 | 매트릭스 6셀(MEMBER 생성 201·복원 200, VIEWER·참여자 VIEWER 연결 200·해제 204) | 예 |
+| G14 | `JdbcTaskDependencyRepository.findForTask` — 경로 Task 가 선행·후행인 의존성만 | Task 조건 제거 | `foreignReferences…`(다른 Task 의 의존성 삭제가 404 대신 **204 — 실제로 지워짐**) | 예 |
+| G15 | `MilestoneTaskService.link` — 409 본문에 다른 마일스톤을 담지 않는다(D-065) | `detail` 에 연결된 마일스톤 ID | `rejectionBodies…`(problem 안 UUID 발견) | 예 |
+| G16 | **FIX-PROBE** P5-S-01 — DELETE 뒤 두 Task 행을 `lockByIds` 로 잠가 다시 판정 | 권고안 임시 적용 | `p5s01…`(204 → 409 `TASK_ARCHIVED` — 재현이 사라짐). 함께 돌린 `task.TaskDependencyIntegrationTest` 13·`TaskDependencyLockIntegrationTest` 3 녹색 | 예 — 권고안이 결함을 없애고 기존 동작을 깨지 않는다(교착 부하는 미검증) |
+| G17 | **FIX-PROBE** P5-S-02 — 잠그기 전에 잠그지 않는 읽기로 소속 판정 | 권고안 임시 적용(ID 별 `findProjectId`) | `p5s02…`(30초 동안 잠금 대기 0 — 오라클이 사라짐). 함께 돌린 `milestone.MilestoneTaskLinkIntegrationTest` 9·`MilestoneLinkConcurrencyIntegrationTest` 8·`foreignReferences…` 녹색 | 예 — 같은 결론. 권고 형태는 ID 별 조회 대신 한 문장 일관 읽기(문장 수 일정 — E-19) |
+| G18 | `JsonInputConfiguration` 엄격 `LocalDate` 역직렬화기(D-063) | 등록 제거 | `phase5RequestBodies…` 20건(배열·숫자·시각 붙은 날짜·0999 년이 받아들여짐) | 예 |
+| G20 | `MilestoneTaskService.unlink` — 잠그기 전 연결 판정 | 판정 건너뜀 | `foreignReferences…` 4건(연결 안 된 P1 Task 의 해제가 "없는 ID" 와 다른 본문 — 보관 Task 는 409) | 예 — 이 사전 판정이 해제 경로에서 P5-S-02 같은 남의 행 잠금 대기도 막는다 |
+
+## P5-6. 실행 결과
+
+| 명령 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'` (시작 기준) | 393 tests, 0 failures (12 클래스, 31 s) |
+| 같은 명령(최종 — 새 클래스 포함) | **539 tests, 0 failures, 0 errors, 0 skipped**(17 클래스 — 새 146: 매트릭스 127·경로 IDOR 4·입력 5·원자성/경쟁 9·자원 1, 37 s). 재현 테스트 4개는 현재 동작을 단언한 녹색 |
+| 가드 깨뜨려 보기 21건(위 표) | 가드 19건 중 18건 기대한 단언에서 빨강 + 1건 녹색(G5a — 다층 방어로 설명됨), FIX-PROBE 2건 빨강(재현이 사라짐)·함께 돌린 기존 테스트 녹색. 원복: sha1 14/14 OK, `GUARD-BREAK` 0, `git diff -- apps/api/src/main` 비어 있음 |
+| `cd apps/api && ./gradlew clean build` (원복 뒤 최종) | **1,452 tests, 0 failures, 0 errors, 0 skipped**(133 스위트, BUILD SUCCESSFUL 1m 51s) — ArchUnit·계약 드리프트·마이그레이션 포함, 의도된 빨강 없음 |
+| 스크래치 측정 3종(커밋하지 않음 — 쿼리·본문 실측, 자원, EXPLAIN) | P5-2·P5-3 의 수치. 자원 측정의 첫 실행은 512 MB 테스트 JVM 의 `OutOfMemoryError` 로 끝났다(P5-S-04 증거) |
+| `cd apps/web && npm audit --omit=dev --audit-level=high` | found 0 vulnerabilities |
+| `cd apps/web && npm audit` | 15 moderate — `minimatch` GHSA-g3hv-75wg-m249 하나(개발 도구) |
+
+## P5-7. 의존성
+
+- Phase 5 백엔드는 의존성을 바꾸지 않았다(`85b505e..38c0595` 에서 `apps/api/build.gradle`·`apps/web/package.json`·`apps/web/package-lock.json` 변경 0). 프런트 Phase 5 의 새 패키지(P5-T00 결정 — 드래그·간트)는 이 기준 커밋에 아직 없다 → **병합 뒤 다시 점검**(P5-8).
+- 프런트 운영 의존성: `npm audit --omit=dev --audit-level=high` → found 0 vulnerabilities(2026-11-01).
+- 프런트 개발 의존성: 전체 `npm audit` moderate 15 — Phase 4 와 같은 권고 1개(`minimatch` < 11.0.1, GHSA-g3hv-75wg-m249 — eslint 계열 개발 도구, 운영 번들 없음, D-063 기록대로 Phase 8).
+- 백엔드(Java): 무료 SCA 도구를 실행하지 않음 → **미검증**(Phase 2~4 와 같음).
+
+## P5-8. 검증하지 못한 범위·남은 위험
+
+- **P5-S-04 의 운영 메모리**: 측정은 MockMvc(응답 본문 전체 버퍼링)와 서비스 단(조립·스트리밍 직렬화)에서 했다. 실제 Tomcat + 느린 클라이언트 + 동시 요청에서 힙이 얼마나 되는지는 재지 않았다(UNVERIFIED). 512 MB 테스트 JVM 의 OOM 은 확인된 사실이지만 운영 힙 크기는 아직 정해지지 않았다(배포 단계).
+- **P5-S-05 의 운영 계획**: 여러 테넌트가 섞인 큰 테이블에서 옵티마이저가 같은 `ALL` 계획을 고르는지, 한 사용자가 Task 를 대량으로 만들어 전역 통계를 기울일 수 있는지는 재현하지 않았다(PLAUSIBLE).
+- **P5-S-02 의 교착**: 남의 Task 행을 순간 잠그는 연결 요청과 프로젝트를 가로지르는 쓰기(워크스페이스 구성원 제거 연쇄)의 교착은 분석만 했다(UNVERIFIED — 부하 재현 안 함).
+- **D-066 의 다른 남긴 위험**: 보드·타임라인의 여러 문장 읽기 사이 동시 쓰기로 열 `taskCount` 와 카드가 잠깐 어긋나는 것 — 보안 영향이 없어 재지 않았다.
+- **쓰기 레이트 리밋·JSON 본문 크기 상한**: Phase 3·4 와 같이 없음(Phase 8) — P5-S-04 의 준비 비용(요청 약 10만)을 막는 장치가 지금은 없다.
+- **프런트 의존성**: Phase 5 프런트 패키지 병합 뒤 `npm audit` 재실행 필요. Java 의존성 CVE·다중 인스턴스·세션 쿠키 심기는 앞 단계와 같이 범위 밖/미검증.
+
+### Phase 6 이후 검토 제안
+1. P5-S-01·02·04·05 를 고치면 같은 재현 테스트의 "현재 동작" 단언을 계약 동작으로 바꿔 회귀를 고정한다(P5-S-01 은 409, P5-S-02 는 대기 없는 422, P5-S-04 는 상한·`truncated`). P5-S-03 을 엄격화하면 Phase 2~4 의 같은 모양 파라미터 전체에 걸린다.
+2. Phase 6 활동 이력 API(`listTaskActivities`)가 `DEPENDENCY_*`·`MILESTONE` 이력의 상대 Task 제목·마일스톤 이름(스냅샷)을 누구에게 보여 주는지, P5-S-01 이 남기는 "보관 뒤 이력"을 화면이 어떻게 보이는지.
+3. Phase 7 대시보드가 `TaskCounting.byGroup`·`countsByTask`(IN 목록)와 `subtask_count` 를 재사용하면 P5-S-05 와 같은 계획 문제를 다시 본다(접근 가능한 모든 프로젝트를 모으므로 행 수가 더 크다).
+4. 프런트 Phase 5 병합 뒤 드래그·간트 라이브러리의 의존성 점검과, 칸반·간트가 서버 판정(전환 규칙·권한)을 우회하는 직접 호출을 만들지 않는지(프런트는 숨김일 뿐 — 서버 판정은 이번 매트릭스가 고정).
