@@ -372,15 +372,15 @@ class Phase6UploadAttackSecurityTest extends IntegrationTest {
     // ── 디스크 사용의 상한 (P6-S-01) ───────────────────────────────────────────────────
 
     /**
-     * <b>P6-S-01 재현 — 현재 동작을 고정한 녹색</b>(고치면 "지운 첨부의 파일이 남는다" 단언을 바꾼다). 첨부 삭제는 메타데이터만 소프트 삭제하고
-     * 바이너리는 지우지 않는다(D-025 "물리 정리는 P2") — 그런데 개수 상한(Task 100 — D-048 A-23)은 <b>삭제되지 않은</b> 첨부만 센다. 그래서
-     * 올리고 지우기를 되풀이하면 한 Task 에 상한을 넘는 파일이 쌓이고, 사용자·워크스페이스 단위의 저장 용량 상한도 없다. 가입만 하면 생기는
-     * 개인 워크스페이스(본인이 OWNER)로 충분하다 — 다른 권한이 필요 없다. 여기서는 작은 파일로 {@value #CYCLES} 번(상한 100 초과)을 보이고,
-     * 실제 공격은 매번 20MB(정확히 상한 — U-08)로 같은 일을 한다(쓰기 레이트 리밋 없음 — Phase 8).
+     * <b>P6-S-01 회귀 — 고친 동작(D-078)</b>: 처음에는 "지운 첨부의 파일이 남는다"를 고정한 재현이었다(삭제는 메타데이터만 소프트 삭제 — 그런데
+     * 개수 상한(Task 100 — D-048 A-23)은 <b>삭제되지 않은</b> 첨부만 세서, 올리고 지우기를 되풀이하면 한 Task 에 상한을 넘는 파일이 쌓였다).
+     * 이제 삭제가 커밋되면 그 바이너리를 지운다 — 같은 공격(가입만 하면 생기는 개인 워크스페이스, 다른 권한 불필요)을 {@value #CYCLES} 번
+     * (상한 100 초과) 해도 디스크에 남는 지운 첨부의 파일·바이트는 0 이고, 메타데이터 행은 소프트 삭제로 남는다. 남은 경로(Task 를 늘려
+     * Task 당 100 × 20MB 씩 쌓기 — 사용자·워크스페이스 용량 상한·업로드 레이트 리밋)는 Phase 8(D-078).
      */
     @Test
     @Tag("P6-S-01")
-    void p6s01DeletedAttachmentBytesStayOnDiskSoTheCountLimitDoesNotBoundStorage() {
+    void p6s01DeletedAttachmentBytesLeaveTheDiskOnceTheDeletionCommits() {
         RegisteredUser anyone = api.register("p6s01-anyone");
         String personalProject = anyone.browser().get("/api/v1/projects?workspaceId=" + anyone.personalWorkspaceId())
                 .expectStatus(200).<List<String>>json("$.items[*].id").getFirst();
@@ -399,10 +399,16 @@ class Phase6UploadAttackSecurityTest extends IntegrationTest {
         long diskBytes = keys.stream().mapToLong(key -> size(attachmentStorageRoot().resolve(key))).sum();
         assertThat(jdbc.sql("SELECT COUNT(*) FROM attachments WHERE task_id = ? AND deleted_at IS NULL").param(task)
                 .query(Integer.class).single()).as("남은(삭제되지 않은) 첨부 — 상한 판정이 보는 수").isZero();
-        assertThat(stillOnDisk).as("P6-S-01: 지운 첨부의 파일이 모두 디스크에 남는다 — 한 Task 에 상한(%d)을 넘는 파일",
-                AttachmentPolicies.MAX_PER_TASK).isEqualTo(CYCLES).isGreaterThan(AttachmentPolicies.MAX_PER_TASK);
-        assertThat(diskBytes).as("그 바이트도 그대로").isEqualTo(bytes);
-        AttachmentApi.upload(anyone.browser(), taskAttachmentsPath(task), "more.png", Samples.png()).expectStatus(201);
+        assertThat(keys).as("메타데이터는 소프트 삭제 — 행은 %d 개 그대로(상한 %d 초과)", CYCLES, AttachmentPolicies.MAX_PER_TASK)
+                .hasSize(CYCLES);
+        assertThat(bytes).as("올린 바이트(대조)").isPositive();
+        assertThat(stillOnDisk).as("P6-S-01 고침(D-078): 지운 첨부의 파일은 디스크에 하나도 남지 않는다").isZero();
+        assertThat(diskBytes).as("그 바이트도 0").isZero();
+        String more = AttachmentApi.upload(anyone.browser(), taskAttachmentsPath(task), "more.png", Samples.png())
+                .expectStatus(201).json("$.id");
+        String moreKey = jdbc.sql("SELECT storage_key FROM attachments WHERE id = ?").param(more).query(String.class)
+                .single();
+        assertThat(attachmentStorageRoot().resolve(moreKey)).as("살아 있는 첨부의 파일은 있다(대조)").exists();
     }
 
     private static final int CYCLES = AttachmentPolicies.MAX_PER_TASK + 5;

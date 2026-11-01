@@ -1,11 +1,13 @@
 package com.taskflow.attachment.application;
 
 import com.taskflow.attachment.application.AttachmentViews.AttachmentContent;
+import com.taskflow.attachment.application.port.AttachmentRepository;
 import com.taskflow.attachment.application.port.FileStorage;
 import com.taskflow.attachment.application.port.FileStorage.StoredFile;
 import com.taskflow.attachment.domain.Attachment;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -16,16 +18,22 @@ import org.springframework.stereotype.Service;
  *
  * <p>권한 판정은 짧은 읽기 트랜잭션이고, 파일은 그 뒤 트랜잭션 밖에서 연다 — 바이트 전송 동안 DB 커넥션을 쥐지 않는다. 스트림은
  * presentation 이 응답을 다 쓰고 닫는다(파일 전체를 메모리에 올리지 않는다).
+ *
+ * <p>삭제와의 경쟁(D-078 — 삭제가 커밋되면 파일을 지운다): 판정과 파일 열기 사이에 그 첨부의 삭제가 커밋돼 파일이 사라졌으면, 삭제된
+ * 첨부와 같은 404 다(500 이 아니다 — 판정을 조금 늦게 했으면 받았을 응답). 이미 연 파일은 지워져도 끝까지 읽힌다(POSIX — 연 파일의
+ * 크기·내용, {@code LocalFileStorage#open}). 첨부가 살아 있는데 파일이 없으면 여전히 500 이다(백업 불일치 등 — ADR-008 §6).
  */
 @Service
 public class AttachmentContentService {
 
     private final AttachmentReader reader;
     private final FileStorage storage;
+    private final AttachmentRepository attachments;
 
-    AttachmentContentService(AttachmentReader reader, FileStorage storage) {
+    AttachmentContentService(AttachmentReader reader, FileStorage storage, AttachmentRepository attachments) {
         this.reader = reader;
         this.storage = storage;
+        this.attachments = attachments;
     }
 
     /** 래스터 이미지(PNG·JPEG·GIF·WebP)만 — 그 외 422. */
@@ -46,6 +54,11 @@ public class AttachmentContentService {
         StoredFile stored;
         try {
             stored = storage.open(attachment.storageKey());
+        } catch (NoSuchFileException e) {
+            if (attachments.findActive(attachment.id()).isEmpty()) {
+                throw AttachmentErrors.attachmentNotFound(); // 판정 뒤 삭제가 커밋되고 파일이 지워졌다(클래스 설명)
+            }
+            throw new UncheckedIOException("첨부 " + attachment.id() + " 의 파일이 없다", e); // 아래와 같은 500
         } catch (IOException e) {
             // 메타데이터는 있는데 파일이 없다(백업 불일치 등 — ADR-008 §6) → 500. 키만 남긴다(파일명·내용은 로그에 남기지 않는다).
             throw new UncheckedIOException("첨부 " + attachment.id() + " 의 파일을 열지 못했다", e);

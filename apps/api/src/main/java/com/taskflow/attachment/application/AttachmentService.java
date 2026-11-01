@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -65,6 +66,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 파일 I/O 가 트랜잭션 밖이라 큰 파일 동안 DB 커넥션을 쥐지 않는다(overview §7.1). 3 과 4 사이에 프로세스가 죽으면 메타데이터 없는
  * 파일이 남는다(데이터는 깨지지 않고 디스크만 쓴다 — 정리는 P2, D-025). 반대(메타데이터만 있고 파일 없음)는 이 순서에서 생기지 않는다.
  * 파일 내용·파일명은 로그에 남기지 않는다(ID·키만 — ADR-008 §6).
+ *
+ * <h2>삭제의 파일 (D-078 P6-S-01)</h2>
+ * 삭제({@link #delete})·댓글 삭제 연쇄({@link #softDeleteByComment})는 메타데이터를 소프트 삭제하고, 그 트랜잭션이 <b>커밋된 뒤</b> 파일을
+ * 지운다({@link DeleteFilesAfterCommit} — 지금 트랜잭션의 완료 콜백). 삭제된 첨부는 어디에도 나오지 않으므로(D-048 A-17) 잃을 것이 없고,
+ * 파일이 남으면 "올리기 → 지우기" 반복으로 개수 상한(삭제되지 않은 것만 센다)을 넘어 디스크를 채울 수 있다. 롤백되면 지우지 않는다 —
+ * 메타데이터가 되살아났으니 파일도 남아야 한다(먼저 지우면 "메타데이터만 있고 파일 없음"이 생긴다). 지우기가 실패하면 응답은 그대로이고
+ * (이미 커밋됐다) 첨부 ID·저장 키만 로그에 남긴다 — 그 파일과, 커밋 뒤 지우기 전에 프로세스가 죽어 남은 파일은 고아 정리(P2)가 맡는다.
  */
 @Service
 public class AttachmentService {
@@ -142,10 +150,11 @@ public class AttachmentService {
      * 로그는 남기지 않는다 — 감사 이벤트 {@code ATTACHMENT_DELETED} 는 {@code deleteAttachment} 의 것이고(스키마 명세 §2.5), 이 연쇄는
      * 호출자의 {@code COMMENT_DELETED} 가 기록한다.
      *
-     * <p>호출자(collaboration)의 트랜잭션 안에서만({@code MANDATORY}) — 댓글 삭제와 함께 커밋·롤백된다. 권한(작성자 또는 MANAGER)·보관
-     * (409)·댓글 판정은 호출자가 끝냈다. <b>잠금 순서</b>: 호출자는 Task 행을 잠근다면 댓글 행보다 먼저 잠근다(tasks → task_comments —
-     * ADR-011 §3.4). 이 메서드가 쓰는 활동 이력 INSERT 의 FK 검사가 Task 행을 공유 잠금하므로, 댓글 행을 먼저 쥐고 Task 행을 기다리면 같은
-     * Task 의 댓글 첨부 업로드(Task 행 → 댓글 행)와 교착한다.
+     * <p>호출자(collaboration)의 트랜잭션 안에서만({@code MANDATORY}) — 댓글 삭제와 함께 커밋·롤백된다. 지운 첨부의 파일은 <b>그 바깥
+     * 트랜잭션이 커밋된 뒤</b> 지운다(D-078 — 클래스 설명 "삭제의 파일"): 이 연쇄 뒤에 호출자의 다음 단계(감사 등)가 실패해 롤백되면 파일은
+     * 남는다. 권한(작성자 또는 MANAGER)·보관(409)·댓글 판정은 호출자가 끝냈다. <b>잠금 순서</b>: 호출자는 Task 행을 잠근다면 댓글 행보다
+     * 먼저 잠근다(tasks → task_comments — ADR-011 §3.4). 이 메서드가 쓰는 활동 이력 INSERT 의 FK 검사가 Task 행을 공유 잠금하므로, 댓글
+     * 행을 먼저 쥐고 Task 행을 기다리면 같은 Task 의 댓글 첨부 업로드(Task 행 → 댓글 행)와 교착한다.
      *
      * @return 이번에 지운 첨부 ID({@code createdAt} → {@code id} 순) — 없으면 빈 목록
      */
@@ -155,6 +164,7 @@ public class AttachmentService {
         UUID projectId = tasks.projectIdOf(taskId).orElseThrow(AttachmentErrors::taskNotFound);
         Instant now = clock.instant();
         List<Attachment> deleted = attachments.softDeleteByComment(taskId, commentId, actorId, now);
+        deleteFilesAfterCommit(deleted);
         for (Attachment attachment : deleted) {
             tasks.recordAttachmentDeleted(projectId, taskId, attachment.id(), attachment.fileName(), actorId, now);
         }
@@ -164,10 +174,11 @@ public class AttachmentService {
     // ── 삭제 ─────────────────────────────────────────────────────────────────────
 
     /**
-     * 첨부 삭제(소프트 — 바이너리 물리 정리는 P2, D-025) — 업로더 또는 MANAGER(D-044). 판정 순서: 404(없음·<b>이미 삭제됨</b>·읽을 수
-     * 없음 — D-048 A-17, 댓글 재삭제 204 와의 의도된 차이) → 403(업로더가 아니고 MANAGER 도 아님 — 잠그기 전) → 프로젝트 공유 잠금 + 재판정
-     * + 409 {@code PROJECT_ARCHIVED} → Task 행 {@code FOR UPDATE} + 409 {@code TASK_ARCHIVED} → 소프트 삭제(그 사이 지워졌으면 404) → 활동
-     * 이력 {@code ATTACHMENT_DELETED} → 감사 로그 {@code ATTACHMENT_DELETED}(D-027 — 같은 트랜잭션).
+     * 첨부 삭제(메타데이터는 소프트 삭제, 파일은 커밋 뒤 삭제 — D-078, 클래스 설명 "삭제의 파일") — 업로더 또는 MANAGER(D-044). 판정 순서:
+     * 404(없음·<b>이미 삭제됨</b>·읽을 수 없음 — D-048 A-17, 댓글 재삭제 204 와의 의도된 차이) → 403(업로더가 아니고 MANAGER 도 아님 — 잠그기
+     * 전) → 프로젝트 공유 잠금 + 재판정 + 409 {@code PROJECT_ARCHIVED} → Task 행 {@code FOR UPDATE} + 409 {@code TASK_ARCHIVED} → 소프트
+     * 삭제(그 사이 지워졌으면 404) → 활동 이력 {@code ATTACHMENT_DELETED} → 감사 로그 {@code ATTACHMENT_DELETED}(D-027 — 같은 트랜잭션) →
+     * (커밋 뒤) 파일 삭제. 소프트 삭제 뒤의 단계가 실패해 롤백되면 파일은 남는다.
      */
     @Transactional
     public void delete(UUID actorId, UUID attachmentId, RequestOrigin origin) {
@@ -186,6 +197,7 @@ public class AttachmentService {
         if (!attachments.softDelete(attachmentId, actorId, now)) {
             throw AttachmentErrors.attachmentNotFound(); // 잠금을 기다리는 사이 다른 요청이 지웠다
         }
+        deleteFilesAfterCommit(List.of(attachment)); // 이 트랜잭션이 지운 행만 — 다른 요청이 먼저 지웠으면 위에서 404
         tasks.recordAttachmentDeleted(projectId, taskId, attachmentId, attachment.fileName(), actorId, now);
         AuditEntry entry = AuditEntry.of(AuditEventType.ATTACHMENT_DELETED, actorId)
                 .inWorkspace(project.workspaceId())
@@ -345,6 +357,54 @@ public class AttachmentService {
         } catch (IOException | RuntimeException e) {
             log.error("Failed to remove the stored file of attachment {} (key {}) after a failed upload", attachmentId,
                     storageKey, e);
+        }
+    }
+
+    // ── 삭제의 파일 (커밋 뒤 — D-078) ─────────────────────────────────────────────────────
+
+    /**
+     * 이 트랜잭션이 소프트 삭제한 첨부들의 파일을 <b>커밋된 뒤</b> 지우도록 지금 트랜잭션에 완료 콜백을 건다(클래스 설명 "삭제의 파일").
+     * 트랜잭션 동기화가 없으면(트랜잭션 밖에서 불렸으면) 지우지 않고 실패한다 — 바로 지우면 뒤의 롤백이 파일을 되살릴 수 없다(설계 결함은
+     * 바로 드러낸다, {@link #requireNoTransaction} 과 같은 이유).
+     */
+    private void deleteFilesAfterCommit(List<Attachment> deleted) {
+        if (deleted.isEmpty()) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("지운 첨부의 파일은 그 소프트 삭제 트랜잭션이 커밋된 뒤에만 지운다 — 트랜잭션 동기화가 없다");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new DeleteFilesAfterCommit(
+                deleted.stream().map(attachment -> new StoredFileRef(attachment.id(), attachment.storageKey())).toList()));
+    }
+
+    /** 지울 파일 — 첨부 ID 와 저장 키만 들고 간다(파일명은 콜백·로그 어디에도 없다 — ADR-008 §6). */
+    private record StoredFileRef(UUID attachmentId, String storageKey) {
+    }
+
+    /**
+     * 커밋 뒤 파일 삭제 — {@code afterCommit} 은 커밋이 성공했을 때만 불린다(롤백·결과 불명이면 불리지 않는다). 여기서 나는 예외는 잡는다:
+     * Spring 은 {@code afterCommit} 의 예외를 호출자에게 그대로 던지므로(트랜잭션은 이미 커밋됐는데 응답이 500 이 된다) 파일 삭제 실패가
+     * 응답을 바꾸지 않게 하고, 한 파일의 실패가 나머지 파일을 막지 않게 한다. DB 는 쓰지 않는다.
+     */
+    private final class DeleteFilesAfterCommit implements TransactionSynchronization {
+
+        private final List<StoredFileRef> files;
+
+        private DeleteFilesAfterCommit(List<StoredFileRef> files) {
+            this.files = List.copyOf(files);
+        }
+
+        @Override
+        public void afterCommit() {
+            for (StoredFileRef file : files) {
+                try {
+                    storage.delete(file.storageKey());
+                } catch (IOException | RuntimeException e) {
+                    log.warn("Failed to remove the stored file of deleted attachment {} (key {}) after commit — it stays"
+                            + " until the orphan cleanup (P2)", file.attachmentId(), file.storageKey(), e);
+                }
+            }
         }
     }
 }

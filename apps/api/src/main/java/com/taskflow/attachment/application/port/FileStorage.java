@@ -12,6 +12,8 @@ import java.io.InputStream;
  * <p>업로드 순서(D-073 — 파일 I/O 는 DB 트랜잭션 밖): {@link #stage}(저장소 안 임시 파일에 복사 + SHA-256) → 형식 판별(임시 파일을
  * 위치 지정으로 읽는다) → {@link #commit}(같은 파일 시스템 안 원자적 이동) → 메타데이터 트랜잭션. 트랜잭션이 실패하면 호출자가
  * {@link #delete} 로 옮긴 파일을 지우고, 어느 경우든 {@link StagedFile#close} 가 남은 임시 파일을 지운다.
+ *
+ * <p>삭제(D-078): 첨부의 소프트 삭제가 <b>커밋된 뒤</b> 호출자가 {@link #delete} 로 그 파일을 지운다(롤백되면 부르지 않는다).
  */
 public interface FileStorage {
 
@@ -24,7 +26,7 @@ public interface FileStorage {
     /** 임시 파일을 {@code storageKey} 위치로 원자적으로 옮긴다. 키 위치에 이미 파일이 있으면 실패한다(덮어쓰지 않는다). */
     void commit(StagedFile staged, String storageKey) throws IOException;
 
-    /** 키의 파일을 지운다 — 없으면 아무것도 하지 않는다. */
+    /** 키의 파일을 지운다 — 없으면 아무것도 하지 않는다(같은 키로 두 번 불러도 된다). */
     void delete(String storageKey) throws IOException;
 
     /** 키의 파일을 읽는다(호출자가 스트림을 닫는다). 없으면 {@link java.nio.file.NoSuchFileException}. */

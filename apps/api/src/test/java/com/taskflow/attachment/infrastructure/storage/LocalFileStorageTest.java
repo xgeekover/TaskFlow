@@ -149,6 +149,42 @@ class LocalFileStorageTest {
         assertThatThrownBy(() -> storage.open("ab/cd/missing")).isInstanceOf(NoSuchFileException.class);
     }
 
+    /**
+     * 연 파일은 그 뒤 키가 지워져도(커밋 뒤 첨부 삭제 — D-078) 끝까지 읽히고 크기도 연 파일의 것이다(POSIX — 지운 경로의 파일은 닫을 때까지
+     * 남는다). 이미 내려받기 시작한 사람은 온전한 내용을 받는다.
+     */
+    @Test
+    void anOpenedFileIsReadToTheEndEvenIfItsKeyIsDeletedMeanwhile() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("root"));
+        String key = StorageKeys.forAttachment(UUID.fromString("0192f1a0-5b7c-7e3a-9c41-3d2f8b6a1e23"));
+        byte[] content = "0123456789".getBytes(StandardCharsets.US_ASCII);
+        try (StagedFile staged = storage.stage(new ByteArrayInputStream(content), 100)) {
+            storage.commit(staged, key);
+        }
+
+        StoredFile opened = storage.open(key);
+        storage.delete(key);
+
+        assertThat(storage.root().resolve(key)).doesNotExist();
+        try (InputStream in = opened.content()) {
+            assertThat(opened.size()).isEqualTo(content.length);
+            assertThat(in.readAllBytes()).isEqualTo(content);
+        }
+    }
+
+    /** 지우기가 실패하는 모양(키 자리에 비어 있지 않은 디렉터리) — 예외로 알린다(호출자가 로그만 남긴다 — D-078). */
+    @Test
+    void deletingAKeyThatIsANonEmptyDirectoryFails() throws Exception {
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("root"));
+        String key = StorageKeys.forAttachment(UUID.fromString("0192f1a0-5b7c-7e3a-9c41-3d2f8b6a1e24"));
+        Path blocked = Files.createDirectories(storage.root().resolve(key));
+        Files.write(blocked.resolve("inside"), new byte[] {1});
+
+        assertThatThrownBy(() -> storage.delete(key)).isInstanceOf(IOException.class);
+        assertThat(blocked.resolve("inside")).exists();
+    }
+
     @Test
     void createdDirectoriesAndFilesAreOwnerOnlyOnPosix() throws Exception {
         assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));

@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystems;
@@ -118,11 +119,21 @@ public class LocalFileStorage implements FileStorage {
         Files.deleteIfExists(resolve(storageKey));
     }
 
+    /**
+     * 크기와 내용을 <b>연 파일 하나</b>에서 얻는다 — 연 뒤에 경로가 지워져도(커밋 뒤 첨부 삭제 — D-078) 그 내용을 끝까지 읽고 크기도 맞다
+     * (POSIX). 크기를 읽다 실패하면 연 채널을 닫고 던진다(새지 않게).
+     */
     @Override
     public StoredFile open(String storageKey) throws IOException {
         Path real = resolve(storageKey).toRealPath();
         requireInside(real);
-        return new StoredFile(Files.newInputStream(real), Files.size(real));
+        FileChannel channel = FileChannel.open(real, StandardOpenOption.READ);
+        try {
+            return new StoredFile(Channels.newInputStream(channel), channel.size());
+        } catch (IOException | RuntimeException e) {
+            channel.close();
+            throw e;
+        }
     }
 
     /**

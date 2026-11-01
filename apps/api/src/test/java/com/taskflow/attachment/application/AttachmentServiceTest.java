@@ -3,7 +3,9 @@ package com.taskflow.attachment.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,10 +17,12 @@ import com.taskflow.attachment.application.port.AttachmentRepository;
 import com.taskflow.attachment.application.port.FileStorage;
 import com.taskflow.attachment.domain.Attachment;
 import com.taskflow.attachment.domain.ByteSource;
+import com.taskflow.attachment.domain.StorageKeys;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.shared.application.AuditLogService;
+import com.taskflow.shared.application.RequestOrigin;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.support.api.AttachmentApi.Samples;
@@ -32,10 +36,16 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -45,14 +55,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 업로드 처리 단계의 경계 (D-073 — ADR-008 §3.3 확정): 파일 I/O(임시 복사·이동·정리)는 DB 트랜잭션 <b>밖</b>, 메타데이터·이력은 트랜잭션
  * <b>안</b>. 파일 단계가 실패하면 행이 없고(트랜잭션을 열지도 않는다), 트랜잭션이 실패하면 옮긴 파일을 지운다(롤백 뒤). 임시 파일은 어느
- * 경우든 닫힌다. 외부 경계(저장소·트랜잭션 관리자)는 기록하는 가짜, 다른 모듈의 API 는 Mockito.
+ * 경우든 닫힌다. 삭제(첨부 삭제·댓글 삭제 연쇄)의 파일은 소프트 삭제 트랜잭션이 <b>커밋된 뒤에만</b> 지운다(D-078 P6-S-01): 롤백되면
+ * 남고, 지우기가 실패해도 삭제는 성공한 채 로그(첨부 ID·키 — 파일명 없음)만 남는다. 외부 경계(저장소·트랜잭션 관리자)는 기록하는 가짜, 다른
+ * 모듈의 API 는 Mockito.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class AttachmentServiceTest {
 
     private static final UUID ACTOR = UUID.fromString("0192f1a0-0000-7000-8000-00000000a001");
     private static final UUID PROJECT = UUID.fromString("0192f1a0-0000-7000-8000-00000000b001");
     private static final UUID TASK = UUID.fromString("0192f1a0-0000-7000-8000-00000000c001");
     private static final UUID ATTACHMENT = UUID.fromString("0192f1a0-0000-7000-8000-00000000d0e1");
+    private static final UUID COMMENT = UUID.fromString("0192f1a0-0000-7000-8000-00000000f001");
+    private static final UUID SECOND = UUID.fromString("0192f1a0-0000-7000-8000-00000000d0e2");
+    /** 로그 카나리 — 파일명은 어떤 로그에도 남지 않는다(ADR-008 §6). */
+    private static final String FILE_NAME = "canary-비밀 보고서.pdf";
 
     private final RecordingTransactions transactionManager = new RecordingTransactions();
     private final RecordingStorage storage = new RecordingStorage();
@@ -60,11 +77,12 @@ class AttachmentServiceTest {
     private final AttachmentReader reader = mock(AttachmentReader.class);
     private final TaskAttachments tasks = mock(TaskAttachments.class);
     private final ProjectAccessService projectAccess = mock(ProjectAccessService.class);
+    private final AuditLogService audit = mock(AuditLogService.class);
     private AttachmentService service;
 
     @BeforeEach
     void setUp() {
-        service = new AttachmentService(repository, storage, reader, tasks, projectAccess, mock(AuditLogService.class),
+        service = new AttachmentService(repository, storage, reader, tasks, projectAccess, audit,
                 new TransactionTemplate(transactionManager), () -> ATTACHMENT,
                 Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults());
         when(reader.locateTask(ACTOR, TASK)).thenReturn(access(ProjectRole.MEMBER));
@@ -187,6 +205,130 @@ class AttachmentServiceTest {
         verify(tasks, never()).lockForAttachmentWrite(any(), any());
     }
 
+    // ── 삭제의 파일 — 커밋 뒤에만 (D-078 P6-S-01) ────────────────────────────────────────
+
+    @Test
+    void theDeletedAttachmentsFileIsRemovedOnlyAfterTheCommit() {
+        Attachment attachment = stubDeletion();
+
+        transactions().executeWithoutResult(status -> service.delete(ACTOR, ATTACHMENT, RequestOrigin.none()));
+
+        assertThat(storage.deleted).containsExactly(attachment.storageKey());
+        assertThat(transactionManager.events).as("트랜잭션 안에서는 지우지 않는다")
+                .containsSubsequence("begin", "commit-tx", "delete(tx=false)").doesNotContain("delete(tx=true)");
+    }
+
+    /** 소프트 삭제 뒤의 단계(감사)가 실패해 롤백되면 메타데이터가 되살아나므로 파일도 남는다 — 콜백이 걸린 뒤의 롤백이다. */
+    @Test
+    void aRollbackAfterTheSoftDeleteKeepsTheFile() {
+        stubDeletion();
+        doThrow(new IllegalStateException("감사 실패")).when(audit).record(any(), any());
+
+        assertThatThrownBy(() -> transactions().executeWithoutResult(
+                status -> service.delete(ACTOR, ATTACHMENT, RequestOrigin.none())))
+                .isInstanceOf(IllegalStateException.class).hasMessage("감사 실패");
+
+        verify(repository).softDelete(eq(ATTACHMENT), eq(ACTOR), any());
+        assertThat(storage.deleted).isEmpty();
+        assertThat(transactionManager.events).contains("rollback").doesNotContain("commit-tx");
+    }
+
+    /** 커밋 뒤 지우기가 실패해도 삭제는 성공이다(이미 커밋됐다 — 예외를 던지지 않는다). 로그에는 첨부 ID·키만, 파일명은 없다. */
+    @Test
+    void aFailingFileRemovalAfterTheCommitIsOnlyLogged(CapturedOutput output) {
+        Attachment attachment = stubDeletion();
+        storage.failingDeletes.add(attachment.storageKey());
+
+        transactions().executeWithoutResult(status -> service.delete(ACTOR, ATTACHMENT, RequestOrigin.none()));
+
+        assertThat(transactionManager.events).containsSubsequence("commit-tx", "delete(tx=false)");
+        assertThat(output.getAll()).contains(ATTACHMENT.toString()).contains(attachment.storageKey())
+                .doesNotContain(FILE_NAME).doesNotContain("canary");
+    }
+
+    /** 댓글 삭제 연쇄 — 지운 첨부 모두의 파일을 <b>바깥(호출자) 트랜잭션</b>이 커밋된 뒤 지운다(호출자의 다음 단계가 끝난 뒤). */
+    @Test
+    void theCommentCascadeRemovesEveryFileAfterTheCallersCommit() {
+        List<Attachment> deleted = stubCascade();
+
+        transactions().executeWithoutResult(status -> {
+            service.softDeleteByComment(ACTOR, TASK, COMMENT);
+            transactionManager.events.add("caller-continues"); // 댓글 삭제의 다음 단계(감사)
+        });
+
+        assertThat(storage.deleted).containsExactly(deleted.get(0).storageKey(), deleted.get(1).storageKey());
+        assertThat(transactionManager.events)
+                .containsSubsequence("begin", "caller-continues", "commit-tx", "delete(tx=false)", "delete(tx=false)")
+                .doesNotContain("delete(tx=true)");
+    }
+
+    /** 연쇄 뒤 단계(호출자의 감사 기록 등)가 실패하면 댓글·첨부 삭제가 함께 롤백되고 파일은 하나도 지우지 않는다. */
+    @Test
+    void whenTheCallerRollsBackAfterTheCascadeNoFileIsRemoved() {
+        stubCascade();
+
+        assertThatThrownBy(() -> transactions().executeWithoutResult(status -> {
+            service.softDeleteByComment(ACTOR, TASK, COMMENT);
+            throw new IllegalStateException("감사 실패");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(storage.deleted).isEmpty();
+        assertThat(transactionManager.events).contains("rollback").doesNotContain("commit-tx");
+    }
+
+    /** 한 파일의 실패가 나머지를 막지 않는다. */
+    @Test
+    void oneFileThatCannotBeRemovedDoesNotStopTheOthers(CapturedOutput output) {
+        List<Attachment> deleted = stubCascade();
+        storage.failingDeletes.add(deleted.get(0).storageKey());
+
+        transactions().executeWithoutResult(status -> service.softDeleteByComment(ACTOR, TASK, COMMENT));
+
+        assertThat(storage.deleted).containsExactly(deleted.get(1).storageKey());
+        assertThat(output.getAll()).contains(deleted.get(0).id().toString()).doesNotContain(FILE_NAME);
+    }
+
+    /** 트랜잭션 밖에서 불리면(설계 결함) 파일을 먼저 지우지 않고 실패한다 — 바로 지우면 뒤의 롤백이 파일을 되살릴 수 없다. */
+    @Test
+    void outsideATransactionFilesAreNeverRemovedEarly() {
+        stubCascade();
+
+        assertThatThrownBy(() -> service.softDeleteByComment(ACTOR, TASK, COMMENT))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(storage.deleted).isEmpty();
+    }
+
+    /** 단건 삭제의 준비 — 업로더 본인(프로젝트 쓰기 최소 VIEWER)이 지운다. */
+    private Attachment stubDeletion() {
+        Attachment attachment = attachment(ATTACHMENT, null);
+        when(reader.locate(ACTOR, ATTACHMENT)).thenReturn(new AttachmentReader.Located(attachment,
+                access(ProjectRole.MEMBER)));
+        when(projectAccess.requireWritable(ACTOR, PROJECT, ProjectRole.VIEWER)).thenReturn(access(ProjectRole.MEMBER));
+        when(repository.softDelete(eq(ATTACHMENT), eq(ACTOR), any())).thenAnswer(invocation -> {
+            transactionManager.events.add("softDelete(tx=" + transactionManager.active + ")");
+            return true;
+        });
+        return attachment;
+    }
+
+    /** 댓글 연쇄의 준비 — 그 댓글의 첨부 둘이 지워진다. */
+    private List<Attachment> stubCascade() {
+        List<Attachment> deleted = List.of(attachment(ATTACHMENT, COMMENT), attachment(SECOND, COMMENT));
+        when(tasks.projectIdOf(TASK)).thenReturn(Optional.of(PROJECT));
+        when(repository.softDeleteByComment(eq(TASK), eq(COMMENT), eq(ACTOR), any())).thenReturn(deleted);
+        return deleted;
+    }
+
+    private static Attachment attachment(UUID id, UUID commentId) {
+        return new Attachment(id, TASK, commentId, ACTOR, FILE_NAME, StorageKeys.forAttachment(id), "application/pdf", 3,
+                new byte[32], null, null, Instant.parse("2026-10-25T02:00:00Z"));
+    }
+
+    private TransactionTemplate transactions() {
+        return new TransactionTemplate(transactionManager);
+    }
+
     // ── 가짜 경계 ─────────────────────────────────────────────────────────────────
 
     private static UploadedFile upload(String name, byte[] content) {
@@ -240,6 +382,8 @@ class AttachmentServiceTest {
         MemoryStaged staged;
         String committedKey;
         final List<String> deleted = new ArrayList<>();
+        /** 지우려 하면 실패하는 키(디스크 오류 흉내 — 기록은 남기고 {@link IOException}). */
+        final Set<String> failingDeletes = new HashSet<>();
         boolean failCommit;
 
         @Override
@@ -261,8 +405,11 @@ class AttachmentServiceTest {
         }
 
         @Override
-        public void delete(String storageKey) {
+        public void delete(String storageKey) throws IOException {
             transactionManager.events.add("delete(tx=" + transactionManager.active + ")");
+            if (failingDeletes.contains(storageKey)) {
+                throw new IOException("지울 수 없다: " + storageKey);
+            }
             deleted.add(storageKey);
         }
 
