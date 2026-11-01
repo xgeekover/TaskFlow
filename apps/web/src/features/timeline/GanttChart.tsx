@@ -342,7 +342,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
       }
       focusTarget.current = { taskId: task.id, expectBar: true, since: Date.now() };
       setPendingIds((current) => new Set(current).add(task.id));
-      void mutateAsync({ task, ...dates, optimistic: true })
+      void mutateAsync({ task, ...dates, optimistic: true, onAnswered: done })
         .then(
           (saved) => notifySuccess(t('result.saved', { title: saved.title, range: rangeText(saved.startDate, saved.dueDate) })),
           (error: unknown) => notifyError(failureText(task.title, error, true)),

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
-import { installFakeApi, json, problem } from '../../support/fake-api';
+import { type FakeApi, installFakeApi, json, problem } from '../../support/fake-api';
 import { MILESTONE_IDS, milestone } from '../../support/fake-milestones';
 import { dependencyEdge, type FakeTimeline, installTimeline, timelineTask } from '../../support/fake-timeline';
 import {
@@ -77,6 +77,19 @@ function bar(title: string) {
 
 function leftOf(element: HTMLElement): number {
   return Number.parseFloat(element.style.left);
+}
+
+/** Holds every timeline reload from now on until the returned function is called (to see the screen before it). */
+function holdReloads(api: FakeApi, server: FakeTimeline): () => void {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  api.on('GET', '/projects/:projectId/timeline', async () => {
+    await gate;
+    return json(server.response());
+  });
+  return release;
 }
 
 function drag(element: HTMLElement, dx: number, { from = 300, pointerId = 1 }: { from?: number; pointerId?: number } = {}) {
@@ -303,9 +316,15 @@ describe('project timeline (SCR-11)', () => {
     server.bump('A');
     const before = leftOf(bar('업무 A'));
     const loads = api.callsTo('GET', '/projects/:projectId/timeline').length;
+    const release = holdReloads(api, server);
 
     drag(bar('업무 A'), 2 * DAY);
 
+    // Back where it was as soon as the server refused — not only once the timeline has been loaded again.
+    await waitFor(() => expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(1));
+    await waitFor(() => expect(leftOf(bar('업무 A'))).toBe(before));
+    expect(bar('업무 A')).toHaveAttribute('data-start', '2026-11-03');
+    release();
     expect(
       await screen.findByText(
         "다른 곳에서 먼저 변경되었습니다. 최신 내용을 확인한 뒤 다시 시도해 주세요. '업무 A' 막대를 원래 자리로 되돌렸습니다. 최신 일정을 다시 불러왔습니다.",
@@ -317,11 +336,15 @@ describe('project timeline (SCR-11)', () => {
   });
 
   it('puts the bar back with the reason on 422 INVALID_SCHEDULE and on 403', async () => {
-    const { api } = await openTimeline();
+    const { api, server } = await openTimeline();
     const before = leftOf(bar('업무 A'));
     api.on('PATCH', '/tasks/:taskId/schedule', problem(422, 'INVALID_SCHEDULE'));
+    const release = holdReloads(api, server);
 
     drag(bar('업무 A'), DAY);
+    await waitFor(() => expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(1));
+    await waitFor(() => expect(leftOf(bar('업무 A'))).toBe(before));
+    release();
     expect(
       await screen.findByText("시작일은 마감일보다 늦을 수 없습니다. '업무 A' 막대를 원래 자리로 되돌렸습니다."),
     ).toBeInTheDocument();

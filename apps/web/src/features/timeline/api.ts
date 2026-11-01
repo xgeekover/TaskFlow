@@ -48,6 +48,12 @@ export interface ScheduleChange {
    * open until the answer instead, so it changes nothing before then.
    */
   optimistic: boolean;
+  /**
+   * Runs as soon as the server has answered and the cached timeline shows the outcome — the saved dates, or the bar
+   * back where it was — before the views are reloaded. A drag drops its preview here, so a refused bar goes back at
+   * once instead of after the reload.
+   */
+  onAnswered?: () => void;
 }
 
 /** Schedule changes of one project in flight: the chart waits for them, and the last to finish refreshes the views. */
@@ -94,7 +100,7 @@ export function useChangeSchedule(projectId: string, params: TimelineParams) {
       }
       return { before };
     },
-    onError: (error, { task }, context) => {
+    onError: (error, { task, onAnswered }, context) => {
       const before = context?.before;
       const current = queryClient.getQueryData(queryKey);
       if (before && current) {
@@ -104,6 +110,7 @@ export function useChangeSchedule(projectId: string, params: TimelineParams) {
           withTask(current, task.id, { startDate: before.startDate, dueDate: before.dueDate, version: before.version }),
         );
       }
+      onAnswered?.();
       if (
         isApiError(error, 'ACCESS_DENIED') ||
         isApiError(error, 'PROJECT_ARCHIVED') ||
@@ -113,13 +120,14 @@ export function useChangeSchedule(projectId: string, params: TimelineParams) {
         void refreshProject(queryClient, projectId);
       }
     },
-    onSuccess: (saved) => {
+    onSuccess: (saved, { onAnswered }) => {
       queryClient.setQueryData(queryKey, (current) =>
         current
           ? withTask(current, saved.id, { startDate: saved.startDate, dueDate: saved.dueDate, version: saved.version })
           : current,
       );
       queryClient.setQueryData(taskKeys.detail(saved.id), saved);
+      onAnswered?.();
     },
     onSettled: async (saved, _error, { task }) => {
       // A change that finished at the same moment first leaves the "in flight" count (it completes in this task), so

@@ -184,7 +184,7 @@ export const GanttRow = memo(function GanttRow({
       setPreview(null);
       return;
     }
-    // The preview stays until the answer: the chart moves the bar in its data at once, or puts it back.
+    // The preview stays until the server answers; by then the chart's data shows the bar saved or put back.
     setPreview({ start: current.start, due: current.due, dragging: false });
     onCommit(row, current.start, current.due, () => setPreview(null));
   };
