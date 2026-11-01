@@ -85,7 +85,7 @@
 
 ### 3.1 백엔드 통합 — Testcontainers MariaDB 싱글턴 (D-030)
 
-구현은 P1-T01 (backend-engineer) 소유다. 이름은 **실제 코드가 정본**이다 — P1-T01 이 만든 것 (확인함): 통합 베이스 `com.taskflow.support.IntegrationTest` (추상, `@SpringBootTest` + `@AutoConfigureMockMvc`), 싱글턴 컨테이너 `support.MariaDbTestContainer`, CSRF 헬퍼 `support.web.SpaCsrf` (쿠키 + 헤더). 아직 없는 지원 클래스 (`TestApi`·`Fixtures`·`ProblemAssertions`·`HttpIntegrationTestBase` 등) 는 권장 이름이며, 만들 때 이름이 달라지면 이 문서를 실제에 맞춘다. `apps/api/build.gradle` 의 `test` 태스크는 `useJUnitPlatform()` + 계약·MariaDB 설정 경로 시스템 속성 + `user.timezone=Asia/Seoul` (G-04 중 시간대 — 적용됨, `support.TestJvmDefaultTimeZoneTest` 가 지킨다) 을 갖는다. 성능 태그 분리·`perfTest` (G-04 나머지) 는 첫 성능 테스트 (Phase 5) 와 함께 넣는다.
+구현은 P1-T01 (backend-engineer) 소유다. 이름은 **실제 코드가 정본**이다 — P1-T01 이 만든 것 (확인함): 통합 베이스 `com.taskflow.support.IntegrationTest` (추상, `@SpringBootTest` + `@AutoConfigureMockMvc`), 싱글턴 컨테이너 `support.MariaDbTestContainer`, CSRF 헬퍼 `support.web.SpaCsrf` (쿠키 + 헤더). 아직 없는 지원 클래스 (`TestApi`·`Fixtures`·`ProblemAssertions`·`HttpIntegrationTestBase` 등) 는 권장 이름이며, 만들 때 이름이 달라지면 이 문서를 실제에 맞춘다. `apps/api/build.gradle` 의 `test` 태스크는 `useJUnitPlatform()` + 계약·MariaDB 설정 경로 시스템 속성 + `user.timezone=Asia/Seoul` (G-04 중 시간대 — 적용됨, `support.TestJvmDefaultTimeZoneTest` 가 지킨다) 을 갖는다. 성능 태그 분리·`perfTest` (G-04 나머지) 는 **적용됨** (P5-T07 — 공통 JVM 설정은 `tasks.withType(Test).configureEach`, `test` 는 `excludeTags 'performance'`, `perfTest` 는 `includeTags 'performance'`, §12).
 
 | # | 요구 | 이유 |
 |---|---|---|
@@ -231,7 +231,7 @@ E2E 자동 감시 (위반하면 그 테스트가 실패한다):
 | 마이그레이션 | `com.taskflow.migration` | `<범위>MigrationTest` | 컨테이너 안 새 DB | database-engineer |
 | 아키텍처 | `com.taskflow.architecture` | **`ArchitectureRulesTest`** 하나 (D-047 — 규칙 번호 AR-01 ~ AR-15 는 ADR-002, §9) — 구현됨 (P1-T06, `@ArchTest` 19개) | 없음 | backend-engineer (P1-T01·P1-T06) |
 | 계약 | `com.taskflow.contract` | 구현됨: `ContractDriftTest` (게이트 ①②④), `ContractDriftGateTest` (판정 로직), `ContractSecurityCrossCheckTest` (P-18 — P1-T06), `ProblemContractConformanceTest` (Problem 응답 ⊆ 계약 스키마 — P1-T06), 지원 `OpenApiContract`·`ImplementedEndpoints`·`ProblemContract`. 추가 예정: `<검사>ContractTest` (§7) | `IntegrationTest` | backend-engineer, 규칙은 §7 |
-| 성능 | `com.taskflow.performance` | `<대상>PerformanceTest` + `@Tag("performance")` | `HttpIntegrationTestBase` | qa-engineer (Phase 5·7) |
+| 성능 | `com.taskflow.performance` | `<대상>PerformanceTest` + `@Tag("performance")` — 있음: `BoardTimelinePerformanceTest`, `DependencyAddPerformanceTest` (P5-T07) | `performance.PerformanceTestBase` (`support.IntegrationTest` 상속 + RANDOM_PORT — 측정은 JDK `HttpClient` 의 `HttpBrowser`, 시드는 `PerformanceSeed`, 기록은 `PerformanceReport`) | qa-engineer (Phase 5·7) |
 | 테스트 지원 | `com.taskflow.support` | 있음: `IntegrationTest`, `MariaDbTestContainer`, `TestcontainersConfiguration`, `web.SpaCsrf`, `web.TestSupportController` (`test-support` 프로필 전용 — §2.3), `api.TestApi`(계약 응답 검증·오류 코드 관측 — P2-T01), `contract.ContractValidator`, `mail.RecordingEmailSender`, `FailureTrigger`(E-17 — 그 테스트의 고유 ID 에만 반응하는 `SIGNAL SQLSTATE '45000'` 트리거와 카나리 메시지, 닫으면 트리거 삭제, 500 본문 비노출 단언 V-09 — P3-FIX-B2), `SqlStatementCounter`(E-19 — 측정 스레드가 실행한 SQL 문장을 세는 `DataSource` 래퍼, 공용 구성 `IntegrationTestBoundaries` 가 등록 (E-7), 자기 검증 `SqlStatementCounterTest` — P3-FIX-B2), `LockWaits`(결정적 동시성 테스트의 잠금 대기 관찰 — `information_schema.INNODB_TRX` 의 LOCK WAIT 수, 조회 간격 200ms (InnoDB 캐시 100ms 보다 길게) — P3-FIX-B1, D-059) (`SessionProbeFilter` 는 P2-T01 에서 삭제). 예정: `HttpIntegrationTestBase`, `Fixtures`, `ProblemAssertions`, `TestClocks` | — | backend-engineer, qa 기여 |
 
 - 운영 코드용 ArchUnit 규칙은 테스트 클래스를 가져오지 않는다 (`ImportOption.DoNotIncludeTests`) — 모듈 루트 패키지에 있는 통합 테스트가 계층 규칙에 걸리지 않게.
@@ -993,7 +993,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 
 - **측정 사용자 배치 (이 문서의 추가 조건)**: 측정 사용자는 TEAM 워크스페이스 2개 + 개인 1개에 속하고 프로젝트 약 12개 (Task 약 5,000) 에 접근한다. 나머지 약 15,000 Task 는 그 사용자에게 **보이지 않는 소음**이다 — 접근 필터가 SQL 앞단에서 걸리지 않으면 소음이 응답 시간과 결과에 드러난다 (D-013). 분포: NOT_STARTED·IN_PROGRESS 50%, DONE 35%, CANCELLED 5%, 보관 10%. 미완료 중 지연 10%, 임박 5%. 측정 사용자 담당 20%, 하위 Task 10%.
 - **시드**: 생성기는 `database/seed/` (NFR-121, database-engineer 소유) — 고정 시드로 결정적이고, DB 제약 (복합 FK 포함) 을 모두 통과해야 한다 (통과하지 못하면 시드 결함). 성능 테스트는 같은 컨테이너 안의 **새 데이터베이스**에 마이그레이션을 적용하고 시드를 적재한 뒤 측정한다 (형식은 database-engineer 가 정하고, `perfTest` 가 실행할 수 있어야 한다). 시드 소요 시간도 기록한다.
-- **측정 (NFR-122 방식)**: `HttpIntegrationTestBase` (실제 HTTP) + JDK `HttpClient`, 측정 사용자 세션, 오퍼레이션마다 예열 후 **순차 200회**, p50·p95·최대 기록.
+- **측정 (NFR-122 방식)**: 실제 HTTP + JDK `HttpClient`, 측정 사용자 세션, 오퍼레이션마다 예열 후 **순차 200회**, p50·p95·최대 기록. 구현 (P5-T07): 기반 `performance.PerformanceTestBase` (`support.IntegrationTest` 상속 + `@SpringBootTest(webEnvironment = RANDOM_PORT)` — 같은 싱글턴 MariaDB·정본 cnf·경계 가짜, support 의 `HttpIntegrationTestBase` 는 아직 없어 성능 패키지 안에 둠), 브라우저 `performance.HttpBrowser` (실제 `GET /auth/csrf` → `POST /auth/login`, 쿠키 + `X-XSRF-TOKEN` — 인증·CSRF 우회 없음), 시간 = 요청 직전 → 응답 본문 마지막 바이트, 백분위 = 최근접 순위 (보간 없음). Given 의 사용자·워크스페이스·프로젝트·마일스톤은 `TestApi` (MockMvc — 행위자마다 고유 원격 주소, DI-7), 대량 Task·간선·연결은 SQL 배치 (`performance.PerformanceSeed` — 앱이 만들 수 있는 값만, 시드 뒤 `ANALYZE TABLE`). 측정마다 시작 시각·1분 load 를 앞뒤로 남기고, 1분 load 가 4 를 넘으면 최대 60초 (실행 전체 5분) 기다린 뒤 잰다. 응답마다 내용 (개수·`truncated`·간선·경고·마일스톤 집계·타임라인 순서) 을 시드에서 계산한 기대값과 맞춰 본다 — 틀린 응답을 잰 수치가 아니게.
 
 | 대상 | 기준 (p95) | Phase |
 |---|---|---|
@@ -1005,7 +1005,30 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 
 - **N+1 (NFR-124)**: 결과 20행·100행 요청의 SQL 실행 수가 같다 (E-19 카운터). 기계와 무관한 결정적 검사라 **일반 통합 테스트로 Phase 3 ~ 7 게이트에 넣는다** — 목록·집계 오퍼레이션이 생길 때마다 (계약 `listTasks` 설명: "항목마다 담당자·상태·마일스톤·활성 필드 값이 들어 있어 N+1 호출이 필요 없다").
 - **EXPLAIN**: 대시보드·목록 SQL 의 `EXPLAIN` 을 기록해 `tasks` 전체 스캔 (`type=ALL`) 여부를 본다.
-- **실행**: `@Tag("performance")` — 기본 `./gradlew test` 에서 빼고 별도 태스크 `./gradlew perfTest` 로 돌린다 (P-14) [미검증·P5]. 수치는 기계에 따라 달라지므로 CI 게이트가 아니라 Phase 5·7·8 게이트의 **기록된 확인**이다: 수치·하드웨어·Docker 자원 (CPU 10 / RAM 8GB)·실행 시각을 `current-status.md` 에 남기고, 기준 미달은 결함으로 기록한다.
+- **실행**: `@Tag("performance")` — 기본 `./gradlew test` 에서 빼고 별도 태스크 `./gradlew perfTest` 로 돌린다 (P-14) — **검증됨 (P5-T07, 2026-11-01)**: `build.gradle` 의 `tasks.withType(Test).configureEach` 가 두 태스크에 같은 JVM 설정 (Mockito 에이전트·계약/MariaDB cnf 경로 시스템 속성·`user.timezone=Asia/Seoul`·정본 파일 입력) 을 주고, `test` 는 `excludeTags 'performance'`, `perfTest` (`Test` 형식, `verification` 그룹) 는 `includeTags 'performance'` 만. `perfTest` 는 `build`·`check` 에 들어가지 않고 매번 다시 잰다 (`upToDateWhen { false }`). `./gradlew clean build` 의 테스트 수는 성능 테스트를 넣기 전과 같다 (1,471 / 138 스위트). 기록은 `apps/api/build/reports/performance/<클래스>.md` (환경 → 시드 → 측정 표 → 메모) 와 JUnit XML 의 system-out (`PERF| ` 줄). 수치는 기계에 따라 달라지므로 CI 게이트가 아니라 Phase 5·7·8 게이트의 **기록된 확인**이다: 수치·하드웨어·Docker 자원 (CPU 10 / RAM 8GB)·실행 시각을 `current-status.md` 에 남기고, 기준 미달은 결함으로 기록한다.
+- **Phase 5 실행 결과 (P5-T07, 2026-11-01 — worktree, 기준 `2faffe1` = P5-FIX-B1 포함)**: Apple M4 (논리 10코어)·RAM 16 GiB·macOS 27.2, JVM 21.0.11 (힙 최대 512 MiB — `test` 와 같은 기본값), Docker Desktop 29.5.2 (CPU 10·메모리 7.75 GiB), MariaDB 12.3.3 (`innodb_buffer_pool_size` 128 MiB 기본·`eq_range_index_dive_limit` 200·`innodb_stats_method` nulls_equal). 연속 2회 (A 19:52~19:53 · B 19:54~19:55 KST), 각 8 테스트 통과, 약 1분 40초 (시드 2.4 s — tasks 33,722 · task_dependencies 102,074 · milestone_tasks 2,400 행). 1분 load 2.6~4.1 (B 에서 한 번 4.07 → 5초 대기 후 3.74). 같은 컴퓨터에서 다른 작업자의 빌드가 돌던 중이다. 최종 코드 확인 실행 C (20:04~20:06 — 쓰지 않는 필드 정리 뒤, 동작 같음): 8 통과, 판정 p95 board 34.4·timeline 48.0 ms, 의존성 추가 최악 p95 118.1 ms — A·B 와 같은 범위.
+
+  | 시나리오 (`BoardTimelinePerformanceTest`) | 오퍼레이션 | 회수 (워밍업+측정) | p50 ms (A) | p95 ms (A / B) | 최대 ms (A / B) | 응답 | 판정 |
+  |---|---|---|---|---|---|---|---|
+  | 활성 2,000 대표 (상태 600/511/778/111 · 담당자 7명 + 미배정 16% · 우선순위 5종 · 일정 둘 다 65%·한쪽 15%·없음 20% · 하위 200 · 보관 222 · 의존성 1,290 (어긋남 403) · 활성 마일스톤 8 + 보관 1) | `getBoard` | 20+200 | 26.4 | **28.7 / 33.2** | 33.8 / 36.1 | 1.88 MB | **통과** (< 1,000) |
+  | 〃 | `getTimeline` | 20+200 | 43.8 | **46.2 / 47.7** | 49.9 / 58.2 | 2.21 MB | **통과** (< 1,000) |
+  | 활성 2,500 (L-11 — 카드 1,000/700/300/0, 열 `taskCount` 1,000/700/600/200, `truncated=true`) | `getBoard` | 5+30 | 24.4 | 28.7 / 26.8 | 32.7 / 32.2 | 1.80 MB | 기록 (Phase 7 판정 — 같은 기준이면 충족) |
+  | 〃 (Task 2,000 + `truncated=true`) | `getTimeline` | 5+30 | 32.6 | 35.8 / 38.2 | 40.1 / 38.5 | 2.07 MB | 기록 (〃) |
+  | 활성 20,000 (P5-S-05 회귀 — 수정 전 약 50 s) | `getBoard` | 5+30 | 52.3 | 56.9 / 57.1 | 57.9 / 58.9 | 1.77 MB | 기록 |
+  | 〃 | `getTimeline` | 5+30 | 50.1 | 54.4 / 60.4 | 58.8 / 60.5 | 1.78 MB | 기록 |
+  | 〃 | `listTasks` size 20 · size 100 · 담당자 필터 + `sort=dueDate,asc` size 100 | 5+30 | 30.6 · 32.6 · 22.0 | 32.1 / 32.0 · 35.4 / 33.8 · 25.2 / 23.4 | 32.7 / 32.1 · 35.7 / 34.9 · 25.7 / 23.9 | 18 · 91 · 93 kB | 기록 (NFR-122 판정은 Phase 7) |
+  | 간선 98,725 (Task 2,000 × 앞 이웃 50 — P5-S-04) | `getTimeline` (간선 5,000·경고 5,000·`truncated=true`) | 5+30 | 100.1 | 104.2 / 112.7 | 105.2 / 113.4 | **3.56 MB** | 기록 (수정 전 1,001 ms·40.8 MB) |
+  | 〃 | `getBoard` | 5+30 | 22.3 | 25.5 / 24.4 | 27.0 / 25.0 | 1.57 MB | 기록 |
+  | 연결 Task 1,000 마일스톤 (+ 마일스톤 4개 × 100, 활성 2,000) | `listTasks?milestoneId` size 20 · size 100 | 5+30 | 15.5 · 17.5 | 17.1 / 15.1 · 20.0 / 20.9 | 17.3 / 15.3 · 20.0 / 21.1 | 20 · 100 kB | 기록 (`totalElements` 1,000) |
+  | 〃 | `getBoard?milestoneId` | 5+30 | 25.4 | 27.7 / 28.0 | 29.9 / 28.6 | 0.98 MB | 기록 (카드·`taskCount` 합 1,000) |
+  | 〃 | `listMilestones` | 5+30 | 14.0 | 16.0 / 14.3 | 18.3 / 15.3 | 2.4 kB | 기록 (큰 마일스톤 `taskCounts.total` 1,000) |
+  | 〃 | `getTimeline` · `getTimeline?milestoneId` | 5+30 | 40.8 · 33.3 | 44.3 / 41.7 · 38.4 / 34.0 | 46.0 / 43.6 · 39.9 / 37.7 | 2.06 · 1.02 MB | 기록 (마일스톤 5개·`taskCounts.total` 1,000) |
+
+  - 시드 (Phase 5 — `database/seed/` 생성기는 Phase 7): 측정 사용자는 측정 프로젝트 5개의 MEMBER, 다른 워크스페이스의 소음 프로젝트 (Task 5,000, 보관 500 — 측정 사용자 비구성원) 가 같은 테이블에 있다. 활성 20,000 은 B1 측정처럼 하위 Task 없음 (부모 없는 행이 대부분이라 하위 Task 인덱스 통계가 뭉개지는 조건 — D-069·D-071).
+  - **의존성 추가 (`DependencyAddPerformanceTest`, 실제 HTTP, 워밍업 3 + 순차 20, p50 / p95 ms — A·B 비슷)**: 밀집 그래프 (간선 98,725 + 가는 사슬 99) 에서 일반 (새 → 새) 4.8~6.9 / 5.3~9.6, 최악 (새 → t5 — 도달 1,994·깊이 40 → 단계 32 문장 + 전체 읽기) 111.5~113.1 / 116.0~117.3, 가는 사슬 (깊이 99) 65.4~65.9 / 67.8~68.4, 순환 거부 t1999 → t0 113.6~114.5 / 116.8~116.9. **문턱 전후** (순환 거부, 밀집): 31단계 57.7~58.5 · 32단계 59.4~59.7 · **33단계 113.0~114.2** — 문턱을 한 단계 넘으면 전체 읽기 (간선 약 9.9만 행, 약 57 ms) 가 붙는다. 사슬 3,000 (작은 프로젝트) 새 → c0 11.8~12.4 / 15.6~16.2, 순환 거부 10.9~11.2. 사슬 길이 8 ~ 128 (간선 408 프로젝트) 새 → 머리 5.5~8.0 / 6.4~12.6 (문턱 전후 차이 1 ms 안).
+  - **순환 판정 문턱 모의** (서비스 밖 — 같은 포트 문장 `successorsOf`·`edgesOf` + `DependencyGraph.wouldCreateCycle`, 문턱만 바꿈, 트랜잭션·잠금 밖, p50 ms): 단계 한 번의 값은 폭 1 (사슬) 약 0.12 ms·폭 50 (밀집) 약 1.6 ms, 전체 읽기는 간선 9.9만 행 55~59 ms·할당 37~39 MiB (간선 3,000 행 2.7~2.8 ms, 약 640 행 0.6~0.7 ms). 밀집 최악 (깊이 40): 문턱 0 = 57~58 · 8 = 68 · 16 = 80 · **32 (현재) = 107~110 (38.5 MiB)** · 64 이상 = 66~69 (1.6 MiB). 밀집 깊이 33 순환: 32 = 108~110 · 64 = 54~55. 큰 프로젝트 안 가는 사슬 100: 32 = 60 · 64 = 64 · 128 = 11~14. 작은 프로젝트 사슬 3,000: 0 = 2.7 · 32 = 7.7 · 64 = 10.6~11.0 · 128 = 18 · 무제한 = 364 (문장 3,000). 사슬 128 (간선 640 프로젝트): 32 = 4.5~4.8 · 64 = 8.3~8.4 · 128 = 14.5~15.3.
+  - **문턱 조정 권고 (코드는 바꾸지 않았다 — 소유: backend)**: 측정한 모든 경우가 HTTP p95 121 ms 이하라 기준 문제는 아니다. 조정한다면 **64** 가 수치상 낫다 — 밀집 그래프의 깊이 32~63 구간에서 판정이 약 108~110 → 54~69 ms (약 −40~50%)·할당 38 MiB → 1.3~1.6 MiB (모의 값 — 64 는 HTTP 로 재지 않았다), 대가는 깊고 가는 사슬에서 +3~4 ms (사슬 3,000: 7.7 → 11 ms, 사슬 128: 4.6 → 8.4 ms). 128 은 큰 프로젝트의 가는 사슬 (60 → 12 ms) 에 더 좋지만 작은 프로젝트의 깊은 사슬에서 +10 ms. 근본 비용은 "전체 읽기" 가 프로젝트 간선 수에 비례 (9.9만 → 57 ms·38 MiB — 간선에는 데이터 상한이 없다, D-069) 한다는 점이고, 밀집 그래프에서는 단계 조회만으로도 비슷한 시간에 메모리는 약 1/25 이다.
+  - 함께 본 위험: 응답 압축이 없다 (API·deploy 설정에 `server.compression` 없음) — 활성 2,000 보드 1.88 MB·타임라인 2.21 MB·밀집 타임라인 3.56 MB 가 그대로 전송된다. 로컬 측정 (NFR-123 의 조건) 에는 영향이 없지만 실제 네트워크에서는 전송 시간이 지배할 수 있다 → Phase 8 배포 준비에서 판단 (devops·backend). 화면 렌더링 (카드 2,000 장 — D-068 jsdom 3.1~3.2 s) 은 이 측정의 범위 밖 (미검증).
 
 ## 13. 단계별 품질 게이트
 
@@ -1132,7 +1155,7 @@ cd apps/web && npm run e2e                                             # [미검
 cd apps/web && npm run e2e                                             # 검증됨 (P5-T05) — ko 전체 + en 프로젝트의 @en 흐름, 25 테스트
 cd apps/web && npm run e2e -- --project=en                             # @en 흐름만 다시 볼 때 (같은 설정의 일부)
 cd apps/web && npm run e2e:preview                                     # 검증됨 (P5-T05) — preview 모드: 빌드 → vite preview 4175 → E2E API 8091 (§3.4)
-cd apps/api && ./gradlew perfTest                                      # [미검증·P5] NFR-123 기록 (P-14) — CI 게이트 아님 (P5-T07)
+cd apps/api && ./gradlew perfTest                                      # 검증됨 (P5-T07) — NFR-123 판정 + 기록, 8 테스트 약 1분 40초 (compose DB 불필요 — Testcontainers), 기록 build/reports/performance/*.md. CI 게이트 아님 (P-14)
 ```
 
 - 리스트 (`listTasks` 완성): 필터 AND·같은 필터 반복은 OR (`unassigned=true` 는 담당자 필터와 OR — AC-091), 정렬 허용 목록 (밖이면 400 `VALIDATION_FAILED`), 정렬 마지막 키 `id` (D-048 A-22), 페이지 응답 형태 (D-011), `size` 상한 (V-01), 하위 Task 평평하게 포함, 필터·정렬이 URL 에 유지 (프런트).
@@ -1147,7 +1170,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
   - 보관된 마일스톤 수정·연결 → 409 `MILESTONE_ARCHIVED` (해제는 허용), 보관된 Task → 409 `TASK_ARCHIVED`, 다른 프로젝트·없는 Task → 422 `TASK_NOT_IN_PROJECT`, 목록 안 중복 400, 연결 안 된 Task 해제 → 404, `taskCounts.progress` (TS-07). 연결·해제는 `version` 을 받지 않는다 (증분 연산).
   - 동시성: 같은 Task 를 서로 다른 마일스톤 둘에 동시에 연결 (배리어, 20회) → 매회 하나만 200, 다른 하나 409 `TASK_ALREADY_IN_MILESTONE` (DB `UNIQUE(task_id)` 경쟁이 500 이 되지 않는다 — NFR-043).
 - **뷰 일관성** `task.TaskViewConsistencyIntegrationTest`: 같은 시드에서 `listTasks` (전 페이지) 의 비보관 Task ID 집합 = `getBoard` 열의 합집합 = `getTimeline` 항목 (일정 없는 Task 포함), Task 별 상태·날짜 동일, 보관 Task 는 셋 다 제외 (TS-12).
-- N+1: 리스트·보드·타임라인 (E-19, NFR-124). 성능: NFR-123 기록 (§12).
+- N+1: 리스트·보드·타임라인 (E-19, NFR-124). 성능: NFR-123 기록 (§12) — **P5-T07 결과 (2026-11-01, 연속 2회)**: `performance.BoardTimelinePerformanceTest` 의 판정 시나리오 (활성 2,000 대표 프로젝트, 워밍업 20 + 순차 200) 가 `getBoard` p95 28.7 / 33.2 ms·`getTimeline` p95 46.2 / 47.7 ms 로 **통과** (< 1,000 ms). 기록 시나리오 (활성 2,500·20,000, 간선 98,725, 연결 1,000 마일스톤) 와 `performance.DependencyAddPerformanceTest` (의존성 추가·순환 판정 문턱 모의) 의 수치·환경·문턱 권고는 §12 "Phase 5 실행 결과". 기본 `./gradlew clean build` 는 성능 테스트 없이 1,471 테스트 (넣기 전과 같음). 가드 깨뜨려 보기: 판정 기준을 1 ms 로 → 두 단언 모두 빨강 (p95 34.08·46.53 ms) → 원복 (sha1 일치, `GUARD-BREAK` 0).
 - 보안: M-13 ~ M-14, M-34 ~ M-38 (클래스는 §6.9 — `Phase5*SecurityTest` 5개).
 - 프런트 RTL: 리스트 (URL 상태), 칸반 키보드 대안 (K-3), 간트 키보드 대안 (K-4, ADR-009 확정 후), 즉시 반영 동작 실패 시 원위치 + 안내 (FR-348), 지연·임박 라벨 (FR-262), `truncated=true` 일 때 "일부만 표시" 안내, 마일스톤 연결 409 를 받으면 해제→연결을 한 번에 안내 (D-047).
 - E2E-07·08·09 신규 (D-047) + 누적 회귀 (E2E-00 ~ 06, 12) — ko 전체 + `@en` 흐름, preview 모드 1회. 접근성 자동 점검 (axe) 을 이때 E2E 에 연결한다 (§11).
@@ -1311,7 +1334,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | P-11 | `@axe-core/playwright` 4.14.0 (MPL-2.0) 테스트 전용 도입 | 수락 (D-045), D-002 표 추가 (D-047) | §2.1, §11 (Phase 5 연결) · frontend |
 | P-12 | 추적성 태그 (`@Tag("TS-nn")`·`@Tag("AC-nnn")`, Playwright `@E2E-nn`) + Phase 8 추적성 점검 | 수락 (D-045) | §4.1, §13.9 · 전 작업자 |
 | P-13 | CI 에서 기존 마이그레이션 파일 변경 감지 | 수락 (D-045) | §8 · devops |
-| P-14 | 성능 테스트 태그 `performance` + 별도 태스크 `./gradlew perfTest` | 수락 (D-045) — 첫 성능 테스트 (Phase 5) 와 함께 `build.gradle` 에 넣는다 (G-04 나머지) | §12 · backend (build), qa |
+| P-14 | 성능 테스트 태그 `performance` + 별도 태스크 `./gradlew perfTest` | 수락 (D-045) — **적용됨** (P5-T07, `build.gradle` — G-04 나머지) | §12 · backend (build), qa |
 | P-15 | D-002 표에 `@testing-library/dom` 10.4.2 추가 | 반영됨 (D-002 프런트 버전 보정) | §2.1 · Queen |
 | P-16 | 응답 스키마 검증 도구 networknt `json-schema-validator` 3.0.8 | 수락 (D-045), D-002 추가·**Phase 2** 도입 (D-047) | §7 · backend |
 | P-17 | `archunit-junit5` 1.5.1 ↔ JUnit 6 호환 실측 | **해소** (D-045 — P1-T01 빌드에서 실제 실행) | §9 · backend |
@@ -1327,7 +1350,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | G-01 | `apps/web/playwright.config.ts` (frontend) | **적용됨** (Queen, 2026-10-25 — 가드 깨뜨려 보기 확인): `retries: 0`, `trace: 'retain-on-failure'`, `baseURL = E2E_BASE_URL ?? 'http://localhost:5173'`, 프로젝트 `ko`·`en` (en 은 `grep: /@en\b/`) | CI `failOnFlakyTests`, `screenshot`·`video`, `timezoneId: 'Asia/Seoul'` (Phase 3 전), API `webServer` (Phase 2 첫 E2E 전), Phase 8 `firefox-smoke`·`webkit-smoke` (§3.4) |
 | G-02 | `apps/web/vite.config.ts`·`tests/app/test-location.test.ts` (frontend) | **적용됨**: Vitest 는 `tests/**` 만 수집하고, `src/` 안의 테스트 파일은 가드 테스트가 실패시킨다 | — |
 | G-03 | `apps/web/tests/i18n/keys.test.ts` (frontend) | **적용됨**: 복수형 접미사를 기본 키로 정규화해 비교 + 언어별 복수 범주 검사 (§10 I-1) | — |
-| G-04 | `apps/api/build.gradle` (backend) | 시간대 **적용됨** (P1-T06): test 태스크의 `user.timezone=Asia/Seoul` (P-05) + `support.TestJvmDefaultTimeZoneTest` | `performance` 태그 분리·`perfTest` (P-14) 는 첫 성능 테스트 (Phase 5) 와 함께. 필요 시 `DOCKER_API_VERSION` (E-11) — 지금까지 Docker 29 연결 문제 없음 |
+| G-04 | `apps/api/build.gradle` (backend) | 시간대 **적용됨** (P1-T06): test 태스크의 `user.timezone=Asia/Seoul` (P-05) + `support.TestJvmDefaultTimeZoneTest` | `performance` 태그 분리·`perfTest` (P-14) — **적용됨** (P5-T07). 필요 시 `DOCKER_API_VERSION` (E-11) — 지금까지 Docker 29 연결 문제 없음 |
 
 ## 16. 미해결 질문과 매핑 상태
 
@@ -1425,7 +1448,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | NFR-061 ~ 065 | §10 I-1 ~ I-11, Phase 8 점검 |
 | NFR-081 ~ 088 | §11 |
 | NFR-101 ~ 104 | §3.4 뷰포트, Phase 8 |
-| NFR-121 ~ 124 | §12 (2,000 초과 시나리오 포함 — D-048 A-04), §6.10 L-11, E-19 |
+| NFR-121 ~ 124 | §12 (2,000 초과 시나리오 포함 — D-048 A-04), §6.10 L-11, E-19. NFR-123 판정: `performance.BoardTimelinePerformanceTest` (`./gradlew perfTest` — P5-T07) |
 | NFR-126 | Phase 6 RTL (가짜 타이머 + `visibilitychange`) |
 | NFR-141 · 142 | §3.4 브라우저, Phase 8 |
 | NFR-161 · 162 | 감사 로그 이벤트별 1행 (Phase 2 ~ 6), §7 감사 로그 변경 오퍼레이션 없음, E-17 |
@@ -1505,3 +1528,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-10-31 | **D-060 반영 — 사용자 정의 필드 오류 위치 (`fieldErrors[].field`) 를 계약·D-050 에 맞춤**: TS-05 (해석되지 않는 필드의 `field` = `customFieldValues.<제출한 fieldId>` 를 단언·다른 프로젝트 `fieldKey` 비노출, 400 / 해석 뒤 422 / `CUSTOM_FIELD_REQUIRED` / 배열 경로 규칙 ① ~ ④), TS-13 (값 스키마 위반 400 = `fieldId` 경로), §13.5 프런트 RTL (`fieldKey`·`fieldId` 경로 모두 해당 입력, 배열 경로는 묶음 전체 오류), §16.1 Q-18 해소, §16.2 #24 를 D-060 규칙으로. 함께: Phase 3 에서 구현된 테스트 반영 — §4.1 테스트 지원에 `FailureTrigger`·`SqlStatementCounter`·`LockWaits` (예정 목록에서 구현된 `TestApi`·`SqlStatementCounter`·`FailureTriggers` 제거), §13.4 구성원 제거 원자성 `task.TaskAtomicityIntegrationTest` (6)·N+1 `shared.infrastructure.persistence.ListSqlStatementCountIntegrationTest` (6) 를 "구현됨" 으로 (P3-FIX-B2). 이 작업에서 실행한 테스트 없음 (문서 갱신) | product-analyst |
 | 2026-10-31 | **P4-T06 — Phase 4 구현 반영 (D-059 ~ D-062)**: TS-04 의 예정 클래스를 실제 테스트로 바꿈 (`task.TaskCreateIntegrationTest`·`task.TaskUpdateIntegrationTest`·`security.TaskAccessSecurityTest`·`workflow.WorkflowStatusArchiveIntegrationTest`·`workflow.WorkflowTransitionIntegrationTest`·`security.WorkflowStatusAccessSecurityTest`·`workflow.StatusArchiveRaceIntegrationTest`·`migration.TaskConstraintsTest` — 없는 이름 `task.TaskStatusReferenceIntegrationTest`·`migration.TaskConstraintMigrationTest` 제거) 와 A-07 안쪽 방어선 메모 (D-061 — 배리어 경쟁으로는 안 보이고 결정적 테스트에서만), TS-09 알려진 차이 (문자열 `version` 강제 변환 — 결정 대기, P4-T05), §6.9 M-16 (전환 규칙) ~ M-19 구현됨 (`security.WorkflowStatusAccessSecurityTest`·`security.CustomFieldAccessSecurityTest`), §6.10 L-06·L-07·L-08 (옵션 추가 쪽) 구현됨. 테스트 소스를 열어 시나리오를 확인한 것만 "구현됨" 으로 적었다. 이 작업에서 실행한 테스트 없음 (문서 갱신 — Gradle 은 같은 트리의 E2E 빌드와 겹쳐 실행하지 않음) | solution-architect |
 | 2026-11-01 | **P5-T05 — Phase 5 E2E**: E2E-07 (ko·en)·E2E-08 (ko, 브라우저 `Asia/Seoul` + `America/Los_Angeles`)·E2E-09 (ko) 신규, E2E-02 Phase 5 확장 (리스트 완료 필터·주소 유지), 누적 회귀 — §5.4 구현 메모 4개, §3.4 "Phase 5 반영" 메모 (preview 실행기 `npm run e2e:preview`·`E2E_STACK=e2e` 격리 확인, 드래그·키보드 헬퍼, 날짜 입력 Tab 정지, `locator.evaluate` 문자열 함정, 서버 `today` 기준 날짜, 보내기 전에 막는 거부의 단언 방식), 모드 표의 preview 행 (4175, 검증됨), §11 Phase 5 axe 적용 (새 화면 25검사 serious/critical 0, moderate 기록), §6.9 Phase 5 보안 클래스를 실제 이름으로 (`Phase5AccessMatrixSecurityTest` 외 4 — D-069), §13.6 명령의 `[미검증·P5]` 정리 (E2E·preview 검증됨, perfTest 는 P5-T07 몫으로 남김)·실행 결과 표. 실행: `npm run e2e` 연속 2회 각 25 통과·preview 25 통과 (재시도 0, teardown 0 in taskflow), 가드 7곳 빨강 확인 | qa-engineer |
+| 2026-11-01 | **P5-T07 — 성능 태그 분리·`perfTest`·NFR-123 기록**: `build.gradle` — 테스트 태스크 공통 설정을 `tasks.withType(Test).configureEach` 로 옮기고 `test` 는 `excludeTags 'performance'`, 새 `perfTest` (`Test`, `includeTags 'performance'`, 기록 위치 시스템 속성, 매번 실행) — §3.1·§12·§15.1 P-14·§15.2 G-04 "적용됨". 성능 패키지 `com.taskflow.performance` (기반 `PerformanceTestBase` — RANDOM_PORT, 실제 로그인 `HttpBrowser`, SQL 시드 `PerformanceSeed`, 기록 `PerformanceReport`·`LoadAverage`·`PerformanceEnvironment`) + `BoardTimelinePerformanceTest` (NFR-123 판정 1 + 기록 4) + `DependencyAddPerformanceTest` (의존성 추가·문턱 모의 3) — §4.1·§16.4. §12 에 구현 방식·Phase 5 실행 결과 (환경·표·의존성·문턱 모의·권고·위험) 를, §13.6 에 명령 "검증됨"·판정 결과를 적음. 실행: `./gradlew clean build` 1,471 테스트 (변화 없음), `./gradlew perfTest` 연속 2회 + 최종 코드 확인 1회 각 8 통과 (판정 p95 board 28.7 / 33.2 / 34.4 · timeline 46.2 / 47.7 / 48.0 ms), 가드 1곳 (판정 기준 1 ms) 빨강 → 원복 | qa-engineer |
