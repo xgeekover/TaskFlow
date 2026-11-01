@@ -131,7 +131,9 @@
   3. ✅ **P5-T01 백엔드 task**(커밋 `02096f5`): 7 오퍼레이션(계약 누적 62 → 1단계 포함 **69/88**), 새 테스트 66, 가드 깨뜨려 보기 G1~G5 빨강 + REPEATABLE READ 확인(작업자). Queen 검토: 범위(task·`TaskApi`·E-19 테스트·계약 7줄), `GUARD-BREAK` 0, 상태·일정 변경이 `update` 를 그대로 부름, 의존성 판정 순서·잠금. Queen 재실행 `clean build` 1241 통과. 확정 사항 D-066.
   4. ✅ **main `4efbe2f`(P5-T01 + P5-T02 1단계) Queen 재실행 `./gradlew clean build` 1298 통과**(126 스위트, 실패·건너뜀 0).
   5. 🔧 2026-11-01 재개 뒤 배정: **P5-T00** 스파이크 이어하기(새 작업자 — 앞 작업자는 사용량 한도로 정지, 진행 메모 `p5-t00/progress.md` 에서 이어 감), **P5-T03** 프런트 리스트·칸반·허브(격리 worktree — 1단계 '공용 선행' 커밋을 Queen 이 먼저 main 에 올림, 드래그는 P5-T00 결정 뒤), **P5-T02 2단계** 배선(새 backend 작업자, 메인 트리 — 미커밋 변경 = 2단계 진행분).
-  - 세션이 끊기면: 메인 트리의 `apps/api` 미커밋 변경 = P5-T02 2단계, worktree 는 `git worktree list`(P5-T03), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
+  6. ✅ **P5-T02 2단계 배선**(커밋 `00be452`): `milestoneId` 필터(SPI 의 연결 Task ID 집합 — task SQL 은 milestone 테이블을 읽지 않음), 모든 Task 투영의 `TaskSummary.milestone`(응답마다 묶음 한 번, 보관 마일스톤도 표시), `Timeline.milestones` + `taskCounts`, 판정식·"오늘"을 `task.application.TaskCounting` 한 곳으로. 새 테스트 8(배선·`taskCounts` 3곳 일치·뷰 일관성·E-19), 가드 깨뜨려 보기 4곳 빨강(작업자), 지운 단언은 모두 같은·더 강한 단언으로 대체(Queen 대조). 계약 `listTasks` 설명의 옛 문구 정정(구조 동일 — Queen 비교). **Queen 재실행 `clean build` 1306 통과(128 스위트)**. → **Phase 5 백엔드 14 오퍼레이션 완료, 계약 69/88**. 남은 위험: 마일스톤당 연결 Task 수 상한이 없어 필터·집계의 IN 목록이 연결 수에 비례(P5-T07 측정 대상), project 모듈 쪽 "오늘"·진행률 계산은 별도(3곳 일치 테스트가 어긋남을 잡는다).
+  7. 🔧 P5-T06 보안 검토 배정(격리 worktree, main `00be452` 기준).
+  - 세션이 끊기면: worktree 는 `git worktree list`(P5-T03·P5-T06), 스크래치 `p5-t0*/progress.md`, Queen 메모 `queen/p5/agents.md`.
 
 ## Phase 4 진행 기록 (완료 — 카드: `implementation-plan.md` §5C)
 1. ✅ **P4-T03 프런트**(worktree 최종 커밋 `eb0ceb9` → main cherry-pick `4411594`, 범위 = `apps/web/src`·`tests` 56 파일): 워크플로 탭·필드 설정 화면·업무 생성/상세의 유형별 필드 입력, D-060(두 경로 + 묶음 오류 + 정의 재조회)·D-062(이미 가진 보관 옵션 유지)·P4-T01 동작 반영. 가드 깨뜨려 보기 7곳 빨강(작업자). **Queen 재실행 main: lint 0 · typecheck 0 · test 468(40 파일) · build 성공**. 접근 이름 목록 = Queen 스크래치 `p4t03-e2e-access-names.md`(E2E 작업자에게 전달). 남은 위험: 실제 브라우저의 키보드·DATETIME 입력·보관 옵션 숨김(E2E 로), 상태 30개 전환 표 870칸 렌더 성능 미측정.
