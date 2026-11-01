@@ -1,0 +1,76 @@
+import { QueryClient } from '@tanstack/react-query';
+import { describe, expect, it } from 'vitest';
+
+import { projectKeys } from '@/features/projects/keys';
+import { refreshTaskViews } from '@/features/tasks/api';
+import { NO_VIEW_FILTERS, taskKeys, taskListParams } from '@/features/tasks/keys';
+
+const PROJECT_ID = '0192f5d0-0000-7000-8000-0000000000d1';
+const TASK_ID = '0192f5d0-0000-7000-8000-0000000000f1';
+const OTHER_TASK_ID = '0192f5d0-0000-7000-8000-0000000000f2';
+
+/** Every kind of task projection the app keys (D-064), one of each. */
+const PROJECTIONS = {
+  list: taskKeys.projectList(PROJECT_ID, taskListParams()),
+  board: taskKeys.board(PROJECT_ID, { ...NO_VIEW_FILTERS, sort: [] }),
+  timeline: taskKeys.timeline(PROJECT_ID, NO_VIEW_FILTERS),
+  ownDetail: taskKeys.detail(TASK_ID),
+  ownDependencies: taskKeys.dependencies(TASK_ID),
+  otherDetail: taskKeys.detail(OTHER_TASK_ID),
+  otherDependencies: taskKeys.dependencies(OTHER_TASK_ID),
+};
+
+function seeded(): QueryClient {
+  const queryClient = new QueryClient();
+  for (const key of Object.values(PROJECTIONS)) {
+    queryClient.setQueryData(key, { seeded: true });
+  }
+  queryClient.setQueryData(projectKeys.detail(PROJECT_ID), { seeded: true });
+  queryClient.setQueryData(projectKeys.milestones(PROJECT_ID), { seeded: true });
+  queryClient.setQueryData(projectKeys.members(PROJECT_ID), { seeded: true });
+  return queryClient;
+}
+
+function invalidated(queryClient: QueryClient, key: readonly unknown[]): boolean | undefined {
+  return queryClient.getQueryState(key)?.isInvalidated;
+}
+
+describe('task query keys (D-064: one root for every task projection)', () => {
+  it('keeps lists, boards, timelines, details and dependency lists under taskKeys.all', () => {
+    for (const [name, key] of Object.entries(PROJECTIONS)) {
+      expect(key.slice(0, taskKeys.all.length), name).toEqual([...taskKeys.all]);
+    }
+  });
+
+  it('gives equal list states one key, whatever was left to the defaults', () => {
+    expect(taskKeys.projectList(PROJECT_ID, taskListParams({ archived: false, page: 0 }))).toEqual(
+      taskKeys.projectList(PROJECT_ID, taskListParams()),
+    );
+  });
+
+  it('after a task write refreshes every projection and the project counts, but not the detail just saved', async () => {
+    const queryClient = seeded();
+
+    await refreshTaskViews(queryClient, { id: TASK_ID, projectId: PROJECT_ID });
+
+    expect(invalidated(queryClient, PROJECTIONS.list)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.board)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.timeline)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.otherDetail)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.otherDependencies)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.ownDependencies)).toBe(true);
+    expect(invalidated(queryClient, projectKeys.detail(PROJECT_ID))).toBe(true);
+    expect(invalidated(queryClient, projectKeys.milestones(PROJECT_ID))).toBe(true);
+    // The response is already in the detail; members, statuses and the like do not depend on task writes.
+    expect(invalidated(queryClient, PROJECTIONS.ownDetail)).toBe(false);
+    expect(invalidated(queryClient, projectKeys.members(PROJECT_ID))).toBe(false);
+  });
+
+  it('refreshes the written task too when its detail was not filled from a response', async () => {
+    const queryClient = seeded();
+
+    await refreshTaskViews(queryClient, { id: TASK_ID, projectId: PROJECT_ID }, { keepDetail: false });
+
+    expect(invalidated(queryClient, PROJECTIONS.ownDetail)).toBe(true);
+  });
+});

@@ -25,4 +25,10 @@ export const projectKeys = {
   customFields: (projectId: string) => [...projectKeys.detail(projectId), 'customFields'] as const,
   customFieldList: (projectId: string, includeArchived: boolean) =>
     [...projectKeys.customFields(projectId), { includeArchived }] as const,
+  /**
+   * Every list of the project's milestones (`listMilestones`, SCR-12 — P5-T04). Their `taskCounts` follow the linked
+   * tasks, so every task write refreshes them (`refreshTaskViews`). A milestone's linked tasks are a task list
+   * (`taskKeys.projectList` with `milestoneId`), not data under this key.
+   */
+  milestones: (projectId: string) => [...projectKeys.detail(projectId), 'milestones'] as const,
 };

@@ -1,7 +1,6 @@
-import { Anchor, Group, SimpleGrid, Stack, Text } from '@mantine/core';
+import { Group, SimpleGrid, Stack, Text } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 
 import { Section } from '@/components/Section';
 
@@ -55,7 +54,6 @@ export function ProjectOverview({ project }: { project: Project }) {
             {project.description ?? t('detail.noDescription')}
           </Text>
         </Stack>
-        <ProjectViews projectId={project.id} />
       </Section>
       <ProjectTasksSection project={project} />
     </Stack>
@@ -85,30 +83,5 @@ function CountItem({ label, value }: { label: string; value: number }) {
         {value}
       </Text>
     </li>
-  );
-}
-
-/** The other views of this project (SCR-08 is their hub); they open the screens of later phases. */
-function ProjectViews({ projectId }: { projectId: string }) {
-  const { t } = useTranslation('project');
-  const views = [
-    { to: `/projects/${projectId}/list`, label: t('detail.viewList') },
-    { to: `/projects/${projectId}/board`, label: t('detail.viewBoard') },
-    { to: `/projects/${projectId}/timeline`, label: t('detail.viewTimeline') },
-    { to: `/projects/${projectId}/milestones`, label: t('detail.viewMilestones') },
-    { to: `/projects/${projectId}/settings/fields`, label: t('detail.viewFields') },
-  ];
-  return (
-    <nav aria-label={t('detail.views')}>
-      <Group component="ul" gap="md" m={0} p={0} style={{ listStyle: 'none' }}>
-        {views.map((view) => (
-          <li key={view.to}>
-            <Anchor component={Link} to={view.to} size="sm">
-              {view.label}
-            </Anchor>
-          </li>
-        ))}
-      </Group>
-    </nav>
   );
 }

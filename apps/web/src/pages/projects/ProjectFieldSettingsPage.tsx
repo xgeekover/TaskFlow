@@ -13,6 +13,7 @@ import { FieldSettings } from '@/features/custom-fields/FieldSettings';
 import { type Project, projectQuery } from '@/features/projects/api';
 import { ArchivedProjectBanner } from '@/features/projects/ArchivedProjectBanner';
 import { projectPath } from '@/features/projects/paths';
+import { ProjectViewNav } from '@/features/projects/ProjectViewNav';
 import { rememberWorkspaceId, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { workspaceDisplayName } from '@/features/workspaces/permissions';
 import { usePageTitle } from '@/lib/use-page-title';
@@ -73,6 +74,7 @@ function FieldSettingsOf({ project }: { project: Project }) {
           <Text size="sm">{tProject('myRole', { role: tProject(`role.${project.myRole}`) })}</Text>
         </Group>
       </Stack>
+      <ProjectViewNav projectId={project.id} current="fields" />
       {project.archived ? <ArchivedProjectBanner project={project} /> : null}
       <FieldSettings project={project} />
     </Stack>

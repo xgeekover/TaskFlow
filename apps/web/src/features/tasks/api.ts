@@ -1,10 +1,26 @@
-import { keepPreviousData, type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  type QueryClient,
+  type QueryKey,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
 
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { projectKeys } from '@/features/projects/keys';
 
-import { taskKeys, type TaskListParams } from './keys';
+import {
+  type BoardParams,
+  NO_VIEW_FILTERS,
+  taskKeys,
+  type TaskListParams,
+  taskListParams,
+  TASKS_PAGE_SIZE,
+  type TaskViewFilters,
+  type TimelineParams,
+} from './keys';
 
 export type Task = components['schemas']['Task'];
 export type TaskSummary = components['schemas']['TaskSummary'];
@@ -20,21 +36,59 @@ export type UpdateTaskRequest = components['schemas']['UpdateTaskRequest'];
 /** Contract `Priority`, lowest to highest (D-016). */
 export const PRIORITIES = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const satisfies readonly Priority[];
 
-export const TASKS_PAGE_SIZE = 20;
+export {
+  type BoardParams,
+  NO_VIEW_FILTERS,
+  taskKeys,
+  type TaskListParams,
+  taskListParams,
+  TASKS_PAGE_SIZE,
+  type TaskViewFilters,
+  type TimelineParams,
+};
 
-export { taskKeys, type TaskListParams };
+/** A filter with no values is left out of the request (no `assigneeId=` at all), so the server applies no filter. */
+function values<T>(items: readonly T[]): T[] | undefined {
+  return items.length > 0 ? [...items] : undefined;
+}
 
 /**
- * One page of a project's tasks, newest first (contract `listTasks` default sort). Phase 3 uses only `archived`,
- * `page` and `size`; filters and sorting come with the list view in Phase 5. Subtasks appear in the same flat list.
+ * The query parameters of the filters shared by `listTasks`, `getBoard` and `getTimeline` — the same names and the
+ * same meaning in all three (D-064), so the views show the same tasks for the same filter.
  */
-export function projectTasksQuery(projectId: string, { archived, page }: TaskListParams) {
+export function viewFilterQuery(filters: TaskViewFilters) {
+  return {
+    assigneeId: values(filters.assigneeIds),
+    unassigned: filters.unassigned || undefined,
+    priority: values(filters.priorities),
+    milestoneId: filters.milestoneId ?? undefined,
+    q: filters.q ?? undefined,
+  };
+}
+
+/**
+ * One page of a project's tasks (contract `listTasks`): subtasks in the same flat list, each with its parent's title.
+ * Without `sort` the server's default order applies (newest first).
+ */
+export function projectTasksQuery(projectId: string, params: TaskListParams) {
   return queryOptions({
-    queryKey: taskKeys.projectList(projectId, { archived, page }),
+    queryKey: taskKeys.projectList(projectId, params),
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET('/projects/{projectId}/tasks', {
-          params: { path: { projectId }, query: { archived: archived || undefined, page, size: TASKS_PAGE_SIZE } },
+          params: {
+            path: { projectId },
+            query: {
+              ...viewFilterQuery(params),
+              archived: params.archived || undefined,
+              statusId: values(params.statusIds),
+              dueAfter: params.dueAfter ?? undefined,
+              dueBefore: params.dueBefore ?? undefined,
+              sort: values(params.sort),
+              page: params.page,
+              size: params.size,
+            },
+          },
           signal,
         }),
       ),
@@ -50,16 +104,33 @@ export function taskQuery(taskId: string) {
   });
 }
 
+function sameKey(key: QueryKey, other: QueryKey): boolean {
+  return key.length === other.length && key.every((part, index) => part === other[index]);
+}
+
 /**
- * What a task write changes besides the task itself: its project's task lists, the project's task counts (detail and
- * lists) and, for a subtask, the parent's detail, which embeds the subtask summary.
+ * After a task write: every task projection (D-064 — lists, boards, timelines, other tasks' details: a parent embeds
+ * its subtasks, dependency lists embed their counterparts) and what counts the project's tasks (the project's
+ * `taskCounts` on its screen and in project lists, the milestones' `taskCounts`). The written task's own detail is left
+ * alone when the response has just been put there; pass `keepDetail: false` when it was not.
+ *
+ * Every write that changes what a task looks like in a view calls this — status, schedule, milestone link and
+ * dependency changes included (P5-T04) — so the list, the board and the timeline never show different tasks.
  */
-function refreshAround(queryClient: QueryClient, task: Pick<TaskSummary, 'projectId' | 'parentTaskId'>) {
+export function refreshTaskViews(
+  queryClient: QueryClient,
+  task: Pick<TaskSummary, 'id' | 'projectId'>,
+  { keepDetail = true }: { keepDetail?: boolean } = {},
+) {
+  const ownDetail = taskKeys.detail(task.id);
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: taskKeys.projectLists(task.projectId) }),
+    queryClient.invalidateQueries({
+      queryKey: taskKeys.all,
+      predicate: (query) => !keepDetail || !sameKey(query.queryKey, ownDetail),
+    }),
     queryClient.invalidateQueries({ queryKey: projectKeys.detail(task.projectId), exact: true }),
+    queryClient.invalidateQueries({ queryKey: projectKeys.milestones(task.projectId) }),
     queryClient.invalidateQueries({ queryKey: projectKeys.lists() }),
-    task.parentTaskId ? queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.parentTaskId) }) : undefined,
   ]);
 }
 
@@ -70,7 +141,7 @@ export function useCreateTask(projectId: string) {
       unwrap(await api.POST('/projects/{projectId}/tasks', { params: { path: { projectId } }, body })),
     onSuccess: (task) => {
       queryClient.setQueryData(taskKeys.detail(task.id), task);
-      return refreshAround(queryClient, task);
+      return refreshTaskViews(queryClient, task);
     },
   });
 }
@@ -83,7 +154,7 @@ export function useUpdateTask(taskId: string) {
       unwrap(await api.PATCH('/tasks/{taskId}', { params: { path: { taskId } }, body })),
     onSuccess: (task) => {
       queryClient.setQueryData(taskKeys.detail(task.id), task);
-      return refreshAround(queryClient, task);
+      return refreshTaskViews(queryClient, task);
     },
   });
 }
@@ -119,17 +190,9 @@ export function useSetTaskArchived(taskId: string) {
           : await api.POST('/tasks/{taskId}/restore', { params: { path: { taskId } }, body: { version } }),
       ),
     onSuccess: (task) => {
-      const ownKey = taskKeys.detail(task.id);
-      queryClient.setQueryData(ownKey, task);
-      return Promise.all([
-        // Everything else under `tasks` (lists, subtask and parent details); this task's own data is the response.
-        queryClient.invalidateQueries({
-          queryKey: taskKeys.all,
-          predicate: (query) => !ownKey.every((part, index) => query.queryKey[index] === part),
-        }),
-        queryClient.invalidateQueries({ queryKey: projectKeys.detail(task.projectId), exact: true }),
-        queryClient.invalidateQueries({ queryKey: projectKeys.lists() }),
-      ]);
+      queryClient.setQueryData(taskKeys.detail(task.id), task);
+      // Everything else under `tasks` (lists, boards, subtask and parent details); this task's own data is the response.
+      return refreshTaskViews(queryClient, task);
     },
   });
 }

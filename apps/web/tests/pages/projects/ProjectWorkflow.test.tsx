@@ -3,7 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { components } from '@/api/generated/schema';
-import { taskKeys } from '@/features/tasks/keys';
+import { taskKeys, taskListParams } from '@/features/tasks/keys';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
@@ -352,7 +352,7 @@ describe('workflow statuses (SCR-08, FR-145~150)', () => {
     const { queryClient, region, user } = await openWorkflow({ statuses });
     const table = await statusTable(region);
     // A task page and a task list seen earlier are still cached.
-    const listKey = taskKeys.projectList(PROJECT_ID, { archived: false, page: 0 });
+    const listKey = taskKeys.projectList(PROJECT_ID, taskListParams());
     queryClient.setQueryData(taskKeys.detail(TASK_ID), task());
     queryClient.setQueryData(listKey, { items: [] });
 

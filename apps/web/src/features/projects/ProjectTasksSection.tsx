@@ -19,7 +19,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { SubtaskIcon } from '@/components/icons';
 import { LabelledPagination } from '@/components/LabelledPagination';
 import { Section } from '@/components/Section';
-import { projectTasksQuery, type TaskListItem } from '@/features/tasks/api';
+import { projectTasksQuery, type TaskListItem, taskListParams } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
 import { QuickAddTask } from '@/features/tasks/QuickAddTask';
 import { DueDate, PriorityBadge, TaskStatusBadge } from '@/features/tasks/TaskBadges';
@@ -43,7 +43,7 @@ export function ProjectTasksSection({ project }: { project: Project }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const archived = readArchived(searchParams);
   const page = readPage(searchParams);
-  const tasks = useQuery(projectTasksQuery(project.id, { archived, page: page - 1 }));
+  const tasks = useQuery(projectTasksQuery(project.id, taskListParams({ archived, page: page - 1 })));
   const [createOpened, { open: openCreate, close: closeCreate }] = useDisclosure(false);
   const canWrite = canWriteTasks(project);
 

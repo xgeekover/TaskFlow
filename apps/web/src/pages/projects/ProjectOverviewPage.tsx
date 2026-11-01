@@ -17,6 +17,7 @@ import { ArchivedBadge, ProjectStatusBadge } from '@/features/projects/ProjectBa
 import { ProjectMembersSection } from '@/features/projects/ProjectMembersSection';
 import { ProjectOverview } from '@/features/projects/ProjectOverview';
 import { ProjectSettings } from '@/features/projects/ProjectSettings';
+import { ProjectViewNav } from '@/features/projects/ProjectViewNav';
 import { ProjectWorkflow } from '@/features/workflow/ProjectWorkflow';
 import { rememberWorkspaceId, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { workspaceDisplayName } from '@/features/workspaces/permissions';
@@ -87,6 +88,8 @@ function ProjectDetail({ project }: { project: Project }) {
           <Text size="sm">{t('ownerLabel', { name: project.owner.displayName })}</Text>
         </Group>
       </Stack>
+      {/* This screen is the hub of the project's views (SCR-08): none of them is current here. */}
+      <ProjectViewNav projectId={project.id} />
       {project.archived ? <ArchivedProjectBanner project={project} /> : null}
       <Tabs
         value={tab}

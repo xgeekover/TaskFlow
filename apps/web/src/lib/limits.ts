@@ -2,8 +2,15 @@
  * Input limits of the request schemas in `contracts/openapi.yaml` (plus the D-012 password byte limit).
  * openapi-typescript emits types only, so the numbers are repeated here exactly once: form schemas use these
  * constants and validation messages interpolate them (`{{passwordMax}}`), so no limit is written twice.
+ * `tests/lib/limits.test.ts` compares every value with the contract.
  */
 export const LIMITS = {
+  /**
+   * Dates in request bodies (task, project and milestone dates, DATE custom field values): the DB `DATE` range,
+   * `YYYY-MM-DD` with a four-digit year (D-063). Date inputs take these as `min`/`max`; ISO dates compare as strings.
+   */
+  dateMin: '1000-01-01',
+  dateMax: '9999-12-31',
   /** `RegisterRequest.email`, `LoginRequest.email`, `AddWorkspaceMemberRequest.email`. */
   emailMax: 254,
   /** `LoginRequest.password` / `ChangePasswordRequest.currentPassword`: only an upper bound, the policy is not re-checked. */
@@ -67,6 +74,29 @@ export const LIMITS = {
   customFieldNumberFractionMax: 9,
   /** `CustomFieldSettingsInput.decimalPlaces` — the display hint of a NUMBER field. */
   customFieldDecimalPlacesMax: 9,
+  /** `CreateMilestoneRequest.name` / `UpdateMilestoneRequest.name`. */
+  milestoneNameMax: 100,
+  /** `CreateMilestoneRequest.description` / `UpdateMilestoneRequest.description`. */
+  milestoneDescriptionMax: 2000,
+  /** Active (not archived) milestones of one project (D-048 A-23); restoring one counts too. */
+  activeMilestonesMax: 500,
+  /** Dependencies of one task — predecessors and successors together, archived counterparts included (D-049). */
+  dependenciesPerTaskMax: 100,
+  /** `LinkMilestoneTasksRequest.taskIds` — tasks linked to a milestone in one request. */
+  milestoneLinkTasksMax: 100,
+  /**
+   * Tasks in one board or timeline response (D-011). It is a response limit, not a data limit (D-048 A-04): beyond it
+   * the response is `truncated` and the list view (pages) shows everything.
+   */
+  viewTasksMax: 2000,
+  /** `sort` keys of one list or board request (`TaskSort`, `BoardSort`); the server always adds `id` last. */
+  sortKeysMax: 3,
+  /** `statusId` filter values (`TaskStatusIdQuery`). */
+  statusFilterMax: 50,
+  /** `assigneeId` filter values (`TaskAssigneeIdQuery`); `unassigned` is a flag of its own. */
+  assigneeFilterMax: 50,
+  /** `priority` filter values (`TaskPriorityQuery`) — each of the five priorities once. */
+  priorityFilterMax: 5,
 } as const;
 
 /** Interpolation values available to every validation and error message. */

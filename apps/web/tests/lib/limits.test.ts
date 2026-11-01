@@ -26,6 +26,7 @@ interface Operation {
 }
 
 interface Contract {
+  info: { description?: string };
   paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, Schema>; parameters: Record<string, { schema?: Schema }> };
 }
@@ -83,11 +84,60 @@ function stated(text: string | undefined, pattern: RegExp): number | undefined {
   return match?.[1] === undefined ? undefined : Number(match[1].replaceAll(',', ''));
 }
 
+/** The date range `YYYY-MM-DD ~ YYYY-MM-DD` stated in `text` (D-063), or `undefined`. */
+function statedDateRange(text: string | undefined, bound: 'min' | 'max'): string | undefined {
+  const match = /(\d{4}-\d{2}-\d{2}) ~ (\d{4}-\d{2}-\d{2})/.exec((text ?? '').replaceAll('**', ''));
+  return match?.[bound === 'min' ? 1 : 2];
+}
+
+/** A query parameter's own schema (`components.parameters.<name>.schema`). */
+function parameterSchema(name: string): Schema {
+  const found = contract.components.parameters[name]?.schema;
+  if (!found) {
+    throw new Error(`contracts/openapi.yaml has no components.parameters.${name}.schema`);
+  }
+  return found;
+}
+
+/** Whether an operation takes the shared parameter `name` — a limit read from it then applies to that operation. */
+function takesParameter(operationId: string, name: string): boolean {
+  return (
+    operation(operationId).parameters?.some((parameter) => parameter.$ref === `#/components/parameters/${name}`) ??
+    false
+  );
+}
+
+/** Every request date the forms send (D-063): the contract's general rule and each date property of a request. */
+const REQUEST_DATES: readonly [schema: string, property: string][] = [
+  ['CreateProjectRequest', 'startDate'],
+  ['CreateProjectRequest', 'dueDate'],
+  ['UpdateProjectRequest', 'startDate'],
+  ['UpdateProjectRequest', 'dueDate'],
+  ['CreateTaskRequest', 'startDate'],
+  ['CreateTaskRequest', 'dueDate'],
+  ['UpdateTaskRequest', 'startDate'],
+  ['UpdateTaskRequest', 'dueDate'],
+  ['ChangeTaskScheduleRequest', 'startDate'],
+  ['ChangeTaskScheduleRequest', 'dueDate'],
+  ['CreateMilestoneRequest', 'dueDate'],
+  ['UpdateMilestoneRequest', 'dueDate'],
+  ['DateCustomFieldValueInput', 'value'],
+];
+
+function dateRangeSources(bound: 'min' | 'max'): (string | undefined)[] {
+  return [
+    statedDateRange(contract.info.description, bound),
+    ...REQUEST_DATES.map(([schema, name]) => statedDateRange(property(schema, name).description, bound)),
+  ];
+}
+
 /**
  * Where the contract states each limit of `src/lib/limits.ts` — every request field the forms check with it. Typed as
  * a complete record, so a new limit does not compile without naming its source.
  */
-const SOURCES: Record<keyof typeof LIMITS, () => (number | undefined)[]> = {
+const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]> = {
+  dateMin: () => dateRangeSources('min'),
+  dateMax: () => dateRangeSources('max'),
   emailMax: () =>
     ['RegisterRequest', 'LoginRequest', 'PasswordResetRequest', 'AddWorkspaceMemberRequest'].map((schema) =>
       constraint(schema, 'email', 'maxLength'),
@@ -219,6 +269,47 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | undefined)[]> = {
     constraint('CustomFieldSettingsInput', 'decimalPlaces', 'maximum'),
     constraint('CustomFieldSettings', 'decimalPlaces', 'maximum'),
   ],
+  milestoneNameMax: () => [
+    constraint('CreateMilestoneRequest', 'name', 'maxLength'),
+    constraint('UpdateMilestoneRequest', 'name', 'maxLength'),
+  ],
+  milestoneDescriptionMax: () => [
+    constraint('CreateMilestoneRequest', 'description', 'maxLength'),
+    constraint('UpdateMilestoneRequest', 'description', 'maxLength'),
+  ],
+  activeMilestonesMax: () => [
+    stated(operation('createMilestone').description, /활성\(보관되지 않은\) 마일스톤 최대 ([\d,]+)개/),
+    stated(operation('listMilestones').description, /활성 마일스톤은 최대 ([\d,]+)개/),
+    stated(operation('restoreMilestone').description, /활성 마일스톤이 프로젝트당 ([\d,]+)개를 넘는/),
+    stated(operation('getTimeline').description, /프로젝트당 활성 최대 ([\d,]+)개/),
+  ],
+  dependenciesPerTaskMax: () => [
+    stated(operation('addTaskDependency').description, /의존성\(선행\+후행, 보관된 상대 포함\)은 최대 ([\d,]+)개/),
+    stated(operation('listTaskDependencies').description, /의존성\(선행\+후행, 보관된 상대 포함\)은 최대 ([\d,]+)개/),
+    stated(contract.components.schemas['TaskDependencyList']?.description, /합쳐 최대 ([\d,]+)건/),
+  ],
+  milestoneLinkTasksMax: () => [constraint('LinkMilestoneTasksRequest', 'taskIds', 'maxItems')],
+  viewTasksMax: () => [
+    stated(operation('getBoard').description, /응답 상한 ([\d,]+)건/),
+    stated(operation('getTimeline').description, /응답 상한 ([\d,]+)건/),
+    stated(property('Board', 'truncated').description, /응답 상한\(([\d,]+)건/),
+    stated(property('Timeline', 'truncated').description, /응답 상한\(([\d,]+)건/),
+  ],
+  sortKeysMax: () => [
+    takesParameter('listTasks', 'TaskSort') ? parameterSchema('TaskSort').maxItems : undefined,
+    takesParameter('getBoard', 'BoardSort') ? parameterSchema('BoardSort').maxItems : undefined,
+  ],
+  statusFilterMax: () => [
+    takesParameter('listTasks', 'TaskStatusIdQuery') ? parameterSchema('TaskStatusIdQuery').maxItems : undefined,
+  ],
+  assigneeFilterMax: () =>
+    ['listTasks', 'getBoard', 'getTimeline'].map((operationId) =>
+      takesParameter(operationId, 'TaskAssigneeIdQuery') ? parameterSchema('TaskAssigneeIdQuery').maxItems : undefined,
+    ),
+  priorityFilterMax: () =>
+    ['listTasks', 'getBoard', 'getTimeline'].map((operationId) =>
+      takesParameter(operationId, 'TaskPriorityQuery') ? parameterSchema('TaskPriorityQuery').maxItems : undefined,
+    ),
 };
 
 describe('input patterns match contracts/openapi.yaml', () => {
