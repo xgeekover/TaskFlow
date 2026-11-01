@@ -2,13 +2,16 @@ package com.taskflow.task.application;
 
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.shared.application.PageResult;
+import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.task.application.TaskViews.BoardQuery;
 import com.taskflow.task.application.TaskViews.BoardView;
+import com.taskflow.task.application.TaskViews.TaskActivityView;
 import com.taskflow.task.application.TaskViews.TaskDetailView;
 import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
 import com.taskflow.task.application.TaskViews.TimelineQuery;
 import com.taskflow.task.application.TaskViews.TimelineView;
+import com.taskflow.task.application.port.TaskActivityRepository;
 import com.taskflow.task.application.port.TaskRepository;
 import com.taskflow.workflow.application.WorkflowQueryService;
 import com.taskflow.workflow.application.WorkflowTransitionService;
@@ -20,7 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Task 조회 (계약 {@code getTask}·{@code listTasks}·{@code getBoard}·{@code getTimeline}) — task 의 공개 조회 API. 읽기 권한은 소속
+ * Task 조회 (계약 {@code getTask}·{@code listTasks}·{@code getBoard}·{@code getTimeline}·{@code listTaskActivities}) — task 의 공개 조회 API. 읽기 권한은 소속
  * 프로젝트의 것을 상속한다(D-013 — VIEWER 포함). 참여자 등록은 권한을 주지 않는다(D-020): 판정은 {@link ProjectAccessService} 만 본다.
  * 리스트·보드·타임라인은 같은 Task 모델·같은 필터 의미를 쓴다(뷰 간 일관성 — 표현은 {@link TaskViewAssembler}).
  */
@@ -28,14 +31,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskQueryService {
 
     private final TaskRepository tasks;
+    private final TaskActivityRepository activities;
     private final ProjectAccessService projectAccess;
     private final WorkflowQueryService workflowStatuses;
     private final WorkflowTransitionService workflowTransitions;
     private final TaskViewAssembler assembler;
 
-    TaskQueryService(TaskRepository tasks, ProjectAccessService projectAccess, WorkflowQueryService workflowStatuses,
-            WorkflowTransitionService workflowTransitions, TaskViewAssembler assembler) {
+    TaskQueryService(TaskRepository tasks, TaskActivityRepository activities, ProjectAccessService projectAccess,
+            WorkflowQueryService workflowStatuses, WorkflowTransitionService workflowTransitions,
+            TaskViewAssembler assembler) {
         this.tasks = tasks;
+        this.activities = activities;
         this.projectAccess = projectAccess;
         this.workflowStatuses = workflowStatuses;
         this.workflowTransitions = workflowTransitions;
@@ -82,5 +88,21 @@ public class TaskQueryService {
     public TimelineView timeline(UUID viewerId, TimelineQuery query) {
         projectAccess.requireRead(viewerId, query.projectId());
         return assembler.timeline(viewerId, query);
+    }
+
+    /**
+     * 활동 이력 페이지(계약 {@code listTaskActivities}, D-027) — 소속 프로젝트를 읽을 수 있으면(VIEWER 포함, <b>보관된 Task·보관된 프로젝트
+     * 포함</b>). Task 가 없거나 읽을 수 없으면 404 이고 두 경우의 본문이 같다({@link #get} 과 같은 판정). 정렬은 {@code createdAt} →
+     * {@code id}(같은 방향 — D-048 A-22), 기본 최신순은 호출자가 정한다. {@code cause} 는 기록된 6종 그대로(D-048 A-02 — NULL 없음),
+     * 설명 변경은 값 없이(D-044). 페이지·개수·접근 판정의 문장 수는 행 수와 무관하다(행위자 이름은 같은 문장 — N+1 없음).
+     */
+    @Transactional(readOnly = true)
+    public PageResult<TaskActivityView> activities(UUID viewerId, UUID taskId, int page, int size,
+            SortDirection direction) {
+        UUID projectId = tasks.findProjectId(taskId).orElseThrow(TaskErrors::notFound);
+        if (projectAccess.access(viewerId, projectId).isEmpty()) {
+            throw TaskErrors.notFound();
+        }
+        return activities.page(projectId, taskId, page, size, direction);
     }
 }

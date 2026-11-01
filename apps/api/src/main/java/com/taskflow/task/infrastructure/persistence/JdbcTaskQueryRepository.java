@@ -266,6 +266,86 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         return counts;
     }
 
+    // ── 알림(notification)이 쓰는 조회 (P6-T03) ────────────────────────────────────────────
+
+    @Override
+    public Map<UUID, TaskReferenceRow> references(Collection<UUID> taskIds) {
+        Map<UUID, TaskReferenceRow> references = new HashMap<>();
+        if (taskIds.isEmpty()) {
+            return references;
+        }
+        jdbc.sql("""
+                SELECT t.id, t.title, t.status_category, t.archived_at, t.project_id, p.name AS project_name,
+                       p.workspace_id
+                  FROM tasks t
+                  JOIN projects p ON p.id = t.project_id
+                 WHERE t.id IN (:ids)
+                """)
+                .param("ids", List.copyOf(taskIds))
+                .query((ResultSet rs) -> {
+                    UUID id = JdbcValues.getUuid(rs, "id");
+                    references.put(id, new TaskReferenceRow(id, rs.getString("title"),
+                            StatusCategory.valueOf(rs.getString("status_category")),
+                            JdbcValues.getInstant(rs, "archived_at"), JdbcValues.getUuid(rs, "project_id"),
+                            rs.getString("project_name"), JdbcValues.getUuid(rs, "workspace_id")));
+                });
+        return references;
+    }
+
+    @Override
+    public Optional<TaskAudienceRow> audience(UUID projectId, UUID taskId) {
+        List<Optional<UUID>> task = jdbc.sql("SELECT assignee_id FROM tasks WHERE project_id = :projectId AND id = :id")
+                .param("projectId", projectId)
+                .param("id", taskId)
+                .query((rs, rowNum) -> Optional.ofNullable(JdbcValues.getUuid(rs, "assignee_id")))
+                .list();
+        if (task.isEmpty()) {
+            return Optional.empty();
+        }
+        List<UUID> participants = jdbc.sql("""
+                SELECT user_id FROM task_participants
+                 WHERE project_id = :projectId AND task_id = :taskId
+                 ORDER BY user_id
+                """)
+                .param("projectId", projectId)
+                .param("taskId", taskId)
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "user_id"))
+                .list();
+        return Optional.of(new TaskAudienceRow(task.getFirst().orElse(null), participants));
+    }
+
+    /**
+     * 후보 범위 조회는 {@code ix_tasks__archived_at_status_category_due_date}(스키마 명세 — ADR-012 §3.6 의 "범위 조회")로 고정한다 —
+     * {@code ORDER BY t.id LIMIT} 이 붙으면 옵티마이저가 통계에 따라 기본 키 순 전체 훑기를 고를 수 있다(D-069·D-071 "통계에 기대지
+     * 않는다"). 범위 안 행만 {@code id} 로 정렬한다(창은 마감일 12일 남짓).
+     */
+    @Override
+    public List<DueCandidateRow> dueCandidates(LocalDate dueFrom, LocalDate dueTo, UUID afterTaskId, int limit) {
+        return jdbc.sql("""
+                SELECT t.id, t.project_id, t.assignee_id, t.due_date, t.status_category, u.time_zone
+                  FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)
+                  JOIN projects p ON p.id = t.project_id
+                  JOIN users u ON u.id = t.assignee_id
+                 WHERE t.archived_at IS NULL
+                   AND t.status_category IN ('NOT_STARTED', 'IN_PROGRESS')
+                   AND t.due_date BETWEEN :dueFrom AND :dueTo
+                   AND t.assignee_id IS NOT NULL
+                   AND p.archived_at IS NULL
+                """ + (afterTaskId == null ? "" : "   AND t.id > :afterId\n") + """
+                 ORDER BY t.id
+                 LIMIT :limit
+                """)
+                .param("dueFrom", dueFrom)
+                .param("dueTo", dueTo)
+                .param("afterId", afterTaskId)
+                .param("limit", limit)
+                .query((rs, rowNum) -> new DueCandidateRow(JdbcValues.getUuid(rs, "id"),
+                        JdbcValues.getUuid(rs, "project_id"), JdbcValues.getUuid(rs, "assignee_id"),
+                        JdbcValues.getLocalDate(rs, "due_date"), StatusCategory.valueOf(rs.getString("status_category")),
+                        rs.getString("time_zone")))
+                .list();
+    }
+
     /** 리스트 정렬 — {@code " ORDER BY "} + {@link #sortKeys}. */
     static String orderBy(List<TaskSort> sort) {
         return " ORDER BY " + sortKeys(sort);

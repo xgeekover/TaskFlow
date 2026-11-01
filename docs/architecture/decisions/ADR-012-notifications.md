@@ -53,9 +53,9 @@
 
 | 유형 | `dedupe_key` | 의미 |
 |---|---|---|
-| `TASK_ASSIGNED` | `assigned:<taskId>:<taskVersion>` **[Proposed]** | 같은 배정 사건의 중복 처리만 막고, 해제 후 재배정은 새 알림. (명세 §2.34 의 예시는 `assigned:<taskId>:<activityId>` — 둘 다 사건마다 유일하다. 구현에서 하나로 정한다) |
-| `TASK_COMMENTED` | `commented:<commentId>` **[Proposed]** | 댓글 하나에 수신자당 하나 |
-| `COMMENT_REPLIED` | `replied:<commentId>` **[Proposed]** | 상동 |
+| `TASK_ASSIGNED` | `task_assigned:<taskId>:<activityId>` (**확정** — D-052·D-073, P6-T03) | 같은 배정 사건의 중복 처리만 막고, 해제 후 재배정은 새 알림. 배정 활동 행(생성의 `CREATED`, 수정의 `UPDATED`/`ASSIGNEE`)이 사건의 원천이라 사건마다 유일하다(초안의 `<taskVersion>` 안은 쓰지 않는다) |
+| `TASK_COMMENTED` | `commented:<commentId>` (확정 — D-073) | 댓글 하나에 수신자당 하나 |
+| `COMMENT_REPLIED` | `replied:<commentId>` (확정 — D-073) | 상동 |
 | `TASK_DUE_SOON` | `due_soon:<taskId>:<dueDate>` (D-026) | 마감일당 한 번 — 마감일이 바뀌면 새로 |
 | `TASK_OVERDUE` | `overdue:<taskId>:<dueDate>` (계약 README §17.4-12) | 상동 |
 
@@ -76,7 +76,7 @@ sequenceDiagram
     alt 새 담당자 없음 또는 = 행위자
         N-->>T: 아무것도 하지 않음
     else
-        N->>DB: INSERT … ON DUPLICATE KEY UPDATE id = id (assigned:<taskId>:<version>)
+        N->>DB: INSERT … ON DUPLICATE KEY UPDATE id = id (task_assigned:<taskId>:<activityId>)
     end
     Note over T,DB: 커밋 — Task 변경·활동·알림이 함께 확정
 ```

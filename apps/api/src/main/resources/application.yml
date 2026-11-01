@@ -119,6 +119,16 @@ taskflow:
     max-tracked-keys: 100000
   mail:
     from: ${TASKFLOW_MAIL_FROM:no-reply@taskflow.local}
+  notification:
+    # 마감 임박·지연 알림 작업(ADR-012 §3.6, D-073) — @Scheduled 트리거(notification.infrastructure.scheduling)가
+    # DueReminderService.run(지금)을 부른다. 임박 범위는 아래 taskflow.task.due-soon-days 와 같은 값을 쓴다(대시보드와 함께 따른다).
+    due-reminder:
+      # false 면 트리거·@EnableScheduling 을 등록하지 않는다 — 통합 테스트는 끄고 서비스를 직접 부른다(테스트 전략 E-14).
+      # 환경 변수로 끄기(완화 바인딩): TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false
+      enabled: true
+      # 기동 뒤 첫 실행까지, 그리고 실행이 끝난 뒤 다음 실행까지(겹쳐 돌지 않는다). Spring 기간 표기(1m·15m·PT15M)
+      initial-delay: 1m
+      fixed-delay: 15m
   task:
     # 마감 임박 = 사용자 시간대 기준 "오늘부터 N일 이내"(D-026a): 오늘 ≤ dueDate ≤ 오늘 + N, DONE·CANCELLED 제외.
     # TaskSummary.dueSoon·Project.taskCounts.dueSoon(·Phase 7 DashboardOverview.dueSoonDays)이 같은 값을 쓴다.

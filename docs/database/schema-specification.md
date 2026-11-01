@@ -1670,7 +1670,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ix_notifications__task_id_comment_id` | `(task_id, comment_id)` | FK(→task_comments) 자식 인덱스 |
 
 - **비고**
-  - `dedupe_key` 는 NOT NULL 로 정했다 — NULL 은 UNIQUE 에서 중복이 허용되므로(실측) NULL 이면 중복 방지가 무력화된다. 예: `assigned:<taskId>:<activityId>`, `commented:<commentId>`, `replied:<commentId>`, `due_soon:<taskId>:<dueDate>`, `overdue:<taskId>:<dueDate>`.
+  - `dedupe_key` 는 NOT NULL 로 정했다 — NULL 은 UNIQUE 에서 중복이 허용되므로(실측) NULL 이면 중복 방지가 무력화된다. 예: `task_assigned:<taskId>:<activityId>`(D-052·D-073), `commented:<commentId>`, `replied:<commentId>`, `due_soon:<taskId>:<dueDate>`, `overdue:<taskId>:<dueDate>`.
   - 원 변경과 같은 트랜잭션에서 만든다(D-026). 스케줄러는 `INSERT … ON DUPLICATE KEY UPDATE id = id`(또는 `INSERT IGNORE` 대신 1062 처리)로 멱등하게 넣는다 — `INSERT IGNORE` 는 다른 오류까지 경고로 바꾸므로 쓰지 않는다.
   - 수신자가 나중에 프로젝트 접근 권한을 잃어도 알림 행은 지우지 않는다(FK 는 권한을 모름) — 목록·미읽음 수는 **현재 접근 가능한 프로젝트의 알림만** 센다(조회에서 제외 — D-046, ADR-012).
   - 보존 기간 정리는 P2.

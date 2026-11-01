@@ -16,6 +16,7 @@ import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.shared.domain.Texts;
 import com.taskflow.task.application.TaskViews.TaskDetailView;
 import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.event.TaskAssigneeChanged;
 import com.taskflow.task.application.port.TaskRepository;
 import com.taskflow.task.application.port.TaskRepository.ChildScope;
 import com.taskflow.task.application.port.TaskRepository.StatusSnapshot;
@@ -42,6 +43,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -77,6 +79,10 @@ import org.springframework.transaction.annotation.Transactional;
  * <h2>같은 값</h2>
  * 바뀌는 것이 없으면(같은 값의 PATCH, 같은 참여자 집합) {@code version}·{@code updatedAt} 을 그대로 두고 활동 이력도 남기지 않는다
  * (D-053·D-055). 시스템 연쇄 변경(하위 Task 보관·복원, 복원 때의 상태 이동)도 {@code version} 을 올린다(ADR-011 §3.1).
+ *
+ * <h2>이벤트</h2>
+ * 담당자가 바뀌면(생성의 담당자 지정 포함) 그 배정의 활동 이력 행을 남긴 직후 {@link TaskAssigneeChanged} 를 같은 트랜잭션에서
+ * 발행한다(overview §4.3 — notification 이 {@code TASK_ASSIGNED} 를 만든다, D-026). 리스너의 예외는 이 쓰기 전체를 롤백한다(E5).
  */
 @Service
 public class TaskService {
@@ -128,12 +134,14 @@ public class TaskService {
     private final TransitionPolicy transitions;
     private final CustomFieldValueService customFields;
     private final AuditLogService audit;
+    private final ApplicationEventPublisher events;
     private final IdGenerator idGenerator;
     private final Clock clock;
 
     TaskService(TaskRepository tasks, TaskActivityRecorder activities, TaskViewAssembler assembler,
             ProjectAccessService projectAccess, WorkflowQueryService workflow, TransitionPolicy transitions,
-            CustomFieldValueService customFields, AuditLogService audit, IdGenerator idGenerator, Clock clock) {
+            CustomFieldValueService customFields, AuditLogService audit, ApplicationEventPublisher events,
+            IdGenerator idGenerator, Clock clock) {
         this.tasks = tasks;
         this.activities = activities;
         this.assembler = assembler;
@@ -142,6 +150,7 @@ public class TaskService {
         this.transitions = transitions;
         this.customFields = customFields;
         this.audit = audit;
+        this.events = events;
         this.idGenerator = idGenerator;
         this.clock = clock;
     }
@@ -152,7 +161,7 @@ public class TaskService {
      * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: 404 → 403 → 409
      * {@code PROJECT_ARCHIVED} → 상태 422 {@code INVALID_STATUS}(생략하면 기본 상태) → 부모(잠금) 422 {@code INVALID_PARENT_TASK} →
      * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT
-     * → 사용자 정의 필드 422 → 활동 이력 {@code CREATED}.
+     * → 사용자 정의 필드 422 → 활동 이력 {@code CREATED} → (담당자를 지정했으면) {@link TaskAssigneeChanged}.
      */
     @Transactional
     public TaskDetailView create(UUID actorId, UUID projectId, NewTask draft) {
@@ -184,7 +193,11 @@ public class TaskService {
             tasks.addParticipants(projectId, task.id(), new LinkedHashSet<>(draft.participantIds()), now);
         }
         customFields.apply(projectId, task.id(), draft.customFieldValues(), WriteMode.CREATE);
-        activities.created(task, actorId, now);
+        UUID createdActivityId = activities.created(task, actorId, now);
+        if (task.assigneeId() != null) {
+            events.publishEvent(new TaskAssigneeChanged(task.id(), projectId, null, task.assigneeId(), actorId,
+                    task.version(), createdActivityId));
+        }
         return assembler.detail(actorId, task.id());
     }
 
@@ -563,7 +576,11 @@ public class TaskService {
         }
     }
 
-    /** 바뀐 항목마다 {@code UPDATED} — {@code TaskActivityField} 의 나열 순서로. */
+    /**
+     * 바뀐 항목마다 {@code UPDATED} — {@code TaskActivityField} 의 나열 순서로. 담당자가 바뀌었으면 그 {@code ASSIGNEE} 행을 남긴 직후
+     * {@link TaskAssigneeChanged} 를 발행한다(해제 포함 — 리스너가 새 담당자 없음을 거른다). 뒤 항목의 이력 쓰기가 실패하면 알림도 함께
+     * 롤백된다(같은 트랜잭션 — D-026). {@code after} 의 {@code version} 은 UPDATE 전 값이라 바뀐 뒤 값은 {@code before.version() + 1}.
+     */
     private void recordUpdates(Task before, Task after, List<ValueChange> fieldChanges, UUID actorId, Instant now) {
         TaskActivityCause cause = TaskActivityCause.USER;
         if (!before.title().equals(after.title())) {
@@ -580,9 +597,11 @@ public class TaskService {
         }
         if (!Objects.equals(before.assigneeId(), after.assigneeId())) {
             Map<UUID, String> names = tasks.displayNames(nonNull(before.assigneeId(), after.assigneeId()));
-            activities.updated(after, TaskActivityField.ASSIGNEE,
+            UUID activityId = activities.updated(after, TaskActivityField.ASSIGNEE,
                     TaskActivityRecorder.user(before.assigneeId(), names.get(before.assigneeId())),
                     TaskActivityRecorder.user(after.assigneeId(), names.get(after.assigneeId())), actorId, cause, now);
+            events.publishEvent(new TaskAssigneeChanged(after.id(), after.projectId(), before.assigneeId(),
+                    after.assigneeId(), actorId, before.version() + 1, activityId));
         }
         if (before.priority() != after.priority()) {
             activities.updated(after, TaskActivityField.PRIORITY, TaskActivityRecorder.priority(before.priority()),

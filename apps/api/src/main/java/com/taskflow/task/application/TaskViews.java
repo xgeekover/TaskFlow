@@ -5,6 +5,9 @@ import com.taskflow.project.application.ProjectViews.TaskCountsView;
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.task.domain.DependencyType;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.TaskActivityCause;
+import com.taskflow.task.domain.TaskActivityField;
+import com.taskflow.task.domain.TaskActivityType;
 import com.taskflow.workflow.domain.StatusCategory;
 import com.taskflow.workflow.domain.WorkflowTransition;
 import java.time.Instant;
@@ -97,6 +100,28 @@ public final class TaskViews {
             participants = List.copyOf(participants);
             subtasks = List.copyOf(subtasks);
             customFieldValues = List.copyOf(customFieldValues);
+        }
+    }
+
+    /**
+     * 계약 {@code TaskActivity} — 활동 이력 한 건(D-027·D-044). 값은 기록 시점의 표시용 스냅샷을 <b>저장된 JSON 원문 그대로</b> 돌려준다
+     * (형식은 계약의 type/field 표 — 다시 해석하지 않으므로 NUMBER 값의 자릿수·키 순서가 기록 그대로다). 설명({@code DESCRIPTION}) 변경은
+     * 둘 다 null(D-044 — DB CHECK 가 보장).
+     *
+     * @param oldValueJson 변경 전 스냅샷의 JSON 원문 또는 null
+     * @param newValueJson 변경 후 스냅샷의 JSON 원문 또는 null
+     * @param actor        행위자(연쇄 변경이면 그 연쇄를 일으킨 사용자), 사용자 없는 시스템 작업이면 null
+     */
+    public record TaskActivityView(UUID id, UUID taskId, TaskActivityType type, TaskActivityCause cause,
+            TaskActivityField field, UUID customFieldId, String oldValueJson, String newValueJson, UserRef actor,
+            Instant createdAt) {
+
+        public TaskActivityView {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(taskId, "taskId");
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(cause, "cause");
+            Objects.requireNonNull(createdAt, "createdAt");
         }
     }
 

@@ -35,10 +35,14 @@ public class TaskActivityRecorder {
         this.idGenerator = idGenerator;
     }
 
-    /** {@code CREATED} — 값 없음, 원인은 항상 {@code USER}. */
-    public void created(Task task, UUID actorId, Instant at) {
-        record(task.projectId(), task.id(), actorId, TaskActivityType.CREATED, null, TaskActivityCause.USER, null, null,
-                at);
+    /**
+     * {@code CREATED} — 값 없음, 원인은 항상 {@code USER}.
+     *
+     * @return 기록한 활동 행 ID(생성의 담당자 지정 알림 키 — {@code TaskAssigneeChanged.activityId})
+     */
+    public UUID created(Task task, UUID actorId, Instant at) {
+        return record(task.projectId(), task.id(), actorId, TaskActivityType.CREATED, null, TaskActivityCause.USER, null,
+                null, at);
     }
 
     /** {@code ARCHIVED} — 부모 연쇄면 {@code PARENT_ARCHIVED}. */
@@ -54,12 +58,14 @@ public class TaskActivityRecorder {
     /**
      * {@code UPDATED} 한 건 — 바뀐 항목 하나. 설명({@code DESCRIPTION})은 값을 남기지 않는다(D-044 — 호출자가 무엇을 넘기든 null 로
      * 기록).
+     *
+     * @return 기록한 활동 행 ID(담당자 변경이면 {@code TaskAssigneeChanged.activityId})
      */
-    public void updated(Task task, TaskActivityField field, Object oldValue, Object newValue, UUID actorId,
+    public UUID updated(Task task, TaskActivityField field, Object oldValue, Object newValue, UUID actorId,
             TaskActivityCause cause, Instant at) {
         Objects.requireNonNull(field, "field");
         boolean description = field == TaskActivityField.DESCRIPTION;
-        record(task.projectId(), task.id(), actorId, TaskActivityType.UPDATED, field, cause,
+        return record(task.projectId(), task.id(), actorId, TaskActivityType.UPDATED, field, cause,
                 description ? null : oldValue, description ? null : newValue, at);
     }
 
@@ -92,10 +98,12 @@ public class TaskActivityRecorder {
                 dependency(dependencyId, counterpartRole, counterpartId, counterpartTitle), null, at);
     }
 
-    private void record(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
+    private UUID record(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
             TaskActivityCause cause, Object oldValue, Object newValue, Instant at) {
-        activities.insert(new TaskActivity(idGenerator.newId(), projectId, taskId, actorId, type, field, null, cause,
-                oldValue, newValue, at));
+        UUID id = idGenerator.newId();
+        activities.insert(new TaskActivity(id, projectId, taskId, actorId, type, field, null, cause, oldValue,
+                newValue, at));
+        return id;
     }
 
     // ── 스냅샷 (계약 TaskActivity 의 type/field 표) ──────────────────────────────────────

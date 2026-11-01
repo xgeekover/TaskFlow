@@ -75,6 +75,41 @@ public interface TaskQueryRepository {
      */
     Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds);
 
+    // ── 알림(notification)이 쓰는 조회 — TaskNotificationQueries (P6-T03) ─────────────────────────
+
+    /** Task ID 묶음의 요약 + 프로젝트(보관 포함) — 없는 ID 는 빠진다. 묶음 크기와 무관하게 한 문장. */
+    Map<UUID, TaskReferenceRow> references(Collection<UUID> taskIds);
+
+    /** 그 프로젝트의 그 Task 의 담당자·참여자(참여자는 {@code user_id} 순) — 그 프로젝트에 없는 Task 면 비어 있다. */
+    Optional<TaskAudienceRow> audience(UUID projectId, UUID taskId);
+
+    /**
+     * 마감 알림 후보(ADR-012 §3.6 ①) — 보관되지 않음 · 끝나지 않음(NOT_STARTED·IN_PROGRESS) · 담당자 있음 · 프로젝트 보관되지 않음 ·
+     * {@code dueFrom ≤ due_date ≤ dueTo}. {@code id} 오름차순, {@code afterTaskId} 보다 큰 것부터 최대 {@code limit} 건(키셋 — 청크).
+     * 담당자의 시간대를 같은 문장으로 읽는다.
+     *
+     * @param afterTaskId null 이면 처음부터
+     */
+    List<DueCandidateRow> dueCandidates(LocalDate dueFrom, LocalDate dueTo, UUID afterTaskId, int limit);
+
+    /** {@link #references} 한 행 — 계약 {@code TaskRef}·{@code ProjectRef} 재료. */
+    record TaskReferenceRow(UUID id, String title, StatusCategory statusCategory, Instant archivedAt, UUID projectId,
+            String projectName, UUID workspaceId) {
+    }
+
+    /** {@link #audience} 결과 — 담당자(없으면 null)와 참여자. */
+    record TaskAudienceRow(UUID assigneeId, List<UUID> participantIds) {
+
+        public TaskAudienceRow {
+            participantIds = List.copyOf(participantIds);
+        }
+    }
+
+    /** {@link #dueCandidates} 한 행 — {@code assigneeTimeZone} 은 {@code users.time_zone}(IANA). */
+    record DueCandidateRow(UUID taskId, UUID projectId, UUID assigneeId, LocalDate dueDate,
+            StatusCategory statusCategory, String assigneeTimeZone) {
+    }
+
     /**
      * 조회 범위 — 프로젝트 + 필터 + 마일스톤 필터를 풀어 둔 Task ID 집합. 마일스톤 연결은 milestone 모듈 소유라 task 의 SQL 은 그 테이블을
      * 읽지 않고(overview §3.4 R1), 조회 SPI 가 준 ID 집합으로만 거른다(D-064).

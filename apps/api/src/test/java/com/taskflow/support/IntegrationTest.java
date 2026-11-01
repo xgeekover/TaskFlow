@@ -30,4 +30,13 @@ public abstract class IntegrationTest {
         MariaDbTestContainer.registerDataSourceProperties(registry);
         registry.add("taskflow.security.bcrypt-strength", () -> TEST_BCRYPT_STRENGTH);
     }
+
+    /**
+     * 스케줄 작업은 테스트에서 자동으로 돌리지 않는다(테스트 전략 E-14 — 실행 시점이 비결정적이다): 마감 알림 트리거를 끄고
+     * ({@code notification.infrastructure.scheduling} 구성이 빠진다) 테스트가 {@code DueReminderService} 를 직접 부른다(P6-T03).
+     */
+    @DynamicPropertySource
+    static void scheduledJobs(DynamicPropertyRegistry registry) {
+        registry.add("taskflow.notification.due-reminder.enabled", () -> false);
+    }
 }

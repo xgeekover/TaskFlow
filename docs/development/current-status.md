@@ -138,7 +138,10 @@
 ## 다음 작업 (Phase 6 — 협업: 댓글·첨부(P0), 활동 이력·알림(P1))
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
    - 순서: 1차 **P6-T01(worktree) ∥ P6-T03(메인 트리) ∥ P6-T04(worktree)** → P6-T01 병합 뒤 P6-T02 → 백엔드 병합 뒤 P6-T06 ∥ 전체 병합 뒤 P6-T05 → 수정 → P6-T07. 동시 작업자 최대 3.
-   - 진행 기록: (아직 없음 — 작업자 배정 전)
+   - 진행 기록:
+     1. 🔧 2026-11-01 1차 배정(main `f4336a5`): **P6-T01** attachment(격리 worktree — 로컬 커밋), **P6-T03** notification + 활동 이력(메인 트리 — 작업자는 커밋하지 않음), **P6-T04** 프런트 협업(격리 worktree). 진행 메모 = 스크래치 `p6-t0{1,3,4}/progress.md`, Queen 메모 `queen/p6/agents.md`. 세션이 끊기면: 메인 트리의 `apps/api` 미커밋 변경 = P6-T03 진행분, worktree 는 `git worktree list`.
+     2. 🔧 2026-11-01 밤 5시간 사용량 한도로 셋 다 정지 → 재개: P6-T03(메인 트리 미커밋 15 파일)·P6-T04(worktree 커밋 `70ca86c`)는 멈춘 지점부터 이어 감, P6-T01 은 문서만 읽은 상태라 worktree 가 자동 정리돼 새 작업자로 다시 배정(앞 작업자 메모 3건 — U-06 문구 ↔ 계약, 바이너리 응답 계약 검증, 실제 HTTP 컨텍스트 — 전달).
+     3. ✅ **P6-T03 notification + 활동 이력**(메인 트리 → 커밋): `listTaskActivities`·알림 4 오퍼레이션 `implemented`(계약 누적 74/88), 리스너 2(`TaskAssigneeChanged` → `TASK_ASSIGNED`, `CommentCreated` → `COMMENT_REPLIED`/`TASK_COMMENTED`), 마감 임박·지연 작업(`DueReminderService` + `@Scheduled` 스위치), task 공개 API `TaskNotificationQueries`. 새 테스트 52, 가드 깨뜨려 보기 18회 빨강(녹색이던 1건은 단언 강화 — 작업자). Queen: 범위(task·notification·`application.yml` 의 `taskflow.notification` 절·계약 5줄·`NotificationApi`) + 범위 밖 1건(`support.IntegrationTest` 에 스케줄 끄기 — 승인), 리스너 수신자 규칙 코드 확인, **재실행 `clean build` 1526 통과**. 확정 사항 D-074, 문서 정정(ADR-012 §3.4·시퀀스의 키, overview 이벤트 표, 스키마 명세 키 예시).
 2. 넘겨받을 것: P5-T06 검토 제안(활동 이력 API 가 `DEPENDENCY_*`·`MILESTONE` 스냅샷을 누구에게 보이는지, P5-S-01 이전의 "보관 뒤 이력"), 깨진 multipart → 400 `MALFORMED_REQUEST`(D-049·D-052), Phase 6 의존성(프런트 업로드 등) 점검, 응답 압축·쓰기 레이트 리밋(Phase 8 — 첨부가 커지기 전에 검토), Mantine 대화상자·메뉴 axe moderate/critical(열린 상태) — Phase 8 접근성 전수 점검, D-072 의 남긴 것.
 
 ## Phase 5 진행 기록 (완료 — 카드: `implementation-plan.md` §5D)

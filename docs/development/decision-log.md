@@ -286,6 +286,14 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-074 · Phase 6 백엔드 notification·활동 이력(P6-T03) 중 확정한 것 · Accepted · 2026-11-01
+- **`TaskAssigneeChanged(taskId, projectId, previousAssigneeId, newAssigneeId, actorId, taskVersion, activityId)`**: overview 의 6필드에 dedupe 재료 `activityId` 를 더했다. 발행 지점 = 배정 활동 이력 행 **직후**(생성의 담당자 지정 — `CREATED` 행, `updateTask` 의 담당자 변경 — `ASSIGNEE` 행)이고, 구성원 제거·VIEWER 강등의 해제도 `newAssigneeId = null` 로 발행한다(담당자가 바뀐 모든 쓰기에서 같은 사실 — 리스너가 거른다). 뒤 항목의 이력 쓰기가 실패하면 알림도 함께 롤백된다(E-17 두 방향 확인).
+- **task 공개 API `TaskNotificationQueries`**(D-064 의 milestone 선례): `references(taskIds)`(Task·프로젝트 요약), `audience(projectId, taskId)`(담당자 + 참여자), `dueCandidates(…)`(마감 작업 후보 — 담당자 시간대의 오늘, `TaskPolicies` 의 임박·지연 판정, `dueSoonDays` 는 대시보드와 같은 설정).
+- **모두 읽음·하나 읽음은 지금 보이는 알림만**: ADR-012 §3.7 의 "본인의 읽지 않은 알림 전부"를 좁혀, 접근을 잃은 프로젝트의 알림은 바꾸지 않는다(모두 읽음 = 보이는 것 + `created_at ≤ 요청 시각`, 숨겨진 알림의 읽음 처리 = 404). 다시 구성원이 되면 그 알림은 미읽음으로 다시 보인다.
+- **응답 표현**: 알림의 Task 요약 상태 카테고리는 코드 문자열(AR-07 — notification → workflow 의존 불가, `TimelineMilestoneView.status` 선례 — JSON 은 계약과 같다), 행위자 표시 이름은 users 테이블 읽기 조인(R1 — identity 에 묶음 조회 API 가 없다; 제안: `UserQueryService.summaries(ids)`), 활동 이력의 이전/이후 값은 저장한 JSON 원문 그대로(`@JsonRawValue` — 다시 해석하면 NUMBER 정밀도·지수 표기가 깨진다).
+- **삽입 수 세기**: Connector/J 에서 `INSERT … ON DUPLICATE KEY UPDATE id = id` 의 갱신 수는 "찾은 행 수"라 실제 삽입 수가 아니다 → 새로 만든 ID 가 남아 있는 수로 센다. 한 문장 안에서 (수신자, 키) 순으로 넣고 후보 조회 인덱스는 `FORCE INDEX` 로 고정(D-071 방식).
+- **스케줄 스위치**: `taskflow.notification.due-reminder.enabled`(기본 켜짐 — `@ConditionalOnBooleanProperty`, 환경 변수 `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false`), 주기 `fixed-delay` 15m·`initial-delay` 1m. **테스트 전체에서 끈다** — 공용 `support.IntegrationTest` 에 `@DynamicPropertySource` 한 줄(작업자가 범위 밖으로 고친 것을 Queen 승인 — 모든 통합 테스트가 상속해 컨텍스트 캐시가 갈라지지 않는다). ⚠ E2E 용 API 는 이 스위치가 켜진 채 뜬다 — 3일 안 마감 + 담당자가 있는 E2E Task 에 실행 중 `TASK_DUE_SOON` 이 생겨 배지 숫자가 흔들릴 수 있다(P6-T05 가 `start-api.ts` 에서 끄거나 마감일을 멀리 둔다).
+
 ## D-073 · Phase 6(협업) 계획 결정 — 모듈 분할·이음매·첨부 세부·알림 키 · Accepted · 2026-11-01
 - **분할(overview §3.1·T7·T8)**: attachment(P6-T01 — `attachments`·`FileStorage`·형식 판별·미리보기/다운로드) → collaboration(P6-T02 — 댓글 4 오퍼레이션 + **`POST /comments/{id}/attachments` 도 collaboration 이 처리**하고 attachment 의 공개 API(`storeForComment`·`softDeleteByComment`·`listByComments`)를 부른다 — 댓글 작성자 검증이 필요하므로, AR-07: collaboration → attachment), notification + task 활동 이력 조회(P6-T03 — `listTaskActivities` 는 `task_activities` 소유자인 task, 알림은 `TaskAssigneeChanged`(task 가 발행 — P6-T03 이 추가)·`CommentCreated`(collaboration 이 발행) 구독 + 마감 임박·지연 스케줄 작업).
 - **이음매(Queen 이 계획 커밋에 둔다)**: 이벤트 `collaboration.application.event.CommentCreated(commentId, taskId, projectId, authorId, parentCommentId, parentAuthorId)` — 발행자(P6-T02)와 구독자(P6-T03)를 병렬로 만들 수 있게. 필드를 바꾸면 두 쪽을 함께 고친다.
@@ -648,6 +656,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-01 | D-074(P6-T03 notification·활동 이력 — `TaskAssigneeChanged` 필드·발행 지점, `TaskNotificationQueries`, 읽음 처리는 보이는 알림만, 응답 표현, 삽입 수 세기, 스케줄 스위치·테스트에서 끔·E2E 주의) | Queen |
 | 2026-11-01 | D-073(Phase 6 계획 — attachment → collaboration → notification 분할, `CommentCreated` 이음매, attachment → task 공개 API, ADR-008 Proposed 확정(자체 판별·저장 키·임시 파일, 치수 상한은 MVP 제외), contentType 매개변수 없음, multipart 오류, 알림 dedupe 키·작업 주기) · D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시 | Queen |
 | 2026-11-01 | D-072(Phase 5 게이트 — 받아들인 것·미룬 것: 순환 판정 문턱 32 유지, 응답 압축 Phase 8, 구성원 추가 대상 행 잠금 유지, 화면이 먼저 막는 오류 문구, 접근성 잔여·대량 렌더 미측정) | Queen |
 | 2026-11-01 | D-071(P5-FIX-B1 — FORCE INDEX 고정, 간선 상한 상수, 단계별 도달 탐색, 쿼리 불리언 원값 판정, 부모 Task 소속 확인 뒤 잠금, 남은 workflow 상태 공유 잠금 오라클 → P5-FIX-B2) | Queen |

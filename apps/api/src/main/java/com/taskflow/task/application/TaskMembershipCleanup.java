@@ -6,6 +6,7 @@ import com.taskflow.project.application.event.ProjectMemberRemoving;
 import com.taskflow.project.application.event.ProjectMemberRoleChanged;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.event.TaskAssigneeChanged;
 import com.taskflow.task.application.port.TaskRepository;
 import com.taskflow.task.domain.Task;
 import com.taskflow.task.domain.TaskActivityCause;
@@ -19,6 +20,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -40,6 +42,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 보관된 Task 를 바꾸는 이 시스템 경로는 {@code TASK_ARCHIVED} 검사의 예외다(스키마 명세 §2.16 비고). 발행자가 프로젝트 행을
  * {@code FOR UPDATE} 로 쥐고 있어(모든 Task 쓰기는 그 행을 공유 잠금한다) 바꾸는 Task 행에 경쟁이 없다 — 그래도 Task 행은
  * {@code id} 오름차순으로 잠근 뒤 바꾼다.
+ *
+ * <p>담당 해제마다 {@link TaskAssigneeChanged}({@code newAssigneeId = null}, 행위자 = 연쇄를 일으킨 사람)를 발행한다 — 담당자가 바뀐
+ * 모든 쓰기에서 같은 사실을 알리게(P6-T03). 새 담당자가 없으므로 알림은 생기지 않는다(notification 리스너가 거른다).
  */
 @Component
 public class TaskMembershipCleanup {
@@ -47,13 +52,15 @@ public class TaskMembershipCleanup {
     private final TaskRepository tasks;
     private final TaskActivityRecorder activities;
     private final CustomFieldValueService customFields;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public TaskMembershipCleanup(TaskRepository tasks, TaskActivityRecorder activities,
-            CustomFieldValueService customFields, Clock clock) {
+            CustomFieldValueService customFields, ApplicationEventPublisher events, Clock clock) {
         this.tasks = tasks;
         this.activities = activities;
         this.customFields = customFields;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -85,8 +92,11 @@ public class TaskMembershipCleanup {
                 throw new IllegalStateException("잠근 Task 의 version 이 바뀌었다: " + task.id());
             }
             if (next != task) {
-                activities.updated(next, TaskActivityField.ASSIGNEE, TaskActivityRecorder.user(userId, displayName),
-                        null, event.actorId(), TaskActivityCause.MEMBER_REMOVED, now);
+                UUID activityId = activities.updated(next, TaskActivityField.ASSIGNEE,
+                        TaskActivityRecorder.user(userId, displayName), null, event.actorId(),
+                        TaskActivityCause.MEMBER_REMOVED, now);
+                events.publishEvent(new TaskAssigneeChanged(task.id(), projectId, userId, null, event.actorId(),
+                        task.version() + 1, activityId));
             }
             if (participationRemoved) {
                 List<UserRef> participantsAfter = new ArrayList<>(participantsBefore);
@@ -124,9 +134,11 @@ public class TaskMembershipCleanup {
             if (!tasks.update(next, task.version(), now)) {
                 throw new IllegalStateException("잠근 Task 의 version 이 바뀌었다: " + task.id());
             }
-            activities.updated(next, TaskActivityField.ASSIGNEE,
+            UUID activityId = activities.updated(next, TaskActivityField.ASSIGNEE,
                     TaskActivityRecorder.user(event.userId(), names.get(event.userId())), null, event.actorId(),
                     TaskActivityCause.ROLE_CHANGED, now);
+            events.publishEvent(new TaskAssigneeChanged(task.id(), event.projectId(), event.userId(), null,
+                    event.actorId(), task.version() + 1, activityId));
         }
     }
 }

@@ -127,7 +127,11 @@ class TaskCounting {
         return TaskMilestoneCounts.of(notStarted, inProgress, done, cancelled, overdue, dueSoon);
     }
 
-    private static ZoneId zoneOrDefault(String timeZone) {
+    /** IANA 시간대 ID → {@link ZoneId}(읽지 못하면 {@link #DEFAULT_ZONE}) — 마감 알림 후보의 담당자 오늘도 같은 규칙(TaskNotificationQueries). */
+    static ZoneId zoneOrDefault(String timeZone) {
+        if (timeZone == null) {
+            return DEFAULT_ZONE;
+        }
         try {
             return ZoneId.of(timeZone);
         } catch (DateTimeException e) {
