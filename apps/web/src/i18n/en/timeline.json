@@ -57,7 +57,6 @@
     "startDate": "Start date",
     "dueDate": "Due date",
     "hint": "Clearing a date removes it. A schedule that conflicts with a dependency is still saved and shown with a warning.",
-    "dateOutOfRange": "Enter a date from {{dateMin}} to {{dateMax}}.",
     "openTask": "Open the task"
   },
   "range": {

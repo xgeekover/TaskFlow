@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json } from '../../support/fake-api';
+import { installTimeline } from '../../support/fake-timeline';
 import { PERSONAL_WORKSPACE, project, PROJECT_ID, taskPage, teamWorkspace, USER } from '../../support/fixtures';
 import { renderRoute } from '../../test-utils';
 
@@ -26,6 +27,10 @@ function setup(user = USER) {
   const api = installFakeApi({ user, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on('GET', '/projects/:projectId', json(project()));
   api.on('GET', '/projects/:projectId/tasks', json(taskPage([])));
+  // The views open with their own data: the timeline (and its filters' members) and the milestones.
+  api.on('GET', '/projects/:projectId/members', json({ items: [] }));
+  api.on('GET', '/projects/:projectId/milestones', json({ items: [] }));
+  installTimeline(api);
   return api;
 }
 

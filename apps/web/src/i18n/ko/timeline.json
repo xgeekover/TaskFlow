@@ -51,7 +51,6 @@
     "startDate": "시작일",
     "dueDate": "마감일",
     "hint": "날짜를 비우면 그 날짜가 지워집니다. 의존 관계와 어긋나는 일정도 저장되며 경고로 표시됩니다.",
-    "dateOutOfRange": "{{dateMin}}부터 {{dateMax}} 사이의 날짜를 입력하세요.",
     "openTask": "업무 상세 열기"
   },
   "range": {

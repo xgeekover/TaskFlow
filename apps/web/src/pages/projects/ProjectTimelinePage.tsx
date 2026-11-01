@@ -1,105 +1,101 @@
-import { Alert, Group, Skeleton, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
+import { Alert, Skeleton, Stack, Text, VisuallyHidden } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 
-import { ApiError } from '@/api/errors';
-import { ContentLoader } from '@/components/ContentLoader';
+import { ApiError, isApiError } from '@/api/errors';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { InfoIcon } from '@/components/icons';
 import { InaccessiblePanel } from '@/components/InaccessiblePanel';
-import { PageBreadcrumbs } from '@/components/PageBreadcrumbs';
-import { type Project, projectQuery } from '@/features/projects/api';
-import { ArchivedProjectBanner } from '@/features/projects/ArchivedProjectBanner';
-import { projectPath } from '@/features/projects/paths';
+import { Section } from '@/components/Section';
+import { type Project, projectMembersQuery } from '@/features/projects/api';
 import { canWriteTasks } from '@/features/projects/permissions';
-import { ProjectViewNav } from '@/features/projects/ProjectViewNav';
-import { NO_VIEW_FILTERS } from '@/features/tasks/api';
+import { ProjectViewLayout, ProjectViewRoute } from '@/features/projects/ProjectViewLayout';
+import type { TimelineParams } from '@/features/tasks/api';
+import { InvalidAddressNotice } from '@/features/tasks/InvalidAddressNotice';
+import { TaskFilterBar } from '@/features/tasks/TaskFilterBar';
+import {
+  type CheckedParam,
+  invalidFromFieldErrors,
+  readBoardSearch,
+  withoutInvalid,
+} from '@/features/tasks/view-search';
 import { timelineQuery } from '@/features/timeline/api';
 import { GanttChart } from '@/features/timeline/GanttChart';
-import { rememberWorkspaceId, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
-import { workspaceDisplayName } from '@/features/workspaces/permissions';
-import { usePageTitle } from '@/lib/use-page-title';
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404;
+/** After a control that removed itself (reset, restore), the focus goes to the filters' heading (NFR-083). */
+function focusFilters() {
+  document.getElementById('timeline-filters-heading')?.focus();
 }
 
 /**
- * SCR-11 timeline (gantt) of a project. A project I cannot read is 404, shown like one that does not exist (D-010).
- * Another project id is another page, so no scroll position, focus or dialog carries over.
+ * SCR-11 timeline (gantt) of a project: the tasks' schedules on a time axis with their dependencies, the milestones and
+ * the tasks without dates (FR-101~107, FR-126). The filters are the board's — assignee (with "unassigned"), priority,
+ * title search — with the same meaning and in the URL (D-064: the views show the same tasks for the same filter).
  */
 export function ProjectTimelinePage() {
-  const { projectId = '' } = useParams();
-  return <TimelinePage key={projectId} projectId={projectId} />;
+  return <ProjectViewRoute>{(project) => <TimelineView project={project} />}</ProjectViewRoute>;
 }
 
-function TimelinePage({ projectId }: { projectId: string }) {
-  const project = useQuery(projectQuery(projectId));
-
-  if (isNotFound(project.error)) {
-    return <InaccessiblePanel />;
-  }
-  if (project.isPending) {
-    return <ContentLoader />;
-  }
-  if (!project.data) {
-    return <ErrorAlert error={project.error} onRetry={() => void project.refetch()} />;
-  }
-  return <TimelineOf project={project.data} />;
-}
-
-function TimelineOf({ project }: { project: Project }) {
-  const { t } = useTranslation('pages');
-  const { t: tProject } = useTranslation('project');
-  const { t: tTimeline } = useTranslation('timeline');
-  const { t: tWorkspace } = useTranslation('workspace');
+function TimelineView({ project }: { project: Project }) {
+  const { t } = useTranslation('timeline');
+  const { t: tTask } = useTranslation('task');
+  const { t: tPages } = useTranslation('pages');
   const { t: tCommon } = useTranslation();
-  const title = t('projectTimeline.title');
-  usePageTitle(title);
-  const params = NO_VIEW_FILTERS;
-  const timeline = useQuery(timelineQuery(project.id, params));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const state = useMemo(() => readBoardSearch(searchParams), [searchParams]);
+  const params: TimelineParams = useMemo(
+    () => ({
+      assigneeIds: state.params.assigneeIds,
+      unassigned: state.params.unassigned,
+      priorities: state.params.priorities,
+      milestoneId: state.params.milestoneId,
+      q: state.params.q,
+    }),
+    [state.params],
+  );
+  const members = useQuery(projectMembersQuery(project.id));
+  const timeline = useQuery({ ...timelineQuery(project.id, params), enabled: state.invalid.length === 0 });
   const editable = canWriteTasks(project);
 
-  // Opening a project's screen makes its workspace the current one (FR-011, A-14).
-  useEffect(() => {
-    rememberWorkspaceId(project.workspaceId);
-  }, [project.workspaceId]);
+  const serverInvalid: CheckedParam[] = isApiError(timeline.error, 'VALIDATION_FAILED')
+    ? invalidFromFieldErrors(timeline.error.fieldErrors.map((error) => error.field))
+    : [];
+  const invalid = state.invalid.length > 0 ? state.invalid : serverInvalid;
+  const update = (next: URLSearchParams) => setSearchParams(next, { replace: true });
 
-  if (isNotFound(timeline.error)) {
-    // Access to the project was lost since it loaded.
+  // Access lost after the project loaded (removed meanwhile): the same "not found or no access" screen.
+  if (timeline.error instanceof ApiError && timeline.error.status === 404) {
     return <InaccessiblePanel />;
   }
 
   return (
-    <Stack gap="lg">
-      <PageBreadcrumbs
-        label={tProject('detail.breadcrumbs')}
-        items={[
-          {
-            label: workspaceDisplayName(project.workspace, tWorkspace),
-            to: workspaceProjectsPath(project.workspaceId),
-          },
-          { label: project.name, to: projectPath(project.id) },
-          { label: title },
-        ]}
-      />
-      <Stack gap="xs">
-        <Title order={1}>{title}</Title>
-        <Group gap="sm" wrap="wrap">
-          <Text size="sm">{tProject('fieldSettings.projectLabel', { name: project.name })}</Text>
-          <Text size="sm">{tProject('myRole', { role: tProject(`role.${project.myRole}`) })}</Text>
-        </Group>
-      </Stack>
-      <ProjectViewNav projectId={project.id} current="timeline" />
-      {project.archived ? <ArchivedProjectBanner project={project} /> : null}
+    <ProjectViewLayout project={project} view="timeline" title={tPages('projectTimeline.title')}>
       {!project.archived && project.myRole === 'VIEWER' ? (
         <Alert color="gray" variant="light" icon={<InfoIcon />}>
-          <Text size="sm">{tTimeline('readOnlyViewer')}</Text>
+          <Text size="sm">{t('readOnlyViewer')}</Text>
         </Alert>
       ) : null}
-      {timeline.isPending ? (
+      <Section id="timeline-filters" title={tTask('filters.title')}>
+        {members.isError ? <ErrorAlert error={members.error} onRetry={() => void members.refetch()} /> : null}
+        <TaskFilterBar
+          search={searchParams}
+          onChange={update}
+          onReset={focusFilters}
+          filters={params}
+          members={members.data}
+        />
+      </Section>
+      {invalid.length > 0 ? (
+        <InvalidAddressNotice
+          invalid={invalid}
+          onRestore={() => {
+            update(withoutInvalid(searchParams, invalid));
+            focusFilters();
+          }}
+        />
+      ) : timeline.isPending ? (
         <Stack gap="xs" role="status">
           <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
           {[0, 1, 2, 3, 4].map((index) => (
@@ -107,23 +103,23 @@ function TimelineOf({ project }: { project: Project }) {
           ))}
         </Stack>
       ) : !timeline.data ? (
-        <Stack gap="xs">
-          <Text size="sm">{tTimeline('loadFailed')}</Text>
-          <ErrorAlert error={timeline.error} onRetry={() => void timeline.refetch()} />
-        </Stack>
+        <ErrorAlert error={timeline.error} title={t('loadFailed')} onRetry={() => void timeline.refetch()} />
       ) : (
         <>
           {/* A failed reload keeps the last chart on screen, with the error and a retry above it. */}
-          {timeline.isError ? <ErrorAlert error={timeline.error} onRetry={() => void timeline.refetch()} /> : null}
+          {timeline.isError ? (
+            <ErrorAlert error={timeline.error} title={t('loadFailed')} onRetry={() => void timeline.refetch()} />
+          ) : null}
           <GanttChart
             projectId={project.id}
             params={params}
             timeline={timeline.data}
-            editable={editable}
+            // While another filter's chart is still shown (it is being replaced), nothing can be changed on it.
+            editable={editable && !timeline.isPlaceholderData}
             fetching={timeline.isFetching}
           />
         </>
       )}
-    </Stack>
+    </ProjectViewLayout>
   );
 }

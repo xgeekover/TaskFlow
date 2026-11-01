@@ -14,14 +14,9 @@ import { useTranslateMessage } from '@/i18n/messages';
 import { checkSchedule, optionalDateSchema } from '@/lib/form-values';
 import { LIMITS } from '@/lib/limits';
 
-/** Empty, or a real date the API accepts — 1000-01-01 … 9999-12-31 (D-063; ISO dates compare as strings). */
-const dateField = optionalDateSchema.refine(
-  (value) => value === '' || (value >= LIMITS.dateMin && value <= LIMITS.dateMax),
-  'timeline:dialog.dateOutOfRange',
-);
-
+/** Each date empty or a real date the API accepts (1000-01-01 … 9999-12-31 — D-063), the start not after the due. */
 const scheduleSchema = z
-  .object({ startDate: dateField, dueDate: dateField })
+  .object({ startDate: optionalDateSchema, dueDate: optionalDateSchema })
   .superRefine((values, context) => checkSchedule(values.startDate, values.dueDate, context));
 
 type ScheduleValues = z.infer<typeof scheduleSchema>;

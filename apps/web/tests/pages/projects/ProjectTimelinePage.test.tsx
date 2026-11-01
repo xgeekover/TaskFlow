@@ -8,7 +8,17 @@ import { changeLanguage } from '@/i18n/i18n';
 import { installFakeApi, json, problem } from '../../support/fake-api';
 import { MILESTONE_IDS, milestone } from '../../support/fake-milestones';
 import { dependencyEdge, type FakeTimeline, installTimeline, timelineTask } from '../../support/fake-timeline';
-import { PERSONAL_WORKSPACE, project, PROJECT_ID, statusRef, teamWorkspace, USER } from '../../support/fixtures';
+import {
+  meAsProjectMember,
+  OTHER_MEMBER_ID,
+  PERSONAL_WORKSPACE,
+  project,
+  PROJECT_ID,
+  projectMember,
+  statusRef,
+  teamWorkspace,
+  USER,
+} from '../../support/fixtures';
 import { normalizeSpaces, renderRoute } from '../../test-utils';
 
 type Project = components['schemas']['Project'];
@@ -23,7 +33,10 @@ interface Setup {
   dependencies?: ReturnType<typeof dependencyEdge>[];
   milestones?: Milestone[];
   truncated?: boolean;
+  path?: string;
 }
+
+const MEMBERS = [meAsProjectMember(), projectMember()];
 
 /** A, B, C have dates (B starts before A is due: one warning); S has a start date only, N has none. */
 function defaultTasks() {
@@ -35,9 +48,10 @@ function defaultTasks() {
   return { a, b, c, s, n };
 }
 
-async function openTimeline({ shown = project(), tasks, dependencies, milestones = [], truncated }: Setup = {}) {
+async function openTimeline({ shown = project(), tasks, dependencies, milestones = [], truncated, path }: Setup = {}) {
   const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on('GET', '/projects/:projectId', json(shown));
+  api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
   const { a, b, c, s, n } = defaultTasks();
   const server: FakeTimeline = installTimeline(api, {
     tasks: tasks ?? [a, b, c, s, n],
@@ -45,7 +59,7 @@ async function openTimeline({ shown = project(), tasks, dependencies, milestones
     milestones,
     truncated,
   });
-  const view = renderRoute(`/projects/${PROJECT_ID}/timeline`);
+  const view = renderRoute(path ?? `/projects/${PROJECT_ID}/timeline`);
   await screen.findByRole('heading', { level: 1, name: '타임라인(간트 차트)' });
   // The list of tasks without dates is there whenever the timeline is (the chart itself only with dated tasks).
   await screen.findByRole('region', { name: /^일정 없음/ });
@@ -401,10 +415,12 @@ describe('project timeline (SCR-11)', () => {
   it('offers a retry when the timeline cannot be loaded', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
     api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
     api.on('GET', '/projects/:projectId/timeline', problem(500, 'INTERNAL_ERROR'));
     renderRoute(`/projects/${PROJECT_ID}/timeline`);
 
     expect(await screen.findByText('타임라인을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.getByText('서버에서 예상하지 못한 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.')).toBeInTheDocument();
     expect(screen.getByText('오류 추적 ID: trace-test-1')).toBeInTheDocument();
     installTimeline(api, { tasks: [timelineTask('A', { startDate: '2026-11-03', dueDate: '2026-11-04' })] });
     await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }));
@@ -420,11 +436,42 @@ describe('project timeline (SCR-11)', () => {
     expect(bar('업무 A').style.width).toBe(`${5 * 8}px`);
   });
 
+  it('asks for the filtered timeline with the board\'s filters from the URL (D-064, FR-066)', async () => {
+    const { api, user } = await openTimeline({ path: `/projects/${PROJECT_ID}/timeline?priority=HIGH&q=${encodeURIComponent('업무')}` });
+
+    const first = api.callsTo('GET', '/projects/:projectId/timeline')[0];
+    expect(first?.query.getAll('priority')).toEqual(['HIGH']);
+    expect(first?.query.get('q')).toBe('업무');
+
+    await user.click(screen.getByRole('combobox', { name: '담당자' }));
+    await user.click(await screen.findByRole('option', { name: '김철수 (kim@example.com)' }));
+    await waitFor(() =>
+      expect(api.callsTo('GET', '/projects/:projectId/timeline').at(-1)?.query.getAll('assigneeId')).toEqual([
+        OTHER_MEMBER_ID,
+      ]),
+    );
+  });
+
+  it('names a wrong filter in a hand-edited address instead of asking the server (SCR-09 rule)', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
+    installTimeline(api, { tasks: [timelineTask('A', { startDate: '2026-11-03', dueDate: '2026-11-04' })] });
+    const user = userEvent.setup();
+    renderRoute(`/projects/${PROJECT_ID}/timeline?priority=SOMETIMES`);
+
+    expect(await screen.findByText(/주소에 올바르지 않은 값이 있습니다: 우선순위\./)).toBeInTheDocument();
+    expect(api.callsTo('GET', '/projects/:projectId/timeline')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '기본값으로 복구' }));
+    expect(await screen.findByRole('grid', { name: '업무 일정 1개' })).toBeInTheDocument();
+  });
+
   it('speaks English with English dates', async () => {
     await changeLanguage('en');
     // After sign-in the account's language applies (D-043).
     const api = installFakeApi({ user: { ...USER, locale: 'en' }, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
     api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
     const { a, b } = defaultTasks();
     installTimeline(api, { tasks: [a, b], dependencies: [dependencyEdge(a, b)] });
     renderRoute(`/projects/${PROJECT_ID}/timeline`);

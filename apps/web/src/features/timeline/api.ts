@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, unwrap } from '@/api/client';
 import { isApiError } from '@/api/errors';
@@ -32,6 +32,8 @@ export function timelineQuery(projectId: string, params: TimelineParams) {
           signal,
         }),
       ),
+    // Another filter keeps the last chart on screen until its own answer arrives (the board does the same).
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -48,9 +50,9 @@ export interface ScheduleChange {
   optimistic: boolean;
 }
 
-/** Every schedule change of one project's gantt, so the chart can tell whether one is still on its way. */
+/** Schedule changes of one project in flight: the chart waits for them, and the last to finish refreshes the views. */
 export function scheduleMutationKey(projectId: string) {
-  return ['timeline', 'changeSchedule', projectId] as const;
+  return [...taskKeys.all, 'scheduleChange', projectId] as const;
 }
 
 /** Puts one task's dates (and version) into a cached timeline. */
@@ -59,16 +61,19 @@ function withTask(timeline: Timeline, taskId: string, patch: Partial<TaskSummary
 }
 
 /**
- * `changeTaskSchedule` with the task's `version` (ADR-009 §3.5). On a refusal the bar returns to where it was; when the
- * task or the project changed meanwhile (409) the timeline is loaded again, and a changed role reloads the project.
- * A saved schedule refreshes every task view (D-064): the warnings and the order of the timeline depend on the dates.
+ * `changeTaskSchedule` with the task's `version` (ADR-009 §3.5). Changes of different bars may overlap: each undoes
+ * only its own bar when refused, and the views are reloaded once the last one has finished (as the board's moves —
+ * a reload while another bar is still on its way would put that bar back until its answer arrives). After a refusal
+ * that reload is how the latest timeline comes back (409: someone changed the task); after a save it brings the new
+ * warnings and order, and every other task view follows (D-064). A changed role or project reloads the project.
  */
 export function useChangeSchedule(projectId: string, params: TimelineParams) {
   const queryClient = useQueryClient();
   const { queryKey } = timelineQuery(projectId, params);
+  const mutationKey = scheduleMutationKey(projectId);
 
   return useMutation({
-    mutationKey: scheduleMutationKey(projectId),
+    mutationKey,
     mutationFn: async ({ task, startDate, dueDate }: ScheduleChange) =>
       unwrap(
         await api.PATCH('/tasks/{taskId}/schedule', {
@@ -80,6 +85,7 @@ export function useChangeSchedule(projectId: string, params: TimelineParams) {
       if (!optimistic) {
         return { before: null };
       }
+      // A reload in flight must not put the bar back before the server has answered.
       await queryClient.cancelQueries({ queryKey });
       const current = queryClient.getQueryData(queryKey);
       const before = current?.tasks.find((item) => item.id === task.id) ?? null;
@@ -98,25 +104,30 @@ export function useChangeSchedule(projectId: string, params: TimelineParams) {
           withTask(current, task.id, { startDate: before.startDate, dueDate: before.dueDate, version: before.version }),
         );
       }
-      if (isApiError(error) && (error.status === 409 || error.status === 404)) {
-        // VERSION_CONFLICT, TASK_ARCHIVED, PROJECT_ARCHIVED, or the task is gone: what is on screen is out of date.
-        void queryClient.invalidateQueries({ queryKey: taskKeys.projectTimelines(projectId) });
-        void queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.id) });
-      }
-      if (isApiError(error, 'ACCESS_DENIED') || isApiError(error, 'PROJECT_ARCHIVED')) {
+      if (
+        isApiError(error, 'ACCESS_DENIED') ||
+        isApiError(error, 'PROJECT_ARCHIVED') ||
+        (isApiError(error) && error.status === 404)
+      ) {
+        // My role or the project changed since the chart loaded: show what is true now (read-only, or gone).
         void refreshProject(queryClient, projectId);
       }
     },
     onSuccess: (saved) => {
-      const current = queryClient.getQueryData(queryKey);
-      if (current) {
-        queryClient.setQueryData(
-          queryKey,
-          withTask(current, saved.id, { startDate: saved.startDate, dueDate: saved.dueDate, version: saved.version }),
-        );
-      }
+      queryClient.setQueryData(queryKey, (current) =>
+        current
+          ? withTask(current, saved.id, { startDate: saved.startDate, dueDate: saved.dueDate, version: saved.version })
+          : current,
+      );
       queryClient.setQueryData(taskKeys.detail(saved.id), saved);
-      return refreshTaskViews(queryClient, saved);
+    },
+    onSettled: async (saved, _error, { task }) => {
+      // A change that finished at the same moment first leaves the "in flight" count (it completes in this task), so
+      // exactly one of them — the last — reloads.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (queryClient.isMutating({ mutationKey }) <= 1) {
+        await refreshTaskViews(queryClient, saved ?? task, { keepDetail: saved !== undefined });
+      }
     },
   });
 }
