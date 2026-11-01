@@ -51,14 +51,15 @@ class MigrationHistoryTest extends IntegrationTest {
     @DisplayName("빈 DB 에 앱 사용자 권한으로 V1~V9 를 처음부터 적용하면 9개 모두 성공하고 검증(validate)도 통과한다")
     void emptyDatabaseMigratesFromScratch() throws SQLException {
         MariaDBContainer container = MariaDbTestContainer.started();
-        String server = "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT) + "/";
-        try (Connection root = DriverManager.getConnection(server, "root", container.getPassword());
+        String server = MariaDbTestContainer.serverUrlWithoutOptions();
+        try (Connection root = DriverManager.getConnection(MariaDbTestContainer.serverUrl(), "root", container.getPassword());
              Statement admin = root.createStatement()) {
             admin.execute("DROP DATABASE IF EXISTS " + FRESH_DATABASE);
             admin.execute("CREATE DATABASE " + FRESH_DATABASE + " CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci");
             admin.execute("GRANT ALL PRIVILEGES ON " + FRESH_DATABASE + ".* TO '" + container.getUsername() + "'@'%'");
             try {
-                String url = server + FRESH_DATABASE + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true";
+                String url = server + FRESH_DATABASE + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true"
+                        + "&" + MariaDbTestContainer.DRIVER_SAFETY_OPTIONS;
                 Flyway flyway = Flyway.configure()
                         .dataSource(url, container.getUsername(), container.getPassword())
                         .locations("classpath:db/migration")

@@ -44,8 +44,7 @@ public final class LockWaits {
      */
     public static void awaitAtLeast(int count, String expectation) throws InterruptedException, SQLException {
         MariaDBContainer container = MariaDbTestContainer.started();
-        String url = "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT)
-                + "/";
+        String url = MariaDbTestContainer.serverUrl(); // LOCAL INFILE 끔 — 앱 URL 과 같다(D-078 P6-S-03)
         Instant deadline = Instant.now().plus(TIMEOUT);
         long seen = 0;
         try (Connection root = DriverManager.getConnection(url, "root", container.getPassword());

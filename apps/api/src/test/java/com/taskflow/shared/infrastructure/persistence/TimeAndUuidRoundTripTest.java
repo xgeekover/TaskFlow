@@ -133,14 +133,16 @@ class TimeAndUuidRoundTripTest extends IntegrationTest {
         MariaDBContainer container = MariaDbTestContainer.started();
         HikariDataSource pool = dataSource.unwrap(HikariDataSource.class);
         String appUrl = pool.getJdbcUrl();
-        String urlWithoutTimeZoneOptions = appUrl.substring(0, appUrl.indexOf('?'));
-        String rootUrl = "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT) + "/";
+        // 시간대 옵션을 뺀 대조군 URL — LOCAL INFILE 끔(D-078 P6-S-03)만 남긴다(시간대와 무관)
+        String urlWithoutTimeZoneOptions = appUrl.substring(0, appUrl.indexOf('?')) + "?"
+                + MariaDbTestContainer.DRIVER_SAFETY_OPTIONS;
+        String rootUrl = MariaDbTestContainer.serverUrl();
 
         try (Connection root = DriverManager.getConnection(rootUrl, "root", container.getPassword())) {
             String originalGlobal = scalar(root, "SELECT @@global.time_zone");
             execute(root, "SET GLOBAL time_zone = '+09:00'");
             try {
-                // 대조군: 옵션이 없으면 서버 기본값(+09:00)을 그대로 받는다.
+                // 대조군: 시간대 옵션이 없으면 서버 기본값(+09:00)을 그대로 받는다.
                 try (Connection plain = DriverManager.getConnection(urlWithoutTimeZoneOptions, pool.getUsername(),
                         pool.getPassword())) {
                     assertThat(scalar(plain, "SELECT @@session.time_zone")).isEqualTo("+09:00");
@@ -169,9 +171,9 @@ class TimeAndUuidRoundTripTest extends IntegrationTest {
     }
 
     /**
-     * 특성 고정 테스트: Connector/J 3.5.10 은 {@code Instant} 파라미터를 URL 의 시간대 옵션과 무관하게 JVM 기본
-     * 시간대 벽시계로 저장한다. 이것이 {@link JdbcValues#utc(Instant)} 를 반드시 써야 하는 이유다. 드라이버가 이 동작을
-     * 고치면 이 테스트가 실패한다 — 그때 헬퍼 규칙을 다시 검토한다.
+     * 특성 고정 테스트: Connector/J 3.5.10(3.5.11 도 같다 — D-078 상향 때 실측)은 {@code Instant} 파라미터를 URL 의
+     * 시간대 옵션과 무관하게 JVM 기본 시간대 벽시계로 저장한다. 이것이 {@link JdbcValues#utc(Instant)} 를 반드시 써야 하는
+     * 이유다. 드라이버가 이 동작을 고치면 이 테스트가 실패한다 — 그때 헬퍼 규칙을 다시 검토한다.
      */
     @Test
     void naiveInstantBindingUsesTheJvmZoneSoTheHelperIsRequired() {

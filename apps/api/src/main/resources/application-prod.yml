@@ -5,8 +5,8 @@
 
 spring:
   datasource:
-    # 연결 옵션은 application.yml 과 같다(시간대 D-007a, 격리 수준 D-042).
-    url: "jdbc:mariadb://${TASKFLOW_DB_HOST}:${TASKFLOW_DB_PORT}/${TASKFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED"
+    # 연결 옵션은 application.yml 과 같다(시간대 D-007a, 격리 수준 D-042, LOCAL INFILE 끔 D-078 P6-S-03).
+    url: "jdbc:mariadb://${TASKFLOW_DB_HOST}:${TASKFLOW_DB_PORT}/${TASKFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED&allowLocalInfile=false"
     username: ${TASKFLOW_DB_USERNAME}
     password: ${TASKFLOW_DB_PASSWORD}
   mail:

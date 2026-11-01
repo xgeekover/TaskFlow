@@ -60,14 +60,16 @@ class TransactionIsolationTest extends IntegrationTest {
         MariaDBContainer container = MariaDbTestContainer.started();
         HikariDataSource pool = hikari();
         String appUrl = pool.getJdbcUrl();
-        String urlWithoutOptions = appUrl.substring(0, appUrl.indexOf('?'));
+        // 격리 옵션을 뺀 대조군 URL — LOCAL INFILE 끔(D-078 P6-S-03)만 남긴다(격리 수준과 무관)
+        String urlWithoutOptions = appUrl.substring(0, appUrl.indexOf('?')) + "?"
+                + MariaDbTestContainer.DRIVER_SAFETY_OPTIONS;
 
         try (Connection root = DriverManager.getConnection(rootUrl(container), "root", container.getPassword())) {
             String originalGlobal = scalar(root, "SELECT @@global.transaction_isolation");
             Set<String> existingSessions = appUserSessions(root, pool.getUsername());
             execute(root, "SET GLOBAL transaction_isolation = 'REPEATABLE-READ'");
             try {
-                // 대조군: 옵션 없이 연결하면 서버 기본값(REPEATABLE-READ)을 그대로 받는다.
+                // 대조군: 격리 옵션 없이 연결하면 서버 기본값(REPEATABLE-READ)을 그대로 받는다.
                 try (Connection plain = DriverManager.getConnection(urlWithoutOptions, pool.getUsername(),
                         pool.getPassword())) {
                     assertThat(scalar(plain, "SELECT @@session.transaction_isolation")).isEqualTo("REPEATABLE-READ");
@@ -180,7 +182,7 @@ class TransactionIsolationTest extends IntegrationTest {
     }
 
     private static String rootUrl(MariaDBContainer container) {
-        return "jdbc:mariadb://" + container.getHost() + ":" + container.getMappedPort(MariaDbTestContainer.PORT) + "/";
+        return MariaDbTestContainer.serverUrl(); // container 의 서버 — LOCAL INFILE 끔(D-078 P6-S-03)
     }
 
     private static Set<String> appUserSessions(Connection root, String user) throws SQLException {

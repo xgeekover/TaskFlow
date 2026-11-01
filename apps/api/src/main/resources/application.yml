@@ -9,10 +9,13 @@ spring:
     #  connectionTimeZone=UTC                  드라이버가 쓰는 세션 시간대를 UTC 로 고정
     #  forceConnectionTimeZoneToSession=true   연결 시 SET time_zone='+00:00' → NOW()/CURRENT_TIMESTAMP 가 UTC
     #  preserveInstants=true                   java.sql.Timestamp 를 JVM 기본 시간대가 아니라 UTC 로 변환
-    # Instant 는 드라이버(3.5.10)가 위 옵션을 무시하므로 JdbcValues 헬퍼로 바인딩한다.
+    # Instant 는 드라이버(3.5.10·3.5.11 실측)가 위 옵션을 무시하므로 JdbcValues 헬퍼로 바인딩한다.
     # 격리 수준(D-042) — 서버 설정(cnf)에 기대지 않고 연결마다 READ COMMITTED 를 명시한다:
     #  transactionIsolation=READ_COMMITTED     드라이버가 물리 연결을 열 때마다 SET transaction_isolation 을 보낸다
-    url: "jdbc:mariadb://${TASKFLOW_DB_HOST:localhost}:${TASKFLOW_DB_PORT:3306}/${TASKFLOW_DB_NAME:taskflow}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED"
+    # LOCAL INFILE 끔(D-078 P6-S-03) — 앱은 LOAD DATA LOCAL 을 쓰지 않는다. 드라이버 기본값은 true 라 악성·중간자 DB 서버가 파일을
+    # 요청할 수 있다(GHSA-fhx5-2xqw-2cgm). 운영(application-prod.yml)·테스트(Testcontainers — 이 URL 그대로)·E2E 모두 이 값을 쓴다:
+    #  allowLocalInfile=false                  드라이버가 LOCAL INFILE 능력을 알리지 않고, 서버의 파일 요청에 내용을 보내지 않는다
+    url: "jdbc:mariadb://${TASKFLOW_DB_HOST:localhost}:${TASKFLOW_DB_PORT:3306}/${TASKFLOW_DB_NAME:taskflow}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED&allowLocalInfile=false"
     username: ${TASKFLOW_DB_USERNAME:taskflow}
     password: ${TASKFLOW_DB_PASSWORD:taskflow-dev-password}
     hikari:

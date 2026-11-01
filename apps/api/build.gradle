@@ -25,7 +25,13 @@ configurations {
     mockitoAgent
 }
 
-// Boot BOM(spring-boot-dependencies 4.1.2)이 관리하는 버전은 덮어쓰지 않는다 (D-002).
+// Boot BOM(spring-boot-dependencies 4.1.2)이 관리하는 버전은 덮어쓰지 않는다 (D-002) — 예외는 아래의 보안 권고 하나뿐이다.
+// ⚠ 예외(D-078 P6-S-03): MariaDB Connector/J 는 BOM 의 3.5.10 대신 3.5.11 을 쓴다. 3.5.10 의 OSV 권고 4건(가장 큰 것은
+//   GHSA-fhx5-2xqw-2cgm — 악성·중간자 DB 서버가 LOCAL INFILE 로 API 호스트의 파일을 읽는다)이 3.5.11 에서 고쳐졌다. 속성 이름은 BOM 의
+//   <mariadb.version>(spring-boot-dependencies-4.1.2.pom). Boot BOM 이 3.5.11 이상을 관리하게 되면 이 줄을 지운다
+//   (`./gradlew dependencyInsight --dependency mariadb-java-client --configuration runtimeClasspath` 로 확인).
+ext['mariadb.version'] = '3.5.11'
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-security'

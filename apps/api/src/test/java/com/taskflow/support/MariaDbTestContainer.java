@@ -26,6 +26,12 @@ public final class MariaDbTestContainer {
     public static final String IMAGE = "mariadb:12.3";
     public static final int PORT = 3306;
 
+    /**
+     * 테스트가 {@code application.yml} 의 URL 을 쓰지 않고 직접 여는 연결(root 관찰·대조군·Flyway)에 붙이는 드라이버 옵션 — 앱 URL 과 같이
+     * LOCAL INFILE 을 끈다(D-078 P6-S-03). 앱 연결(풀)은 이 클래스 설명대로 {@code application.yml} 의 URL 을 그대로 쓴다.
+     */
+    public static final String DRIVER_SAFETY_OPTIONS = "allowLocalInfile=false";
+
     private static final String CONFIG_PROPERTY = "taskflow.mariadb.config";
     private static final String DEFAULT_CONFIG_PATH = "../../deploy/docker/mariadb/conf.d/taskflow.cnf";
     private static final String CONTAINER_CONFIG_PATH = "/etc/mysql/conf.d/taskflow.cnf";
@@ -50,6 +56,17 @@ public final class MariaDbTestContainer {
             container.start();
         }
         return container;
+    }
+
+    /** 데이터베이스를 고르지 않은 서버 URL(root 관찰·관리용 직접 연결) — {@link #DRIVER_SAFETY_OPTIONS} 를 붙인다. */
+    public static String serverUrl() {
+        return serverUrlWithoutOptions() + "?" + DRIVER_SAFETY_OPTIONS;
+    }
+
+    /** {@code jdbc:mariadb://<host>:<port>/} — 데이터베이스 이름·옵션을 직접 붙이는 연결용(옵션에 {@link #DRIVER_SAFETY_OPTIONS} 를 넣는다). */
+    public static String serverUrlWithoutOptions() {
+        MariaDBContainer started = started();
+        return "jdbc:mariadb://" + started.getHost() + ":" + started.getMappedPort(PORT) + "/";
     }
 
     /** {@code application.yml} 의 D-036 자리표시자에 컨테이너 접속 정보를 넣는다. */
