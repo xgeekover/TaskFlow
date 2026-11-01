@@ -10,6 +10,7 @@ import enProject from './en/project.json';
 import enSettings from './en/settings.json';
 import enTask from './en/task.json';
 import enTeam from './en/team.json';
+import enTimeline from './en/timeline.json';
 import enValidation from './en/validation.json';
 import enWorkflow from './en/workflow.json';
 import enWorkspace from './en/workspace.json';
@@ -24,6 +25,7 @@ import koProject from './ko/project.json';
 import koSettings from './ko/settings.json';
 import koTask from './ko/task.json';
 import koTeam from './ko/team.json';
+import koTimeline from './ko/timeline.json';
 import koValidation from './ko/validation.json';
 import koWorkflow from './ko/workflow.json';
 import koWorkspace from './ko/workspace.json';
@@ -46,6 +48,7 @@ const ko = {
   team: koTeam,
   workflow: koWorkflow,
   customField: koCustomField,
+  timeline: koTimeline,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -64,6 +67,7 @@ const en = {
   team: enTeam,
   workflow: enWorkflow,
   customField: enCustomField,
+  timeline: enTimeline,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;

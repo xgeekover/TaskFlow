@@ -1,0 +1,320 @@
+/*
+ * Gantt chart (SCR-11). One scroller holds a sticky header row and a sticky task column; rows are absolutely placed
+ * (vertical virtualisation), so the scroller must have a definite height. Colours come from Mantine variables. Bars
+ * are told apart by text and icons as well as colour (NFR-084): white 12px text on each bar colour stays above 4.5:1.
+ * Sizes that the code computes (row height, title width) are repeated here only as fallbacks.
+ */
+
+.tf-gantt-scroller {
+  --tf-gantt-line: rgba(0, 0, 0, 0.07);
+  --tf-gantt-weekend: rgba(0, 0, 0, 0.035);
+  --tf-gantt-title-width: 280px;
+  --tf-gantt-row-height: 36px;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: clamp(320px, calc(100dvh - 300px), 960px);
+  overflow: auto;
+  border: 1px solid var(--mantine-color-gray-4);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+}
+
+.tf-gantt-canvas {
+  position: relative;
+}
+
+.tf-gantt-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--mantine-color-body);
+  border-bottom: 1px solid var(--mantine-color-gray-4);
+}
+
+.tf-gantt-header-row {
+  display: flex;
+  height: 100%;
+}
+
+.tf-gantt-corner {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  flex: 0 0 var(--tf-gantt-title-width);
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  padding: 4px 8px;
+  background: var(--mantine-color-body);
+  border-right: 1px solid var(--mantine-color-gray-4);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tf-gantt-scale {
+  position: relative;
+  height: 100%;
+}
+
+.tf-gantt-month {
+  position: absolute;
+  top: 2px;
+  box-sizing: border-box;
+  padding-left: 4px;
+  overflow: hidden;
+  border-left: 1px solid var(--mantine-color-gray-5);
+  color: var(--mantine-color-gray-9);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tf-gantt-tick {
+  position: absolute;
+  bottom: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--mantine-color-gray-7);
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tf-gantt-today-label {
+  position: absolute;
+  top: 19px;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--mantine-color-red-9);
+  color: var(--mantine-color-white);
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.tf-gantt-milestone-label {
+  position: absolute;
+  top: 19px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 180px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--mantine-color-violet-0);
+  color: var(--mantine-color-violet-9);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-gantt-body {
+  position: absolute;
+  left: 0;
+  background-repeat: repeat;
+}
+
+.tf-gantt-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--tf-gantt-row-height);
+}
+
+.tf-gantt-title {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: var(--tf-gantt-title-width);
+  height: var(--tf-gantt-row-height);
+  padding: 0 8px;
+  background: var(--mantine-color-body);
+  border-right: 1px solid var(--mantine-color-gray-4);
+  border-bottom: 1px solid var(--mantine-color-gray-2);
+  font-size: 13px;
+}
+
+.tf-gantt-row--active .tf-gantt-title {
+  background: var(--mantine-color-indigo-0);
+}
+
+.tf-gantt-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mantine-color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-gantt-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--mantine-color-gray-8);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tf-gantt-cell {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--tf-gantt-row-height);
+  pointer-events: none;
+}
+
+.tf-gantt-bar {
+  position: absolute;
+  top: 6px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  color: var(--mantine-color-white);
+  font-size: 12px;
+  line-height: 24px;
+  text-decoration: none;
+  white-space: nowrap;
+  pointer-events: auto;
+  user-select: none;
+  touch-action: pan-x pan-y;
+}
+
+.tf-gantt-bar--editable {
+  cursor: grab;
+}
+
+.tf-gantt-bar--dragging {
+  cursor: grabbing;
+  opacity: 0.85;
+  box-shadow: 0 0 0 2px var(--mantine-color-yellow-5);
+}
+
+.tf-gantt-bar:focus-visible {
+  outline: 3px solid var(--mantine-color-indigo-7);
+  outline-offset: 2px;
+}
+
+.tf-gantt-bar--NOT_STARTED {
+  background: var(--mantine-color-gray-7);
+}
+
+.tf-gantt-bar--IN_PROGRESS {
+  background: var(--mantine-color-blue-9);
+}
+
+.tf-gantt-bar--DONE {
+  background: var(--mantine-color-teal-9);
+}
+
+.tf-gantt-bar--CANCELLED {
+  background: var(--mantine-color-red-9);
+  text-decoration: line-through;
+}
+
+.tf-gantt-bar-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.tf-gantt-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 7px;
+  cursor: ew-resize;
+}
+
+.tf-gantt-handle--start {
+  left: 0;
+}
+
+.tf-gantt-handle--end {
+  right: 0;
+}
+
+.tf-gantt-warning {
+  position: absolute;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border: 1px solid var(--mantine-color-orange-9);
+  border-radius: 3px;
+  background: var(--mantine-color-white);
+  color: var(--mantine-color-orange-9);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.tf-gantt-arrows {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tf-gantt-arrow {
+  fill: none;
+  stroke: var(--mantine-color-gray-6);
+  stroke-width: 1.25;
+}
+
+.tf-gantt-arrow--conflict {
+  stroke: var(--mantine-color-orange-8);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.tf-gantt-arrowhead {
+  fill: var(--mantine-color-gray-6);
+}
+
+.tf-gantt-arrowhead--conflict {
+  fill: var(--mantine-color-orange-8);
+}
+
+.tf-gantt-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  background: var(--mantine-color-red-9);
+  pointer-events: none;
+}
+
+.tf-gantt-milestone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px dashed var(--mantine-color-violet-7);
+  pointer-events: none;
+}
+
+.tf-gantt-side {
+  flex: 0 0 280px;
+  min-width: 0;
+}

@@ -1,0 +1,75 @@
+{
+  "toolbar": {
+    "scale": "Date scale",
+    "scaleDay": "Days",
+    "scaleWeek": "Weeks",
+    "goToday": "Go to today",
+    "today": "Today: {{date}}",
+    "counts": "{{scheduled}} scheduled · {{unscheduled}} without dates",
+    "warnings_one": "{{count}} schedule conflict warning",
+    "warnings_other": "{{count}} schedule conflict warnings"
+  },
+  "grid": {
+    "label_one": "Task schedule, {{count}} task",
+    "label_other": "Task schedule, {{count}} tasks",
+    "task": "Task",
+    "period": "Period",
+    "today": "Today",
+    "instructions": "Use the up and down arrows to move between tasks and Enter to open the schedule dialog. Page Up and Page Down move a screen at a time, Home and End go to the first and last task. With a mouse you can also drag a bar to move it or drag its ends to change its length.",
+    "instructionsReadOnly": "Use the up and down arrows to move between tasks and Enter to open the task. Page Up and Page Down move a screen at a time, Home and End go to the first and last task."
+  },
+  "bar": {
+    "range_one": "{{title}}, {{start}} – {{due}} ({{count}} day), status: {{status}}",
+    "range_other": "{{title}}, {{start}} – {{due}} ({{count}} days), status: {{status}}",
+    "startOnly": "{{title}}, start date {{date}} only — shown as 1 day, status: {{status}}",
+    "dueOnly": "{{title}}, due date {{date}} only — shown as 1 day, status: {{status}}"
+  },
+  "warning": {
+    "badge": "Schedule conflict",
+    "detail": "Starts before its predecessor '{{predecessor}}' is due ({{due}})."
+  },
+  "milestones": {
+    "title_one": "Milestones ({{count}})",
+    "title_other": "Milestones ({{count}})",
+    "marker": "Milestone {{name}}, target date {{date}}",
+    "item": "{{name}} — {{date}}"
+  },
+  "unscheduled": {
+    "title_one": "No dates ({{count}})",
+    "title_other": "No dates ({{count}})",
+    "description": "Tasks with neither a start date nor a due date.",
+    "empty": "Every task has a date.",
+    "setSchedule": "Set dates",
+    "setScheduleFor": "Set dates for '{{title}}'",
+    "more_one": "Show more ({{count}} left)",
+    "more_other": "Show more ({{count}} left)"
+  },
+  "empty": {
+    "title": "No task has dates yet",
+    "description": "Tasks with a start date or a due date are shown here as bars."
+  },
+  "truncated": "There are too many tasks: only the first {{viewTasksMax}} are shown. The others, with their dependencies and warnings, are not on this chart.",
+  "truncatedLink": "See all tasks in the list",
+  "readOnlyViewer": "Viewers can only look at the schedule.",
+  "loadFailed": "The timeline could not be loaded.",
+  "dialog": {
+    "title": "Change schedule: {{title}}",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "hint": "Clearing a date removes it. A schedule that conflicts with a dependency is still saved and shown with a warning.",
+    "dateOutOfRange": "Enter a date from {{dateMin}} to {{dateMax}}.",
+    "openTask": "Open the task"
+  },
+  "range": {
+    "both": "{{start}} – {{due}}",
+    "startOnly": "starts {{date}}",
+    "dueOnly": "due {{date}}",
+    "none": "no dates"
+  },
+  "result": {
+    "saved": "Saved the schedule of '{{title}}': {{range}}",
+    "reverted": "The bar of '{{title}}' is back where it was.",
+    "notSaved": "The schedule of '{{title}}' was not saved.",
+    "reloaded": "The latest schedule has been loaded."
+  }
+}

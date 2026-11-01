@@ -1,0 +1,69 @@
+{
+  "toolbar": {
+    "scale": "날짜 척도",
+    "scaleDay": "일",
+    "scaleWeek": "주",
+    "goToday": "오늘로 이동",
+    "today": "오늘: {{date}}",
+    "counts": "일정 있는 업무 {{scheduled}}개 · 일정 없는 업무 {{unscheduled}}개",
+    "warnings_other": "일정 충돌 경고 {{count}}건"
+  },
+  "grid": {
+    "label_other": "업무 일정 {{count}}개",
+    "task": "업무",
+    "period": "기간",
+    "today": "오늘",
+    "instructions": "위·아래 화살표로 업무를 옮겨 다니고 Enter 로 일정 변경 대화상자를 엽니다. Page Up·Page Down 은 한 화면씩, Home·End 는 처음과 끝으로 이동합니다. 마우스로 막대를 끌어 옮기거나 양 끝을 끌어 기간을 바꿀 수도 있습니다.",
+    "instructionsReadOnly": "위·아래 화살표로 업무를 옮겨 다니고 Enter 로 업무 상세를 엽니다. Page Up·Page Down 은 한 화면씩, Home·End 는 처음과 끝으로 이동합니다."
+  },
+  "bar": {
+    "range_other": "{{title}}, {{start}} ~ {{due}} ({{count}}일), 상태: {{status}}",
+    "startOnly": "{{title}}, 시작일 {{date}}만 있음 — 1일로 표시, 상태: {{status}}",
+    "dueOnly": "{{title}}, 마감일 {{date}}만 있음 — 1일로 표시, 상태: {{status}}"
+  },
+  "warning": {
+    "badge": "일정 충돌",
+    "detail": "선행 업무 '{{predecessor}}'의 마감일({{due}})보다 먼저 시작합니다."
+  },
+  "milestones": {
+    "title_other": "마일스톤 ({{count}})",
+    "marker": "마일스톤 {{name}}, 목표일 {{date}}",
+    "item": "{{name}} — {{date}}"
+  },
+  "unscheduled": {
+    "title_other": "일정 없음 ({{count}})",
+    "description": "시작일과 마감일이 모두 없는 업무입니다.",
+    "empty": "모든 업무에 일정이 있습니다.",
+    "setSchedule": "일정 지정",
+    "setScheduleFor": "'{{title}}' 일정 지정",
+    "more_other": "더 보기 (남은 {{count}}개)"
+  },
+  "empty": {
+    "title": "일정을 지정한 업무가 없습니다",
+    "description": "업무에 시작일이나 마감일을 지정하면 여기에 막대로 표시됩니다."
+  },
+  "truncated": "업무가 많아 앞의 {{viewTasksMax}}개만 표시합니다. 빠진 업무와 그 의존성·경고는 보이지 않습니다.",
+  "truncatedLink": "업무 리스트에서 전체 보기",
+  "readOnlyViewer": "열람자는 일정을 볼 수만 있습니다.",
+  "loadFailed": "타임라인을 불러오지 못했습니다.",
+  "dialog": {
+    "title": "일정 변경: {{title}}",
+    "startDate": "시작일",
+    "dueDate": "마감일",
+    "hint": "날짜를 비우면 그 날짜가 지워집니다. 의존 관계와 어긋나는 일정도 저장되며 경고로 표시됩니다.",
+    "dateOutOfRange": "{{dateMin}}부터 {{dateMax}} 사이의 날짜를 입력하세요.",
+    "openTask": "업무 상세 열기"
+  },
+  "range": {
+    "both": "{{start}} ~ {{due}}",
+    "startOnly": "시작 {{date}}",
+    "dueOnly": "마감 {{date}}",
+    "none": "일정 없음"
+  },
+  "result": {
+    "saved": "'{{title}}' 일정을 저장했습니다: {{range}}",
+    "reverted": "'{{title}}' 막대를 원래 자리로 되돌렸습니다.",
+    "notSaved": "'{{title}}' 일정을 저장하지 못했습니다.",
+    "reloaded": "최신 일정을 다시 불러왔습니다."
+  }
+}
