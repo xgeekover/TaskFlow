@@ -354,7 +354,8 @@ class Phase6CommentInputSecurityTest extends IntegrationTest {
             logging.setLogLevel("org.springframework.web", null);
         }
         String debugLogs = output.getAll().substring(start);
-        assertThat(debugLogs).as("전제: DEBUG 가 실제로 켜졌다").contains("ExceptionHandlerExceptionResolver");
+        assertThat(debugLogs).as("전제: DEBUG 가 실제로 켜졌다(본문 바인딩 로그 — 고친 뒤에도 남는 줄)")
+                .contains("Read \"application/json");
         SoftAssertions softly = new SoftAssertions();
         for (Map.Entry<String, String> canary : atDebug.entrySet()) {
             softly.assertThat(debugLogs).as("P6-S-05 — DEBUG 에 거부 값이 남는다: %s", canary.getKey())

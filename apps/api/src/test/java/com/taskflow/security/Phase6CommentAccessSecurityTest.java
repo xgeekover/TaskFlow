@@ -197,7 +197,7 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
                 softly.assertThat(response.<Integer>json("$.version")).as("%s — 수정됨", label).isEqualTo(1);
             }
             if (expected == 204) {
-                softly.assertThat(deletedAt(target.comment())).as("%s — 실제로 지워졌다", label).isNotNull();
+                softly.assertThat(isDeleted(target.comment())).as("%s — 실제로 지워졌다", label).isTrue();
             }
             softly.assertThat(INTERNALS.matcher(response.body()).find()).as("%s — 내부 정보 없음: %s", label,
                     response.body()).isFalse();
@@ -417,6 +417,10 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
         assertThat(jdbc.sql("SELECT COUNT(*) FROM notifications WHERE task_id = :t AND type = 'COMMENT_REPLIED' "
                 + "AND recipient_id = :v").param("t", UUID.fromString(task)).param("v", world.viewer.id())
                 .query(Long.class).single()).as("자기 답글로 자기에게 COMMENT_REPLIED 없음").isZero();
+        Map<UUID, Long> beforeAssignee = notificationCounts(everyone);
+        CommentApi.createComment(world.member, task, "담당자 자신의 댓글");
+        assertThat(delta(beforeAssignee, notificationCounts(everyone))).as("담당자가 쓰면 참여자만 — 자기 자신 제외(D-026)")
+                .isEqualTo(Map.of(world.spare.id(), 1L));
 
         // 제거된 부모 작성자 — 행은 생기지만 접근을 되찾기 전까지 어디에도 보이지 않는다
         RegisteredUser gone = api.register("p6cmt-gone");
@@ -639,9 +643,10 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
         return new Snapshot(comments, attachments, notifications, audits);
     }
 
-    private Object deletedAt(String comment) {
-        return jdbc.sql("SELECT deleted_at FROM task_comments WHERE id = :c").param("c", UUID.fromString(comment))
-                .query().singleValue();
+    /** 지워졌는가 — null 안전(가드를 부숴 204 가 아닌 응답이 와도 단언에서 빨강이 되게 — 예외로 끊기지 않게). */
+    private boolean isDeleted(String comment) {
+        return jdbc.sql("SELECT deleted_at IS NOT NULL FROM task_comments WHERE id = :c")
+                .param("c", UUID.fromString(comment)).query(Boolean.class).single();
     }
 
     private long commentCount(String task) {
