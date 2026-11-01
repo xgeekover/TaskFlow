@@ -53,6 +53,28 @@ export function formatNumber(value: number, language: AppLanguage, decimalPlaces
   return new Intl.NumberFormat(toIntlLocale(language), options).format(value);
 }
 
+/** Unit symbols of {@link formatFileSize}: international symbols, the same in every UI language (like `%`). */
+const SIZE_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
+
+/**
+ * A file size for people — `512 B`, `1.5 KB`, `20 MB` — counting 1 KB as 1,024 bytes like the server's upload limit
+ * (`DataSize`), so a file at the limit reads "20 MB". The number is in the UI language (`1,023 B`, decimal point);
+ * whole bytes below 1 KB, otherwise at most one decimal. `Intl`'s own unit names differ between ICU versions
+ * ("byte", "kB", "바이트"), so the symbols are fixed here.
+ */
+export function formatFileSize(bytes: number, language: AppLanguage): string {
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const number = new Intl.NumberFormat(toIntlLocale(language), { maximumFractionDigits: unit === 0 ? 0 : 1 }).format(
+    value,
+  );
+  return `${number} ${SIZE_UNITS[unit] ?? 'B'}`;
+}
+
 /**
  * A 0–1 ratio as a whole percentage in the UI language — `0.375` → `38%` (AC-325, A-08: rounded to an integer).
  */

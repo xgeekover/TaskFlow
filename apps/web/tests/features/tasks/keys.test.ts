@@ -18,6 +18,10 @@ const PROJECTIONS = {
   ownDependencies: taskKeys.dependencies(TASK_ID),
   otherDetail: taskKeys.detail(OTHER_TASK_ID),
   otherDependencies: taskKeys.dependencies(OTHER_TASK_ID),
+  // P6-T04: the collaboration data of a task lives below its detail too.
+  ownComments: taskKeys.commentPage(TASK_ID, 0),
+  ownAttachments: taskKeys.attachments(TASK_ID),
+  ownActivities: taskKeys.activityPage(TASK_ID, 0),
 };
 
 function seeded(): QueryClient {
@@ -42,6 +46,14 @@ describe('task query keys (D-064: one root for every task projection)', () => {
     }
   });
 
+  it('keeps a task\'s comments, attachments and activities below that task\'s detail', () => {
+    const detail = taskKeys.detail(TASK_ID);
+    for (const key of [PROJECTIONS.ownComments, PROJECTIONS.ownAttachments, PROJECTIONS.ownActivities]) {
+      expect(key.slice(0, detail.length)).toEqual([...detail]);
+    }
+    expect(taskKeys.commentPage(TASK_ID, 1)).not.toEqual(taskKeys.commentPage(TASK_ID, 0));
+  });
+
   it('gives equal list states one key, whatever was left to the defaults', () => {
     expect(taskKeys.projectList(PROJECT_ID, taskListParams({ archived: false, page: 0 }))).toEqual(
       taskKeys.projectList(PROJECT_ID, taskListParams()),
@@ -59,6 +71,8 @@ describe('task query keys (D-064: one root for every task projection)', () => {
     expect(invalidated(queryClient, PROJECTIONS.otherDetail)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.otherDependencies)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.ownDependencies)).toBe(true);
+    // A task write adds to its activity history (FR-281): the history reloads with the views.
+    expect(invalidated(queryClient, PROJECTIONS.ownActivities)).toBe(true);
     expect(invalidated(queryClient, projectKeys.detail(PROJECT_ID))).toBe(true);
     expect(invalidated(queryClient, projectKeys.milestones(PROJECT_ID))).toBe(true);
     // The response is already in the detail; members, statuses and the like do not depend on task writes.

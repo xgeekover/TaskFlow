@@ -113,26 +113,33 @@ export class FakeApi {
 
   readonly fetch = vi.fn(async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    const path = url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname;
     const text = await request.clone().text();
-    const call: ApiCall = {
+    return this.handle({
       method: request.method,
-      path,
+      path: url.pathname.startsWith(API_PREFIX) ? url.pathname.slice(API_PREFIX.length) : url.pathname,
       query: url.searchParams,
       headers: new Headers(request.headers),
       body: text ? (JSON.parse(text) as unknown) : null,
-    };
+    });
+  });
+
+  /**
+   * Records and answers one call. `fetch` sends every request of the app's API client here; the upload transport's
+   * XHR (`./fake-upload.ts`) sends its multipart calls here too (`body` = the `FormData`), so both share the routes and
+   * the call log.
+   */
+  async handle(call: ApiCall): Promise<Response> {
     this.calls.push(call);
     for (const route of this.routes) {
-      const match = route.method === request.method ? route.pattern.exec(path) : null;
+      const match = route.method === call.method ? route.pattern.exec(call.path) : null;
       if (match) {
         const params = Object.fromEntries(route.keys.map((key, index) => [key, match[index + 1] ?? '']));
         return route.handler(call, params);
       }
     }
-    unmockedRequests.push(`${request.method} ${url.pathname}`);
-    throw new TypeError(`Failed to fetch (FakeApi has no handler for ${request.method} ${path})`);
-  });
+    unmockedRequests.push(`${call.method} ${API_PREFIX}${call.path}`);
+    throw new TypeError(`Failed to fetch (FakeApi has no handler for ${call.method} ${call.path})`);
+  }
 }
 
 export interface FakeApiOptions {
@@ -143,13 +150,16 @@ export interface FakeApiOptions {
 
 /**
  * Replaces `fetch` for the current test (restored automatically — `unstubGlobals`). Defaults: a CSRF endpoint that
- * plants a new token cookie on every call, `/auth/me` for the given user, and `/workspaces` with the given list.
+ * plants a new token cookie on every call, `/auth/me` for the given user, `/workspaces` with the given list, and the
+ * header's unread notification count (none — the signed-in shell asks for it on every screen, SCR-16;
+ * `./fake-notifications.ts` answers it from real notifications).
  */
 export function installFakeApi({ user = USER, workspaces = [PERSONAL_WORKSPACE] }: FakeApiOptions = {}): FakeApi {
   const api = new FakeApi();
   api.on('GET', '/auth/csrf', () => api.issueCsrfToken());
   api.on('GET', '/auth/me', () => (user ? json(user) : problem(401, 'AUTHENTICATION_REQUIRED')));
   api.on('GET', '/workspaces', () => json({ items: workspaces }));
+  api.on('GET', '/notifications/unread-count', () => json({ count: 0 }));
   vi.stubGlobal('fetch', api.fetch);
   return api;
 }

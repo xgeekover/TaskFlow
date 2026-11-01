@@ -97,7 +97,23 @@ export const LIMITS = {
   assigneeFilterMax: 50,
   /** `priority` filter values (`TaskPriorityQuery`) — each of the five priorities once. */
   priorityFilterMax: 5,
+  /** `CreateCommentRequest.body` / `UpdateCommentRequest.body` — plain text (D-024). */
+  commentBodyMax: 10000,
+  /** Replies of one top-level comment, deleted ones included (D-049). */
+  repliesPerCommentMax: 500,
+  /** One uploaded file, in MB (`uploadTaskAttachment` — exactly this much is allowed, more is 413). */
+  attachmentFileMaxMb: 20,
+  /** Attachments of one task that are not deleted, comment attachments included (D-048 A-23). */
+  taskAttachmentsMax: 100,
+  /** Attachments of one comment that are not deleted (D-048 A-23). */
+  commentAttachmentsMax: 10,
 } as const;
+
+/**
+ * {@link LIMITS.attachmentFileMaxMb} in bytes — the server's `DataSize` megabyte (1024 × 1024). The screen refuses a
+ * larger file before sending it; the server still decides (413).
+ */
+export const ATTACHMENT_FILE_MAX_BYTES = LIMITS.attachmentFileMaxMb * 1024 * 1024;
 
 /** Interpolation values available to every validation and error message. */
 export type LimitValues = typeof LIMITS;

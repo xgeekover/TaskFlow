@@ -104,4 +104,14 @@ export const taskKeys = {
    * dependency list too; a new or removed dependency changes both tasks' lists and the timeline (refresh all).
    */
   dependencies: (taskId: string) => [...taskKeys.detail(taskId), 'dependencies'] as const,
+  /**
+   * The collaboration data of one task (P6-T04): comment threads by page, attachments, the activity history by page.
+   * Nested under the task's detail too, so every task write (`refreshTaskViews`) also reloads the history it adds to;
+   * comment and attachment writes refresh these keys themselves.
+   */
+  comments: (taskId: string) => [...taskKeys.detail(taskId), 'comments'] as const,
+  commentPage: (taskId: string, page: number) => [...taskKeys.comments(taskId), { page }] as const,
+  attachments: (taskId: string) => [...taskKeys.detail(taskId), 'attachments'] as const,
+  activities: (taskId: string) => [...taskKeys.detail(taskId), 'activities'] as const,
+  activityPage: (taskId: string, page: number) => [...taskKeys.activities(taskId), { page }] as const,
 };

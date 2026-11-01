@@ -159,7 +159,10 @@ export function useUpdateTask(taskId: string) {
   });
 }
 
-/** Replaces the whole participant list (idempotent `PUT`, D-020). */
+/**
+ * Replaces the whole participant list (idempotent `PUT`, D-020). No view lists participants, so only the task and its
+ * activity history (a `PARTICIPANTS` entry — FR-281) change.
+ */
 export function useReplaceTaskParticipants(taskId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -172,6 +175,8 @@ export function useReplaceTaskParticipants(taskId: string) {
       ),
     onSuccess: (task) => {
       queryClient.setQueryData(taskKeys.detail(task.id), task);
+      // Not awaited: saving the participants is done whether or not the history has reloaded yet.
+      void queryClient.invalidateQueries({ queryKey: taskKeys.activities(task.id) });
     },
   });
 }

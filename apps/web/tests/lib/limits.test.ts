@@ -310,6 +310,28 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     ['listTasks', 'getBoard', 'getTimeline'].map((operationId) =>
       takesParameter(operationId, 'TaskPriorityQuery') ? parameterSchema('TaskPriorityQuery').maxItems : undefined,
     ),
+  commentBodyMax: () => [
+    constraint('CreateCommentRequest', 'body', 'maxLength'),
+    constraint('UpdateCommentRequest', 'body', 'maxLength'),
+    constraint('Comment', 'body', 'maxLength'),
+  ],
+  repliesPerCommentMax: () => [
+    stated(operation('createComment').description, /최상위 댓글당 대댓글은 최대 ([\d,]+)개/),
+    stated(operation('listComments').description, /최상위 댓글당 대댓글은 삭제된 것을 포함해 최대 ([\d,]+)개/),
+  ],
+  attachmentFileMaxMb: () => [
+    stated(operation('uploadTaskAttachment').description, /파일 최대 (\d+)MB/),
+    stated(operation('uploadCommentAttachment').description, /(\d+)MB\(413\)/),
+  ],
+  taskAttachmentsMax: () => [
+    stated(operation('uploadTaskAttachment').description, /댓글 첨부 포함\)는 최대 ([\d,]+)개/),
+    stated(operation('listTaskAttachments').description, /댓글 첨부를 포함해 최대 ([\d,]+)개/),
+    stated(operation('uploadCommentAttachment').description, /그 Task 의 첨부\(댓글 첨부 포함\) 최대 ([\d,]+)개/),
+  ],
+  commentAttachmentsMax: () => [
+    stated(operation('uploadCommentAttachment').description, /댓글 하나의 삭제되지 않은 첨부 최대 ([\d,]+)개/),
+    stated(property('Comment', 'attachments').description, /최대 ([\d,]+)개/),
+  ],
 };
 
 describe('input patterns match contracts/openapi.yaml', () => {

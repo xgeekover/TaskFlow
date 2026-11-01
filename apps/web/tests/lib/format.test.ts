@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDate, formatDateTime, formatPercent, formatTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatFileSize, formatPercent, formatTime } from '@/lib/format';
 
 import { normalizeSpaces } from '../test-utils';
 
@@ -34,5 +34,17 @@ describe('progress as a percentage (AC-325, A-08)', () => {
     expect(formatPercent(0.375, 'en')).toBe('38%');
     expect(formatPercent(0, 'ko')).toBe('0%');
     expect(formatPercent(1, 'en')).toBe('100%');
+  });
+});
+
+describe('file sizes (FR-224)', () => {
+  it('counts 1,024 bytes per KB like the server limit, whole bytes below 1 KB', () => {
+    expect(formatFileSize(0, 'ko')).toBe('0 B');
+    expect(formatFileSize(1023, 'en')).toBe('1,023 B');
+    expect(formatFileSize(1024, 'ko')).toBe('1 KB');
+    expect(formatFileSize(1536, 'en')).toBe('1.5 KB');
+    expect(formatFileSize(20 * 1024 * 1024, 'ko')).toBe('20 MB');
+    expect(formatFileSize(20 * 1024 * 1024 + 1, 'en')).toBe('20 MB');
+    expect(formatFileSize(3 * 1024 * 1024 * 1024, 'en')).toBe('3 GB');
   });
 });
