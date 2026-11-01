@@ -34,6 +34,8 @@ info:
       `id` 는 `sort` 로 지정하지 않는다(서버가 항상 덧붙인다).
     - **보드·타임라인의 2,000건**은 응답 상한(`truncated`)이지 데이터 상한이 아니다(D-011, D-048 A-04) — 프로젝트의 활성 Task 는
       2,000건을 넘을 수 있고 Task 생성·복원은 이 수 때문에 거부되지 않는다.
+    - **댓글 스레드의 대댓글**도 응답 상한이다(D-080): `listComments` 는 스레드마다 대댓글의 앞쪽 일부(서버 설정 — 기본 5건)와
+      전체 수 `replyCount` 만 싣고, 나머지는 `listCommentReplies` 로 페이지 단위로 받는다.
     - **낙관적 잠금**: `version` 을 가진 리소스(D-009)를 바꾸는 요청은 본문에 `version` 이 필수다 →
       불일치 시 409 `VERSION_CONFLICT` + `currentVersion`. 최신 데이터를 조용히 덮어쓰지 않는다.
     - **응답 필드**는 항상 존재한다 — 값이 없으면 생략하지 않고 `null` 이다(D-028). 요청 본문은 알 수 없는 필드를
@@ -2947,10 +2949,12 @@ paths:
       summary: 댓글 목록
       description: |
         소속 프로젝트에 접근할 수 있으면 조회한다(VIEWER 포함). **최상위 댓글을 페이지로** 돌려주고, 각 최상위 댓글에
-        대댓글 전체(`createdAt` 오름차순 → `id`)를 `replies` 로 붙인다(한 단계 — D-024). 기본 정렬은 작성순(`createdAt,asc` → `id`).
-        삭제된 댓글도 자리를 지키도록 포함된다(`deleted=true`, `body=null`, `attachments=[]`) — 대댓글이 유지되기 때문이다.
-        `totalElements` 는 최상위 댓글 수다. 최상위 댓글당 대댓글은 삭제된 것을 포함해 최대 500개라(D-049, `createComment` 에서 강제)
-        `replies` 는 최대 500건이다.
+        대댓글의 **앞쪽 일부**(`createdAt` 오름차순 → `id`, 서버 설정 — 기본 5건)를 `replies` 로, 대댓글 전체 수를 `replyCount` 로
+        붙인다(한 단계 — D-024). `replyCount` 가 `replies` 의 길이보다 크면 나머지는 `listCommentReplies` 로 받는다 — **응답
+        상한이지 데이터 상한이 아니다**(D-080, P6-S-04: 대댓글 전체를 실으면 한 페이지가 최상위 100 × 대댓글 500 × 본문 10,000자까지
+        커진다). 기본 정렬은 작성순(`createdAt,asc` → `id`). 삭제된 댓글도 자리를 지키도록 포함된다(`deleted=true`, `body=null`,
+        `attachments=[]`) — 대댓글이 유지되기 때문이다. `totalElements` 는 최상위 댓글 수다. 최상위 댓글당 대댓글은 삭제된 것을
+        포함해 최대 500개다(D-049, `createComment` 에서 강제).
       x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
@@ -3199,6 +3203,42 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableContent'
           description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /comments/{commentId}/replies:
+    parameters:
+      - $ref: '#/components/parameters/CommentIdPath'
+    get:
+      tags: [collaboration]
+      operationId: listCommentReplies
+      summary: 대댓글 목록
+      description: |
+        최상위 댓글 하나의 대댓글을 페이지로 돌려준다(`createdAt` 오름차순 → `id` 고정 — `sort` 없음). `listComments` 가 스레드마다
+        대댓글의 앞쪽 일부만 싣기 때문에(응답 상한 — D-080) 나머지를 받는 길이다. 권한은 `listComments` 와 같다(소속 프로젝트에
+        접근할 수 있으면 VIEWER 포함) — 댓글이 없거나 읽을 수 없으면 404(무작위 ID 와 같은 본문). 삭제된 최상위 댓글의 대댓글도
+        그대로 돌려주고, 삭제된 대댓글은 자리 표시로 포함한다(`deleted=true`, `body=null`, `attachments=[]`). 대댓글의 ID 를 주면
+        빈 페이지다(대댓글에는 대댓글이 없다 — 한 단계, D-024). 보관된 Task·프로젝트의 댓글도 조회할 수 있다. `totalElements` 는
+        그 스레드의 대댓글 수(= `CommentThread.replyCount`, 최대 500 — D-049)다.
+      x-taskflow-status: planned
+      x-taskflow-phase: 6
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 대댓글 페이지
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /comments/{commentId}/attachments:
@@ -6673,15 +6713,33 @@ components:
           type: string
           format: date-time
     CommentThread:
-      description: 최상위 댓글 + 그 대댓글 전체(작성순 — `createdAt` 오름차순 → `id`).
+      description: 최상위 댓글 + 그 대댓글의 앞쪽 일부(작성순 — `createdAt` 오름차순 → `id`)와 대댓글 전체 수(D-080).
       allOf:
         - $ref: '#/components/schemas/Comment'
         - type: object
-          required: [replies]
+          required: [replies, replyCount]
           properties:
             replies:
               type: array
-              description: 대댓글 전체(삭제된 것은 자리 표시로 포함, `createdAt` 오름차순 → `id`, 최대 500개 — D-049).
+              description: |
+                대댓글의 앞쪽 일부(삭제된 것은 자리 표시로 포함, `createdAt` 오름차순 → `id`) — 서버 설정(기본 5건)까지만 담는
+                응답 상한(D-080). 나머지는 `listCommentReplies`.
+              items:
+                $ref: '#/components/schemas/Comment'
+            replyCount:
+              type: integer
+              format: int32
+              minimum: 0
+              maximum: 500
+              description: 이 스레드의 대댓글 전체 수(삭제된 자리 표시 포함 — 최대 500, D-049). `replies` 의 길이보다 크면 나머지가 있다.
+    CommentPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
               items:
                 $ref: '#/components/schemas/Comment'
     CommentThreadPage:

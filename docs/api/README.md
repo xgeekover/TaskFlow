@@ -17,7 +17,7 @@
 | 오퍼레이션 | **88개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 40개**(§15) |
 | 태그 | 모듈 12개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` |
 | 오류 코드 | `components.schemas.ErrorCode` enum **54개**(정본) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
-| 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건은 응답 상한(D-048 A-04) |
+| 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080) |
 | 구현 상태 | 모든 오퍼레이션 `x-taskflow-status: planned` |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 합계 |
@@ -195,13 +195,14 @@
 | Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함**(§17.4-15) | `uploadTaskAttachment`, `uploadCommentAttachment` | `listTaskAttachments` | D-048 A-23 |
 | 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `uploadCommentAttachment` | `Comment.attachments` | D-048 A-23 |
 | 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준) | `Task.subtasks` | D-049 |
-| 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 `replies` 에 남으므로) | `createComment`(답글) | `CommentThread.replies` | D-049 |
+| 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 남으므로) | `createComment`(답글) | `listCommentReplies`(페이지 — `totalElements` = `CommentThread.replyCount`) | D-049 |
 | Task 당 의존성 | 100 | 그 Task 의 선행+후행 의존성 — 상대 Task 가 보관된 것 포함. 추가할 때 양쪽 Task 를 모두 검사 | `addTaskDependency` | `listTaskDependencies`(`predecessors`+`successors`) | D-049 |
 | 프로젝트당 활성 상태 | 30 | 보관되지 않은 상태 | `createWorkflowStatus` | `listWorkflowStatuses`(기본), `Board.columns` | D-048 A-23(기존 상한 확정) |
 | 프로젝트당 활성 사용자 정의 필드 | 50 | 보관되지 않은 필드 | `createCustomField`, `restoreCustomField` | `listCustomFields`(기본) | D-021a |
 | 필드당 활성 옵션 | 100 | 보관되지 않은 옵션 | `createCustomFieldOption`(생성 요청의 처음 `options` 는 스키마 `maxItems: 100` → 400) | `CustomFieldDefinition.options` | D-048 A-23(기존 상한 확정) |
 | Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
 | 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
+| 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
 | 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
 - 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
@@ -242,6 +243,9 @@
 - **JSON 타입은 계약 그대로만 받는다(D-063)**: 문자열 ↔ 숫자·불리언(`"0"`, `"true"`), 숫자 → 문자열(`123`), 소수 → 정수(`0.9`, `1.0`),
   숫자 → enum(서수), 공백 문자열 → null 은 모두 400 `VALIDATION_FAILED`(`INVALID_FORMAT`; enum 의 허용 목록 밖 문자열은 `INVALID_VALUE`).
   오류 위치는 그 속성 경로(`version`, `settings.decimalPlaces` …). 한 요청의 Jackson 단계 오류는 하나만 알린다.
+- **문자열에 짝 없는 서로게이트(U+D800~U+DFFF 단독 — JSON 의 `\ud800` 같은 이스케이프)는 400 `VALIDATION_FAILED`(`INVALID_FORMAT`)(D-080)** —
+  저장하면 드라이버가 `?` 로 바꿔 조용히 다른 값이 되기 때문이다(보안 검토 P6-S-06). 본문의 모든 문자열 값(사용자 정의 필드 값·비밀번호 포함)에
+  적용하고, 오류 위치는 그 속성 경로다.
 - **쿼리 불리언도 `true`·`false`(소문자 그대로)만 받는다(D-069)** — 모든 오퍼레이션(`archived`·`includeArchived`·`unassigned` …): `yes`·`on`·`1`·`TRUE` 등 그 밖의 값, 빈 값(`?archived=`), 값 없는 이름(`?archived`)은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, 위치 = 파라미터 이름). 같은 파라미터를 두 번 주면 첫 값을 쓴다.
 - **날짜·시각 범위(D-063)**: 본문의 날짜(`YYYY-MM-DD`)·시각(UTC `Z`) 입력은 **1000-01-01 ~ 9999-12-31**(시각은 `23:59:59.999999Z` 까지)만 받는다 —
   범위 밖 400 `OUT_OF_RANGE`, 윤초(`:60`)·`24:00`·4자리가 아닌 연도·시각이 붙은 날짜 400 `INVALID_FORMAT`(형식 검사가 범위보다 먼저).
@@ -387,7 +391,7 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 ## 15. 원본 §9 대비 변경 목록 (Queen 승인 대상)
 경로는 원본 그대로 두었다(기본 경로 `/api/v1` 은 `servers`). 아래는 **추가**와 원본 오퍼레이션의 **변경·구체화**다.
 
-### 15.1 추가한 오퍼레이션 (40)
+### 15.1 추가한 오퍼레이션 (41)
 
 | # | 메서드·경로 | operationId | Phase | 이유 |
 |---|---|---|---|---|
@@ -431,6 +435,7 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 | 38 | `GET /tasks/{taskId}/attachments` | listTaskAttachments | 6 | 화면 15 첨부 목록(FR-224) |
 | 39 | `DELETE /attachments/{attachmentId}` | deleteAttachment | 6 | 첨부 삭제(FR-228, D-025 소프트 삭제) |
 | 40 | `GET /notifications/unread-count` | getUnreadNotificationCount | 6 | 화면 16 알림 배지 — 60초 폴링을 가볍게(D-026, FR-287) |
+| 41 | `GET /comments/{commentId}/replies` | listCommentReplies | 6 | 댓글 목록의 대댓글 응답 상한(보안 검토 P6-S-04) — 나머지 대댓글을 페이지로(D-080) |
 
 ### 15.2 원본 오퍼레이션의 변경·구체화
 
