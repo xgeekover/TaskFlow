@@ -19,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 워크플로 상태 조회 — 계약 {@code listWorkflowStatuses}(상태 편집은 {@link WorkflowStatusService}) + workflow 의 <b>공개 application
  * API</b>(task 가 Task 의 상태를 정하고 검증할 때 쓴다: {@link #defaultStatus}·{@link #requireActiveStatus}). 두 API 는 상태 행
  * <b>한 행만</b> 공유 잠금한다 — 상태 보관(상태 행 배타 잠금)과 지정 쓰기가 직렬화되고(D-048 A-07), 다른 상태 행의 배타 잠금은 기다리지
- * 않는다(D-059).
+ * 않는다(D-059). 요청이 준 상태 ID 는 잠그기 <b>전에</b> 이 프로젝트의 것인지 본다 — 다른 프로젝트·워크스페이스의 상태 행 잠금도
+ * 기다리지 않는다(D-071).
  */
 @Service
 public class WorkflowQueryService {
@@ -65,12 +66,22 @@ public class WorkflowQueryService {
     /**
      * 지정한 상태가 그 프로젝트의 <b>활성</b> 상태인지 확인하고 돌려준다 — 없음·다른 프로젝트·보관됨을 구분하지 않고 422
      * {@code INVALID_STATUS}(D-015·D-019, 원칙 ④ — 존재를 드러내지 않는다). 상태 행을 공유 잠금으로 읽어 상태 보관과 직렬화된다
-     * (D-048 A-07 — Task 행을 쓰기 <b>전에</b> 부른다). 호출자 트랜잭션 안에서만.
+     * (D-048 A-07 — Task 행을 쓰기 <b>전에</b> 부른다). 호출자 트랜잭션 안에서만. Task 의 생성·수정·상태 변경({@code statusId})과 상태
+     * 보관의 대체 상태({@link WorkflowStatusService#archive})가 이것을 쓴다.
+     *
+     * <p><b>소속은 잠그기 전에</b> 잠그지 않는 읽기로 판정한다(D-071 — D-069 P5-S-02 와 같은 종류): 요청의 ID 를 그대로 공유 잠금하면
+     * 기본 키로 남의 상태 행을 찾아 잠금을 요청한 뒤에 프로젝트로 거르므로, 다른 워크스페이스에서 그 상태를 수정·보관하는 동안(행 배타
+     * 잠금) 기다렸다(그 상태가 있고 지금 쓰이는 중이라는 오라클). 상태는 프로젝트를 옮기지도 지워지지도 않으므로 사전 판정이 소속의 최종
+     * 판정이고, 잠금은 확인된(= 이 프로젝트의) 상태 한 행만 한다. 보관 여부는 잠근 값으로 판정한다(A-07 — 사전 판정은 보관 전의 값을 볼
+     * 수 있다).
      *
      * @throws DomainException 422 {@code INVALID_STATUS}
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public StatusRef requireActiveStatus(UUID projectId, UUID statusId) {
+        if (statuses.findProjectId(statusId).filter(projectId::equals).isEmpty()) {
+            throw WorkflowErrors.invalidStatus();
+        }
         return statuses.findActiveForShare(projectId, statusId).map(WorkflowQueryService::toRef)
                 .orElseThrow(WorkflowErrors::invalidStatus);
     }

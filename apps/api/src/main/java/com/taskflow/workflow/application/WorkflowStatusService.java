@@ -42,7 +42,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 위치 다시 매기기가 같은 프로젝트의 상태 쓰기끼리 직렬화되고, 프로젝트 행을 공유 잠금하는 Task 쓰기({@code requireWritable})와도
  * 직렬화된다. 그다음 바꿀 상태 행 {@code FOR UPDATE}, (보관) 대체 상태 행 공유 잠금, 그다음 Task 행(보관 이벤트 구독자) 순서다 — 상태
  * 행은 어느 경로에서도 Task 행보다 먼저 잠긴다. 상태를 지정하는 쓰기(Task 생성·상태 변경·복원)는 상태 행을 공유 잠금으로 다시 읽는다
- * (D-048 A-07 의 짝 — {@link WorkflowQueryService}).
+ * (D-048 A-07 의 짝 — {@link WorkflowQueryService}). 요청이 준 대체 상태는 그 판정({@link WorkflowQueryService#requireActiveStatus})을
+ * 그대로 쓴다 — 이 프로젝트의 상태인지 잠그기 전에 보므로 남의 상태 행 잠금을 기다리지 않는다(D-071).
  *
  * <h2>위치</h2>
  * 활성 상태의 {@code position} 은 조밀한 0..n-1 로 유지한다 — 끼우기·옮기기·보관마다 나머지를 다시 매기되 그 상태들의 {@code version} 은
@@ -77,6 +78,7 @@ public class WorkflowStatusService {
 
     private final WorkflowStatusRepository statuses;
     private final WorkflowTransitionRepository transitions;
+    private final WorkflowQueryService workflowQuery;
     private final ProjectAccessService projectAccess;
     private final ProjectSettingsService projectSettings;
     private final ObjectProvider<StatusUsageLookup> usage;
@@ -85,11 +87,12 @@ public class WorkflowStatusService {
     private final Clock clock;
 
     WorkflowStatusService(WorkflowStatusRepository statuses, WorkflowTransitionRepository transitions,
-            ProjectAccessService projectAccess, ProjectSettingsService projectSettings,
-            ObjectProvider<StatusUsageLookup> usage, ApplicationEventPublisher events, IdGenerator idGenerator,
-            Clock clock) {
+            WorkflowQueryService workflowQuery, ProjectAccessService projectAccess,
+            ProjectSettingsService projectSettings, ObjectProvider<StatusUsageLookup> usage,
+            ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock) {
         this.statuses = statuses;
         this.transitions = transitions;
+        this.workflowQuery = workflowQuery;
         this.projectAccess = projectAccess;
         this.projectSettings = projectSettings;
         this.usage = usage;
@@ -210,8 +213,9 @@ public class WorkflowStatusService {
         if (statusId.equals(replacementStatusId)) {
             throw new IllegalArgumentException("자기 자신을 대체 상태로 — presentation 이 400 으로 먼저 거른다");
         }
-        if (replacementStatusId != null && statuses.findActiveForShare(projectId, replacementStatusId).isEmpty()) {
-            throw WorkflowErrors.invalidStatus();
+        if (replacementStatusId != null) {
+            // 이 프로젝트의 다른 활성 상태여야 한다 — 소속을 잠그기 전에 본 뒤 그 한 행만 공유 잠금(422 INVALID_STATUS — D-071)
+            workflowQuery.requireActiveStatus(projectId, replacementStatusId);
         }
         if (replacementStatusId == null && taskCount(projectId, statusId) > 0) {
             throw WorkflowErrors.replacementRequired();

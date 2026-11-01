@@ -89,11 +89,15 @@ public class JdbcWorkflowStatusRepository implements WorkflowStatusRepository {
                 .optional();
     }
 
+    /**
+     * 기본 키 한 행만 공유 잠금한다({@code FORCE INDEX (PRIMARY)} — {@link #lockById} 와 같은 이유로 잠금 집합을 비용 계산에 맡기지 않는다,
+     * D-061). 잠근 뒤에 {@code project_id}·{@code archived_at} 으로 거르므로 호출자가 소속을 먼저 확인한다(포트 설명 — D-071).
+     */
     @Override
     public Optional<WorkflowStatus> findActiveForShare(UUID projectId, UUID statusId) {
         return jdbc.sql("SELECT " + COLUMNS + """
-                 FROM workflow_statuses
-                 WHERE project_id = :projectId AND id = :id AND archived_at IS NULL
+                 FROM workflow_statuses FORCE INDEX (PRIMARY)
+                 WHERE id = :id AND project_id = :projectId AND archived_at IS NULL
                  LOCK IN SHARE MODE
                 """)
                 .param("projectId", projectId)

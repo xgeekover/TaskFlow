@@ -27,6 +27,10 @@ public interface WorkflowStatusRepository {
     /**
      * 그 프로젝트의 <b>활성</b> 상태 하나를 공유 잠금({@code LOCK IN SHARE MODE})으로 읽는다 — 상태를 지정하는 쓰기가 상태 보관과
      * 직렬화되게(D-048 A-07, ADR-011 §3.4). 없거나 다른 프로젝트거나 보관됐으면 비어 있다.
+     *
+     * <p>⚠ 기본 키로 그 행을 잠근 <b>뒤에</b> 프로젝트로 거른다 — 다른 프로젝트·워크스페이스의 ID 를 넘기면 그 행의 배타 잠금을 기다린다.
+     * 요청이 준 ID 는 {@link #findProjectId}(잠그지 않음)로 이 프로젝트의 상태임을 먼저 확인한 뒤에만 부른다(D-071 —
+     * {@code WorkflowQueryService.requireActiveStatus}).
      */
     Optional<WorkflowStatus> findActiveForShare(UUID projectId, UUID statusId);
 
