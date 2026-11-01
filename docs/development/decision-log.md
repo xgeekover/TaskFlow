@@ -286,6 +286,15 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-077 · Phase 6 백엔드 collaboration(P6-T02) 중 확정한 것 · Accepted · 2026-11-02
+- **판정 순서**: 작성 = 404 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 422 `INVALID_PARENT_COMMENT`(없음·다른 Task·답글·남의 댓글이 같은 본문) → 409 `COMMENT_DELETED`(부모 삭제 — 참조 판정이 삭제 판정보다 먼저, D-065 원칙) → 422 `LIMIT_EXCEEDED`. 수정 = 404 → 403 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 409 `COMMENT_DELETED` → 409 `VERSION_CONFLICT`. 삭제 = 404 → 403 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 이미 삭제면 204(멱등 — 단 보관 판정이 먼저) → 409 `VERSION_CONFLICT`. 댓글 첨부 업로드 = D-076 순서(작성자가 아니면 403 이 삭제 409 보다 먼저).
+- **잠금 순서(최종)**: 댓글 쓰기 = 프로젝트 행 공유 → Task 행 **공유**(task 공개 API `TaskComments` — 소속 확인 뒤, `FORCE INDEX (PRIMARY)`) → 댓글 행 배타(답글은 부모 행) → (삭제) 첨부 행 배타(`softDeleteByComment` — Task 행을 다시 잡지 않는다) → 활동 이력 → 감사. 댓글 첨부 업로드 = 트랜잭션 밖 본문 판정 → 잠그지 않는 404·403 → 파일 이동 → 트랜잭션 {프로젝트 공유 → Task 행 **배타**(attachment) → 댓글 행 배타} — 공유를 쥔 채 배타로 다시 잡는 승격이 없다(일부러 넣으면 실제 1213 교착이 재현됨 — 경쟁 테스트 9종 × 8회로 확인).
+- collaboration 은 `tasks` 행을 직접 잠그지 않는다 — task 의 새 공개 API `TaskComments` + 포트 `TaskCommentLockRepository` + 어댑터 `JdbcTaskCommentLockRepository`(관례 이름 — Queen 승인). 표시용 읽기 조인(작성자 이름 — users, R1)은 그대로.
+- **본문**: 원문 그대로 저장(앞뒤 공백을 지우지 않는다 — 계약에 정규화 규칙이 없음, Task 제목과 다름), 공백뿐이면 400 `REQUIRED`, 길이는 10,000 코드 포인트까지. 같은 본문으로 수정하면 변경 없음(`version`·`editedAt` 유지 — D-055). 삭제는 `version` + 1·`updated_at` 갱신·본문 NULL. 본문을 담는 요청·응답·도메인 객체의 `toString` 은 길이만 찍는다(D-046). 감사 `COMMENT_DELETED` 의 details 는 `taskId`·`traceId` 만.
+- 404 본문은 경로마다 하나(`/comments/{id}…` = `Comment was not found.`). 수정·생성 응답도 첨부를 한 번 조회한다(코드 경로 하나). 삭제된 댓글은 첨부를 묻지 않고 `[]`.
+- **문서 차이**: 테스트 클래스는 `collaboration.CommentAccessIntegrationTest` 등(testing-strategy §4·§6.9 의 `security.CommentAccessSecurityTest` 이름과 다름 — 정정 대상).
+- **남긴 위험**: `org.springframework.web` 을 DEBUG 로 켜면 Spring 의 `ExceptionHandlerExceptionResolver` "Resolved […]" 로그에 검증 실패한 거부 값(댓글 본문·비밀번호 정책 위반 값 등)이 그대로 남는다(기본 INFO 에서는 없음 — P6-T06 판정·조치 대상). 알림 리스너의 FK 검사가 프로젝트 행 다음에 `users` 행을 공유 잠금해 ADR-011 전역 순서(users → projects)와 어긋나지만 교착 경로는 찾지 못했다.
+
 ## D-076 · Phase 6 백엔드 attachment(P6-T01) 중 확정한 것 · Accepted · 2026-11-02
 - **multipart 는 핸들러 선택 전에 해석**(`resolve-lazily: false`): 그래서 413 `PAYLOAD_TOO_LARGE`·400 `MALFORMED_REQUEST`(깨진 multipart)가 경로 ID 형식 오류·없는 경로의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다 먼저) — 실제 HTTP 로 고정, 계약 README §2.2 예외 항목(D-052 해소). 부수 효과: 인증·CSRF 를 통과한 multipart 요청은 21MB 까지 임시 파일로 받는다(Spring 기본 동작 — 수용). `max-request-size` 21MB 고정, 요청 상한 ≤ 파일 상한이면 기동하지 않는다.
 - **Tomcat 파트 헤더 상한 4KB**(`server.tomcat.max-part-header-size` — **Queen 승인**): Boot 4.1.2 기본 512B 는 3바이트 한글 파일명 약 140자부터 413 으로 거부해 계약(255자까지 받고 넘으면 확장자를 보존해 자름)과 달랐다. 회귀 = `AttachmentUploadLimitHttpIntegrationTest`(한글 150자 201, 300자 → 255자로 잘림 — 설정을 빼면 빨강 확인).
@@ -673,6 +682,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-02 | D-077(P6-T02 collaboration — 판정 순서, 잠금 순서 최종·승격 없음, `TaskComments` 공개 API·어댑터 승인, 본문 원문 저장, 404 본문, 문서 차이, 남긴 위험(DEBUG 로그 거부 값)) | Queen |
 | 2026-11-02 | D-076(P6-T01 attachment — multipart 즉시 해석과 413/400 순서, Tomcat 파트 헤더 4KB 승인, 업로드 처리·잠금 순서, collaboration 공개 API, 세부, 테스트 저장소, 남긴 위험) | Queen |
 | 2026-11-02 | D-075(P6-T04 프런트 협업 — XHR 업로드·CSRF 헤더 1회 재시도, 형식은 서버만·20MB 사전 거부, URL 상태, 폴링은 알림 배지만, 남긴 위험) | Queen |
 | 2026-11-01 | D-074(P6-T03 notification·활동 이력 — `TaskAssigneeChanged` 필드·발행 지점, `TaskNotificationQueries`, 읽음 처리는 보이는 알림만, 응답 표현, 삽입 수 세기, 스케줄 스위치·테스트에서 끔·E2E 주의) | Queen |
