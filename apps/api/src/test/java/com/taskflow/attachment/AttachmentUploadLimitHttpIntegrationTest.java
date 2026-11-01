@@ -1,0 +1,301 @@
+package com.taskflow.attachment;
+
+import static com.taskflow.attachment.AttachmentHttp.closing;
+import static com.taskflow.attachment.AttachmentHttp.filePartHead;
+import static com.taskflow.attachment.AttachmentHttp.partEnd;
+import static com.taskflow.attachment.AttachmentHttp.partHead;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.AttachmentApi.Samples;
+import com.taskflow.support.api.ProjectWorld;
+import com.taskflow.support.api.TaskApi;
+import com.taskflow.support.api.TestApi;
+import com.taskflow.support.web.TestSupportController;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 실제 HTTP(무작위 포트의 내장 Tomcat) 로만 증명되는 업로드 동작 — multipart 크기 상한·본문 해석은 서블릿 컨테이너가 하므로 MockMvc 로는
+ * 보이지 않는다(테스트 전략 E-10, U-08·U-09·U-10·U-12·U-17, D-025·D-049·D-052·D-073). 컨텍스트는 {@code ServletContainerBehaviorTest}
+ * 와 같은 구성(RANDOM_PORT + test-support 프로필)이라 공유된다.
+ *
+ * <p><b>D-052 실측 — 413·깨진 multipart 와 경로 404 의 순서</b>: multipart 본문은 DispatcherServlet 이 핸들러를 고르기 <b>전에</b> 해석한다
+ * ({@code spring.servlet.multipart.resolve-lazily=false}). 그래서 크기 초과 413·구조 오류 400 {@code MALFORMED_REQUEST} 는 UUID 가 아닌
+ * 경로 ID(404)·매핑이 없는 경로(404)보다 먼저다. 보안 필터는 그보다 먼저라 CSRF 403·인증 401 이 가장 앞이다. 그 밖의 본문 판정(파트
+ * 400·빈 파일·파일명·형식 415)은 핸들러 안이라 README §2.2 의 일반 순서(경로 404 → 본문 → 리소스 404) 그대로다.
+ */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@ActiveProfiles(TestSupportController.PROFILE)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
+
+    private static final int MAX = 20 * 1024 * 1024;
+    private static final String RANDOM_TASK = "0192f1a0-0000-7000-8000-000000000000";
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    private ProjectWorld world;
+    private AttachmentHttp member;
+
+    @BeforeAll
+    void createWorld() {
+        world = ProjectWorld.create(new TestApi(mockMvc), "att-http");
+        member = AttachmentHttp.loggedIn(port, world.pmember1().email(), world.pmember1().password());
+    }
+
+    // ── 크기 경계 (U-08·U-09) ──────────────────────────────────────────────────────────
+
+    @Test
+    void exactlyTwentyMegabytesIsAcceptedOverRealHttp() throws Exception {
+        String task = task("정확히 20MB");
+        byte[] content = filled(MAX, Samples.png());
+
+        AttachmentHttp.Response response = member.postMultipart(path(task), filePartHead("경계.png"), content, closing());
+
+        response.expect(201);
+        assertThat(response.<Integer>json("$.sizeBytes")).isEqualTo(MAX);
+        String key = jdbc.sql("SELECT storage_key FROM attachments WHERE id = ?").param(response.<String>json("$.id"))
+                .query(String.class).single();
+        assertThat(Files.size(StorageFiles.of(key))).as("파일 전체가 저장됐다(봉투 때문에 413 이 아니다)").isEqualTo(MAX);
+        assertThat(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(StorageFiles.of(key))))
+                .isEqualTo(MessageDigest.getInstance("SHA-256").digest(content));
+        assertThat(StorageFiles.staging()).as("임시 파일이 남지 않는다").isEmpty();
+    }
+
+    @Test
+    void oneByteOverTwentyMegabytesIs413ProblemAndLeavesNothingBehind() {
+        String task = task("20MB + 1");
+        Set<String> before = StorageFiles.all();
+
+        AttachmentHttp.Response response = member.postMultipart(path(task), filePartHead("넘침.png"),
+                filled(MAX + 1, Samples.png()), closing());
+
+        response.expect(413);
+        assertThat(response.code()).isEqualTo("PAYLOAD_TOO_LARGE");
+        assertThat(response.<String>json("$.type")).isEqualTo("urn:taskflow:problem:payload-too-large");
+        assertThat(response.<String>json("$.instance")).isEqualTo(path(task));
+        assertThat(response.<String>json("$.traceId")).isEqualTo(response.first("X-Trace-Id"));
+        assertThat(rows(task)).isZero();
+        assertThat(StorageFiles.all()).as("저장소에 아무것도 생기지 않는다").isEqualTo(before);
+    }
+
+    // ── 판정 순서 (D-052 — 실측 고정) ─────────────────────────────────────────────────────
+
+    @Test
+    void multipartSizeAndStructureErrorsComeBeforePathErrors() {
+        byte[] oversized = filled(MAX + 1, Samples.png());
+        byte[] png = Samples.png();
+
+        assertProblem(member.postMultipart("/api/v1/tasks/not-a-uuid/attachments", filePartHead("a.png"), oversized,
+                closing()), 413, "PAYLOAD_TOO_LARGE");
+        assertProblem(member.postMultipart(path(RANDOM_TASK), filePartHead("a.png"), oversized, closing()), 413,
+                "PAYLOAD_TOO_LARGE");
+        assertProblem(member.postMultipart("/api/v1/no-such-endpoint", filePartHead("a.png"), oversized, closing()), 413,
+                "PAYLOAD_TOO_LARGE");
+        // 끝 경계 없는 본문 — 경로가 UUID 가 아니어도 구조 오류가 먼저
+        assertProblem(member.postMultipart("/api/v1/tasks/not-a-uuid/attachments", filePartHead("a.png"), png), 400,
+                "MALFORMED_REQUEST");
+
+        // 본문이 멀쩡하면 일반 순서: 경로 형식 404 → 본문(415) → 리소스 404
+        assertProblem(member.postMultipart("/api/v1/tasks/not-a-uuid/attachments", filePartHead("a.exe"), png,
+                closing()), 404, "RESOURCE_NOT_FOUND");
+        assertProblem(member.postMultipart(path(RANDOM_TASK), filePartHead("a.exe"), png, closing()), 415,
+                "FILE_TYPE_NOT_ALLOWED");
+        assertProblem(member.postMultipart(path(RANDOM_TASK), filePartHead("a.png"), png, closing()), 404,
+                "RESOURCE_NOT_FOUND");
+    }
+
+    @Test
+    void csrfAndAuthenticationComeBeforeTheMultipartBody() {
+        String task = task("CSRF");
+        // D-012a: 쿠키와 같은 값을 multipart 의 _csrf 필드로만 보낸다(헤더 없음) — 실제 컨테이너가 파트를 해석해도 읽지 않는다
+        String token = csrfCookie();
+        AttachmentHttp.Response tossed = member.postMultipart(path(task),
+                "multipart/form-data; boundary=" + AttachmentHttp.BOUNDARY, false,
+                partHead("name=\"_csrf\"", "text/plain"), token.getBytes(StandardCharsets.US_ASCII), partEnd(),
+                filePartHead("a.png"), Samples.png(), closing());
+        assertProblem(tossed, 403, "CSRF_INVALID");
+
+        AttachmentHttp anonymous = AttachmentHttp.anonymous(port);
+        assertProblem(anonymous.postMultipart(path(task), filePartHead("a.png"), Samples.png(), closing()), 401,
+                "AUTHENTICATION_REQUIRED");
+        assertThat(rows(task)).isZero();
+    }
+
+    // ── 본문 해석 (U-10·U-17, D-049) ────────────────────────────────────────────────────
+
+    @Test
+    void brokenMultipartIs400MalformedRequestNot500() {
+        String task = task("깨진 multipart");
+        byte[] png = Samples.png();
+        Set<String> before = StorageFiles.all();
+
+        assertProblem(member.postMultipart(path(task), filePartHead("a.png"), png), 400, "MALFORMED_REQUEST");
+        assertProblem(member.postMultipart(path(task), "multipart/form-data", true, filePartHead("a.png"), png,
+                closing()), 400, "MALFORMED_REQUEST");
+        assertProblem(member.postMultipart(path(task), ("--" + AttachmentHttp.BOUNDARY
+                + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n")
+                .getBytes(StandardCharsets.US_ASCII), png, closing()), 400, "MALFORMED_REQUEST");
+        // 경계가 한 번도 없는 본문은 컨테이너가 "파트 0개"로 해석한다 → file 파트 없음(400 REQUIRED) — 어느 쪽이든 400 이다
+        AttachmentHttp.Response noBoundary = member.postMultipart(path(task),
+                "no boundary anywhere".getBytes(StandardCharsets.US_ASCII));
+        assertProblem(noBoundary, 400, "VALIDATION_FAILED");
+        assertThat(noBoundary.<String>json("$.fieldErrors[0].field")).isEqualTo("file");
+        assertThat(noBoundary.<String>json("$.fieldErrors[0].code")).isEqualTo("REQUIRED");
+
+        assertThat(rows(task)).isZero();
+        assertThat(StorageFiles.all()).isEqualTo(before);
+    }
+
+    @Test
+    void requestThatIsNotMultipartIs415UnsupportedMediaType() {
+        String task = task("JSON");
+        assertProblem(member.postMultipart(path(task), "application/json", true,
+                "{\"file\":\"x\"}".getBytes(StandardCharsets.UTF_8)), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    // ── 파일명 (U-12·U-18 — 실제 컨테이너의 헤더 해석) ───────────────────────────────────────────
+
+    @Test
+    void koreanAndRfc5987FileNamesSurviveTheRealContainerAndTheDownloadHeader() {
+        String task = task("한글 파일명");
+        AttachmentHttp.Response raw = member.postMultipart(path(task), filePartHead("보고서 최종.pdf"), Samples.pdf(),
+                closing()).expect(201);
+        assertThat(raw.<String>json("$.fileName")).isEqualTo("보고서 최종.pdf");
+
+        AttachmentHttp.Response download = member.get("/api/v1/attachments/" + raw.json("$.id") + "/download")
+                .expect(200);
+        String disposition = download.first("Content-Disposition");
+        assertThat(disposition).startsWith("attachment; filename*=UTF-8''");
+        assertThat(URLDecoder.decode(disposition.substring("attachment; filename*=UTF-8''".length()),
+                StandardCharsets.UTF_8)).isEqualTo("보고서 최종.pdf");
+
+        AttachmentHttp.Response encoded = member.postMultipart(path(task),
+                partHead("name=\"file\"; filename*=UTF-8''%EB%B3%B4%EA%B3%A0%EC%84%9C.pdf", "application/pdf"),
+                Samples.pdf(), closing()).expect(201);
+        assertThat(encoded.<String>json("$.fileName")).isEqualTo("보고서.pdf");
+    }
+
+    @Test
+    void longFileNameWithinThePartHeaderLimitIsTruncatedKeepingTheExtension() {
+        String task = task("긴 파일명");
+        AttachmentHttp.Response response = member.postMultipart(path(task), filePartHead("a".repeat(300) + ".pdf"),
+                Samples.pdf(), closing()).expect(201);
+        String fileName = response.json("$.fileName");
+        assertThat(fileName.codePointCount(0, fileName.length())).isEqualTo(255);
+        assertThat(fileName).isEqualTo("a".repeat(251) + ".pdf");
+    }
+
+    /**
+     * <b>알려진 한계(보고 — P6-T01)</b>: Tomcat 의 파트 헤더 상한({@code server.tomcat.max-part-header-size}, Boot 4.1.2 기본 512B)을
+     * 넘는 파트 헤더는 컨테이너가 거부하고 Spring 이 413 {@code PAYLOAD_TOO_LARGE} 로 알린다 — 3바이트 한글 약 140자부터다(헤더 상용구
+     * 약 100바이트 + 파일명). 계약(255자까지 받고 넘으면 확장자를 보존해 자름)과 다르다 — {@code server.tomcat} 절은 이 작업의 수정 범위 밖이라
+     * 그대로 두고, 값을 올리면(권고 4KB) 이 테스트를 "201 + 255자로 잘림"으로 바꾼다.
+     */
+    @Test
+    void koreanFileNameBeyondTomcatsDefaultPartHeaderLimitIsRejectedAs413() {
+        String task = task("한글 긴 파일명");
+        AttachmentHttp.Response response = member.postMultipart(path(task), filePartHead("가".repeat(150) + ".pdf"),
+                Samples.pdf(), closing());
+        assertProblem(response, 413, "PAYLOAD_TOO_LARGE");
+
+        AttachmentHttp.Response shortEnough = member.postMultipart(path(task), filePartHead("가".repeat(100) + ".pdf"),
+                Samples.pdf(), closing()).expect(201);
+        assertThat(shortEnough.<String>json("$.fileName")).isEqualTo("가".repeat(100) + ".pdf");
+    }
+
+    // ── 응답 헤더 (TS-10 — 실제 컨테이너 + Spring Security 헤더와 겹치지 않음) ─────────────────────────
+
+    @Test
+    void contentResponsesCarryTheContractHeadersExactlyOnceOverRealHttp() {
+        String task = task("헤더");
+        byte[] png = Samples.png();
+        String image = member.postMultipart(path(task), filePartHead("그림.png"), png, closing()).expect(201)
+                .json("$.id");
+        String text = member.postMultipart(path(task), filePartHead("메모.txt"),
+                "줄 하나\n".getBytes(StandardCharsets.UTF_8), closing()).expect(201).json("$.id");
+
+        AttachmentHttp.Response preview = member.get("/api/v1/attachments/" + image + "/preview").expect(200);
+        assertThat(preview.all("Content-Disposition")).containsExactly("inline; filename*=UTF-8''%EA%B7%B8%EB%A6%BC.png");
+        assertContentHeaders(preview, "image/png", png.length);
+        assertThat(preview.body()).isEqualTo(png);
+
+        AttachmentHttp.Response download = member.get("/api/v1/attachments/" + image + "/download").expect(200);
+        assertThat(download.all("Content-Disposition"))
+                .containsExactly("attachment; filename*=UTF-8''%EA%B7%B8%EB%A6%BC.png");
+        assertContentHeaders(download, "image/png", png.length);
+
+        // Range 를 보내도 부분 응답(206 — 계약에 없음)이 아니라 전체 200
+        AttachmentHttp.Response ranged = member.get("/api/v1/attachments/" + image + "/download", "Range",
+                "bytes=0-3").expect(200);
+        assertThat(ranged.body()).isEqualTo(png);
+        assertThat(ranged.all("Accept-Ranges")).isEmpty();
+
+        AttachmentHttp.Response textDownload = member.get("/api/v1/attachments/" + text + "/download").expect(200);
+        assertThat(textDownload.first("Content-Type")).isEqualToIgnoringCase("text/plain;charset=UTF-8");
+    }
+
+    // ── 도구 ──────────────────────────────────────────────────────────────────────
+
+    private static void assertContentHeaders(AttachmentHttp.Response response, String contentType, int length) {
+        assertThat(response.all("Content-Type")).containsExactly(contentType);
+        assertThat(response.all("X-Content-Type-Options")).containsExactly("nosniff");
+        assertThat(response.all("Content-Security-Policy")).containsExactly("sandbox; default-src 'none'");
+        assertThat(response.all("Cache-Control")).containsExactly("private, no-store");
+        assertThat(response.all("Content-Length")).containsExactly(Integer.toString(length));
+        assertThat(response.all("Pragma")).as("Spring Security 캐시 헤더가 덧붙지 않는다").isEmpty();
+        assertThat(response.all("Expires")).isEmpty();
+    }
+
+    private static void assertProblem(AttachmentHttp.Response response, int status, String code) {
+        assertThat(response.status()).as("%s — %s", response.request(), response.abbreviated()).isEqualTo(status);
+        assertThat(response.code()).as("%s — %s", response.request(), response.abbreviated()).isEqualTo(code);
+    }
+
+    private String task(String title) {
+        return TaskApi.createTask(world.pmember1(), world.p1(), title);
+    }
+
+    private static String path(String taskId) {
+        return "/api/v1/tasks/" + taskId + "/attachments";
+    }
+
+    private int rows(String task) {
+        return jdbc.sql("SELECT COUNT(*) FROM attachments WHERE task_id = ?").param(task).query(Integer.class).single();
+    }
+
+    /** 이 브라우저의 지금 CSRF 쿠키 값(새로 받는다). */
+    private String csrfCookie() {
+        return member.get("/api/v1/auth/csrf").expect(200).json("$.token");
+    }
+
+    /** {@code size} 바이트 — 앞은 {@code head}(시그니처), 나머지는 같은 바이트. */
+    private static byte[] filled(int size, byte[] head) {
+        byte[] bytes = new byte[size];
+        Arrays.fill(bytes, (byte) 0x2A);
+        System.arraycopy(head, 0, bytes, 0, head.length);
+        return bytes;
+    }
+}
