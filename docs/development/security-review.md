@@ -508,3 +508,161 @@ worktree 안에서 실행기(스크래치 `guard_break.py`)가 파일의 원래 
 
 - 수정마다 가드 깨뜨려 보기 17회(B1~B17) 모두 의도한 단언에서 빨강 → 원복 sha1 일치·`GUARD-BREAK` 0(작업자). 계약은 설명 3곳만(`getTimeline`·`Timeline.dependencies`·`Timeline.truncated`, 구조 동일 — Queen 비교), README §4.1·§7 한 줄씩.
 - **같은 종류 추가 조치(P5-FIX-B2)**: workflow 의 상태 공유 잠금이 다른 워크스페이스·프로젝트 상태 ID 의 행 잠금을 기다리던 것(Task 쓰기 3종 + 상태 보관의 대체 상태 — 수정 전 8/8 대기 실측) → 잠그지 않는 소속 판정 뒤 확인된 한 행만 잠금. 회귀 `security.ForeignStatusLockSecurityTest`(3 — 남의 상태 즉시 422·본문이 임의 UUID 와 같음, 대조군은 자기 프로젝트 상태 행을 여전히 공유 잠금 — A-07 방어 유지), 가드 깨뜨려 보기 4건 빨강. 잠금 SELECT 14문장 전수 조사 — 남김 1(구성원 추가의 대상 사용자 행 잠금, 설계상 필요 — D-071).
+
+---
+
+# Phase 6 (P6-T06) — 협업: 첨부·알림·활동 이력 (반증형, 1단계)
+
+> 작성: security-reviewer (P6-T06 1단계) · 2026-11-02 · 기준 커밋 `c10b20d`(P6-T01 attachment·P6-T03 notification·활동 이력 병합 뒤 — P6-T02 collaboration 은 아직 없다) · git worktree `worktree-agent-af744a5f7227e20dc` · 방식: 반증("뚫어 보자") — `.claude/skills/taskflow-security-review`.
+> 근거 결정: D-010, D-011, D-012·D-012a, D-013·D-044, D-018, D-019, D-020, D-025, D-026·D-026a, D-027, D-033, D-046, D-048 A-17·A-20·A-22·A-23, D-049, D-050, D-052, D-059, D-063, D-069·D-071, D-073, D-074, D-075, D-076, ADR-008 전부, ADR-012 §3.3~§3.7.
+> 운영 코드는 고치지 않았다 — 가드 깨뜨려 보기 27회(가드 26 + 권고안 검증 FIX-PROBE 1)의 임시 변경은 실행기(스크래치 `p6-t06/guard_break.py`)가 원래 바이트로 되돌렸고, 끝에 대상 18개 파일이 시작 전과 같음(`shasum -c` 17/17 OK + `TaskActivityRecorder` 는 `git diff` 0), `GUARD-BREAK`·`FIX-PROBE` 표식 0, `git diff -- apps/api/src/main` 비어 있음을 확인했다. 구현 작업자의 Phase 6 테스트(`attachment` 통합 7·`notification` 통합 5(`DueReminderServiceIntegrationTest` 포함)·`task.TaskActivityListIntegrationTest`·단위 테스트)는 믿지 않고, 덮지 않은 행위자·대상 상태·우회 경로를 새 클래스 5개로 쳤다(기존 테스트·`SecurityWorld` 는 손대지 않음 — 실제 HTTP 도우미 `RealHttpBrowser` 하나를 더했다).
+> **2단계(댓글 4 오퍼레이션 + `uploadCommentAttachment`)는 P6-T02 가 main 에 들어온 뒤** — 아래 표의 해당 칸은 "2단계에서".
+> 앞 절의 수용된 위험(S-02·S-03·P3-S-02·D-063·D-069 관찰)은 다시 보고하지 않는다 — 같은 성격이 새 엔드포인트에 있으면 "관찰"에 적는다.
+
+## P6-1. 검토 범위 — Phase 6 백엔드 10 오퍼레이션 + 알림 생성 사건
+
+| 묶음 | 오퍼레이션 (필요한 역할 — 계약 설명·D-013·D-044) |
+|---|---|
+| attachment (5) | `listTaskAttachments`(읽기 — M-26) · `uploadTaskAttachment`(MEMBER 이상 — M-29) · `previewAttachment`·`downloadAttachment`(**경로에 프로젝트 없음** `/attachments/{id}/*`, 읽기 — M-27·M-28, 비래스터 미리보기 422 는 권한 뒤 — TS-10) · `deleteAttachment`(`/attachments/{id}`, 업로더 또는 MANAGER — M-32·M-33) |
+| notification (4) | `listNotifications`·`getUnreadNotificationCount`(본인 + 지금 접근할 수 있는 프로젝트만 — N-01·N-02·N-05) · `markNotificationRead`(**경로에 프로젝트 없음** `/notifications/{id}/read`, 본인 것만 — N-03) · `markAllNotificationsRead`(N-04) |
+| task (1) | `listTaskActivities`(`/tasks/{id}/activities`, 읽기 — M-15) |
+| 사건 | `TaskAssigneeChanged` → `TASK_ASSIGNED`, `CommentCreated` → `COMMENT_REPLIED`/`TASK_COMMENTED`(이음매 이벤트 — 댓글 API 는 2단계라 테스트에서 직접 발행), 마감 작업 `DueReminderService`(스케줄 — 테스트에서 직접 호출) |
+| 2단계에서 | `listComments`·`createComment`·`updateComment`·`deleteComment`·`uploadCommentAttachment`(M-20 ~ M-25·M-30·M-31, TS-11, `/comments/{id}` IDOR) |
+
+코드 검토: attachment 모듈 전부(`AttachmentService`·`AttachmentReader`·`AttachmentContentService`·`AttachmentQueryService`·`AttachmentErrors`·`AttachmentUploadForm`·`FileKindDetector`·`FileTypePolicy`·`AttachmentFileNames`·`StorageKeys`·`LocalFileStorage`·`JdbcAttachmentRepository`·`AttachmentController`·`AttachmentContentResponses`), `task.application.TaskAttachments`·`TaskNotificationQueries`·`TaskQueryService.activities`·`TaskService`(배정 이벤트·설명 이력)·`TaskActivityController`·`JdbcTaskActivityRepository`·`JdbcTaskQueryRepository.references/audience/dueCandidates`, notification 모듈 전부, `ProjectAccessService`, `SecurityConfiguration`·`HeaderOnlyCsrfTokenRequestHandler`, `GlobalExceptionHandler`(multipart), `application.yml`(multipart·tomcat·storage·notification), 스키마 V8(`attachments`)·V9(`notifications`). Spring `StandardMultipartHttpServletRequest#parseRequest/handleParseFailure`(바이트코드로 확인 — 모든 해석 예외를 잡아 `MultipartException`/크기 초과로 바꾼다), Boot 4.1.2 Tomcat 기본값(`max-part-count` 50·`max-swallow-size` 2MB·`max-http-form-post-size` 2MB·스레드 200 — 설정 메타데이터). 모듈 로그 출력: 업로드 실패 정리의 키·ID(파일명 없음)뿐.
+
+## P6-2. 가설별 판정
+
+| # | 가설 (반증 시도) | 판정 | 근거(테스트) |
+|---|---|---|---|
+| 1 | 권한 매트릭스 — 첨부 5 오퍼레이션 × ANON·OTHER·NONMEM·**프로젝트에서 제거된 이전 업로더·워크스페이스에서 제거된 이전 업로더**·VIEWER·참여자 VIEWER·MEMBER·MANAGER·WS-ADMIN·WS-OWNER, 상태 + 코드·대조군·부작용 없음(첨부 행·저장 파일·삭제 흔적)·404 = 무작위 UUID 필드 단위 | **결함 없음** | `Phase6AttachmentAccessSecurityTest#everyAttachmentOperationAnswersEveryActorAsTheMatrixSays`(7행 × 최대 11열 = 74셀) + 계약 대조(Phase 6 implemented 첨부 5 ⊆ 행). 이전 업로더는 **자기가 올린 첨부도** 404(§6.2 각주 ²), MEMBER 로 올린 뒤 VIEWER 로 강등된 업로더는 자기 것을 지운다(D-044), 참여자 VIEWER 업로드 403(D-020), 암묵 MANAGER 는 남의 것 삭제 204 |
+| 2 | 접근 회수 × 대상 상태 — 제거된 이전 업로더·강등된 워크스페이스 ADMIN(암묵 MANAGER 를 잃음)이 활성 이미지·PDF·삭제됨·보관 Task·하위 Task·보관 프로젝트의 활성/보관 Task 첨부와 그 Task 의 목록·업로드에서 무엇이든 구별할 수 있는가, 회수·복귀가 즉시인가 | **결함 없음** | `#revokedAccessHidesEveryAttachmentStateExactlyLikeARandomIdUntilAccessReturns` — 2명 × (첨부 8 × 3 + Task 4 × 2) 셀이 무작위 UUID 와 같고 부작용 0, 다시 VIEWER 가 되면 다음 요청부터 다운로드 200·남의 것 403·자기 것 204, ADMIN 복귀 시 보관 프로젝트의 보관 Task 첨부 미리보기 200(§6.1 규칙 5) |
+| 3 | TS-10 "형식보다 권한 먼저" — 비구성원의 PDF 미리보기가 422 로 존재를 드러내는가 | **결함 없음** | 매트릭스 "TS-10 PDF" 행 — 읽는 사람 422 `PREVIEW_NOT_SUPPORTED`, 나머지 404 = 무작위(G2 로 순서를 뒤집으면 빨강) |
+| 4 | `HEAD`·`OPTIONS` 가 권한 판정을 건너뛰거나 헤더(파일명·크기)로 새는가 | **결함 없음** | `#headAndOptionsFollowTheSameRulesAsGet`(MockMvc) + `Phase6UploadHttpSecurityTest#oddUrlsNeverReach500OrBypassTheReadCheck`(실제 Tomcat HEAD) — 외부인 HEAD 404·`Content-Disposition` 없음·길이 = 무작위 UUID 의 것, VIEWER HEAD 200 + 계약 헤더. `OPTIONS` 는 실재·무작위 ID 가 같은 `Allow` |
+| 5 | 저장 키·저장소 경로·`.staging`·내용 해시가 응답(본문·헤더)에 실리는가 — 저장 파일이 사라진 500 포함 | **결함 없음** | `#storageKeysPathsAndHashesNeverLeaveTheServerEvenWhenTheFileIsGone` — 업로드·목록·미리보기·다운로드·활동 이력·403·415·404, 파일 삭제 뒤 다운로드·미리보기 500 = `INTERNAL_ERROR` + 고정 문장(경로·예외 이름·ID 문장 없음). 500 의 로그에는 키가 남는다(ADR-008 §6 허용) |
+| 6 | 파트 헤더의 파일명 해석 — RFC 5987 `filename*` 의 깨진 퍼센트 인코딩·모르는/잘못된 문자 집합·따옴표 하나, RFC 2047 인코딩 단어(`=?UTF-8?B?…?=` 로 `.exe`·CR/LF 숨기기), `filename` + `filename*` 동시, 빈 파일명 — 500·검사 우회·검사한 이름 ≠ 저장한 이름 | **결함 없음** + 관찰 1 | `Phase6UploadAttackSecurityTest#fileNameHeaderTricksNeverAnswer500AndTheCheckedNameIsTheStoredName`(17 사례) — 해석 실패는 모두 400 `MALFORMED_REQUEST`(Spring 이 해석 예외를 모두 잡는다), 인코딩 단어는 디코드된 이름으로 정규화·이중 검사(`.exe` 415, CR/LF 제거), `filename*` 이 이기고 응답·DB·검사 이름이 하나다, 201 만 행·파일을 남기고 `.staging` 은 늘 빈다. 실제 Tomcat 의 파트 헤더(이름 없음·빈 이름·따옴표 없는 이름·대문자 매개변수·앞의 `;;;;`·CR·`..\..\`·NUL·RTLO `.exe`)도 500 없음(`Phase6UploadHttpSecurityTest#partHeaderShapes…`). 관찰: 아래 P6-3 관찰 1 |
+| 7 | 다운로드 헤더 주입·문법 — 따옴표·세미콜론·쉼표·역슬래시·`%`·`'`·CR/LF·인코딩 단어 흉내·두 번째 `filename=` | **결함 없음** | `#contentDispositionIsOneStrictRfc5987ValueThatDecodesToTheStoredName`(15 이름 × 미리보기·다운로드) — 헤더 하나, `^(inline\|attachment); filename\*=UTF-8''(attr-char\|%XX)+$`, 퍼센트 디코드 = 저장된 이름(한글·이모지·U+2028 포함), ASCII `filename=` 없음 |
+| 8 | 다형식·바이트 경계 — 래스터 시그니처 + HTML/SVG/ZIP, 앞에 HTML, BOM 붙은 HTML·SVG 를 `.txt`·`.csv` 로, UTF-8 경계(초과 길이·서로게이트·U+10FFFF 초과·끊김·NUL·UTF-16), OOXML 위장(`[Content_Types].xml` 만·소문자 이름·두 계열·로컬 헤더만), PDF + ZIP, 끝 `.`·맨 앞 `.`·키릴 확장자·NTFS 스트림 표기 | **결함 없음**(설계대로) | `#polyglotsAreServedOnlyAsTheirDetectedTypeBehindTheProtectiveHeaders` — 이미지 다형식은 판별한 이미지 형식으로만, `nosniff`·CSP `sandbox; default-src 'none'`·`inline`·`private, no-store` 뒤에서(어떤 응답도 html·svg·xml+·javascript 형식이 아님), 텍스트는 미리보기 422·다운로드 `text/*;charset=UTF-8` `attachment`. `#textAndArchiveEdgeCasesFollowTheByteRules` — 16 거부 415·저장 0, 7 허용(BOM 만·U+10FFFF·`[Content_Types].xml` 만 있는 `.zip`·로컬 헤더만인 `.zip`·ZIP+PDF `.zip`·PDF+ZIP `.pdf`·`..png`). OOXML 안의 HTML·매크로 이름은 받는다 — 서버는 압축을 풀지 않는다(D-025·ADR-008 §3.4, 운영 악성 파일 검사 §3.10) |
+| 9 | CSRF — 실재 대상(업로드·삭제·읽음·모두 읽음)에 헤더 없이·`?_csrf=` 쿼리·폼 본문·multipart `_csrf` 필드·**다른 세션의 토큰**·틀린 토큰 | **결함 없음** | `#csrfTokensCountOnlyInTheHeaderAndOnlyForTheirOwnSession`(첨부 7 방식) · `Phase6NotificationSecurityTest#forgedReadWritesAreRejectedAndChangeNothing`(2 오퍼레이션 × 5 방식) · `Phase6UploadHttpSecurityTest#csrfTokenInTheQueryOrFromAnotherSessionNeverPassesOverRealHttp`(실제 컨테이너) — 모두 403 `CSRF_INVALID`·부작용 0, 대조군 2xx(G10) |
+| 10 | 413·깨진 multipart 와 404 의 순서(D-052·D-076)가 **있지만 읽을 수 없는 Task** 의 존재를 드러내는가 | **결함 없음** | `Phase6UploadHttpSecurityTest#sizeAndStructureErrorsAnswerTheSameWhetherTheTaskIsReadableUnreadableOrMissing`(실제 Tomcat) — 읽을 수 있는·다른 워크스페이스의·없는 Task·UUID 아닌 경로가 413·400 에서 필드 단위로 같다. 핸들러 안 본문 판정(415·다른 이름 파트 400)도 읽을 수 없는 Task = 없는 Task, 본문이 멀쩡하면 404 = 무작위(G20) |
+| 11 | 임시 파일·디스크 — 실패 경로에서 Tomcat 임시 파일·저장소 `.staging`·저장 파일이 남는가 | **결함 없음**(요청 단위) | `#containerTemporaryFilesAndStagingNeverOutliveTheRequest` — 201·413(파일 20MB + 1·텍스트 파트 2MB 초과·파트 52개)·깨진 multipart·`file` 없음·빈 파일·415·404·403·409·CSRF 403·401 의 13 경로에서 Tomcat 임시 디렉터리 차이 0·`.staging` 빈 상태·저장 파일은 201 하나만(G19). 관찰 2(요청 상한 초과 → 연결 종료) |
+| 12 | 이상한 URL — `;` 경로 매개변수·`//`·`%2e%2e`·`%2F`·`%00`·끝 `/`·대소문자·`%20`, 여러 `Range`·조건부 요청 | **결함 없음** | `#oddUrlsNeverReach500OrBypassTheReadCheck` — 외부인은 400(방화벽·Tomcat) 또는 404, 500 없음, 200 은 대문자 UUID 로 같은 첨부를 읽는 구성원뿐(D-049). `Range` 8개·`If-None-Match: *` 는 무시되고 200 전체(206·304·`ETag`·`Last-Modified` 없음). 관찰 3 |
+| 13 | **디스크 사용의 상한** — 개수 상한(Task 100)이 저장량을 묶는가, 삭제가 공간을 돌려주는가 | **P6-S-01 (MEDIUM, CONFIRMED)** | 아래 P6-3 |
+| 14 | 알림 읽음 IDOR — 남의 알림(같은 프로젝트 구성원·비구성원·외부인이 보낼 때)·접근을 잃은 프로젝트의 내 알림·다른 종류의 ID(Task·프로젝트·워크스페이스·사용자·첨부) | **결함 없음** | `Phase6NotificationSecurityTest#markingAnythingButMyOwnVisibleNotificationReadIsTheSame404AsARandomId` — 요청자 4 × 대상 7~8 이 무작위 UUID 와 필드 단위로 같고 어떤 `read_at` 도 바뀌지 않음, 남의 알림은 누구의 목록에도 없음(N-01). 다층 방어: 조회의 수신자 조건을 부숴도 UPDATE 의 수신자 조건이 쓰기를 막는다(G14 — 그래도 응답이 204 로 바뀌어 빨강) |
+| 15 | 알림 접근 필터의 **다른 길** — 워크스페이스에서 제거, 워크스페이스 ADMIN 강등(구성원 행 없이 쓴 댓글의 `COMMENT_REPLIED`), 보관 프로젝트, 복귀 | **결함 없음** | `#losingAccessByAnyRouteHidesTheNotificationsEverywhereUntilAccessReturns` — 목록·`totalElements`·`unreadOnly`·미읽음 수에서 빠지고 제목·프로젝트 이름 카나리 없음, 숨은 알림 읽음 = 없는 알림 404, 모두 읽음이 건드리지 않음, 보관 프로젝트 알림은 보이고 읽힌다, 복귀하면 같은 알림이 미읽음으로(G11·G12·G13) |
+| 16 | 알림 쿼리 엄격성(D-069·D-071) — `unreadOnly` 철자·빈 값·이름만·쉼표, 페이지 범위, `sort` 로 순서 바꾸기 | **결함 없음** | `#notificationQueriesAreStrictAndTheOrderCannotBeChanged` — 7 철자 400 `INVALID_FORMAT`(위치 `unreadOnly`, 알림 유무와 같은 본문), 6 페이지 오류 400, `sort` 4종은 무시되고 순서 고정, `page=2^31−1` 빈 페이지 |
+| 17 | 마감 작업이 **엉뚱한 사람**에게 — 강등(배정 해제)·제거·재배정된 이전 담당자, 보관 Task·보관 프로젝트·완료 Task | **결함 없음** | `#dueRemindersReachOnlyWhoeverHoldsTheTaskWhenTheJobRuns`(먼 미래 2471 년 창 — 다른 테스트와 분리) — 이전 담당자 0, 새 담당자·그대로인 담당자 1, 보관·완료 0(G18). 경계 시간대·같은 시각 두 번·동시 실행은 구현 작업자 `DueReminderServiceIntegrationTest` 가 덮는다(코드 확인 + 전체 빌드 녹색) |
+| 18 | 마감 작업의 비용 — 후보 창의 Task 수에 비례하는가 | **P6-S-02 (LOW, CONFIRMED — 측정)** | 아래 P6-3 |
+| 19 | 활동 이력 IDOR — OTHER·NONMEM·제거된 이전 구성원·워크스페이스에서 제거된 이전 구성원·강등된 ADMIN × 대상 상태(활성·보관 Task·하위 Task·보관 프로젝트 활성/보관) + 다른 종류 ID(첨부·프로젝트·마일스톤·의존성·상태·사용자·워크스페이스), 쿼리 판정 순서 | **결함 없음** | `Phase6ActivitySecurityTest#historyIsHiddenExactlyLikeARandomIdFromEveryoneWhoCannotReadIt` — 5 × 12 셀이 무작위 UUID 와 같음, 읽는 사람 5명(VIEWER 는 그 Task 의 참여자이기도 하다)은 보관 포함 모두 200(G15). `#historyQueriesAreCheckedBeforeAccessAndBoundTheWork` — 13 쿼리 오류가 읽는 사람·외부인·무작위 UUID 에 같은 400(쿼리 판정이 접근보다 먼저 — G16) |
+| 20 | 활동 이력 노출 — 설명 본문(D-044), 스냅샷이 다른 프로젝트·워크스페이스의 정보를 담는가(P5-T06 제안 — `DEPENDENCY_*`·`MILESTONE`·`PARENT_TASK`·`ASSIGNEE`·`PARTICIPANTS`·`CUSTOM_FIELD`·첨부), 이메일 | **결함 없음** + 관찰 4 | `#descriptionTextNeverEntersTheHistory`(설명 두 번 변경 → 값 null 2건, 카나리가 응답·DB 에 없음 — DB CHECK 가 마지막 방어선, G17) · `#snapshotsOnlyEverNameEntitiesOfTheSameProject` — 종류 6·항목 8 이 있는 이력에서 스냅샷의 모든 엔터티 ID 가 그 프로젝트의 것(Task·마일스톤·상태·첨부·필드 — 삭제된 의존성은 행이 없어 이 Task 의 것인지로), 사람은 행위자·배정·참여·값의 사람뿐, 다른 프로젝트 미끼 없음, 이메일 없음 |
+| 21 | 로그·감사의 파일명·내용(V-12, ADR-008 §6) | **결함 없음** | `#uploadAndDownloadFlowsNeverLogFileNamesOrContents`(캡처 로그) — 업로드·목록·미리보기 422·다운로드·404·415·500(파일 없음)·삭제 동안 파일명·내용 카나리 0, 감사 `details` 에 파일명 없음 |
+| 22 | 알림 중복·원자성 — 같은 사건 두 번·동시 처리·원 변경 롤백·리스너 실패 | **결함 없음**(구현 작업자 테스트로 확인) | `notification.NotificationCommentIntegrationTest#concurrentProcessingOfTheSameEventNeitherFailsNorDuplicates`·`#rollingBackTheCommentRollsBackItsNotifications`·`NotificationAssignmentIntegrationTest#whenTheOriginalChangeFailsAfterTheNotificationNothingIsCommitted`·`#whenTheNotificationFailsTheOriginalChangeIsRolledBack`·`DueReminderServiceIntegrationTest#concurrentRunsNeitherFailNorDuplicate` 를 코드로 읽고 전체 빌드에서 녹색 확인. `INSERT … ON DUPLICATE KEY UPDATE id = id`(`INSERT IGNORE` 없음 — 검색) |
+| 23 | 의존성 — 운영(npm)·Java(이번에 처음 — OSV) | **P6-S-03 (MEDIUM, CONFIRMED / 악용 PLAUSIBLE)** — Phase 6 의 변경은 없다 | P6-3·P6-7 |
+
+## P6-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P6-S-01 | MEDIUM | **CONFIRMED**(기제) / 운영 영향은 디스크 크기·대역폭에 달려 **PLAUSIBLE** | `apps/api/src/main/java/com/taskflow/attachment/application/AttachmentService.java:172-199`(`delete` — 메타데이터만 소프트 삭제, 바이너리는 그대로 — D-025 "물리 정리는 P2"), `:297-303`(`insert` — 개수 상한은 삭제되지 않은 첨부만 센다), `apps/api/src/main/java/com/taskflow/attachment/infrastructure/persistence/JdbcAttachmentRepository.java:84`(`countActiveByTask` — `deleted_at IS NULL`). 사용자·워크스페이스 단위 저장 용량 상한 없음(계약·결정 어디에도 없다), 쓰기 레이트 리밋 없음(Phase 8) | `security.Phase6UploadAttackSecurityTest#p6s01DeletedAttachmentBytesStayOnDiskSoTheCountLimitDoesNotBoundStorage` — **현재 동작을 고정한 녹색**(고치면 "지운 첨부의 파일이 남는다" 단언을 바꾼다) | 가입만 하면 생기는 개인 워크스페이스(본인 OWNER)의 기본 프로젝트에 Task 하나를 만들고 업로드(201) → 삭제(204)를 105번 → 남은(삭제되지 않은) 첨부 0 이라 상한 판정은 늘 통과, 그런데 **105개 파일과 그 바이트가 모두 디스크에 남는다**(Task 100 상한 초과) → 106번째 업로드도 201. 실제 공격은 매번 정확히 20MB(U-08 — 받아들임)로 같은 일을 하고, 삭제하지 않아도 Task 를 무제한 만들 수 있어 Task 당 100 × 20MB 씩 쌓인다(상한이 저장량을 묶지 못한다). 지운 바이트는 어떤 API 로도 다시 읽히지 않는데(A-17 — 404) 공간만 차지한다. 영향: 저장소 디스크가 차면 모든 업로드가 500(파일 이동 실패), 저장소와 DB 가 같은 디스크면 서비스 전체 장애. 공격자 조건: 아무 가입자(다른 권한 불필요), 비용은 업로드 대역폭뿐. 요청 단위 임시 공간도 상한이 없다: 인증·CSRF 를 통과한 요청마다 Tomcat 임시 ≤ 21MB + `.staging` ≤ 20MB, 스레드 200 → 순간 약 8GB(D-076 이 수용한 "21MB 까지 받는다"의 동시 합) | Queen 결정(제품·운영): ① 소프트 삭제가 **커밋된 뒤** 바이너리를 지운다(`TransactionSynchronization.afterCommit` — 삭제된 첨부는 어디에도 나오지 않으므로 잃을 것이 없다, D-048 A-17). FIX-PROBE F1 로 확인: 재현 테스트가 빨강으로 바뀌고 구현 작업자의 첨부 테스트는 모두 녹색(`com.taskflow.attachment.*` 14 클래스 187 테스트)(P6-5). 댓글 삭제 연쇄(`softDeleteByComment` — 2단계)도 같게 ② 사용자·워크스페이스 단위 저장 용량 상한(바이트 — 소프트 삭제분 포함, 넘으면 413 또는 422 `LIMIT_EXCEEDED` — 계약 변경) ③ Phase 8 의 쓰기 레이트 리밋에 업로드(사용자당 바이트·횟수)를 넣고, 운영은 저장소를 DB 와 다른 볼륨에 두고 사용량 경보(ADR-008 §6). ①만으로도 "지우고 다시 올리기" 경로는 막히지만 ②·③ 없이는 Task 를 늘리는 경로가 남는다 | backend (P6-T01 — attachment) · Queen(용량 상한·계약) · devops(볼륨·경보) |
+| P6-S-02 | LOW | **CONFIRMED**(테스트 DB 측정) / 운영 규모는 **PLAUSIBLE** | `apps/api/src/main/java/com/taskflow/task/infrastructure/persistence/JdbcTaskQueryRepository.java:322-347`(`dueCandidates` — `FORCE INDEX (ix_tasks__archived_at_status_category_due_date)` 범위 + `t.id > :afterId ORDER BY t.id LIMIT :limit`), `apps/api/src/main/java/com/taskflow/notification/application/DueReminderService.java:110-129`(청크 반복) | 스크래치 측정(커밋하지 않음 — 수 초~수십 초, 수치는 기계에 달려 CI 로 고정하지 않는다. 측정 클래스는 스크래치 `p6-t06/probes/Phase6DueCostScratchTest.java`) | 후보 창(UTC 날짜 U 기준 [U − 8, U + 4])에 담당자 있는 Task N 개를 넣고(SQL 픽스처 — 앱이 만들 수 있는 값) `DueReminderService.run` 을 두 번: N = 2,000 / 10,000 / 20,000 / 40,000 → 첫 실행 131 / 471 / 1,104 / 3,264 ms, **같은 시각 두 번째 실행(새 알림 0)도 102 / 435 / 1,063 / 3,085 ms**. EXPLAIN: `t` = `range`(그 인덱스) + `Using index condition; Using where; Using temporary; Using filesort` — 청크(500)마다 창 전체를 다시 읽어 정렬하므로 한 번 실행이 O(N²/500)(N 이 2배면 약 3배). 창의 Task 는 모든 테넌트의 것이고, 아무 가입자가 개인 프로젝트에 마감일만 있는 Task 를 무제한 만들 수 있다(쓰기 레이트 리밋 없음). 영향: 15분마다(`fixed-delay`) 도는 작업이 길어져 마감 알림이 늦고 DB CPU·연결 하나를 오래 쓴다. 요청 경로·권한·데이터 영향 없음 | 창을 한 번만 훑는다: (상태 카테고리 2 × 창의 날짜 13) 쌍마다 `archived_at IS NULL AND status_category = ? AND due_date = ? AND id > ? ORDER BY id LIMIT 500` — 보조 인덱스 끝의 기본 키로 정렬이 그대로라 filesort 가 없고 전체 O(N), 또는 창 전체를 스트리밍으로 한 번 읽고 삽입만 청크로. P7 성능 시나리오에 "마감 창 대량 Task" 를 넣는다(NFR-123 계열) | backend (P6-T03 — notification·task 조회) · qa(Phase 7 성능) |
+| P6-S-03 | MEDIUM | **CONFIRMED**(취약 버전 사용·취약 기능 기본 켜짐) / 악용은 DB 연결의 중간자 또는 악성 DB 서버가 전제라 **PLAUSIBLE**(배포 환경에 달림) | `apps/api/build.gradle`(Boot 4.1.2 BOM 이 `mariadb-java-client` 3.5.10 을 고른다 — D-002), `apps/api/src/main/resources/application.yml:15`(JDBC URL — `allowLocalInfile`·`sslMode` 를 정하지 않아 드라이버 기본 `allowLocalInfile=true`·`sslMode=DISABLE` — 3.5.10 jar 의 `Configuration.parse` 로 jshell 실측) | 없음(의존성 — OSV 조회 결과 스크래치 `p6-t06/osv-runtime.json`·`osv/*.json`) | OSV 권고 4건(2026-10-30 공개, 모두 **3.5.11 에서 수정** — Maven Central 에 있음): **GHSA-fhx5-2xqw-2cgm**(CVE-2026-119210, CVSS 3.1 AV:N/AC:H/PR:N/C:H — `LOAD DATA LOCAL INFILE` 요청 확인이 인용 식별자·문자열 안의 글자로도 만족돼 **악성·중간자 서버가 API 호스트에서 JVM 이 읽을 수 있는 아무 파일이나 가져간다** — 첨부 저장소·환경 변수의 비밀 포함), GHSA-grfq-r75j-rw9x(CVE-2026-119281 — 서버가 `character_set_results` 를 몰래 바꿔 결과를 잘못 디코드, I:H), GHSA-h599-m3w5-9m7x(CVE-2026-119276 — OK 패킷의 길이로 큰 힙 할당, A:H), GHSA-4jq2-8v3c-97w8(CVE-2026-119280 — XA recover, LOW — 앱은 XA 를 쓰지 않아 해당 없음). 앱은 `LOAD DATA` 를 쓰지 않는다(검색 0)지만 기능이 켜져 있어 서버가 요청할 수 있다. 공격자는 API ↔ DB 사이 네트워크 위치 또는 DB 서버 장악이 필요하다 — 개발 compose(루프백 바인딩·같은 호스트 — D-037)에서는 현실성이 낮고, DB 가 다른 호스트·관리형 서비스로 나가는 운영 배치에서 TLS 없이(`sslMode=DISABLE`) 연결하면 현실적이다 | ① `mariadb-java-client` 를 3.5.11 로 — BOM 관리 버전을 덮어쓰는 것이라(D-002 "덮어쓰지 않는다") Queen 결정(예: `ext['mariadb.version'] = '3.5.11'` 뒤 전체 빌드·마이그레이션·E2E 재실행) 또는 3.5.11 을 담은 Boot 패치 출시를 기다린다 ② 버전과 무관하게 JDBC URL 에 `allowLocalInfile=false`(앱이 쓰지 않는 기능 — GHSA-fhx5 의 경로를 닫는다) ③ 운영 DB 연결 TLS(`sslMode=verify-full` + 신뢰 저장소 — Phase 8 devops) — 네 권고의 공통 전제(중간자)를 닫는다 | Queen(D-002 버전) · backend(JDBC URL) · devops(운영 TLS) |
+
+CRITICAL·HIGH 결함은 없다. MEDIUM 2건 — P6-S-01(가용성 — 디스크)·P6-S-03(의존성 — DB 드라이버, 악성·중간자 DB 전제), LOW 1건 — P6-S-02(가용성 — 마감 작업 비용). 권한 우회·데이터 노출은 찾지 못했다. 재현 테스트는 **현재 동작을 단언한 녹색**이다(P6-S-01 — `@Disabled` 아님, 테스트 이름에 결함 ID). P6-S-02 는 측정만 했다(수치가 기계에 달려 고정하지 않음), P6-S-03 은 의존성 조회 결과다.
+
+### 관찰 (결함 아님 — 수용된 성격이거나 계약·결정대로)
+1. **multipart 해석 실패의 분류가 예외 문구를 따른다**: Spring `StandardMultipartHttpServletRequest#handleParseFailure` 는 예외 문자열에 `exceed`·`limit` + `size`/`length`/`count` 가 있으면 크기 초과(413)로 본다. 모르는 문자 집합 이름은 예외 메시지에 그대로 실리므로 `filename*=exceed-limit-size''a.png` 인 68바이트 요청이 413 `PAYLOAD_TOO_LARGE` 다(같은 모양의 `plain-unknown` 은 400). 요청자가 자기 요청의 400 ↔ 413 을 고를 뿐 권한·존재·저장 영향 없음 — `#observationMultipartFailureClassificationFollowsTheExceptionWording` 가 현재 동작을 고정한다.
+2. **요청 상한(21MB)을 넘는 `Content-Length`·인증/CSRF 에서 거부되는 큰 본문은 끝까지 읽지 않는다**(ADR-008 §3.9 의 확인 항목): Tomcat 이 응답을 쓴 뒤 남은 본문을 `max-swallow-size`(2MB)만 읽고 연결을 닫아 클라이언트가 413·401 problem 을 못 받을 수 있다(JDK 클라이언트 — 쓰기 중 끊김). 파일 20MB + 1(요청은 21MB 미만)은 413 problem 이 도착한다. 서버 쪽 결과는 같다(저장·임시 파일 없음 — `#observationOversizedOrRejectedLargeBodiesAreNotReadToTheEnd`). 화면은 20MB 를 넘으면 보내지 않는다(D-075). 비인증 큰 업로드의 본문을 읽지 않는 것은 오히려 DoS 에 유리하다(D-076 확인).
+3. **컨테이너 수준 400 은 problem 형식이 아니다**: 경로의 `%2F`·`%00` 은 Tomcat 이 앱 전에 400(본문 problem 아님)으로 막는다 — `;`·`//`·`%2e%2e` 는 Spring Security 방화벽이 400 `MALFORMED_REQUEST` problem 으로. 정보 노출 없음, 계약의 "모든 오류는 problem" 과의 차이만(Phase 8 — nginx 앞단에서 같은 처리 여부 확인).
+4. **스냅샷은 그 시점의 표시 값이다(계약 `TaskActivity` 표)**: 지운 첨부의 파일명(`ATTACHMENT_DELETED.oldValue.fileName`)과 프로젝트에서 제거된 사람의 표시 이름(`ASSIGNEE`·`PARTICIPANTS`·USER 필드 `display`)이 이력에 영구히 남고, 나중에 들어온 VIEWER 도 읽는다 — `#snapshotsOnlyEverNameEntitiesOfTheSameProject` 가 이 기록을 고정한다. **2단계에서 판단할 것**: 댓글 삭제(D-046 — "사용자가 지운 내용이 남지 않게")가 연쇄로 지우는 댓글 첨부의 파일명도 `ATTACHMENT_ADDED`·`ATTACHMENT_DELETED` 이력에 남는다 — 파일명이 D-046 의 "지운 내용"에 드는지 Queen 판단.
+5. **표시 위장**: 파일명 정규화는 계약대로 Cc·Cf·경로 구분자만 지운다 — Hangul filler(U+3164, Lo)·내부 공백·U+2028(Zl, 내부)은 남아 `a.pdfㅤㅤㅤ.zip` 처럼 앞 확장자를 보이게 할 수 있다. 실제 확장자는 판별 형식과 맞는 12개 중 하나뿐(실행 형식 불가)이라 위험 낮음 — 화면의 이름 말줄임이 확장자를 숨기지 않게(프런트, Phase 8 후보).
+6. **알림 폭주**: `TASK_ASSIGNED` 키가 배정 활동 행이라(D-052) 같은 프로젝트의 MEMBER 가 남을 배정·해제하기를 되풀이하면 매번 새 알림이 생긴다(자기 행동 제외만 있다 — ADR-012 §6). 미읽음 수 조회는 `COUNT(*)` 라 행이 많아지면 그 사람의 60초 폴링이 무거워진다. 쓰기 레이트 리밋(Phase 8)과 함께 판단.
+7. **`?sort`(이름만) → MockMvc 500 은 가공물**: MockMvc 는 값 없는 파라미터를 `null` 로 넣어 `SortParameters` 가 NPE 를 낸다 — 실제 Tomcat 은 빈 문자열이라 400 `INVALID_VALUE`(5 엔드포인트 실측). 반증됨(결함 아님). 서블릿 컨테이너가 바뀌어도 안전하게 하려면 `null` 을 빈 값처럼 거부하는 한 줄(선택).
+8. **응답 시간 존재 오라클**(D-059·D-063 수용과 같은 성격): `/attachments/{id}/*`·`/notifications/{id}/read` 의 "있지만 읽을 수 없는" 404 는 본문이 같지만 조회 수가 다르다 — 재지 않음.
+9. **`Cross-Origin-Resource-Policy` 없음**: 다른 사이트가 미리보기 URL 을 `<img>` 로 걸어도 `SameSite=Lax` 세션 쿠키가 교차 사이트 하위 요청에 실리지 않아 401 — 방어됨. 같은 사이트(형제 서브도메인) 대비 `CORP: same-origin` 은 Phase 8 강화 후보.
+
+## P6-4. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. JSON 응답은 `Client` 의 계약 검증(스키마·오퍼레이션별 오류 코드)을 거치고, 바이너리 응답은 `AttachmentApi` 가 계약 헤더 넷을 본다. 실제 HTTP 클래스는 MockMvc 로 가입한 사용자의 세션 쿠키를 옮겨 쓴다(`RealHttpBrowser` — 127.0.0.1 의 `login:ip` 레이트 리밋을 다른 실제 HTTP 테스트와 나눠 쓰지 않게). 거부 뒤 DB·저장소 불변과 problem 의 내부 정보 없음을 함께 단언한다. 기존 클래스·`SecurityWorld` 는 수정하지 않았다. 탐색·측정용 임시 클래스 3개(MockMvc 탐색·실제 HTTP 탐색·마감 작업 비용)는 커밋하지 않았다 — 결과는 P6-2·P6-3 에 적었고 스크래치 `p6-t06/probes/` 에 있다.
+
+| 클래스 | 내용 | 수 | 결과 |
+|---|---|---|---|
+| `Phase6AttachmentAccessSecurityTest` | 첨부 5 오퍼레이션 × 11 행위자 매트릭스(7행) + 계약 대조 / 접근 회수 3종 × 대상 상태 8 + 복귀 / HEAD·OPTIONS / 저장 위치·해시 비노출(500 포함) | 11 | 11 통과 |
+| `Phase6UploadAttackSecurityTest` | 파트 헤더 파일명 해석 17 / 분류 관찰 / Content-Disposition 문법 15 × 2 / 다형식 9 / 바이트 경계 23 / CSRF 7 / **P6-S-01 재현(현재 동작)** / 로그 카나리 | 8 | 8 통과 |
+| `Phase6UploadHttpSecurityTest`(실제 Tomcat) | 413·400 의 존재 비노출(4 경로) / 임시 파일 정리 13 경로 / 연결 종료 관찰 / 파트 헤더 모양 10 / 이상한 URL 11 + Range·조건부 / 쿼리·다른 세션 CSRF | 6 | 6 통과 |
+| `Phase6NotificationSecurityTest` | 읽음 IDOR(요청자 4 × 대상 종류) / 접근을 잃는 다른 길(워크스페이스 제거·ADMIN 강등) + 보관 프로젝트 + 복귀 / CSRF 2 × 5 / 쿼리 엄격성 / 마감 작업 수신자 7 경우 | 5 | 5 통과 |
+| `Phase6ActivitySecurityTest` | 접근 회수 3종 + OTHER·NONMEM × 대상 12 / 쿼리 판정이 접근보다 먼저 13 / 설명 카나리 / 스냅샷의 같은 프로젝트 불변식 | 4 | 4 통과 |
+| `RealHttpBrowser`(도우미) | 실제 HTTP 브라우저 — MockMvc 세션 쿠키 이전, 원시 multipart 조각 | — | — |
+
+기존 테스트와의 관계: 첨부의 OTHER·NONMEM 404 본문 동일성(활성·삭제·보관·보관 프로젝트)·업로드 공격 기본형(확장자 위장·SVG·RTLO·이중 확장자·경로 구분자·255자·빈 파일·파트 개수)·크기 경계(정확히 20MB·20MB + 1)·413 ↔ 경로 404 순서·개수 상한 경쟁·원자성, 알림의 기본 IDOR·제거 1경로·dedupe 경쟁·원자성·마감 경계 시간대, 활동 이력의 OTHER·NONMEM·`cause`·정렬은 구현 작업자 테스트가 이미 덮는다 — 이번 클래스는 빈 곳(제거된·나간 이전 업로더·강등된 ADMIN·참여자 VIEWER·암묵 MANAGER 열, HEAD·OPTIONS, 500 의 저장 위치, 파트 헤더 해석·인코딩 단어, 헤더 문법, 다형식·UTF-8·OOXML 경계, 쿼리·다른 세션 CSRF, 읽을 수 없는 Task 의 413 동일성, Tomcat 임시 디렉터리, 이상한 URL, 디스크 상한, 알림 IDOR 의 대상 종류·다른 회수 경로·보관 프로젝트, 마감 작업의 이전 담당자, 활동 이력의 회수 3종·다른 종류 ID·쿼리 순서·스냅샷 불변식·설명 DB 카나리, 로그)을 채웠다.
+
+## P6-5. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+worktree 안에서 실행기가 파일의 원래 바이트를 저장한 뒤 최소 변경(표식 `GUARD-BREAK Gn`) → 대상 테스트 클래스만 실행 → 결과(JUnit XML) 기록 → 원래 바이트로 되돌린다(sha1 비교). G3a·G4a·G17 은 **한 층만** 부수면 다른 층이 막는지 보려고 일부러 나눴다(녹색 = 다층 방어 확인 — 약점 아님). F1 은 가드가 아니라 **권고 수정안을 임시로 넣어 본 것(FIX-PROBE)** — 재현 테스트(현재 동작 단언)가 빨강이 되면 그 수정이 결함을 없앤다는 뜻이고, 함께 돌린 기존 테스트가 녹색이면 다른 동작을 깨지 않는다는 뜻이다. 최종 검증은 `./gradlew clean build`(되돌린 뒤 증분 빌드의 함정 회피).
+
+| # | 가드 (파일 — 무엇을 막는가) | 부순 방법 | 빨강이 된 테스트 | 실패 지점 = 기대? |
+|---|---|---|---|---|
+| G1 | `AttachmentReader.locate` — 첨부 경로의 읽기 판정은 **요청자** 기준 | 업로더 기준으로 판정 | `Phase6AttachmentAccess…` 6(미리보기 PNG·PDF·다운로드 행에서 OTHER·NONMEM 이 200, 남의 것 삭제가 404 대신 403, 복귀 단계, HEAD 32건) | 예 |
+| G1b | `AttachmentQueryService.listByTask` — 목록의 Task 읽기 판정 | 판정 줄 주석 | `…Access…` 2(M-26 — 읽을 수 없는 사람이 목록 200, 접근 회수의 목록 셀) | 예 |
+| G2 | `AttachmentContentService.openPreview` — 권한(404)이 형식(422)보다 먼저(TS-10) | 형식 판정을 읽기 판정 앞으로 | `…Access…` 2("TS-10 PDF" 행 — 읽을 수 없는 사람이 422, 회수된 업로더의 PDF 미리보기) | 예 |
+| G3a | `AttachmentService.delete` — 남의 첨부는 MANAGER(잠그기 전 판정) | MANAGER → MEMBER | **없음 — 녹색** | 예 — 다층 방어: 트랜잭션 안 `requireWritable(MANAGER)` 가 403 을 유지 |
+| G3b | 같은 곳 — 두 판정 모두 | + `requireWritable` 최소 역할 MEMBER | `…Access…` 1(M-33 — MEMBER 가 남의 첨부를 204 로 지움) | 예 |
+| G4a | `AttachmentService.uploadToTask` — MEMBER 이상(잠그기 전 판정) | MEMBER → VIEWER | **없음 — 녹색** | 예 — 다층 방어: 트랜잭션 안 `requireWritable(MEMBER)` 가 403 + 옮긴 파일 정리(저장 파일 수 불변까지 단언이 녹색) |
+| G4b | 같은 곳 — 두 판정 모두 | + 트랜잭션 최소 역할 VIEWER | `…Access…` 1(M-29 — VIEWER·참여자 VIEWER 업로드 201) | 예 |
+| G5 | `AttachmentContentResponses` — CSP `sandbox; default-src 'none'` | 헤더 줄 주석 | `…Access…` 5 + `Phase6UploadAttack…` 3(계약 헤더 검사·CSP 단언) | 예 |
+| G5b | 같은 곳 — RFC 5987 퍼센트 인코딩 | 인코딩 없이 `filename="<이름>"` | `…UploadAttack…` 2(헤더 문법 90건·다형식) | 예 |
+| G7 | `FileTypePolicy` ③ — 확장자 ↔ 판별 형식 일치 | 아는 확장자면 형식 무관 | `…UploadAttack…` 1(바이트 경계 11건 — `types-only.docx`·`two-families.docx` 등 201) | 예 — `html-png.png` 415 는 ①(허용 목록 — PNG 바이트가 섞여 텍스트도 아님)이 지켜 녹색 |
+| G8 | `FileKindDetector.isUtf8WithoutNul` — 서로게이트(ED A0..BF) 금지 | 상한 9F → BF | `…UploadAttack…` 1(`surrogate.txt` 201) | 예 |
+| G9 | `FileKindDetector.classifyZip` — OOXML 은 계열 정확히 하나 | `!= 1` → `< 1` | `…UploadAttack…` 1(`two-families.docx` 201) | 예 |
+| G10 | `HeaderOnlyCsrfTokenRequestHandler` — 토큰은 헤더로만(D-012a) | 헤더가 없으면 `_csrf` 파라미터 | `…UploadAttack…` 1 · `Phase6Notification…` 1 · `Phase6UploadHttp…` 1(쿼리·폼 `_csrf` 가 통과 — MockMvc·실제 Tomcat) | 예 |
+| G11 | `NotificationService.markRead` — 지금 볼 수 있는 알림만 | 접근 판정 제거 | `…Notification…` 2(숨은 알림 읽음 204 — 접근 회수·IDOR) | 예 — 첫 실행은 204 빈 본문의 JsonPath 예외로 빨강이라 단언을 null 안전하게 고쳤고(`903b2bc`), 다시 부숴 그 단언에서 빨강 확인 |
+| G12 | `JdbcNotificationRepository.where` — 목록·수의 접근 필터 | 프로젝트 조건 무력화 | `…Notification…` 1(10건 — 목록·`totalElements`·미읽음 수·제목) | 예 |
+| G13 | `JdbcNotificationRepository.markAllRead` — 모두 읽음의 접근 필터 | 프로젝트 조건 무력화 | `…Notification…` 1(숨은 알림이 읽음이 됨) | 예 |
+| G14 | `JdbcNotificationRepository.findOwned` — 본인 알림만 | 수신자 조건 무력화 | `…Notification…` 1(남의 알림 읽음 204) | 예 — `read_at` 은 그대로(UPDATE 의 수신자 조건 — 다층 방어)지만 응답이 404 가 아니라 204 |
+| G15 | `TaskQueryService.activities` — 활동 이력의 읽기 판정 | 판정 블록 제거 | `Phase6Activity…` 1(25건 — 외부인 200) | 예 |
+| G16 | `TaskActivityController` — 쿼리 판정이 접근보다 먼저 | 접근 판정을 정렬 판정 앞으로 | `…Activity…` 1(8건 — 외부인의 정렬 오류가 404) | 예 |
+| G17 | `TaskService.recordUpdates` — 설명 변경은 값 없이(D-044) | 이전·이후 본문을 넘김 | **없음 — 녹색** | 예 — 다층 방어: `TaskActivityRecorder.updated` 가 DESCRIPTION 값을 강제로 null |
+| G17b | G17 + `TaskActivityRecorder.updated` | 두 층 모두 값을 넘김 | `…Activity…` 전체(`@BeforeAll` 의 설명 PATCH 가 500) | 예 — 세 번째 층 DB CHECK `ck_task_activities__description_without_values` 가 본문 저장을 막는다(요청은 500) |
+| G18 | `JdbcTaskQueryRepository.dueCandidates` — 보관 프로젝트 제외 | 조건 무력화 | `…Notification…` 1(보관 프로젝트 Task 에 `TASK_DUE_SOON`) | 예 |
+| G19 | `LocalFileStorage` — 옮기지 않은 임시 파일 삭제 | 지우지 않음 | `…UploadHttp…` 3 · `…UploadAttack…` 2(`.staging` 잔여 16건 등) | 예 |
+| G20 | `application.yml` `spring.servlet.multipart.resolve-lazily: false` | true | `…UploadHttp…` 3(UUID 아닌 경로가 413 대신 404 — 존재 비노출 비교·임시 파일·파트 헤더) | 예 |
+| G21 | `GlobalExceptionHandler.handleUnexpected` — 500 은 고정 문장 | 예외 메시지를 `detail` 에 | `…Access…` 1(저장 파일이 사라진 500 의 `detail`) | 예 |
+| G22 | `GlobalExceptionHandler.handleMultipartException` — 깨진 multipart 400 | 400 → 500 | `…UploadHttp…` 3 · `…UploadAttack…` 2 | 예 |
+| F1 | **FIX-PROBE** P6-S-01 — 소프트 삭제가 커밋된 뒤 바이너리 삭제(`TransactionSynchronization.afterCommit`) | 권고안 임시 적용 | `…UploadAttack…` 1(`p6s01…` — 디스크에 남은 지운 파일 105 → 0: 재현이 사라짐). 함께 돌린 `com.taskflow.attachment.*` 14 클래스 187 테스트·`Phase6AttachmentAccess…` 11 녹색 | 예 — 권고 ①이 "지우고 다시 올리기" 경로를 없애고 기존 동작을 깨지 않는다 |
+
+## P6-6. 실행 결과
+
+| 명령 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'` (시작 기준 `c10b20d`) | 544 tests, 0 failures(18 클래스, BUILD SUCCESSFUL 38 s) |
+| 같은 명령(최종 — 새 5 클래스 포함) | **578 tests, 0 failures, 0 errors, 0 skipped**(23 클래스 — 새 34: 첨부 권한 11·업로드 공격 8·실제 HTTP 6·알림 5·활동 이력 4, BUILD SUCCESSFUL 40 s). 재현 테스트 1개(P6-S-01)·관찰 2개는 현재 동작을 단언한 녹색 |
+| 가드 깨뜨려 보기 27회 + G11 재확인 1회(위 표) | 가드 26 중 23 이 기대한 단언에서 빨강 + 3 녹색(G3a·G4a·G17 — 한 층만 부숴 다층 방어 확인), FIX-PROBE F1 빨강(재현이 사라짐)·함께 돌린 첨부 테스트 녹색. 원복: sha1 17/17 OK + `TaskActivityRecorder` `git diff` 0, `GUARD-BREAK`·`FIX-PROBE` 0, `git diff -- apps/api/src/main` 비어 있음 |
+| `cd apps/api && ./gradlew clean build` (원복 뒤 최종) | **1,747 tests, 0 failures, 0 errors, 0 skipped**(169 스위트, BUILD SUCCESSFUL 1m 53s) — ArchUnit·계약 드리프트·마이그레이션 포함, 의도된 빨강 없음 |
+| 스크래치 탐색·측정 3종(커밋하지 않음 — `p6-t06/probes/`) | P6-2·P6-3 의 수치·관찰: 파일명 헤더 25종·형식 43종·HEAD/OPTIONS·쿼리 24종(MockMvc), 파트 헤더 11종·URL 13종·임시 파일·요청 상한 초과(실제 Tomcat), 마감 작업 N = 2k / 10k / 20k / 40k |
+| `cd apps/web && npm audit --omit=dev --audit-level=high` | found 0 vulnerabilities |
+| `cd apps/web && npm audit` | 15 moderate — `minimatch` GHSA-g3hv-75wg-m249 하나(개발 도구) |
+| OSV `querybatch`(Gradle `runtimeClasspath` 87·`testRuntimeClasspath` 157 패키지) | `org.mariadb.jdbc:mariadb-java-client` 3.5.10 권고 4건, 그 밖 0 → P6-S-03 |
+
+## P6-7. 의존성
+
+- Phase 6 는 의존성을 바꾸지 않았다(`23b1c4f`(Phase 5 게이트)`..c10b20d` 에서 `apps/api/build.gradle`·`apps/web/package.json`·`apps/web/package-lock.json` 변경 0).
+- 프런트 운영 의존성: `npm audit --omit=dev --audit-level=high` → found 0 vulnerabilities(2026-11-02).
+- 프런트 개발 의존성: 전체 `npm audit` → moderate 15 — Phase 4·5 와 같은 권고 1개(`minimatch` GHSA-g3hv-75wg-m249 — eslint·typescript-eslint·@redocly/openapi-core 개발 도구, 운영 번들 없음, D-063 기록대로 Phase 8).
+- 백엔드(Java): **처음으로 확인했다**(Phase 2~5 는 미검증) — 로컬 SCA 도구(osv-scanner·trivy·grype·dependency-check)가 없어 OSV 공개 API(`api.osv.dev/v1/querybatch` — 무료, 보낸 것은 Maven 좌표 `group:artifact:version` 뿐)로 `./gradlew dependencies` 의 `runtimeClasspath` 87·`testRuntimeClasspath` 157 패키지를 조회했다(2026-11-02, 스크래치 `p6-t06/osv_query.py`·`osv-*.json`). 결과: **`org.mariadb.jdbc:mariadb-java-client` 3.5.10 에 권고 4건 → P6-S-03**, 그 밖 0건(Spring Framework 7.0.10·Security 7.1.2·Session 4.1.1·Tomcat 11.0.27·Jackson 3.1.7·Flyway 12.4.0·Logback 1.5.38·SnakeYAML 2.6 등). 한계: OSV 에 없는 권고, 도달 가능성 분석, Gradle 플러그인·빌드 도구 클래스패스는 보지 않았다(UNVERIFIED).
+
+## P6-8. 검증하지 못한 범위·남은 위험
+
+- **P6-S-01 의 운영 영향**: 실제 디스크 크기·업로드 대역폭·저장소와 DB 의 볼륨 배치는 배포 단계에서 정해진다 — 디스크가 찬 뒤의 동작(파일 이동 실패 500, DB 쓰기 실패)은 재현하지 않았다(UNVERIFIED).
+- **P6-S-02 의 운영 규모**: 측정은 테스트 DB(Testcontainers, 사용자 수 적음 — `users` 조인이 BNL)에서 4만 Task 까지. 수십만 건·여러 테넌트 분포·스케줄러 스레드 경합은 재지 않았다(PLAUSIBLE).
+- **이미지 디코드 폭탄(U-11)**: 치수 상한 없음(D-073 수용) — 서버는 디코드하지 않는다. 브라우저 쪽 영향은 재지 않았다(UNVERIFIED, Phase 8 재검토).
+- **악성 내용**: ZIP·OOXML 내용·PDF 스크립트는 검사하지 않는다(설계 — ADR-008 §3.10 운영 과제).
+- **느린 업로드(slowloris)·동시 업로드의 스레드 고갈**: Tomcat 스레드 200·연결 시간 제한 기본값 — 앞단(nginx) 없이 재지 않았다(UNVERIFIED, Phase 8).
+- **파일 이동 ↔ 커밋 사이 프로세스 종료의 고아 파일**(D-076 남긴 위험), **커밋 응답 유실 시 정리로 파일이 지워져 메타데이터만 남는 경우**(드라이버가 커밋 성공을 실패로 보고할 때 — 이론상, 재현 안 함): 둘 다 UNVERIFIED.
+- **알림 수신자 규칙의 댓글 경로**: `CommentCreated` 는 테스트에서 직접 발행했다 — collaboration 의 실제 발행(작성자 = 세션, 부모 작성자, 프로젝트 ID 일치)은 2단계에서.
+- Java 의존성 CVE 의 도달 가능성 분석, 다중 인스턴스(스케줄 중복 — dedupe 로 안전하나 비용 2배), 세션 쿠키 심기는 앞 단계와 같이 범위 밖/미검증.
+
+### 2단계(댓글 — P6-T02 병합 뒤)에서 볼 것
+1. 댓글 4 오퍼레이션 + `uploadCommentAttachment` 매트릭스(M-20 ~ M-25·M-30·M-31 — 작성자 = 세션, 수정은 작성자만(MANAGER 도 403), 삭제는 작성자 또는 MANAGER, 이미 삭제된 댓글 204 — D-048 A-17), 경로에 프로젝트가 없는 `/comments/{id}`·`/comments/{id}/attachments` IDOR(대상 상태 전부 × 무작위 UUID 필드 단위), 댓글 첨부 업로드의 판정 순서(본문 400·413·415 → 404 → 403 → 409 `COMMENT_DELETED` → 422 댓글 10·Task 100)와 413 ↔ 404 순서.
+2. 댓글 삭제 연쇄: `task_comments.body IS NULL`·첨부 소프트 삭제·활동 이력과 감사 로그에 본문 카나리 없음(TS-11·D-046), **삭제된 댓글 첨부의 파일명이 이력에 남는 것**(관찰 4)과 그 바이트(P6-S-01 과 같은 성격 — `softDeleteByComment`).
+3. `CommentCreated` 의 실제 발행값(작성자·부모 작성자·프로젝트) — 남의 Task 에 답글·다른 Task 의 부모 댓글(422 `INVALID_PARENT_COMMENT` + 복합 FK)로 알림 수신자를 조작할 수 있는지, 삭제된 부모에 답글 409, 대댓글 500 상한(L-13) 경쟁.
+4. 댓글 본문의 XSS 는 프런트(텍스트 렌더링 — D-024) — E2E-10 확인, 서버는 본문을 그대로 저장·반환하는지(정규화·잘림 없음)와 10,000자 경계(코드 포인트).
+5. 댓글 목록의 N+1(첨부 `listByComments` 한 문장)·대댓글 페이지 상한 남용.
