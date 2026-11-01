@@ -1,30 +1,44 @@
 package com.taskflow.attachment;
 
+import static com.taskflow.support.api.AttachmentApi.filePart;
 import static com.taskflow.support.api.AttachmentApi.taskAttachmentsPath;
+import static com.taskflow.support.api.AttachmentApi.textPart;
 import static com.taskflow.support.api.AttachmentApi.upload;
+import static com.taskflow.support.api.AttachmentApi.Samples.ascii;
+import static com.taskflow.support.api.AttachmentApi.Samples.concat;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.jayway.jsonpath.JsonPath;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Binary;
 import com.taskflow.support.api.AttachmentApi.Samples;
+import com.taskflow.support.api.Client;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
+import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.text.Normalizer;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
- * 업로드 정상 경로 — 형식별 판별·저장·응답·활동 이력·저장소 파일 (계약 {@code uploadTaskAttachment}·{@code listTaskAttachments}·
- * {@code downloadAttachment}, D-025·D-073).
+ * 업로드 — 형식별 판별·저장·응답·활동 이력·저장소, 공격 입력(테스트 전략 U-01~U-07·U-10·U-17·U-18), multipart 모양(계약
+ * {@code AttachmentUploadForm} — {@code file} 하나). 크기 경계(U-08·U-09)·깨진 multipart 는 실제 HTTP
+ * ({@link AttachmentUploadLimitHttpIntegrationTest}). 거부된 요청은 행·파일·임시 파일을 남기지 않는다.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AttachmentUploadIntegrationTest extends IntegrationTest {
@@ -42,14 +56,18 @@ class AttachmentUploadIntegrationTest extends IntegrationTest {
         world = ProjectWorld.create(new TestApi(mockMvc), "att-upload");
     }
 
+    // ── 정상 경로 ──────────────────────────────────────────────────────────────────
+
     @Test
-    void memberUploadsAPngAndGetsTheContractRepresentation() throws Exception {
-        String task = TaskApi.createTask(world.pmember1(), world.p1(), "첨부 받을 업무");
+    void memberUploadsAPngAndGetsTheContractRepresentationWithoutStorageDetails() throws Exception {
+        String task = task("첨부 받을 업무");
+        long taskVersion = TaskApi.version(world.pmember1(), task);
         byte[] png = Samples.png();
+        Set<String> before = StorageFiles.all();
 
-        ApiResponse response = upload(world.pmember1().browser(), taskAttachmentsPath(task), "사진.png", png)
-                .expectStatus(201);
+        ApiResponse response = upload(member(), taskAttachmentsPath(task), "사진.png", png).expectStatus(201);
 
+        String id = response.json("$.id");
         assertThat(response.<String>json("$.taskId")).isEqualTo(task);
         assertThat((Object) response.json("$.commentId")).isNull();
         assertThat(response.<String>json("$.fileName")).isEqualTo("사진.png");
@@ -58,19 +76,261 @@ class AttachmentUploadIntegrationTest extends IntegrationTest {
         assertThat(response.<Boolean>json("$.previewable")).isTrue();
         assertThat(response.<String>json("$.uploadedBy.id")).isEqualTo(world.pmember1().id().toString());
         assertThat(response.<String>json("$.uploadedBy.displayName")).isEqualTo(world.pmember1().displayName());
-        assertThat(response.body()).doesNotContain("storage").doesNotContain("sha256");
+        assertThat(response.jsonMap()).containsOnlyKeys("id", "taskId", "commentId", "fileName", "contentType",
+                "sizeBytes", "previewable", "uploadedBy", "createdAt");
 
-        String id = response.json("$.id");
-        Map<String, Object> row = jdbc.sql("SELECT storage_key, content_type, size_bytes, sha256 FROM attachments WHERE id = ?")
-                .param(id).query().singleRow();
-        assertThat((String) row.get("storage_key")).isEqualTo(id.substring(32, 34) + "/" + id.substring(34, 36) + "/" + id);
+        Map<String, Object> row = jdbc.sql("SELECT storage_key, content_type, size_bytes, sha256, uploaded_by"
+                + " FROM attachments WHERE id = ?").param(id).query().singleRow();
+        String key = (String) row.get("storage_key");
+        assertThat(key).isEqualTo(id.substring(32, 34) + "/" + id.substring(34, 36) + "/" + id);
+        assertThat(response.body()).as("저장 키·경로는 응답에 없다").doesNotContain(key).doesNotContain("storage")
+                .doesNotContain(StorageFiles.root().toString());
         assertThat((byte[]) row.get("sha256")).isEqualTo(MessageDigest.getInstance("SHA-256").digest(png));
+        assertThat(Files.readAllBytes(StorageFiles.of(key))).isEqualTo(png);
+        Set<String> created = new TreeSet<>(StorageFiles.all());
+        created.removeAll(before);
+        assertThat(created).as("파일은 서버 키 위치 하나뿐").containsExactly(key);
+        assertThat(StorageFiles.staging()).isEmpty();
 
-        List<Map<String, Object>> items = AttachmentApi.list(world.viewer1(), task);
-        assertThat(items).extracting(item -> item.get("id")).containsExactly(id);
+        assertThat(TaskApi.version(world.pmember1(), task)).as("Task 행은 바뀌지 않는다(증분 연산)").isEqualTo(taskVersion);
+        List<Map<String, Object>> activities = attachmentActivities(task);
+        assertThat(activities).hasSize(1);
+        assertThat(activities.getFirst()).containsEntry("type", "ATTACHMENT_ADDED").containsEntry("cause", "USER")
+                .containsEntry("actor_id", world.pmember1().id().toString());
+        assertThat((Object) activities.getFirst().get("old_value")).isNull();
+        Map<String, Object> newValue = JsonPath.read((String) activities.getFirst().get("new_value"), "$");
+        assertThat(newValue).containsExactly(Map.entry("attachmentId", id), Map.entry("fileName", "사진.png"));
 
+        assertThat(AttachmentApi.list(world.viewer1(), task)).extracting(item -> item.get("id")).containsExactly(id);
+    }
+
+    @Test
+    void everyAllowedFormatIsStoredWithItsDetectedType() {
+        String task = task("형식별");
+        Map<String, Object[]> samples = new java.util.LinkedHashMap<>();
+        samples.put("a.jpg", new Object[] {Samples.jpeg(), "image/jpeg", true});
+        samples.put("b.JPEG", new Object[] {Samples.jpeg(), "image/jpeg", true});
+        samples.put("c.gif", new Object[] {Samples.gif(), "image/gif", true});
+        samples.put("d.webp", new Object[] {Samples.webp(), "image/webp", true});
+        samples.put("e.pdf", new Object[] {Samples.pdf(), "application/pdf", false});
+        samples.put("f.txt", new Object[] {Samples.text("메모\n"), "text/plain", false});
+        samples.put("g.csv", new Object[] {Samples.text("이름,점수\n가,1\n"), "text/csv", false});
+        samples.put("h.docx", new Object[] {Samples.docx(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", false});
+        samples.put("i.xlsx", new Object[] {Samples.xlsx(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", false});
+        samples.put("j.pptx", new Object[] {Samples.pptx(),
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation", false});
+        samples.put("k.zip", new Object[] {Samples.zip(), "application/zip", false});
+        samples.put("L.PNG", new Object[] {Samples.png(), "image/png", true});
+        samples.put("photo.exe.png", new Object[] {Samples.png(), "image/png", true});
+
+        samples.forEach((name, expected) -> {
+            ApiResponse response = upload(member(), taskAttachmentsPath(task), name, (byte[]) expected[0])
+                    .expectStatus(201);
+            assertThat(response.<String>json("$.contentType")).as(name).isEqualTo(expected[1]);
+            assertThat(response.<Boolean>json("$.previewable")).as(name).isEqualTo(expected[2]);
+            assertThat(response.<String>json("$.fileName")).as(name).isEqualTo(name);
+        });
+    }
+
+    // ── 형식 거부 (U-01~U-04, 이중 검사) ─────────────────────────────────────────────────
+
+    @Test
+    void disguisedAndForbiddenFilesAre415FileTypeNotAllowed() {
+        String task = task("형식 거부");
+        byte[] html = ascii("<!doctype html><script>alert(1)</script>");
+        Map<String, byte[]> rejected = new java.util.LinkedHashMap<>();
+        rejected.put("photo.png", html);                                    // U-01 확장자 위조
+        rejected.put("image.svg", ascii("<svg onload=alert(1)></svg>"));    // U-03
+        rejected.put("vector.png", ascii("<svg onload=alert(1)></svg>"));
+        rejected.put("page.html", html);                                    // U-04
+        rejected.put("page.htm", html);
+        rejected.put("app.js", ascii("alert(1)"));
+        rejected.put("run.sh", ascii("#!/bin/sh\nrm -rf /\n"));
+        rejected.put("setup.exe", concat(ascii("MZ"), new byte[] {(byte) 0x90, 0, 3, 0}));
+        rejected.put("binary", concat(new byte[] {0x7F}, ascii("ELF"), new byte[] {2, 1, 1, 0}));
+        rejected.put("report.pdf.exe", Samples.pdf());                      // 이중 확장자
+        rejected.put("report‮fdp.exe", Samples.pdf());                  // RTLO — 정규화 뒤 .exe
+        rejected.put("photo", Samples.png());                               // 확장자 없음
+        rejected.put("tool.jar", Samples.zip());                            // ZIP 바이트라도 .zip 만
+        rejected.put("app.apk", Samples.zip());
+        rejected.put("doc.docx", Samples.zip());                            // OOXML 위장 ZIP
+        rejected.put("archive.zip", Samples.docx());                        // OOXML 을 .zip 으로
+        rejected.put("sheet.docx", Samples.xlsx());
+        rejected.put("notes.txt", new byte[] {'a', 0, 'b'});                // NUL — 텍스트 아님
+        rejected.put("legacy.txt", "가나다".getBytes(java.nio.charset.Charset.forName("EUC-KR")));
+        Set<String> before = StorageFiles.all();
+
+        rejected.forEach((name, bytes) -> {
+            ApiResponse response = upload(member(), taskAttachmentsPath(task), name, bytes);
+            response.expectProblem(415, "FILE_TYPE_NOT_ALLOWED");
+            assertThat(response.<List<Object>>json("$.fieldErrors")).as(name).isEmpty();
+        });
+
+        assertThat(rows(task)).isZero();
+        assertThat(StorageFiles.all()).as("거부된 업로드는 파일을 남기지 않는다").isEqualTo(before);
+    }
+
+    @Test
+    void clientContentTypeIsIgnoredAndTheDetectedTypeIsStored() {
+        // U-02: 파트 Content-Type 을 image/png 로 위조한 PDF — 저장 형식은 판별값 PDF, 미리보기는 422
+        String task = task("Content-Type 위조");
+        ApiResponse response = upload(member(), taskAttachmentsPath(task), "report.pdf", MediaType.IMAGE_PNG_VALUE,
+                Samples.pdf()).expectStatus(201);
+
+        assertThat(response.<String>json("$.contentType")).isEqualTo("application/pdf");
+        assertThat(response.<Boolean>json("$.previewable")).isFalse();
+        AttachmentApi.preview(world.viewer1().browser(), response.json("$.id"))
+                .expectProblem(422, "PREVIEW_NOT_SUPPORTED");
+    }
+
+    @Test
+    void polyglotIsServedOnlyBehindTheProtectiveHeaders() {
+        // U-05: GIF + JS — GIF 로 판별돼 허용되지만 응답은 nosniff·CSP sandbox, 다운로드는 attachment
+        String task = task("다중 형식");
+        byte[] polyglot = concat(Samples.gif(), ascii("*/=1;alert(document.domain)//"));
+        String id = upload(member(), taskAttachmentsPath(task), "anim.gif", polyglot).expectStatus(201).json("$.id");
+
+        Binary preview = AttachmentApi.preview(world.viewer1().browser(), id).expectOk();
+        assertThat(preview.contentType()).isEqualTo("image/gif");
+        assertThat(preview.header("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(preview.header("Content-Security-Policy")).isEqualTo("sandbox; default-src 'none'");
+        assertThat(preview.header("Content-Disposition")).isEqualTo("inline; filename*=UTF-8''anim.gif");
+        assertThat(preview.header("Cache-Control")).isEqualTo("private, no-store");
         Binary download = AttachmentApi.download(world.viewer1().browser(), id).expectOk();
-        assertThat(download.body()).isEqualTo(png);
-        assertThat(download.contentType()).isEqualTo("image/png");
+        assertThat(download.header("Content-Disposition")).isEqualTo("attachment; filename*=UTF-8''anim.gif");
+        assertThat(download.body()).isEqualTo(polyglot);
+    }
+
+    // ── 파일명 (U-06·U-07·U-18) ──────────────────────────────────────────────────────
+
+    @Test
+    void fileNamesAreNormalisedAndNeverReachTheStoragePath() {
+        String task = task("파일명 정규화");
+        Map<String, String> expected = new java.util.LinkedHashMap<>();
+        expected.put("../../etc/passwd.txt", "....etcpasswd.txt");
+        expected.put("..\\..\\notes.txt", "....notes.txt");
+        expected.put("/abs/a.txt", "absa.txt");
+        expected.put("a\u0000b.txt", "ab.txt");
+        expected.put("a\r\nSet-Cookie: x=y.png", "aSet-Cookie: x=y.png");
+        expected.put("in‪vo​i﻿ce.pdf", "invoice.pdf");
+        expected.put("  　공백.txt  ", "공백.txt");
+        expected.put(Normalizer.normalize("한글.txt", Normalizer.Form.NFD), "한글.txt");
+        expected.put("a".repeat(300) + ".txt", "a".repeat(251) + ".txt");
+        expected.put("😀".repeat(300) + ".txt", "😀".repeat(251) + ".txt");
+        Set<String> before = StorageFiles.all();
+
+        expected.forEach((submitted, normalized) -> {
+            byte[] content = submitted.endsWith(".png") ? Samples.png()
+                    : submitted.endsWith(".pdf") ? Samples.pdf() : Samples.text("본문");
+            ApiResponse response = upload(member(), taskAttachmentsPath(task), submitted, content).expectStatus(201);
+            String fileName = response.json("$.fileName");
+            assertThat(fileName).as(submitted).isEqualTo(normalized);
+            assertThat(fileName).doesNotContain("/", "\\", "\r", "\n", "\u0000", "‮");
+            String key = jdbc.sql("SELECT storage_key FROM attachments WHERE id = ?").param(response.<String>json("$.id"))
+                    .query(String.class).single();
+            assertThat(key).as("저장 키는 파일명과 무관").doesNotContain("etc").doesNotContain("passwd")
+                    .matches("[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f-]{36}");
+            Binary download = AttachmentApi.download(member(), response.json("$.id")).expectOk();
+            assertThat(download.headers("Content-Disposition")).hasSize(1);
+            assertThat(download.header("Content-Disposition")).doesNotContain("\r", "\n", "\"");
+        });
+
+        Set<String> created = new TreeSet<>(StorageFiles.all());
+        created.removeAll(before);
+        assertThat(created).as("저장소 루트 밖·임시 영역에 생긴 파일 없음, 키 위치에만").hasSize(expected.size())
+                .allMatch(path -> path.matches("[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f-]{36}"));
+    }
+
+    @Test
+    void namesThatBecomeEmptyAre400InvalidValue() {
+        String task = task("빈 파일명");
+        for (String submitted : List.of("   ", "///", "\\\\", "\u0007", "‮​", "")) {
+            ApiResponse response = upload(member(), taskAttachmentsPath(task), submitted, Samples.text("x"))
+                    .expectProblem(400, "VALIDATION_FAILED");
+            assertThat(response.<String>json("$.fieldErrors[0].field")).as("[%s]", submitted).isEqualTo("file");
+            assertThat(response.<String>json("$.fieldErrors[0].code")).as("[%s]", submitted).isEqualTo("INVALID_VALUE");
+        }
+        assertThat(rows(task)).isZero();
+    }
+
+    // ── multipart 모양 (U-10·U-17, 계약 AttachmentUploadForm) ─────────────────────────────────
+
+    @Test
+    void emptyFileAndMissingFilePartAre400Required() {
+        String task = task("빈 파일");
+        String path = taskAttachmentsPath(task);
+        assertRequired(upload(member(), path, "empty.png", new byte[0]));
+        assertRequired(AttachmentApi.send(member(), path));
+        assertRequired(AttachmentApi.send(member(), path, textPart("file", "파일명 없는 파트는 파일이 아니다")));
+        assertRequired(AttachmentApi.send(member(), path, filePart("other", "a.png", "image/png", Samples.png()),
+                textPart("note", "x")).expectStatus(400));
+        assertThat(rows(task)).isZero();
+    }
+
+    @Test
+    void exactlyOneFilePartIsAccepted() {
+        String task = task("파트 개수");
+        String path = taskAttachmentsPath(task);
+
+        ApiResponse two = AttachmentApi.send(member(), path, filePart("file", "a.png", "image/png", Samples.png()),
+                filePart("file", "b.png", "image/png", Samples.png())).expectProblem(400, "VALIDATION_FAILED");
+        assertThat(two.<String>json("$.fieldErrors[0].field")).isEqualTo("file");
+        assertThat(two.<String>json("$.fieldErrors[0].code")).isEqualTo("INVALID_FORMAT");
+
+        ApiResponse unknown = AttachmentApi.send(member(), path, filePart("file", "a.png", "image/png", Samples.png()),
+                filePart("extra", "b.png", "image/png", Samples.png())).expectProblem(400, "VALIDATION_FAILED");
+        assertThat(unknown.<String>json("$.fieldErrors[0].field")).isEqualTo("extra");
+        assertThat(unknown.<String>json("$.fieldErrors[0].code")).isEqualTo("UNKNOWN_FIELD");
+        assertThat(rows(task)).isZero();
+
+        // 텍스트 파트는 쿼리 파라미터처럼 읽지 않는다 — _csrf 필드가 있어도(헤더가 있으면) 업로드는 된다(D-012a)
+        AttachmentApi.send(member(), path, textPart("_csrf", "ignored"),
+                filePart("file", "a.png", "image/png", Samples.png())).expectStatus(201);
+    }
+
+    @Test
+    void requestThatIsNotMultipartIs415UnsupportedMediaType() {
+        String task = task("JSON 업로드");
+        member().post(taskAttachmentsPath(task), Map.of("file", "x")).expectProblem(415, "UNSUPPORTED_MEDIA_TYPE");
+        member().perform(HttpMethod.POST, MockMvcRequestBuilders.post(taskAttachmentsPath(task))
+                .contentType(MediaType.TEXT_PLAIN).content("x")).expectProblem(415, "UNSUPPORTED_MEDIA_TYPE");
+        assertThat(rows(task)).isZero();
+    }
+
+    @Test
+    void uploadWithoutTheCsrfHeaderIsRejectedBeforeAnything() {
+        String task = task("CSRF");
+        AttachmentApi.send(member().withoutCsrfHeader(), taskAttachmentsPath(task), textPart("_csrf",
+                member().csrfToken()), filePart("file", "a.png", "image/png", Samples.png()))
+                .expectProblem(403, "CSRF_INVALID");
+        assertThat(rows(task)).isZero();
+    }
+
+    // ── 도구 ──────────────────────────────────────────────────────────────────────
+
+    private static void assertRequired(ApiResponse response) {
+        response.expectProblem(400, "VALIDATION_FAILED");
+        assertThat(response.<String>json("$.fieldErrors[0].field")).isEqualTo("file");
+        assertThat(response.<String>json("$.fieldErrors[0].code")).isEqualTo("REQUIRED");
+    }
+
+    private Client member() {
+        return world.pmember1().browser();
+    }
+
+    private String task(String title) {
+        return TaskApi.createTask(world.pmember1(), world.p1(), title);
+    }
+
+    private int rows(String task) {
+        return jdbc.sql("SELECT COUNT(*) FROM attachments WHERE task_id = ?").param(task).query(Integer.class).single();
+    }
+
+    private List<Map<String, Object>> attachmentActivities(String task) {
+        return jdbc.sql("SELECT type, cause, CAST(actor_id AS CHAR) AS actor_id, old_value, new_value FROM task_activities"
+                        + " WHERE task_id = ? AND type LIKE 'ATTACHMENT%' ORDER BY created_at, id")
+                .param(task).query().listOfRows();
     }
 }
