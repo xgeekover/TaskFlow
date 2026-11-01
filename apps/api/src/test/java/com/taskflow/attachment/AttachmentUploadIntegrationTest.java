@@ -9,7 +9,9 @@ import static com.taskflow.support.api.AttachmentApi.Samples.concat;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
+import com.taskflow.attachment.application.AttachmentQueryService;
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.SqlStatementCounter;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Binary;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -48,6 +51,9 @@ class AttachmentUploadIntegrationTest extends IntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    AttachmentQueryService queries;
 
     private ProjectWorld world;
 
@@ -102,6 +108,24 @@ class AttachmentUploadIntegrationTest extends IntegrationTest {
         assertThat(newValue).containsExactly(Map.entry("attachmentId", id), Map.entry("fileName", "사진.png"));
 
         assertThat(AttachmentApi.list(world.viewer1(), task)).extracting(item -> item.get("id")).containsExactly(id);
+    }
+
+    @Test
+    void listingIsAConstantNumberOfStatementsWhateverTheNumberOfAttachmentsAndUploaders() throws Exception {
+        String few = task("목록 1건");
+        upload(member(), taskAttachmentsPath(few), "one.txt", Samples.text("1")).expectStatus(201);
+        String many = task("목록 여러 건");
+        for (int i = 0; i < 6; i++) {
+            Client uploader = i % 2 == 0 ? member() : world.manager1().browser();
+            upload(uploader, taskAttachmentsPath(many), i + ".txt", Samples.text("x")).expectStatus(201);
+        }
+
+        int one = SqlStatementCounter.measure(() -> queries.listByTask(world.viewer1().id(), UUID.fromString(few)))
+                .count();
+        int six = SqlStatementCounter.measure(() -> queries.listByTask(world.viewer1().id(), UUID.fromString(many)))
+                .count();
+
+        assertThat(six).as("첨부·올린 사람 수와 상관없이 같은 문장 수(N+1 없음 — 이름은 한 문장)").isEqualTo(one);
     }
 
     @Test
