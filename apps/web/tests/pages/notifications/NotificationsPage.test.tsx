@@ -93,14 +93,14 @@ describe('notifications (SCR-16, FR-285~287)', () => {
       notification({ type: 'TASK_ASSIGNED' }),
       notification({ type: 'TASK_COMMENTED', createdAt: '2026-11-01T02:00:00Z' }),
     ]);
-    await waitFor(() => expect(bell()).toHaveAccessibleName('알림 (읽지 않은 알림 2개)'));
+    await waitFor(() => expect(bell()).toHaveAccessibleName('알림, 읽지 않음 2'));
 
     await user.click(await screen.findByRole('link', { name: ASSIGNED }));
 
     expect(await screen.findByRole('heading', { level: 1, name: task().title })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/tasks/${TASK_ID}`);
     expect(api.callsTo('POST', '/notifications/:notificationId/read')).toHaveLength(1);
-    await waitFor(() => expect(bell()).toHaveAccessibleName('알림 (읽지 않은 알림 1개)'));
+    await waitFor(() => expect(bell()).toHaveAccessibleName('알림, 읽지 않음 1'));
   });
 
   it('opens a read notification without marking it again', async () => {
@@ -126,7 +126,7 @@ describe('notifications (SCR-16, FR-285~287)', () => {
 
   it('marks all as read at once', async () => {
     const { api, user } = await openNotifications([notification(), notification({ type: 'TASK_DUE_SOON', actor: null })]);
-    await waitFor(() => expect(bell()).toHaveAccessibleName('알림 (읽지 않은 알림 2개)'));
+    await waitFor(() => expect(bell()).toHaveAccessibleName('알림, 읽지 않음 2'));
 
     await user.click(screen.getByRole('button', { name: '모두 읽음으로 표시' }));
 
