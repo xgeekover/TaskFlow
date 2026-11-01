@@ -7,7 +7,9 @@
  *     (say a dev server started by hand on 5174) answers 401 there and writes nothing.
  *  2. The account that request registered is a row of `taskflow_e2e` — the API on :8091 writes into the E2E database.
  *
- * Skipped with E2E_BASE_URL: an external stack (`vite preview`, containers) has its own wiring and database.
+ * Skipped with E2E_BASE_URL: an external stack (containers) has its own wiring and database — unless `E2E_STACK=e2e`
+ * says the external web server is in front of this E2E API (the preview run, e2e/support/run-preview.ts): then the same
+ * checks run against that origin.
  */
 import { request } from '@playwright/test';
 
@@ -23,8 +25,21 @@ export function runId(): string {
   return id;
 }
 
+/**
+ * The web origin whose wiring and data are checked (D-058): the E2E dev server, or an external base URL that serves the
+ * E2E API (`E2E_STACK=e2e` — `npm run e2e:preview`). `null` for any other external stack: nothing to check here.
+ */
+export function checkedWebOrigin(): string | null {
+  const external = process.env['E2E_BASE_URL'];
+  if (!external) {
+    return E2E_WEB_ORIGIN;
+  }
+  return process.env['E2E_STACK'] === 'e2e' ? new URL(external).origin : null;
+}
+
 export default async function globalSetup(): Promise<void> {
-  if (process.env['E2E_BASE_URL']) {
+  const webOrigin = checkedWebOrigin();
+  if (webOrigin === null) {
     return;
   }
   const run = runId();
@@ -38,11 +53,11 @@ export default async function globalSetup(): Promise<void> {
   try {
     const user = await register(api, probe, { locale: 'ko', timeZone: 'Asia/Seoul' });
 
-    const throughWeb = await api.get(`${E2E_WEB_ORIGIN}/api/v1/auth/me`);
+    const throughWeb = await api.get(`${webOrigin}/api/v1/auth/me`);
     const seen = throughWeb.ok() ? ((await throughWeb.json()) as { id?: string }).id : undefined;
     if (seen !== user.id) {
       throw new Error(
-        `The web server on ${E2E_WEB_ORIGIN} does not forward /api to the E2E API on ${E2E_API_URL} ` +
+        `The web server on ${webOrigin} does not forward /api to the E2E API on ${E2E_API_URL} ` +
           `(GET /api/v1/auth/me through it answered ${throughWeb.status()} for a session of the E2E API). ` +
           'Whatever runs on that port is not the E2E web server — stop it and run again (D-058).',
       );
@@ -57,7 +72,7 @@ export default async function globalSetup(): Promise<void> {
     }
     const [migrations] = queryDatabase(E2E_DATABASE, 'SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1');
     console.log(
-      `[e2e] isolation checked (D-058): web ${E2E_WEB_ORIGIN} → API ${E2E_API_URL} → database ${E2E_DATABASE} ` +
+      `[e2e] isolation checked (D-058): web ${webOrigin} → API ${E2E_API_URL} → database ${E2E_DATABASE} ` +
         `(${migrations ?? '?'} Flyway migrations applied), run ${run}`,
     );
   } finally {

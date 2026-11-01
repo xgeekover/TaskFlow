@@ -7,9 +7,80 @@ import { expect, type Locator, type Page, type Request, type Response } from '@p
 
 import { intlLocale, type Language } from './i18n';
 
+/** `text` as a literal inside a regular expression. */
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** A pattern matching `text` anywhere — an accessible description joins an input's hint and its error message. */
 export function containing(text: string): RegExp {
-  return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(escapeRegExp(text));
+}
+
+/** A pattern matching names that start with `text` — a gantt bar's name is its title, then its dates and status. */
+export function startingWith(text: string): RegExp {
+  return new RegExp(`^${escapeRegExp(text)}`);
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** The middle of an element in viewport coordinates (where Playwright's mouse works) — it must be on screen. */
+export async function middleOf(locator: Locator): Promise<Point> {
+  const box = await locator.boundingBox();
+  if (!box) {
+    throw new Error(`${String(locator)} is not on screen`);
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/**
+ * A mouse drag made the way a person makes one (testing-strategy §3.4 "드래그"): press, a small first move, travel in
+ * steps, release — one `locator.dragTo()` may not start a pointer-event drag, and both the board and the gantt start a
+ * drag only after the pointer has travelled a few pixels (D-067, D-068). `whileDragging` runs before the release, for
+ * what the screen shows during the drag.
+ */
+export async function dragWithMouse(
+  page: Page,
+  from: Point,
+  to: Point,
+  { steps = 15, whileDragging }: { steps?: number; whileDragging?: () => Promise<void> } = {},
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 2, from.y, { steps: 2 });
+  await page.mouse.move(to.x, to.y, { steps });
+  await whileDragging?.();
+  await page.mouse.up();
+}
+
+/**
+ * Whether `target` is the focused element, now. A function, not a string: `locator.evaluate('(el) => …')` returns the
+ * function itself (undefined once serialised) instead of calling it. The E2E sources compile without the DOM library
+ * (tsconfig.node.json), so the page's `document` is reached through `globalThis`.
+ */
+export async function hasFocus(target: Locator): Promise<boolean> {
+  return target.evaluate((element: unknown) => {
+    const { document } = globalThis as unknown as { document: { activeElement: unknown } };
+    return element === document.activeElement;
+  });
+}
+
+/**
+ * Presses Tab until `target` has the focus — at most `max` presses, then the focus assertion fails. A keyboard path,
+ * not a fixed count: Chromium's date input takes a Tab for each of its stops (year, month, day, calendar button).
+ */
+export async function tabTo(page: Page, target: Locator, max = 12): Promise<number> {
+  for (let presses = 0; presses < max; presses += 1) {
+    if (await hasFocus(target)) {
+      return presses;
+    }
+    await page.keyboard.press('Tab');
+  }
+  await expect(target, `reached with at most ${max} Tab presses`).toBeFocused({ timeout: 1_000 });
+  return max;
 }
 
 /** The options of a combobox's dropdown, opened by a click (Mantine renders it in a portal, one open at a time). */

@@ -28,6 +28,13 @@ export type TaskListItem = components['schemas']['TaskListItem'];
 export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
 export type CustomFieldDefinition = components['schemas']['CustomFieldDefinition'];
 export type CreateCustomFieldRequest = components['schemas']['CreateCustomFieldRequest'];
+export type Board = components['schemas']['Board'];
+export type Timeline = components['schemas']['Timeline'];
+export type WorkflowTransition = components['schemas']['WorkflowTransition'];
+export type WorkflowTransitionConfig = components['schemas']['WorkflowTransitionConfig'];
+export type TaskDependency = components['schemas']['TaskDependency'];
+export type TaskDependencyList = components['schemas']['TaskDependencyList'];
+export type Milestone = components['schemas']['Milestone'];
 
 const API = '/api/v1';
 
@@ -296,5 +303,88 @@ export async function createCustomField(
   body: CreateCustomFieldRequest,
 ): Promise<CustomFieldDefinition> {
   return apiPost<CustomFieldDefinition>(request, `/projects/${projectId}/custom-fields`, body, 201);
+}
+
+// ── Phase 5: views, schedules, dependencies, milestones ─────────────────────────────────────────────────────────
+
+/** Archives a task with the version it has now (contract `archiveTask` — its subtasks go with it). */
+export async function archiveTask(request: APIRequestContext, taskId: string): Promise<Task> {
+  const { version } = await getTask(request, taskId);
+  return apiPost<Task>(request, `/tasks/${taskId}/archive`, { version }, 200);
+}
+
+/** The board as the API gives it (contract `getBoard`): a column per active status, cards in board order. */
+export async function getBoard(request: APIRequestContext, projectId: string): Promise<Board> {
+  return apiGet<Board>(request, `/projects/${projectId}/board`);
+}
+
+/** The timeline as the API gives it (contract `getTimeline`) — `today` is the signed-in user's today (D-007). */
+export async function getTimeline(request: APIRequestContext, projectId: string): Promise<Timeline> {
+  return apiGet<Timeline>(request, `/projects/${projectId}/timeline`);
+}
+
+/**
+ * Turns the project's transition rules on (or off) with exactly these allowed transitions, replacing what was there
+ * (contract `replaceWorkflowTransitions` — a manager's request with the settings' current version).
+ */
+export async function replaceTransitions(
+  request: APIRequestContext,
+  projectId: string,
+  enforceTransitions: boolean,
+  transitions: WorkflowTransition[],
+): Promise<WorkflowTransitionConfig> {
+  const path = `/projects/${projectId}/workflow-transitions`;
+  const { version } = await apiGet<WorkflowTransitionConfig>(request, path);
+  return expectWrite<WorkflowTransitionConfig>(request, 'PUT', path, { version, enforceTransitions, transitions }, 200);
+}
+
+/** A task's predecessors and successors (contract `listTaskDependencies`). */
+export async function taskDependencies(request: APIRequestContext, taskId: string): Promise<TaskDependencyList> {
+  return apiGet<TaskDependencyList>(request, `/tasks/${taskId}/dependencies`);
+}
+
+/** `predecessorTaskId` → `successorTaskId` (contract `addTaskDependency`: the path's task is the successor). */
+export async function addDependency(
+  request: APIRequestContext,
+  successorTaskId: string,
+  predecessorTaskId: string,
+): Promise<TaskDependency> {
+  return apiPost<TaskDependency>(request, `/tasks/${successorTaskId}/dependencies`, { predecessorTaskId }, 201);
+}
+
+/** A milestone of the project (contract `createMilestone` — always OPEN, version 0). */
+export async function createMilestone(
+  request: APIRequestContext,
+  projectId: string,
+  body: components['schemas']['CreateMilestoneRequest'],
+): Promise<Milestone> {
+  return apiPost<Milestone>(request, `/projects/${projectId}/milestones`, body, 201);
+}
+
+/** The project's milestones that are not archived, by due date (contract `listMilestones`). */
+export async function projectMilestones(request: APIRequestContext, projectId: string): Promise<Milestone[]> {
+  return (await apiGet<components['schemas']['MilestoneList']>(request, `/projects/${projectId}/milestones`)).items;
+}
+
+/** Links tasks to a milestone, all or nothing (contract `linkMilestoneTasks`). */
+export async function linkMilestoneTasks(
+  request: APIRequestContext,
+  milestoneId: string,
+  taskIds: string[],
+): Promise<Milestone> {
+  return apiPost<Milestone>(request, `/milestones/${milestoneId}/tasks`, { taskIds }, 200);
+}
+
+/** The IDs of the tasks linked to a milestone that are not archived (contract `listTasks?milestoneId=`), sorted. */
+export async function milestoneTaskIds(
+  request: APIRequestContext,
+  projectId: string,
+  milestoneId: string,
+): Promise<string[]> {
+  const page = await apiGet<components['schemas']['TaskListItemPage']>(
+    request,
+    `/projects/${projectId}/tasks?milestoneId=${milestoneId}&size=100`,
+  );
+  return page.items.map((task) => task.id).sort();
 }
 

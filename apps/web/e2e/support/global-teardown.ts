@@ -1,8 +1,9 @@
 /**
  * Runs once after all tests (D-058, P-10): every account this run registered must be in `taskflow_e2e` and **none** in
- * the development database `taskflow` — otherwise the run fails, naming how many leaked. Skipped with E2E_BASE_URL.
+ * the development database `taskflow` — otherwise the run fails, naming how many leaked. Skipped with E2E_BASE_URL,
+ * except for the preview run in front of the E2E API (`E2E_STACK=e2e` — e2e/support/run-preview.ts).
  */
-import { runId } from './global-setup';
+import { checkedWebOrigin, runId } from './global-setup';
 import { DEVELOPMENT_DATABASE, E2E_DATABASE, queryDatabase } from './start-api';
 
 /** This run's accounts: `e2e-<flow>-<run>-<worker>-<n>@taskflow.test` (DI-9) and the setup probe `e2e-setup-<run>@…`. */
@@ -14,7 +15,7 @@ function accountsOfRun(run: string): string {
 }
 
 export default function globalTeardown(): void {
-  if (process.env['E2E_BASE_URL']) {
+  if (checkedWebOrigin() === null) {
     return;
   }
   const run = runId();

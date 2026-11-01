@@ -1,17 +1,28 @@
 /**
  * E2E-02 개인 워크스페이스에서 Todo 생성 (testing-strategy §5.4) — AC-041 (FR-042, D-014). Korean and, tagged `@en`, English.
- * Phase 3 steps only: the completed filter (`listTasks` filter, Phase 5) and "my tasks" (Phase 7) are added later.
+ * Phase 3 steps, then Phase 5: on the task list a second to-do stays open and the status filter "done" shows only the
+ * completed one — in the address, so a reload or the same address opened anew shows the same (FR-082·084, AC-087).
+ * "My tasks" (Phase 7) is added later.
  */
-import { getProject, getTask, newAccount, projectTasks, register, workflowStatuses, workspaceProjects } from './support/api';
+import {
+  apiGet,
+  getProject,
+  getTask,
+  newAccount,
+  projectTasks,
+  register,
+  workflowStatuses,
+  workspaceProjects,
+} from './support/api';
 import { checkScreen, expect, test } from './support/fixtures';
-import { apiResponseTo, shownDate, shownDateTime, statusNameIn } from './support/ui';
+import { apiResponseTo, openOptions, shownDate, shownDateTime, statusNameIn } from './support/ui';
 
 /** A fixed calendar date far from "today", so no overdue/due-soon flag depends on the day of the run (§3.2). */
 const DUE_DATE = '2099-06-15';
 
 test.describe('E2E-02 personal to-do', () => {
   test(
-    'E2E-02 adds a to-do in the personal workspace, gives it a due date and completes it',
+    'E2E-02 adds a to-do in the personal workspace, gives it a due date and completes it; the list filter for done stays in the address',
     { tag: ['@E2E-02', '@en', '@AC-041'] },
     async ({ page, t, lang }, testInfo) => {
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
@@ -157,6 +168,73 @@ test.describe('E2E-02 personal to-do', () => {
         expect(listed.map((task) => [task.id, task.status.category, task.completedAt])).toEqual([
           [taskId, 'DONE', completed.completedAt],
         ]);
+      });
+
+      // Phase 5: the task list's completed filter (`listTasks?statusId=` — FR-082·084), kept in the address.
+      const open = lang === 'ko' ? `빨래 개기 ${account.suffix}` : `Fold the laundry ${account.suffix}`;
+      const listPath = `/projects/${projectId}/list`;
+      const filteredPath = `${listPath}?statusId=${doneStatus?.id ?? ''}`;
+      const statusFilter = page.getByRole('combobox', { name: t('task:filters.status'), exact: true });
+      const rows = taskTable.getByRole('row').filter({ has: page.getByRole('rowheader') });
+
+      const openId = await test.step('the task list: another to-do, added there and left open', async () => {
+        await page
+          .getByRole('navigation', { name: t('project:detail.views') })
+          .getByRole('link', { name: t('project:detail.viewList'), exact: true })
+          .click();
+        await expect(page).toHaveURL(listPath);
+        await expect(page.getByRole('heading', { level: 1, name: t('pages:projectTaskList.title') })).toBeVisible();
+        const quickAddOnList = page.getByRole('textbox', { name: t('task:quickAdd.label') });
+        await quickAddOnList.fill(open);
+        const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${projectId}/tasks`, () =>
+          quickAddOnList.press('Enter'),
+        );
+        expect(created.status()).toBe(201);
+        await expect(rows).toHaveCount(2);
+        await expect(page.getByText(t('task:list.total', { count: 2 }), { exact: true })).toBeVisible();
+        return ((await created.json()) as { id: string }).id;
+      });
+
+      await test.step('the completed filter: only the done to-do, and the filter is in the address', async () => {
+        await openOptions(page, statusFilter);
+        await page.getByRole('listbox').getByRole('option', { name: done, exact: true }).click();
+        await page.keyboard.press('Escape');
+        await expect(page).toHaveURL(filteredPath);
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText(title);
+        await expect(rows.first()).toContainText(done);
+        await expect(taskTable.getByRole('link', { name: open, exact: true })).toHaveCount(0);
+        await expect(page.getByText(t('task:list.total', { count: 1 }), { exact: true })).toBeVisible();
+        await checkScreen(page, 'task list filtered to done');
+      });
+
+      await test.step('a reload keeps the address, the filter and the result', async () => {
+        await page.reload();
+        await expect(page).toHaveURL(filteredPath);
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText(title);
+        const options = await openOptions(page, statusFilter);
+        await expect(options.filter({ hasText: done })).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Escape');
+        // The same address opened anew shows the same (AC-087).
+        await page.goto(filteredPath);
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText(title);
+      });
+
+      await test.step('the API filters the same way, and resetting the filter brings the open to-do back', async () => {
+        const doneOnly = await apiGet<{ items: { id: string }[] }>(
+          page.request,
+          `/projects/${projectId}/tasks?statusId=${doneStatus?.id ?? ''}`,
+        );
+        expect(doneOnly.items.map((task) => task.id)).toEqual([taskId]);
+        await page.getByRole('button', { name: t('task:filters.reset'), exact: true }).click();
+        await expect(page).toHaveURL(listPath);
+        await expect(rows).toHaveCount(2);
+        await expect(rows.filter({ has: page.getByRole('link', { name: open, exact: true }) })).toContainText(defaultStatus);
+        expect((await getTask(page.request, openId)).completedAt).toBeNull();
+        const project = await getProject(page.request, projectId);
+        expect(project.taskCounts).toMatchObject({ total: 2, done: 1 });
       });
     },
   );
