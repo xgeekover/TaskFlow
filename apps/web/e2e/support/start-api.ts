@@ -241,13 +241,22 @@ export function requireAttachmentStore(directory: string): string {
   return absolute;
 }
 
-/** Regular files under a directory, at any depth (the server keeps `<aa>/<bb>/<id>` and a `.staging` area). */
-export function countFiles(directory: string): number {
+/** The server's temporary area inside its store (attachment.infrastructure.storage.LocalFileStorage). */
+export const STORE_STAGING_DIRECTORY = '.staging';
+
+/**
+ * Regular files under a directory, at any depth (the server keeps `<aa>/<bb>/<id>` and a `.staging` area); with
+ * `skip`, the entries of that name directly inside `directory` are left out.
+ */
+export function countFiles(directory: string, skip?: string): number {
   if (!existsSync(directory)) {
     return 0;
   }
   let count = 0;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name === skip) {
+      continue;
+    }
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       count += countFiles(path);
@@ -276,13 +285,29 @@ export function removeAttachmentStore(directory: string): number {
 
 /** The store named by the marker — the running launch's — or null. */
 export function currentAttachmentStore(): string | null {
+  return currentLaunch()?.store ?? null;
+}
+
+/** The running launch as its marker names it: its attachment store and the API's log file. */
+export function currentLaunch(): { store: string; log: string | null } | null {
   try {
-    const { dir } = JSON.parse(readFileSync(ATTACHMENT_STORE_MARKER, 'utf8')) as { dir?: unknown };
-    return typeof dir === 'string' ? requireAttachmentStore(dir) : null;
+    const { dir, log: logFile } = JSON.parse(readFileSync(ATTACHMENT_STORE_MARKER, 'utf8')) as {
+      dir?: unknown;
+      log?: unknown;
+    };
+    return typeof dir === 'string'
+      ? { store: requireAttachmentStore(dir), log: typeof logFile === 'string' ? logFile : null }
+      : null;
   } catch {
     return null;
   }
 }
+
+/**
+ * The line the due-date reminder job logs after each run (notification.infrastructure.scheduling.DueReminderTrigger):
+ * none may appear in the log of an E2E API (D-074). The job's first run is a minute after start.
+ */
+export const DUE_REMINDER_RUN_LOG = /due-reminder run /;
 
 /** Whether a process with this id is alive (signal 0 only checks). */
 function processIsAlive(pid: unknown): boolean {
@@ -320,11 +345,11 @@ function removeLeftoverStores(): void {
   }
 }
 
-/** A new, empty store for this launch, named in the marker. */
-function newAttachmentStore(): string {
+/** A new, empty store for this launch, named in the marker (with the API's log file). */
+function newAttachmentStore(logFile: string): string {
   mkdirSync(WORK_DIR, { recursive: true });
   const store = requireAttachmentStore(mkdtempSync(join(WORK_DIR, ATTACHMENT_STORE_PREFIX)));
-  writeFileSync(ATTACHMENT_STORE_MARKER, `${JSON.stringify({ dir: store, pid: process.pid })}\n`);
+  writeFileSync(ATTACHMENT_STORE_MARKER, `${JSON.stringify({ dir: store, pid: process.pid, log: logFile })}\n`);
   return store;
 }
 
@@ -536,7 +561,7 @@ async function main(): Promise<void> {
 
   // Port 8091 is free, so no launcher is running: any store still here belongs to one that was killed.
   removeLeftoverStores();
-  const store = newAttachmentStore();
+  const store = newAttachmentStore(logFile);
   /** Runs once, whatever ends the launch: the store goes with it (D-076). */
   let storeRemoved = false;
   const removeStore = () => {
