@@ -134,6 +134,16 @@ public final class AttachmentApi {
         return upload(actor.browser(), taskAttachmentsPath(taskId), fileName, content).expectStatus(201).json("$.id");
     }
 
+    /** 댓글에 업로드(응답은 단언하지 않는다 — P6-T02). */
+    public static ApiResponse uploadToComment(Client browser, String commentId, String fileName, byte[] content) {
+        return upload(browser, commentAttachmentsPath(commentId), fileName, content);
+    }
+
+    /** 댓글에 업로드하고(201 단언) 첨부 ID 를 돌려준다(P6-T02). */
+    public static String uploadToComment(RegisteredUser actor, String commentId, String fileName, byte[] content) {
+        return uploadToComment(actor.browser(), commentId, fileName, content).expectStatus(201).json("$.id");
+    }
+
     // ── 목록·삭제 ─────────────────────────────────────────────────────────────────
 
     /** {@code listTaskAttachments} 의 {@code items}(200 단언). */
