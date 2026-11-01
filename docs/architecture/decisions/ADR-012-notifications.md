@@ -12,7 +12,8 @@
 **Accepted** — `notifications` 모델과 `UNIQUE(recipient_id, dedupe_key)`, 유형 5종, 자기 행동은 자기에게 알리지 않음, 원 변경과 **같은 트랜잭션**의 이벤트 리스너로 생성, 마감 임박·지연은 `@Scheduled` + dedupe 키(`due_soon:<taskId>:<dueDate>`)로 멱등, 전달은 60초 폴링, WebSocket P2, 단일 인스턴스 가정과 ShedLock 은 확장 시(D-026, D-032).
 **Accepted (D-026a·D-046·D-048 A-22)** — 수신자 규칙(§3.3 — 요구사항 A-26), **마감 임박 = 수신자 시간대 기준 `오늘 ≤ dueDate ≤ 오늘 + dueSoonDays`**(기본 3, 서버 설정 — 계약 `DashboardOverview.dueSoonDays`, §3.6), 조회 시 접근 불가 프로젝트의 알림 제외(목록·미읽음 수 모두 — §3.7), 알림 목록 정렬 `createdAt desc → id desc` 고정(`sort` 없음).
 **계약에 정의됨** — 읽지 않은 수 전용 조회 `GET /notifications/unread-count`, 필터 `unreadOnly`, 읽음 처리·모두 읽음 처리는 **204**(멱등)(§3.7), 지연 알림 dedupe 키 `overdue:<taskId>:<dueDate>`(계약 README §17.4-12).
-**Proposed** — 배정·댓글 알림의 dedupe 키 형식(§3.4), 지연 알림 회수 창(7일)·작업 주기(§3.6), 보존 기간(§3.9).
+**Accepted (D-073·D-074 — Phase 6 구현 P6-T03)** — 배정·댓글 알림의 dedupe 키 형식(`task_assigned:<taskId>:<activityId>`, `commented:<commentId>`, `replied:<commentId>` — §3.4), 지연 알림 회수 창(7일)·작업 주기(`fixed-delay` 15분·첫 실행 1분, 스위치 `taskflow.notification.due-reminder.enabled` — §3.6).
+**Proposed** — 보존 기간(§3.9 — P1 이후, MVP 는 무기한).
 
 ## 2. 문맥과 문제
 
@@ -49,7 +50,7 @@
 
 수신자는 모두 프로젝트 구성원이다(담당·참여는 복합 FK 로 구성원 보장, 댓글 작성자는 작성 시점 구성원). 알림 생성 시 별도 권한 검사는 하지 않고, **조회 시** 접근 가능 여부로 거른다(§3.7).
 
-### 3.4 dedupe 키와 삽입 방식 [마감 임박·지연 키는 확정, 배정·댓글 키 형식은 Proposed]
+### 3.4 dedupe 키와 삽입 방식 [모든 키 확정 — 배정·댓글 키는 D-073·D-074]
 
 | 유형 | `dedupe_key` | 의미 |
 |---|---|---|
@@ -81,7 +82,7 @@ sequenceDiagram
     Note over T,DB: 커밋 — Task 변경·활동·알림이 함께 확정
 ```
 
-### 3.6 마감 임박·지연 작업 (판정 기준 — D-026a·D-007, 창·주기 — Proposed)
+### 3.6 마감 임박·지연 작업 (판정 기준 — D-026a·D-007, 창·주기 — Accepted, D-074)
 
 - 판정 기준(Accepted — D-026a, 요구사항 A-07, 계약 README §6): 수신자(담당자)의 시간대 `users.time_zone` 으로 계산한 **그 사람의 오늘** 기준으로
   - 마감 임박(`TASK_DUE_SOON`) = `오늘 ≤ dueDate ≤ 오늘 + dueSoonDays`(경계 포함, `dueSoonDays` 기본 **3** — 서버 설정, 대시보드의 `DashboardOverview.dueSoonDays` 와 **같은 값**을 쓴다). 오늘 마감은 임박이지 지연이 아니다.
@@ -153,13 +154,13 @@ sequenceDiagram
 
 ## 8. 구현 시 확인할 항목
 
-- [ ] 원 변경을 강제로 롤백하면 알림 행도 없다, 알림 리스너가 예외를 던지면 원 변경도 롤백된다.
-- [ ] 자기 배정·자기 댓글 → 알림 0건. 부모 작성자가 참여자이기도 하면 `COMMENT_REPLIED` 1건만.
-- [ ] 같은 사건을 두 번 처리해도(리스너 재호출 테스트) 알림 1건, `INSERT IGNORE` 미사용(grep).
-- [ ] `DueReminderService.run` 단위 테스트(고정 Clock): `Asia/Seoul` 과 `America/Los_Angeles` 사용자에게 같은 UTC 시각의 "오늘"이 다르게 적용된다. 경계: 오늘 마감 → 임박, 오늘 + 3일 → 임박, 오늘 + 4일 → 없음, 어제 마감 → 지연. `dueSoonDays` 설정을 바꾸면 대시보드와 알림이 함께 따른다. UTC−12·UTC+14 사용자도 후보 창 안에 든다. DONE·CANCELLED·보관 Task·보관 프로젝트 제외.
-- [ ] 작업을 같은 시각으로 두 번 실행 → 생성 수 0(두 번째), 마감일 변경 후 → 새 알림 1건.
-- [ ] 구성원에서 제거된 사용자의 알림 목록·미읽음 수에 그 프로젝트 알림이 나오지 않는다(부정 테스트 — 행은 남아 있다).
-- [ ] 남의 알림 읽음 처리 → 404, 읽음 → 204, 읽은 알림 다시 읽음 → 204. 모두 읽음 → 204, 요청 뒤 생긴 알림은 미읽음으로 남는다.
-- [ ] 알림 목록이 `createdAt desc → id desc` 로 고정이고 `sort` 파라미터를 받지 않는다, `unreadOnly=true` 면 미읽음만.
-- [ ] 읽지 않은 수가 `COUNT(*)` 로 계산된다(카운터 컬럼 없음).
-- [ ] 스케줄 트리거가 `notification.infrastructure.scheduling` 에 있고 application 서비스만 호출한다(AR-11·AR-10 통과).
+- [x] 원 변경을 강제로 롤백하면 알림 행도 없다, 알림 리스너가 예외를 던지면 원 변경도 롤백된다. — 검증: `NotificationCommentIntegrationTest#rollingBackTheCommentRollsBackItsNotifications`, `NotificationAssignmentIntegrationTest#whenTheOriginalChangeFailsAfterTheNotificationNothingIsCommitted`·`#whenTheNotificationFailsTheOriginalChangeIsRolledBack`, `CommentNotificationIntegrationTest#aFailedCommentLeavesNoNotificationsAndAFailedNotificationLeavesNoComment`.
+- [x] 자기 배정·자기 댓글 → 알림 0건. 부모 작성자가 참여자이기도 하면 `COMMENT_REPLIED` 1건만. — 검증: `NotificationAssignmentIntegrationTest#assigningYourselfCreatesNothing`, `CommentNotificationListenerTest#nobodyToNotifyIsANormalSituation`, `NotificationCommentIntegrationTest#replyGivesTheParentAuthorOnlyCommentRepliedAndOthersTaskCommented`.
+- [x] 같은 사건을 두 번 처리해도(리스너 재호출 테스트) 알림 1건, `INSERT IGNORE` 미사용(grep). — 검증: `NotificationAssignmentIntegrationTest#replayingTheSameAssignmentEventKeepsOneNotification`, `NotificationCommentIntegrationTest#processingTheSameEventTwiceKeepsOneNotificationPerRecipient`, grep — `INSERT IGNORE` 는 Javadoc 두 곳뿐(SQL 은 `ON DUPLICATE KEY UPDATE id = id`).
+- [ ] `DueReminderService.run` 단위 테스트(고정 Clock): `Asia/Seoul` 과 `America/Los_Angeles` 사용자에게 같은 UTC 시각의 "오늘"이 다르게 적용된다. 경계: 오늘 마감 → 임박, 오늘 + 3일 → 임박, 오늘 + 4일 → 없음, 어제 마감 → 지연. `dueSoonDays` 설정을 바꾸면 대시보드와 알림이 함께 따른다. UTC−12·UTC+14 사용자도 후보 창 안에 든다. DONE·CANCELLED·보관 Task·보관 프로젝트 제외. — 알림 쪽은 검증(`DueReminderServiceIntegrationTest` — 시간대·경계·극단 시간대·제외 4개, `TaskNotificationQueriesTest` 2개 — 고정 Clock 단위 대신 `now` 인자 통합 테스트). 남음: 대시보드가 같은 `dueSoonDays` 를 따르는지 → Phase 7(대시보드).
+- [x] 작업을 같은 시각으로 두 번 실행 → 생성 수 0(두 번째), 마감일 변경 후 → 새 알림 1건. — 검증: `DueReminderServiceIntegrationTest#runningTwiceCreatesNothingNewButAMovedDueDateIsNotifiedAgain`.
+- [x] 구성원에서 제거된 사용자의 알림 목록·미읽음 수에 그 프로젝트 알림이 나오지 않는다(부정 테스트 — 행은 남아 있다). — 검증: `NotificationApiIntegrationTest#notificationsOfAProjectYouLostAccessToAreHiddenButKept`.
+- [x] 남의 알림 읽음 처리 → 404, 읽음 → 204, 읽은 알림 다시 읽음 → 204. 모두 읽음 → 204, 요청 뒤 생긴 알림은 미읽음으로 남는다. — 검증: `NotificationApiIntegrationTest#markingReadIsIdempotentAndOnlyForTheRecipient`·`#markAllReadTouchesOnlyMyNotificationsCreatedUpToTheRequest`.
+- [x] 알림 목록이 `createdAt desc → id desc` 로 고정이고 `sort` 파라미터를 받지 않는다, `unreadOnly=true` 면 미읽음만. — 검증: `NotificationApiIntegrationTest#listIsNewestFirstWithIdAsTheTieBreakerAndIgnoresSort`(`sort` 는 무시 — 200·순서 불변)·`#unreadOnlyAndTheUnreadCountApplyTheSameFilter`, `Phase6NotificationSecurityTest#notificationQueriesAreStrictAndTheOrderCannotBeChanged`.
+- [ ] 읽지 않은 수가 `COUNT(*)` 로 계산된다(카운터 컬럼 없음). — 간접 검증만(행을 직접 넣으면 세어지고 접근을 잃으면 줄어든다) → `COUNT(*)` 단언은 P6-FIX-B1.
+- [ ] 스케줄 트리거가 `notification.infrastructure.scheduling` 에 있고 application 서비스만 호출한다(AR-11·AR-10 통과). — 검사로만 확인(`DueReminderTrigger` 가 유일한 `@Scheduled`, 의존은 `DueReminderService`·`IdGenerator`·`Clock`) — AR-10·AR-11 은 `@Scheduled` 를 다루지 않음 → ArchUnit 규칙은 P6-FIX-B1.

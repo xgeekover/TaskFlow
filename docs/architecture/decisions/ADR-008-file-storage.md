@@ -11,7 +11,8 @@
 
 **Accepted** — 메타데이터·바이너리 분리, `FileStorage` 포트(개발 로컬 FS), 서버 생성 저장 키, 업로드·미리보기·다운로드 권한 검사, 크기 상한, 바이트 기반 형식 판별과 허용 목록 + 확장자 거부 목록 + 확장자↔형식 일치의 **형식 이중 검사**(D-025·D-050 — 어기면 415 `FILE_TYPE_NOT_ALLOWED`), 파일명 정규화에서 제어 문자(Cc)·서식 문자(Cf)를 제거(D-048 A-20·D-050 — RTLO 위장 방지), 미리보기는 래스터 이미지만(그 외 422 `PREVIEW_NOT_SUPPORTED`) + `nosniff` + CSP sandbox, 다운로드 `Content-Disposition: attachment`, 소프트 삭제, 고아 파일·물리 정리는 P2, 운영 악성 파일 검사는 문서화만(D-025). 역할별 권한(§3.7 — D-044), 댓글 삭제 시 그 댓글 첨부 소프트 삭제(§3.8 — D-046), 빈 파일 거부·파일명 정규화·개수 상한(D-048 A-20·A-23, D-049), 이미 삭제된 첨부 재삭제 404(D-048 A-17), 검사 순서(§3.3 — 계약 README §2.2, D-049).
 **Accepted(구현 채택)** — 댓글 첨부 업로드를 collaboration 이 처리(§3.8): 모듈 허용 목록 AR-07(P1-T06 이식)에서 attachment → collaboration 의존이 없으므로 이 배치가 강제된다.
-**Proposed** — 업로드의 파일 단계 세부(임시 파일·원자적 이동·롤백 정리, §3.3), 판별 방식(자체 시그니처, §3.4), 이미지 치수 상한(§3.6), 저장 키 배치(§3.2).
+**Accepted (D-073 — Phase 6 구현 P6-T01, 세부 D-076)** — 업로드의 파일 단계 세부(트랜잭션 밖 임시 파일 → 판정 → 원자적 이동, 실패 시 정리 — §3.3), 판별 방식(자체 시그니처 — §3.4), 저장 키 배치 `<aa>/<bb>/<attachmentId>`(§3.2).
+**보류 (D-073)** — 이미지 치수 상한(§3.6)은 MVP 에 넣지 않는다(서버는 디코드하지 않음, 계약에 없는 거부 — 위험 수용, Phase 8 재검토).
 
 ## 2. 문맥과 문제
 
@@ -30,13 +31,13 @@
 | 무결성 | 같은 Task | `(task_id) → tasks(id)`, 댓글 첨부는 `(task_id, comment_id) → task_comments(task_id, id)` — 댓글이 **같은 Task** 의 것(D-025, 실측 1452). 저장 키 CHECK 가 `..`·절대 경로·대문자·공백을 거부한다(경로 탐색의 최후 방어선) |
 | 바이너리 | `FileStorage` 포트(`attachment.application.port`) | 개발·MVP: 로컬 FS 어댑터(`attachment.infrastructure.storage`), 루트 `TASKFLOW_STORAGE_DIR`(웹 루트 밖) |
 
-### 3.2 저장 키와 경로 [Proposed: 배치]
+### 3.2 저장 키와 경로 [배치 Accepted — D-073]
 
 - 저장 키는 서버가 만든다: `<aa>/<bb>/<attachmentId>` — `aa`·`bb` 는 UUID 의 **무작위 부분**(끝자리) 2글자씩(UUIDv7 앞자리는 시각이라 분산이 안 된다). 사용자 파일명은 경로 어디에도 쓰지 않는다(D-025). 어떤 배치든 스키마 CHECK `^[a-z0-9][a-z0-9/._-]*$`(+ `..` 금지)를 만족해야 한다(명세 §2.33 — 명세의 예시 `2026/10/<uuid>` 도 같은 CHECK 안이다).
 - 어댑터는 `root.resolve(key).normalize()` 가 `root` 로 시작하는지 다시 확인한다 — 키가 서버 생성이어도 이중 방어.
 - 파일 권한: 컨테이너 비루트 사용자 전용(디렉터리 0700·파일 0600 수준).
 
-### 3.3 업로드 검사 순서 (계약 README §2.2·D-049) 와 처리 단계 [파일 단계 세부 Proposed]
+### 3.3 업로드 검사 순서 (계약 README §2.2·D-049) 와 처리 단계 [파일 단계 세부 Accepted — D-073·D-076]
 
 오류 코드의 **판정 순서**는 계약의 검사 순서를 따른다: CSRF(403) → 인증(401) → 요청 형식(**경로 → 쿼리 → 본문** — 경로 ID 형식 오류는 404, 본문 오류는 400·413·415) → 리소스 접근(404) → 역할 권한(403) → 상태 충돌(409, 보관은 바깥부터 `PROJECT_ARCHIVED` → `TASK_ARCHIVED`) → 도메인 규칙(422).
 
@@ -70,7 +71,7 @@
 
 확장자 검사(§3.4)보다 **먼저** 한다: ① 유니코드 NFC ② 경로 구분자(`/`·`\`), 제어 문자(유니코드 Cc), **서식 문자(유니코드 Cf — 양방향 재정의 U+202A–U+202E·U+2066–U+2069, 영폭 문자 U+200B–U+200D·U+2060·U+FEFF 등)** 제거 — 오른쪽→왼쪽 재정의(RTLO)로 확장자를 위장하는 것을 막는다(`report` + U+202E + `fdp.exe` 는 화면에 `reportexe.pdf` 처럼 보이지만 제거 뒤 `reportfdp.exe` 라 §3.4 에서 거부, D-050) ③ 앞뒤 공백 제거 ④ 비면 400 `VALIDATION_FAILED`(`file`, `INVALID_VALUE`) ⑤ 255자(코드 포인트)를 넘으면 **확장자를 보존해** 기본 이름 쪽을 잘라 255자로(확장자 = 마지막 `.` 부터, 맨 앞 `.` 은 확장자가 아님, 확장자만으로 넘으면 앞에서부터 255자 — 자르는 것은 오류가 아니다). 정규화된 이름은 표시·`Content-Disposition` 에만 쓰고 저장 키와 무관하다(D-025).
 
-### 3.4 형식 판별 — 형식 이중 검사 (규칙 — D-025·D-050, 판별기 구현 방식 — [Proposed: 자체 구현])
+### 3.4 형식 판별 — 형식 이중 검사 (규칙 — D-025·D-050, 판별기 구현 방식 — 자체 구현 Accepted, D-073)
 
 클라이언트 `Content-Type` 은 무시한다. 아래 셋을 **모두** 만족해야 하고 하나라도 어기면 415 `FILE_TYPE_NOT_ALLOWED`(D-050, 계약 `uploadTaskAttachment`):
 
@@ -106,7 +107,7 @@
 
 스트리밍으로 보내고(`Content-Length` 포함) 파일 전체를 메모리에 올리지 않는다.
 
-### 3.6 이미지 디코드 폭탄 [Proposed]
+### 3.6 이미지 디코드 폭탄 [보류 — D-073: MVP 에 넣지 않음, Phase 8 재검토]
 
 - 서버는 이미지를 **디코드하지 않는다**(MVP 에 썸네일 없음) → 서버 측 폭탄 위험은 없다.
 - 브라우저 보호를 위해 업로드 시 헤더의 가로·세로만 읽어(PNG IHDR, JPEG SOF, GIF 논리 화면, WebP VP8/VP8L/VP8X) 각 변 10,000px 또는 총 50MP 를 넘으면 거부한다(상한은 설정값).
@@ -183,17 +184,17 @@ MVP 에는 넣지 않는다. 도입 시 `MalwareScanner` 포트를 처리 단계
 
 ## 8. 구현 시 확인할 항목
 
-- [ ] 다른 워크스페이스 사용자의 미리보기·다운로드 → 404 `RESOURCE_NOT_FOUND`(필수 시나리오 10), VIEWER 의 Task 업로드 → 403 `ACCESS_DENIED`, VIEWER 가 **자기 댓글**에 업로드 → 201, 남의 댓글 → 403(D-044).
-- [ ] `XSRF-TOKEN` 쿠키와 같은 값을 헤더 없이 multipart 의 `_csrf` 필드로 보낸 업로드 → 403 `CSRF_INVALID`(D-012a).
-- [ ] `.png` 로 이름 붙인 HTML·SVG·PDF 업로드 → 415 `FILE_TYPE_NOT_ALLOWED`, 클라이언트 `Content-Type: image/png` 위조 무시. multipart 가 아닌 요청 → 415 `UNSUPPORTED_MEDIA_TYPE`.
-- [ ] 형식 이중 검사(D-050): ZIP 바이트의 `a.jar`·`a.apk` → 415, 확장자 없는 PNG → 415, `A.PNG`(대문자) → 허용, RTLO 를 넣은 파일명(`report` + U+202E + `fdp.exe`) → 정규화 뒤 `.exe` 라 415, 텍스트 바이트의 `a.csv` → `contentType = text/csv`.
-- [ ] 파일명 `../../etc/passwd`·`a"b\r\nSet-Cookie: x.txt` 업로드 후 저장 경로가 서버 키뿐이고 `fileName` 이 정규화돼 `Content-Disposition` 이 깨지지 않는다. 정규화 후 빈 이름 → 400(`INVALID_VALUE`), 255자 초과 → 확장자를 보존해 잘림.
-- [ ] 20MB 정확히 = 허용, 20MB + 1바이트 = 413 `PAYLOAD_TOO_LARGE` problem(연결 끊김 아님). 0바이트 → 400 `VALIDATION_FAILED`(`file`, `REQUIRED`).
-- [ ] 미리보기 응답 헤더: `inline`, `nosniff`, `sandbox; default-src 'none'`, `private, no-store`. PDF·ZIP 의 미리보기 요청은 422 `PREVIEW_NOT_SUPPORTED`(인라인으로 서빙되지 않음).
-- [ ] 검사 순서: CSRF·인증 → 요청 형식(경로 → 본문) → 404 → 403 → 409 → 422 가 계약 README §2.2 와 같다. multipart 크기 초과와 경로 형식 오류가 겹칠 때의 실제 순서를 고정했다(§3.3).
-- [ ] 개수 상한: Task 첨부 101번째(댓글 첨부 포함 셈)·댓글 첨부 11번째 → 422 `LIMIT_EXCEEDED`, 동시 업로드 경쟁에서도 상한을 넘지 않는다(Task 행 잠금).
-- [ ] 메타데이터 INSERT 실패(강제 롤백) 시 이동한 파일이 지워진다.
-- [ ] 보관된 Task: 업로드·삭제 409, 다운로드 200.
-- [ ] 댓글 삭제 후 그 댓글 첨부 다운로드 → 404. 이미 삭제된 첨부 재삭제 → 404(D-048 A-17).
-- [ ] 저장 디렉터리가 웹 루트·정적 서빙 경로 밖이다(compose·nginx 설정 확인).
-- [ ] 이미지 치수 상한 초과 이미지 거부(§3.6 승인 시).
+- [x] 다른 워크스페이스 사용자의 미리보기·다운로드 → 404 `RESOURCE_NOT_FOUND`(필수 시나리오 10), VIEWER 의 Task 업로드 → 403 `ACCESS_DENIED`, VIEWER 가 **자기 댓글**에 업로드 → 201, 남의 댓글 → 403(D-044). — 검증: `AttachmentAccessIntegrationTest#readersSeeListPreviewAndDownloadAndOthersGetTheSame404AsARandomId`·`#uploadNeedsMemberOrAboveAndReadAccess`, `CommentAttachmentIntegrationTest#onlyTheCommentsAuthorAttachesFilesViewerAuthorsIncluded`, `Phase6AttachmentAccessSecurityTest` 매트릭스(M-29~M-31).
+- [x] `XSRF-TOKEN` 쿠키와 같은 값을 헤더 없이 multipart 의 `_csrf` 필드로 보낸 업로드 → 403 `CSRF_INVALID`(D-012a). — 검증: `AttachmentUploadIntegrationTest#uploadWithoutTheCsrfHeaderIsRejectedBeforeAnything`, `AttachmentUploadLimitHttpIntegrationTest#csrfAndAuthenticationComeBeforeTheMultipartBody`(실제 HTTP).
+- [ ] `.png` 로 이름 붙인 HTML·SVG·PDF 업로드 → 415 `FILE_TYPE_NOT_ALLOWED`, 클라이언트 `Content-Type: image/png` 위조 무시. multipart 가 아닌 요청 → 415 `UNSUPPORTED_MEDIA_TYPE`. — HTML·SVG 415·클라이언트 형식 무시·비 multipart 415 는 검증(`AttachmentUploadIntegrationTest#disguisedAndForbiddenFilesAre415FileTypeNotAllowed`·`#clientContentTypeIsIgnoredAndTheDetectedTypeIsStored`·`#requestThatIsNotMultipartIs415UnsupportedMediaType`). 공백: PDF 의 `.png` 위장 HTTP 415, 파트 `Content-Type: image/png` 위조로 보낸 위장 → P6-FIX-B1.
+- [x] 형식 이중 검사(D-050): ZIP 바이트의 `a.jar`·`a.apk` → 415, 확장자 없는 PNG → 415, `A.PNG`(대문자) → 허용, RTLO 를 넣은 파일명(`report` + U+202E + `fdp.exe`) → 정규화 뒤 `.exe` 라 415, 텍스트 바이트의 `a.csv` → `contentType = text/csv`. — 검증: `AttachmentUploadIntegrationTest#disguisedAndForbiddenFilesAre415FileTypeNotAllowed`·`#everyAllowedFormatIsStoredWithItsDetectedType`, `Phase6UploadHttpSecurityTest#partHeaderShapesInTheRealContainerNeverAnswer500AndNeverStoreAnUnsafeName`.
+- [x] 파일명 `../../etc/passwd`·`a"b\r\nSet-Cookie: x.txt` 업로드 후 저장 경로가 서버 키뿐이고 `fileName` 이 정규화돼 `Content-Disposition` 이 깨지지 않는다. 정규화 후 빈 이름 → 400(`INVALID_VALUE`), 255자 초과 → 확장자를 보존해 잘림. — 검증: `AttachmentUploadIntegrationTest#fileNamesAreNormalisedAndNeverReachTheStoragePath`·`#namesThatBecomeEmptyAre400InvalidValue`, `Phase6UploadAttackSecurityTest#contentDispositionIsOneStrictRfc5987ValueThatDecodesToTheStoredName`, `AttachmentUploadLimitHttpIntegrationTest#longFileNameWithinThePartHeaderLimitIsTruncatedKeepingTheExtension`.
+- [x] 20MB 정확히 = 허용, 20MB + 1바이트 = 413 `PAYLOAD_TOO_LARGE` problem(연결 끊김 아님). 0바이트 → 400 `VALIDATION_FAILED`(`file`, `REQUIRED`). — 검증: `AttachmentUploadLimitHttpIntegrationTest#exactlyTwentyMegabytesIsAcceptedOverRealHttp`·`#oneByteOverTwentyMegabytesIs413ProblemAndLeavesNothingBehind`, `AttachmentUploadIntegrationTest#emptyFileAndMissingFilePartAre400Required`.
+- [ ] 미리보기 응답 헤더: `inline`, `nosniff`, `sandbox; default-src 'none'`, `private, no-store`. PDF·ZIP 의 미리보기 요청은 422 `PREVIEW_NOT_SUPPORTED`(인라인으로 서빙되지 않음). — 헤더·PDF 422 는 검증(`AttachmentUploadLimitHttpIntegrationTest#contentResponsesCarryTheContractHeadersExactlyOnceOverRealHttp`, `AttachmentUploadIntegrationTest#polyglotIsServedOnlyBehindTheProtectiveHeaders`). 공백: ZIP 미리보기 422 → P6-FIX-B1.
+- [ ] 검사 순서: CSRF·인증 → 요청 형식(경로 → 본문) → 404 → 403 → 409 → 422 가 계약 README §2.2 와 같다. multipart 크기 초과와 경로 형식 오류가 겹칠 때의 실제 순서를 고정했다(§3.3). — 본문 ↔ 경로·404 → 403 → 409 순서는 검증(`AttachmentUploadLimitHttpIntegrationTest#multipartSizeAndStructureErrorsComeBeforePathErrors`, `Phase6UploadHttpSecurityTest#sizeAndStructureErrorsAnswerTheSameWhetherTheTaskIsReadableUnreadableOrMissing`, `AttachmentAccessIntegrationTest#archivedProjectComesBeforeArchivedTask`, `AttachmentPathlessIdorIntegrationTest#readersSeeStatesInTheContractOrder`). 공백: 업로드의 CSRF·인증 → 본문 오류, 409 → 422 → P6-FIX-B1.
+- [x] 개수 상한: Task 첨부 101번째(댓글 첨부 포함 셈)·댓글 첨부 11번째 → 422 `LIMIT_EXCEEDED`, 동시 업로드 경쟁에서도 상한을 넘지 않는다(Task 행 잠금). — 검증: `AttachmentLimitIntegrationTest#taskLimitOfOneHundredCountsCommentAttachmentsToo`·`#twoConcurrentUploadsAtNinetyNineLetExactlyOneIn`, `CommentAttachmentIntegrationTest#aCommentHoldsTenAttachments`·`#theTaskLimitOfOneHundredCountsCommentAttachments`.
+- [x] 메타데이터 INSERT 실패(강제 롤백) 시 이동한 파일이 지워진다. — 검증: `AttachmentAtomicityIntegrationTest#failingMetadataInsertRemovesTheMovedFile`, `AttachmentServiceTest#whenTheTransactionFailsTheMovedFileIsDeletedAfterRollback`.
+- [x] 보관된 Task: 업로드·삭제 409, 다운로드 200. — 검증: `AttachmentAccessIntegrationTest#archivedTaskAttachmentsAreReadableButNotWritable`.
+- [x] 댓글 삭제 후 그 댓글 첨부 다운로드 → 404. 이미 삭제된 첨부 재삭제 → 404(D-048 A-17). — 검증: `CommentAttachmentCascadeIntegrationTest#deletingACommentSoftDeletesItsAttachments`, `AttachmentAccessIntegrationTest#deletedAttachmentIsGoneEverywhereAndLeavesActivityAndAudit`.
+- [ ] 저장 디렉터리가 웹 루트·정적 서빙 경로 밖이다(compose·nginx 설정 확인). — API 쪽은 설정으로 확인: 정적 매핑 꺼짐(`application.yml` `spring.web.resources.add-mappings: false`), 저장 경로 `${TASKFLOW_STORAGE_DIR:./data/attachments}` 는 gitignore·Vite `public/` 밖, 운영 프로필은 필수 값. compose 에 api·web·nginx 가 없다 → nginx `root`/`alias` 확인은 Phase 8(devops).
+- [ ] 이미지 치수 상한 초과 이미지 거부(§3.6 승인 시). — 보류(D-073 — MVP 에 넣지 않음): 상한이 없음을 확인(`AttachmentProperties` 는 `maxFileSize`·`deniedExtensions` 만).
