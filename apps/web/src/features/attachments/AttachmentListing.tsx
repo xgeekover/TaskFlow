@@ -1,4 +1,4 @@
-import { Anchor, Badge, Box, Button, Group, Modal, Stack, Table, Text } from '@mantine/core';
+import { Anchor, Badge, Button, Group, Modal, Stack, Table, Text } from '@mantine/core';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -122,19 +122,17 @@ export function AttachmentListing({
           </Table>
         </Table.ScrollContainer>
       ) : (
-        <Box component="ul" aria-label={label} m={0} p={0} style={{ listStyle: 'none' }}>
-          <Stack gap={4}>
-            {rows.map(({ attachment, actions }) => (
-              <li key={attachment.id}>
-                <Group gap="xs" wrap="wrap">
-                  <FileLink attachment={attachment} id={linkId(idPrefix, attachment)} />
-                  <CompactFacts attachment={attachment} />
-                  {actions}
-                </Group>
-              </li>
-            ))}
-          </Stack>
-        </Box>
+        <Stack component="ul" gap={4} aria-label={label} m={0} p={0} style={{ listStyle: 'none' }}>
+          {rows.map(({ attachment, actions }) => (
+            <li key={attachment.id}>
+              <Group gap="xs" wrap="wrap">
+                <FileLink attachment={attachment} id={linkId(idPrefix, attachment)} />
+                <CompactFacts attachment={attachment} />
+                {actions}
+              </Group>
+            </li>
+          ))}
+        </Stack>
       )}
       <PreviewDialog attachment={previewing} onClose={() => setPreviewing(null)} />
       <ConfirmDialog

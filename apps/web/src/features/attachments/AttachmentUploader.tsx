@@ -1,4 +1,4 @@
-import { Alert, Box, Button, FileButton, Group, Paper, Progress, Stack, Text } from '@mantine/core';
+import { Alert, Button, FileButton, Group, Paper, Progress, Stack, Text } from '@mantine/core';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -139,42 +139,40 @@ export function AttachmentUploader({ target, projectId, label, id }: AttachmentU
         </FileButton>
       </Group>
       {items.length > 0 ? (
-        <Box component="ul" aria-label={t('upload.itemsLabel')} m={0} p={0} style={{ listStyle: 'none' }}>
-          <Stack gap="xs">
-            {items.map((item) => (
-              <li key={item.id}>
-                {item.failure ? (
-                  <FailedUpload item={item} failure={item.failure} text={failureText} onDismiss={dismiss} />
-                ) : (
-                  <Paper withBorder p="xs">
-                    <Group justify="space-between" wrap="nowrap" gap="sm">
-                      <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
-                        <Group gap="xs" wrap="nowrap">
-                          <Text size="sm" fw={500} truncate>
-                            {item.file.name}
-                          </Text>
-                          <Text size="xs" style={{ whiteSpace: 'nowrap' }}>
-                            {fileSize(item.file.size)}
-                          </Text>
-                        </Group>
-                        <Progress value={Math.round((item.progress ?? 0) * 100)} aria-label={t('upload.progress', { name: item.file.name })} />
-                        <Text size="xs">{item.progress === null ? t('upload.starting') : percent(item.progress)}</Text>
-                      </Stack>
-                      <Button
-                        size="compact-sm"
-                        variant="default"
-                        aria-label={t('upload.cancelFor', { name: item.file.name })}
-                        onClick={() => cancel(item)}
-                      >
-                        {t('upload.cancel')}
-                      </Button>
-                    </Group>
-                  </Paper>
-                )}
-              </li>
-            ))}
-          </Stack>
-        </Box>
+        <Stack component="ul" gap="xs" aria-label={t('upload.itemsLabel')} m={0} p={0} style={{ listStyle: 'none' }}>
+          {items.map((item) => (
+            <li key={item.id}>
+              {item.failure ? (
+                <FailedUpload item={item} failure={item.failure} text={failureText} onDismiss={dismiss} />
+              ) : (
+                <Paper withBorder p="xs">
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+                      <Group gap="xs" wrap="nowrap">
+                        <Text size="sm" fw={500} truncate>
+                          {item.file.name}
+                        </Text>
+                        <Text size="xs" style={{ whiteSpace: 'nowrap' }}>
+                          {fileSize(item.file.size)}
+                        </Text>
+                      </Group>
+                      <Progress value={Math.round((item.progress ?? 0) * 100)} aria-label={t('upload.progress', { name: item.file.name })} />
+                      <Text size="xs">{item.progress === null ? t('upload.starting') : percent(item.progress)}</Text>
+                    </Stack>
+                    <Button
+                      size="compact-sm"
+                      variant="default"
+                      aria-label={t('upload.cancelFor', { name: item.file.name })}
+                      onClick={() => cancel(item)}
+                    >
+                      {t('upload.cancel')}
+                    </Button>
+                  </Group>
+                </Paper>
+              )}
+            </li>
+          ))}
+        </Stack>
       ) : null}
     </Stack>
   );

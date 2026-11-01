@@ -63,13 +63,11 @@ export function TaskActivities({ taskId }: { taskId: string }) {
           </Button>
         </Group>
       ) : (
-        <Box component="ol" aria-label={t('listLabel')} m={0} p={0} style={{ listStyle: 'none' }}>
-          <Stack gap="xs">
-            {data.items.map((activity) => (
-              <ActivityEntry key={activity.id} activity={activity} format={format} />
-            ))}
-          </Stack>
-        </Box>
+        <Stack component="ol" gap="xs" aria-label={t('listLabel')} m={0} p={0} style={{ listStyle: 'none' }}>
+          {data.items.map((activity) => (
+            <ActivityEntry key={activity.id} activity={activity} format={format} />
+          ))}
+        </Stack>
       )}
       <LabelledPagination label={t('pagination')} page={page} totalPages={data.totalPages} onChange={goToPage} />
     </Stack>

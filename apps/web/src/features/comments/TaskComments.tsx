@@ -283,58 +283,55 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
           </Button>
         </Group>
       ) : (
-        <Box component="ol" aria-label={t('list.label')} m={0} p={0} style={{ listStyle: 'none' }}>
-          <Stack gap="md">
-            {data.items.map((thread) => (
-              <li key={thread.id}>
-                <Stack gap="xs">
-                  <CommentView comment={thread} isReply={false} {...viewProps} />
-                  {thread.replies.length > 0 ? (
-                    <Box
-                      component="ol"
-                      aria-label={
-                        thread.deleted
-                          ? t('list.deletedRepliesLabel')
-                          : t('list.repliesLabel', { author: thread.author.displayName })
-                      }
-                      m={0}
-                      ml={{ base: 'sm', sm: 'xl' }}
-                      pl="md"
-                      style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-gray-4)' }}
-                    >
-                      <Stack gap="xs">
-                        {thread.replies.map((reply) => (
-                          <li key={reply.id}>
-                            <CommentView comment={reply} isReply {...viewProps} />
-                          </li>
-                        ))}
-                      </Stack>
-                    </Box>
-                  ) : null}
-                  {replyTo === thread.id && canReply(thread, project, task) ? (
-                    <Box ml={{ base: 'sm', sm: 'xl' }} pl="md">
-                      <CommentForm
-                        id={`${controlId(thread.id, 'reply')}-text`}
-                        label={t('form.replyLabel')}
-                        submitLabel={t('form.replySubmit')}
-                        pending={create.isPending}
-                        error={formError?.form === controlId(thread.id, 'reply') ? formError.error : null}
-                        errorOverrides={FORM_ERRORS}
-                        focusOnMount
-                        onCancel={() => {
-                          setReplyTo(null);
-                          setFormError(null);
-                          requestFocus(controlId(thread.id, 'reply'));
-                        }}
-                        onSubmit={(body, form) => submitReply(thread, body, form)}
-                      />
-                    </Box>
-                  ) : null}
-                </Stack>
-              </li>
-            ))}
-          </Stack>
-        </Box>
+        <Stack component="ol" gap="md" aria-label={t('list.label')} m={0} p={0} style={{ listStyle: 'none' }}>
+          {data.items.map((thread) => (
+            <li key={thread.id}>
+              <Stack gap="xs">
+                <CommentView comment={thread} isReply={false} {...viewProps} />
+                {thread.replies.length > 0 ? (
+                  <Stack
+                    component="ol"
+                    gap="xs"
+                    aria-label={
+                      thread.deleted
+                        ? t('list.deletedRepliesLabel')
+                        : t('list.repliesLabel', { author: thread.author.displayName })
+                    }
+                    m={0}
+                    ml={{ base: 'sm', sm: 'xl' }}
+                    pl="md"
+                    style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-gray-4)' }}
+                  >
+                    {thread.replies.map((reply) => (
+                      <li key={reply.id}>
+                        <CommentView comment={reply} isReply {...viewProps} />
+                      </li>
+                    ))}
+                  </Stack>
+                ) : null}
+                {replyTo === thread.id && canReply(thread, project, task) ? (
+                  <Box ml={{ base: 'sm', sm: 'xl' }} pl="md">
+                    <CommentForm
+                      id={`${controlId(thread.id, 'reply')}-text`}
+                      label={t('form.replyLabel')}
+                      submitLabel={t('form.replySubmit')}
+                      pending={create.isPending}
+                      error={formError?.form === controlId(thread.id, 'reply') ? formError.error : null}
+                      errorOverrides={FORM_ERRORS}
+                      focusOnMount
+                      onCancel={() => {
+                        setReplyTo(null);
+                        setFormError(null);
+                        requestFocus(controlId(thread.id, 'reply'));
+                      }}
+                      onSubmit={(body, form) => submitReply(thread, body, form)}
+                    />
+                  </Box>
+                ) : null}
+              </Stack>
+            </li>
+          ))}
+        </Stack>
       )}
       <LabelledPagination label={t('list.pagination')} page={page} totalPages={data.totalPages} onChange={goToPage} />
       {writable ? (
