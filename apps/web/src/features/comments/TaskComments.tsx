@@ -85,23 +85,26 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
   const [deleting, setDeleting] = useState<Comment | null>(null);
   const [conflict, setConflict] = useState<{ commentId: string; body: string } | null>(null);
   const [formError, setFormError] = useState<{ form: string; error: unknown } | null>(null);
-  // After a write the list re-renders: the comment (or control) it concerns gets the focus once it is on screen.
-  const focusAfter = useRef<string | null>(null);
+  // After a write the list re-renders: the comment (or control) it concerns gets the focus once the page that holds
+  // it is on screen — a new comment may be on another page, reached through the URL (a router transition).
+  const focusAfter = useRef<{ id: string; page: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const data = comments.data;
   const writable = canComment(project, task);
 
+  const requestFocus = (id: string, onPage: number = page) => {
+    focusAfter.current = { id, page: onPage };
+    setFocusRequest((count) => count + 1);
+  };
+
   useEffect(() => {
-    if (!focusAfter.current) {
+    const pending = focusAfter.current;
+    if (!pending || pending.page !== page || comments.isPlaceholderData || comments.isFetching) {
       return;
     }
-    const target = document.getElementById(focusAfter.current);
-    if (target) {
-      focusAfter.current = null;
-      target.focus();
-    } else if (!comments.isFetching) {
-      focusAfter.current = null;
-    }
-  }, [data, editing, replyTo, comments.isFetching]);
+    focusAfter.current = null;
+    document.getElementById(pending.id)?.focus();
+  }, [focusRequest, data, editing, replyTo, page, comments.isPlaceholderData, comments.isFetching]);
 
   const goToPage = (next: number) =>
     setSearchParams((current) => withParam(current, COMMENT_PAGE_PARAM, next > 1 ? String(next) : null), {
@@ -125,7 +128,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
           // New comments come last (oldest first): show the page that has it and give it the focus.
           const total = Math.max(latestPage()?.totalElements ?? 0, 1);
           const last = Math.ceil(total / COMMENTS_PAGE_SIZE);
-          focusAfter.current = commentArticleId(saved.id);
+          requestFocus(commentArticleId(saved.id), last);
           if (last !== page) {
             goToPage(last);
           }
@@ -147,13 +150,13 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
         onSuccess: (saved) => {
           setReplyTo(null);
           notifySuccess(t('replied'));
-          focusAfter.current = commentArticleId(saved.id);
+          requestFocus(commentArticleId(saved.id));
         },
         onError: (error) => {
           if (isApiError(error, 'COMMENT_DELETED') || refusedOutright(error)) {
             setReplyTo(null);
             notifyError(isApiError(error, 'COMMENT_DELETED') ? t('errors.parentDeleted') : errorText(error).message);
-            focusAfter.current = commentArticleId(thread.id);
+            requestFocus(commentArticleId(thread.id));
             return;
           }
           if (!form.placeAtField(error)) {
@@ -173,7 +176,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
           setEditing(null);
           setConflict(null);
           notifySuccess(t('updated'));
-          focusAfter.current = controlId(comment.id, 'edit');
+          requestFocus(controlId(comment.id, 'edit'));
         },
         onError: (error) => {
           if (isApiError(error, 'VERSION_CONFLICT')) {
@@ -191,7 +194,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
                   ? t('errors.gone')
                   : errorText(error).message,
             );
-            focusAfter.current = commentArticleId(comment.id);
+            requestFocus(commentArticleId(comment.id));
             return;
           }
           if (!form?.placeAtField(error)) {
@@ -257,7 +260,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
     onCancelEdit: (comment: Comment) => {
       setEditing(null);
       setFormError(null);
-      focusAfter.current = controlId(comment.id, 'edit');
+      requestFocus(controlId(comment.id, 'edit'));
     },
     onSubmitEdit: (comment: Comment, body: string, form: CommentFormControls) =>
       submitEdit(comment, body, comment.version, form),
@@ -321,7 +324,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
                         onCancel={() => {
                           setReplyTo(null);
                           setFormError(null);
-                          focusAfter.current = controlId(thread.id, 'reply');
+                          requestFocus(controlId(thread.id, 'reply'));
                         }}
                         onSubmit={(body, form) => submitReply(thread, body, form)}
                       />
@@ -371,7 +374,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
           setConflict(null);
           setEditing(null);
           if (commentId) {
-            focusAfter.current = commentArticleId(commentId);
+            requestFocus(commentArticleId(commentId));
           }
         }}
         onClose={() => setConflict(null)}

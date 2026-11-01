@@ -1,0 +1,363 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { CSRF_HEADER_NAME } from '@/api/csrf';
+import type { components } from '@/api/generated/schema';
+import { changeLanguage } from '@/i18n/i18n';
+
+import { installFakeApi, json, problem } from '../../support/fake-api';
+import { attachment, comment, installCollaboration, KIM, ME } from '../../support/fake-collaboration';
+import { installNoDependencies } from '../../support/fake-dependencies';
+import { installFakeUploads } from '../../support/fake-upload';
+import {
+  meAsProjectMember,
+  PERSONAL_WORKSPACE,
+  project,
+  projectMember,
+  task,
+  TASK_ID,
+  teamWorkspace,
+  transitionConfig,
+  workflowStatuses,
+} from '../../support/fixtures';
+import { normalizeSpaces, renderRoute } from '../../test-utils';
+
+type Attachment = components['schemas']['Attachment'];
+type Comment = components['schemas']['Comment'];
+type ProjectRole = components['schemas']['ProjectRole'];
+
+interface Setup {
+  role?: ProjectRole;
+  archived?: boolean;
+  attachments?: Attachment[];
+  comments?: Comment[];
+}
+
+async function openTask({ role = 'MANAGER', archived = false, attachments = [], comments = [] }: Setup = {}) {
+  const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+  api.on('GET', '/tasks/:taskId', json(task({ archived, archivedAt: archived ? '2026-10-31T00:00:00Z' : null })));
+  installNoDependencies(api);
+  api.on('GET', '/projects/:projectId', json(project({ myRole: role })));
+  api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember(), projectMember()] }));
+  api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+  api.on('GET', '/projects/:projectId/custom-fields', json({ items: [] }));
+  api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig()));
+  const server = installCollaboration(api, { role, archived, attachments, comments });
+  const uploads = installFakeUploads(api);
+  const view = renderRoute(`/tasks/${TASK_ID}`);
+  await screen.findByRole('heading', { level: 1, name: task().title });
+  return { api, server, uploads, ...view, user: userEvent.setup() };
+}
+
+function section() {
+  return screen.getByRole('region', { name: '첨부 파일' });
+}
+
+function fileInput(scope: HTMLElement = section()): HTMLInputElement {
+  return within(scope).getByLabelText('첨부할 파일 선택');
+}
+
+function file(name: string, size = 1024, type = 'image/png'): File {
+  return new File([new Uint8Array(size)], name, { type });
+}
+
+/** A file that reports `size` bytes without holding them (the screen only reads `size` before sending). */
+function sized(name: string, size: number, type = 'application/zip'): File {
+  const big = new File(['x'], name, { type });
+  Object.defineProperty(big, 'size', { value: size });
+  return big;
+}
+
+const MB = 1024 * 1024;
+
+describe('task attachments (SCR-15, FR-221~229)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  it('lists the task\'s and its comments\' files newest first: name (the download link), size, type, uploader, time', async () => {
+    const note = comment({ author: ME, body: '자료 첨부' });
+    const png = attachment({
+      fileName: '화면 설계.png',
+      sizeBytes: 150 * 1024,
+      uploadedBy: KIM,
+      createdAt: '2026-11-01T02:00:00Z',
+    });
+    const pdf = attachment({
+      fileName: '요구사항 정의서.pdf',
+      contentType: 'application/pdf',
+      previewable: false,
+      sizeBytes: 2.5 * MB,
+      uploadedBy: ME,
+      commentId: note.id,
+      createdAt: '2026-11-01T03:00:00Z',
+    });
+    await openTask({ attachments: [png, pdf], comments: [note] });
+
+    const table = await within(section()).findByRole('table', { name: '업무와 댓글의 첨부 파일(최신순)' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((row) => normalizeSpaces(row.textContent))).toEqual([
+      expect.stringContaining('요구사항 정의서.pdf댓글 첨부2.5 MBPDF 문서홍길동2026. 11. 1. 오후 12:00'),
+      expect.stringContaining('화면 설계.png150 KBPNG 이미지김철수2026. 11. 1. 오전 11:00'),
+    ]);
+    // A same-origin relative URL (D-012) that the browser saves under the original name (FR-226).
+    const link = within(table).getByRole('link', { name: '요구사항 정의서.pdf' });
+    expect(link).toHaveAttribute('href', `/api/v1/attachments/${pdf.id}/download`);
+    expect(link).toHaveAttribute('download', '요구사항 정의서.pdf');
+    expect(within(section()).getByText('첨부 파일 2개')).toBeInTheDocument();
+  });
+
+  it('offers a preview only for raster images (`previewable`) and shows the preview URL as an image in a dialog', async () => {
+    const png = attachment({ fileName: '화면 설계.png' });
+    const pdf = attachment({ fileName: '보고서.pdf', contentType: 'application/pdf', previewable: false });
+    const { user } = await openTask({ attachments: [png, pdf] });
+
+    const table = await within(section()).findByRole('table');
+    expect(within(table).queryByRole('button', { name: '미리보기: 보고서.pdf' })).not.toBeInTheDocument();
+    const preview = within(table).getByRole('button', { name: '미리보기: 화면 설계.png' });
+    await user.click(preview);
+
+    const dialog = await screen.findByRole('dialog', { name: '화면 설계.png' });
+    const image = within(dialog).getByRole('img', { name: '화면 설계.png' });
+    expect(image).toHaveAttribute('src', `/api/v1/attachments/${png.id}/preview`);
+    await user.click(within(dialog).getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(preview).toHaveFocus());
+  });
+
+  it('says so when the preview cannot be loaded (deleted meanwhile, access changed) and offers the download', async () => {
+    const png = attachment({ fileName: '화면 설계.png' });
+    const { user } = await openTask({ attachments: [png] });
+
+    await user.click(await within(section()).findByRole('button', { name: '미리보기: 화면 설계.png' }));
+    const dialog = await screen.findByRole('dialog', { name: '화면 설계.png' });
+    within(dialog).getByRole('img').dispatchEvent(new Event('error'));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '미리보기를 불러오지 못했습니다. 첨부가 삭제됐거나 볼 권한이 바뀌었을 수 있습니다.',
+    );
+    expect(within(dialog).getByRole('link', { name: '내려받기' })).toHaveAttribute(
+      'href',
+      `/api/v1/attachments/${png.id}/download`,
+    );
+  });
+
+  it('uploads each picked file with its progress, the CSRF token in the header, and lists it afterwards', async () => {
+    const { api, uploads, user } = await openTask();
+    uploads.hold();
+
+    await user.upload(fileInput(), [file('a.png', 1000), file('b.pdf', 2000, 'application/pdf')]);
+
+    const progressA = await within(section()).findByRole('progressbar', { name: '업로드 진행률: a.png' });
+    expect(within(section()).getByRole('progressbar', { name: '업로드 진행률: b.pdf' })).toBeInTheDocument();
+    expect(within(section()).getAllByText('보내기 시작하는 중…')).toHaveLength(2);
+    await waitFor(() => expect(uploads.requests).toHaveLength(2));
+    uploads.progress(0.4);
+    await waitFor(() => expect(progressA).toHaveAttribute('aria-valuenow', '40'));
+    expect(within(section()).getAllByText('40%')).toHaveLength(2);
+    await uploads.release();
+
+    expect(await screen.findByText("파일을 첨부했습니다: 'a.png'")).toBeInTheDocument();
+    expect(await screen.findByText("파일을 첨부했습니다: 'b.pdf'")).toBeInTheDocument();
+    const table = await within(section()).findByRole('table');
+    expect(within(table).getByRole('link', { name: 'a.png' })).toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: 'b.pdf' })).toBeInTheDocument();
+    expect(within(section()).queryByRole('progressbar')).not.toBeInTheDocument();
+    // The token went in the header (D-012a), the one the server issued.
+    expect(uploads.requests.map((request) => request.headers.get(CSRF_HEADER_NAME))).toEqual([
+      api.lastCsrfToken,
+      api.lastCsrfToken,
+    ]);
+    expect(uploads.requests.map((request) => request.url)).toEqual([
+      `/api/v1/tasks/${TASK_ID}/attachments`,
+      `/api/v1/tasks/${TASK_ID}/attachments`,
+    ]);
+  });
+
+  it('cancels an upload on the way: the request is aborted, it says so and the focus returns to "파일 첨부"', async () => {
+    const { api, uploads, user } = await openTask();
+    uploads.hold();
+
+    await user.upload(fileInput(), file('큰 자료.zip', 5000, 'application/zip'));
+    await user.click(await within(section()).findByRole('button', { name: '업로드 취소: 큰 자료.zip' }));
+
+    expect(await screen.findByText("업로드를 취소했습니다: '큰 자료.zip'")).toBeInTheDocument();
+    expect(uploads.requests[0]?.aborted).toBe(true);
+    expect(within(section()).queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(within(section()).getByRole('button', { name: '파일 첨부' })).toHaveFocus();
+    await uploads.release();
+    expect(api.callsTo('POST', '/tasks/:taskId/attachments')).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      '413 PAYLOAD_TOO_LARGE',
+      'big.pdf',
+      () => problem(413, 'PAYLOAD_TOO_LARGE'),
+      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+    ],
+    [
+      '413 from a proxy (no problem body)',
+      'big.pdf',
+      () => new Response('<html>413</html>', { status: 413, headers: { 'Content-Type': 'text/html' } }),
+      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+    ],
+    [
+      '415 FILE_TYPE_NOT_ALLOWED',
+      'page.html',
+      () => problem(415, 'FILE_TYPE_NOT_ALLOWED'),
+      "'page.html' 파일을 올리지 못했습니다. 허용되지 않는 파일 형식입니다.",
+    ],
+    [
+      '400 empty file',
+      'empty.txt',
+      () => problem(400, 'VALIDATION_FAILED', { fieldErrors: [{ field: 'file', code: 'REQUIRED', message: 'empty' }] }),
+      "'empty.txt' 파일을 올리지 못했습니다. 빈 파일(0바이트)은 올릴 수 없습니다.",
+    ],
+    [
+      '400 unusable name',
+      '‮.txt',
+      () =>
+        problem(400, 'VALIDATION_FAILED', { fieldErrors: [{ field: 'file', code: 'INVALID_VALUE', message: 'name' }] }),
+      "'‮.txt' 파일을 올리지 못했습니다. 파일 이름에 쓸 수 있는 글자가 없습니다.",
+    ],
+    [
+      '422 LIMIT_EXCEEDED',
+      'one-too-many.png',
+      () => problem(422, 'LIMIT_EXCEEDED'),
+      "'one-too-many.png' 파일을 올리지 못했습니다. 업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개입니다.",
+    ],
+  ])('names the file when the server refuses it (%s)', async (_case, name, answer, message) => {
+    const { api, user } = await openTask();
+    api.on('POST', '/tasks/:taskId/attachments', answer);
+
+    await user.upload(fileInput(), file(name, 10, 'text/plain'));
+
+    const alert = await within(section()).findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    await user.click(within(alert).getByRole('button', { name: `안내 닫기: ${name}` }));
+    expect(within(section()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(section()).getByRole('button', { name: '파일 첨부' })).toHaveFocus();
+  });
+
+  it('refuses a file over 20 MB before sending anything, and sends one of exactly 20 MB', async () => {
+    const { uploads, user } = await openTask();
+
+    await user.upload(fileInput(), sized('huge.zip', 20 * MB + 1));
+    expect(await within(section()).findByRole('alert')).toHaveTextContent(
+      "'huge.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+    );
+    expect(uploads.requests).toHaveLength(0);
+
+    await user.upload(fileInput(), sized('exact.zip', 20 * MB));
+    await waitFor(() => expect(uploads.requests).toHaveLength(1));
+  });
+
+  it('sends a lost session (401) to the sign-in screen, like every other request', async () => {
+    const { api, router, user } = await openTask();
+    api.on('POST', '/tasks/:taskId/attachments', problem(401, 'AUTHENTICATION_REQUIRED'));
+    api.on('GET', '/auth/me', problem(401, 'AUTHENTICATION_REQUIRED'));
+
+    await user.upload(fileInput(), file('a.png'));
+
+    expect(await screen.findByRole('heading', { level: 1, name: '로그인' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/login');
+  });
+
+  it('shows a viewer no task upload — files go on their own comments (SCR-15) — but keeps preview and download', async () => {
+    const png = attachment({ fileName: '화면 설계.png', uploadedBy: KIM });
+    await openTask({ role: 'VIEWER', attachments: [png] });
+
+    const table = await within(section()).findByRole('table');
+    expect(within(section()).queryByRole('button', { name: '파일 첨부' })).not.toBeInTheDocument();
+    expect(within(section()).queryByLabelText('첨부할 파일 선택')).not.toBeInTheDocument();
+    expect(section()).toHaveTextContent('열람자는 업무에 파일을 첨부할 수 없습니다. 내가 쓴 댓글에는 첨부할 수 있습니다.');
+    expect(within(table).getByRole('button', { name: '미리보기: 화면 설계.png' })).toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: '화면 설계.png' })).toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: '첨부 삭제: 화면 설계.png' })).not.toBeInTheDocument();
+  });
+
+  it('lets a member delete only their own files and a manager anyone\'s (FR-228)', async () => {
+    const theirs = attachment({ fileName: '김철수 자료.png', uploadedBy: KIM });
+    const mine = attachment({ fileName: '내 자료.png', uploadedBy: ME });
+    await openTask({ role: 'MEMBER', attachments: [theirs, mine] });
+
+    const table = await within(section()).findByRole('table');
+    expect(within(table).queryByRole('button', { name: '첨부 삭제: 김철수 자료.png' })).not.toBeInTheDocument();
+    expect(within(table).getByRole('button', { name: '첨부 삭제: 내 자료.png' })).toBeInTheDocument();
+  });
+
+  it('deletes a file after confirming and moves the focus to the next one', async () => {
+    const first = attachment({ fileName: '첫째.png', uploadedBy: KIM, createdAt: '2026-11-01T03:00:00Z' });
+    const second = attachment({ fileName: '둘째.png', uploadedBy: KIM, createdAt: '2026-11-01T02:00:00Z' });
+    const { api, user } = await openTask({ attachments: [first, second] });
+
+    await user.click(await within(section()).findByRole('button', { name: '첨부 삭제: 첫째.png' }));
+    const dialog = await screen.findByRole('dialog', { name: '첨부 파일 삭제' });
+    expect(dialog).toHaveTextContent("'첫째.png' 파일을 삭제할까요?");
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+
+    expect(await screen.findByText("첨부 파일을 삭제했습니다: '첫째.png'")).toBeInTheDocument();
+    expect(api.callsTo('DELETE', '/attachments/:attachmentId')[0]?.path).toBe(`/attachments/${first.id}`);
+    await waitFor(() => expect(within(section()).queryByRole('link', { name: '첫째.png' })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(section()).getByRole('link', { name: '둘째.png' })).toHaveFocus());
+  });
+
+  it('treats a file deleted meanwhile (404) as gone and reloads the list', async () => {
+    const png = attachment({ fileName: '화면 설계.png', uploadedBy: KIM });
+    const { server, user } = await openTask({ attachments: [png] });
+
+    await user.click(await within(section()).findByRole('button', { name: '첨부 삭제: 화면 설계.png' }));
+    server.attachments = [];
+    await user.click(within(await screen.findByRole('dialog', { name: '첨부 파일 삭제' })).getByRole('button', { name: '삭제' }));
+
+    expect(await screen.findByText("첨부 파일이 이미 없습니다: '화면 설계.png'. 목록을 다시 불러왔습니다.")).toBeInTheDocument();
+    expect(await within(section()).findByText('첨부 파일이 없습니다.')).toBeInTheDocument();
+  });
+
+  it('is read-only on an archived task: no upload, no delete — preview and download stay (FR-229)', async () => {
+    const png = attachment({ fileName: '화면 설계.png', uploadedBy: ME });
+    await openTask({ archived: true, attachments: [png] });
+
+    const table = await within(section()).findByRole('table');
+    expect(within(section()).queryByRole('button', { name: '파일 첨부' })).not.toBeInTheDocument();
+    expect(section()).toHaveTextContent('보관된 업무에는 파일을 올리거나 지울 수 없습니다.');
+    expect(within(table).queryByRole('button', { name: '첨부 삭제: 화면 설계.png' })).not.toBeInTheDocument();
+    expect(within(table).getByRole('button', { name: '미리보기: 화면 설계.png' })).toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: '화면 설계.png' })).toHaveAttribute(
+      'href',
+      `/api/v1/attachments/${png.id}/download`,
+    );
+  });
+
+  it('lets a viewer attach a file to their own comment, not to someone else\'s (D-044)', async () => {
+    const mine = comment({ author: ME, body: '내 의견' });
+    const theirs = comment({ author: KIM, body: '남의 의견', createdAt: '2026-11-01T00:30:00Z' });
+    const { uploads, user } = await openTask({ role: 'VIEWER', comments: [mine, theirs] });
+
+    const panel = screen.getByRole('tabpanel', { name: '댓글' });
+    const other = await within(panel).findByRole('article', { name: /^김철수 님의 댓글/ });
+    expect(within(other).queryByRole('button', { name: '이 댓글에 파일 첨부' })).not.toBeInTheDocument();
+    const own = within(panel).getByRole('article', { name: /^홍길동 님의 댓글/ });
+    await user.upload(fileInput(own), file('스크린샷.png', 500));
+
+    expect(await screen.findByText("파일을 첨부했습니다: '스크린샷.png'")).toBeInTheDocument();
+    expect(uploads.requests[0]?.url).toBe(`/api/v1/comments/${mine.id}/attachments`);
+    const files = await within(panel).findByRole('list', { name: '이 댓글의 첨부 파일' });
+    expect(within(files).getByRole('link', { name: '스크린샷.png' })).toBeInTheDocument();
+    // The section lists it too, marked as a comment's file.
+    expect(await within(section()).findByText('댓글 첨부')).toBeInTheDocument();
+  });
+
+  it('stops offering uploads to a comment that has its 10 files', async () => {
+    const mine = comment({ author: ME, body: '내 의견' });
+    const ten = Array.from({ length: 10 }, (_, index) =>
+      attachment({ fileName: `파일 ${index + 1}.png`, uploadedBy: ME, commentId: mine.id }),
+    );
+    await openTask({ comments: [mine], attachments: ten });
+
+    const own = await screen.findByRole('article', { name: /^홍길동 님의 댓글/ });
+    expect(within(own).queryByRole('button', { name: '이 댓글에 파일 첨부' })).not.toBeInTheDocument();
+    expect(own).toHaveTextContent('댓글 하나의 첨부는 최대 10개입니다.');
+  });
+});
