@@ -16,6 +16,7 @@ import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -446,7 +447,8 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
     /**
      * MANAGER 가 남의 댓글(첨부·답글이 있는)을 지우면: 목록은 계약의 자리 표시(본문 null·첨부 []·작성자는 남음 — 계약 {@code Comment},
      * <b>삭제한 사람은 어디에도 없다</b>), 답글은 그대로, 그 첨부는 누구에게나 미리보기·다운로드·목록에서 무작위 UUID 와 같은 404·없음,
-     * 본문 카나리는 목록·알림·활동 이력 응답·DB·감사 어디에도 없다. 지운 댓글의 첨부 파일명은 활동 이력에 추가·삭제 두 번 남는다 — 계약
+     * 그 첨부의 파일은 커밋 뒤 디스크에서 사라지고 같은 Task 의 다른 첨부 파일은 남는다(P6-S-01 조치 — D-078, P6-FIX-B1 의 연쇄 테스트가
+     * 보지 않는 MANAGER 경로), 본문 카나리는 목록·알림·활동 이력 응답·DB·감사 어디에도 없다. 지운 댓글의 첨부 파일명은 활동 이력에 추가·삭제 두 번 남는다 — 계약
      * {@code TaskActivity} 표("그 시점의 표시용 스냅샷 — `{"attachmentId","fileName"}`")대로라 현재 동작을 고정한다(관찰 — D-046 의 "지운
      * 내용"에 파일명을 넣을지는 Queen 판단). 지운 뒤 수정·첨부·답글은 409 {@code COMMENT_DELETED}, 다시 지우기는 204.
      */
@@ -461,12 +463,20 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
         String fileName = "secret-cmt-" + UUID.randomUUID().toString().substring(0, 8) + ".pdf";
         String comment = CommentApi.createComment(world.member, task, body);
         String attachment = AttachmentApi.uploadToComment(world.member, comment, fileName, Samples.pdf());
+        String onTask = AttachmentApi.uploadToTask(world.member, task, "secret-Task 첨부.txt", Samples.text("t"));
         String replyBody = "남는 답글 " + UUID.randomUUID();
         String reply = CommentApi.reply(world.viewer, task, comment, replyBody);
         assertThat(NotificationApi.notificationsFor(world.spare, task)).as("전제: 담당자가 그 댓글의 알림을 받았다")
                 .extracting(item -> item.get("commentId")).contains(comment);
+        Path commentFile = storedFile(attachment);
+        Path taskFile = storedFile(onTask);
+        assertThat(commentFile).as("전제: 댓글 첨부의 파일이 있다").exists();
 
         CommentApi.delete(world.manager, comment, 0).expectStatus(204);
+
+        // 디스크 — P6-S-01 조치(D-078, P6-FIX-B1): MANAGER 가 남의 댓글을 지운 연쇄에서도 커밋 뒤 그 첨부의 파일만 사라진다
+        assertThat(commentFile).as("지운 댓글 첨부의 파일은 커밋 뒤 사라진다(MANAGER 경로)").doesNotExist();
+        assertThat(taskFile).as("같은 Task 의 다른 첨부 파일은 그대로").exists();
 
         ApiResponse list = world.viewer.browser().get(commentsPath(task) + "?size=100").expectStatus(200);
         Map<String, Object> thread = list.<List<Map<String, Object>>>json("$.items").getFirst();
@@ -641,6 +651,12 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
                  WHERE event_type = 'COMMENT_DELETED' AND JSON_VALUE(details, '$.taskId') = :t
                 """).param("t", task).query(Long.class).single();
         return new Snapshot(comments, attachments, notifications, audits);
+    }
+
+    /** 첨부의 저장 파일 경로(통합 테스트 저장소 — JVM 에 하나). */
+    private Path storedFile(String attachment) {
+        return attachmentStorageRoot().resolve(jdbc.sql("SELECT storage_key FROM attachments WHERE id = :a")
+                .param("a", UUID.fromString(attachment)).query(String.class).single());
     }
 
     /** 지워졌는가 — null 안전(가드를 부숴 204 가 아닌 응답이 와도 단언에서 빨강이 되게 — 예외로 끊기지 않게). */
