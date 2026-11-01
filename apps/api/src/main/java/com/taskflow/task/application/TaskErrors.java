@@ -43,4 +43,28 @@ final class TaskErrors {
     static DomainException participantNotAllowed() {
         return new DomainException(ErrorCode.PARTICIPANT_NOT_ALLOWED, ErrorCode.PARTICIPANT_NOT_ALLOWED.defaultDetail());
     }
+
+    /** 의존성의 선행 Task 가 이 프로젝트에 없다 — 없는 ID 와 다른 프로젝트·워크스페이스의 Task 를 같은 본문으로(존재 은닉, AC-108). */
+    static DomainException notInProject() {
+        return new DomainException(ErrorCode.TASK_NOT_IN_PROJECT, ErrorCode.TASK_NOT_IN_PROJECT.defaultDetail());
+    }
+
+    /** 같은 쌍 — 저장소의 UNIQUE 최후 방어선과 같은 본문. */
+    static DomainException dependencyAlreadyExists() {
+        return new DomainException(ErrorCode.DEPENDENCY_ALREADY_EXISTS, ErrorCode.DEPENDENCY_ALREADY_EXISTS.defaultDetail());
+    }
+
+    /** 자기 참조·순환(자기 참조는 요청만으로 판정되지만 422 — 승인된 예외 E-3, D-049). */
+    static DomainException dependencyCycle() {
+        return new DomainException(ErrorCode.DEPENDENCY_CYCLE, ErrorCode.DEPENDENCY_CYCLE.defaultDetail());
+    }
+
+    static DomainException dependencyLimitExceeded() {
+        return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The task already has the maximum number of dependencies.");
+    }
+
+    /** 의존성이 없거나 경로 Task 의 것이 아니다 — 다른 Task·다른 프로젝트의 의존성 ID 도 없는 ID 와 같은 본문(IDOR 은닉). */
+    static DomainException dependencyNotFound() {
+        return new DomainException(ErrorCode.RESOURCE_NOT_FOUND, "Task dependency was not found.");
+    }
 }

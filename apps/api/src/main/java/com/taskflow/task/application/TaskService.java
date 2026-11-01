@@ -46,8 +46,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Task 생성·수정·보관·복원·참여자 교체 (계약 {@code createTask}·{@code updateTask}·{@code archiveTask}·{@code restoreTask}·
- * {@code replaceTaskParticipants}, D-009·D-014~D-018·D-020·D-027·D-044·D-046·D-049).
+ * Task 생성·수정·상태 변경·일정 변경·보관·복원·참여자 교체 (계약 {@code createTask}·{@code updateTask}·{@code changeTaskStatus}·
+ * {@code changeTaskSchedule}·{@code archiveTask}·{@code restoreTask}·{@code replaceTaskParticipants}, D-009·D-014~D-018·D-020·D-027·
+ * D-044·D-046·D-049·D-064). 상태 변경·일정 변경 전용 API 는 {@link #update} 를 그대로 부른다(같은 규칙·같은 코드 경로).
  *
  * <h2>판정 순서 (README §2.2)</h2>
  * Task 없음·프로젝트를 읽을 수 없음 404(같은 본문) → 역할 403(MEMBER 이상 — VIEWER 불가, D-013a) → 보관된 프로젝트 409
@@ -103,6 +104,19 @@ public class TaskService {
             boolean assigneeSent, UUID assigneeId, Priority priority, boolean startDateSent, LocalDate startDate,
             boolean dueDateSent, LocalDate dueDate, boolean parentSent, UUID parentTaskId,
             List<ValueInput> customFieldValues) {
+
+        /** 상태만 바꾸는 수정 — 계약 {@code changeTaskStatus} 가 {@code updateTask} 의 {@code statusId} 변경과 같은 경로를 타게. */
+        public static TaskChange status(long version, UUID statusId) {
+            Objects.requireNonNull(statusId, "statusId");
+            return new TaskChange(version, null, false, null, statusId, false, null, null, false, null, false, null,
+                    false, null, null);
+        }
+
+        /** 일정만 바꾸는 수정 — 두 날짜를 모두 "보냄"(null = 비움, 계약 {@code changeTaskSchedule}). */
+        public static TaskChange schedule(long version, LocalDate startDate, LocalDate dueDate) {
+            return new TaskChange(version, null, false, null, null, false, null, null, true, startDate, true, dueDate,
+                    false, null, null);
+        }
     }
 
     private final TaskRepository tasks;
@@ -250,6 +264,31 @@ public class TaskService {
         }
         recordUpdates(current, next, fieldChanges, actorId, now);
         return assembler.detail(actorId, taskId);
+    }
+
+    /**
+     * 상태 변경 — 계약 {@code changeTaskStatus}(칸반 이동). {@link #update} 의 {@code statusId} 변경을 <b>그대로</b> 부른다(같은 규칙·같은
+     * 코드 경로 — D-061·D-064): 판정 순서 404 → 403 → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → 409
+     * {@code VERSION_CONFLICT} → 422 {@code INVALID_STATUS}(없음·다른 프로젝트·보관됨 — 상태 행 공유 잠금으로 상태 보관과 직렬화) → 422
+     * {@code TRANSITION_NOT_ALLOWED}({@code TransitionPolicy.assertAllowed} — 출발 상태는 잠근 뒤 {@code version} 을 다시 본 판의 상태).
+     * 잠금 순서 프로젝트 행 공유 → 상태 행 공유 → Task 행. DONE 으로 들어가면 {@code completedAt}, 나오면 null, 활동 이력
+     * {@code UPDATED}/{@code STATUS}. 같은 상태면 변경 없이 200({@code version} 유지 — D-055).
+     */
+    @Transactional
+    public TaskDetailView changeStatus(UUID actorId, UUID taskId, long version, UUID statusId) {
+        return update(actorId, taskId, TaskChange.status(version, statusId));
+    }
+
+    /**
+     * 일정 변경 — 계약 {@code changeTaskSchedule}(간트 이동·크기 조절). {@link #update} 의 일정 변경을 그대로 부른다: 두 날짜를 모두 받고
+     * ({@code null} = 비움) 변경 후 값으로 {@code startDate ≤ dueDate}(422 {@code INVALID_SCHEDULE}), 날짜 범위(D-063)는 요청 단계에서
+     * 이미 걸렀다. 의존성과 어긋나는 일정은 막지 않는다(D-022 — 경고는 타임라인·의존성 목록에). 활동 이력 {@code UPDATED}/
+     * {@code START_DATE}·{@code DUE_DATE}, 같은 값이면 변경 없이 200.
+     */
+    @Transactional
+    public TaskDetailView changeSchedule(UUID actorId, UUID taskId, long version, LocalDate startDate,
+            LocalDate dueDate) {
+        return update(actorId, taskId, TaskChange.schedule(version, startDate, dueDate));
     }
 
     // ── 보관·복원 ──────────────────────────────────────────────────────────────────

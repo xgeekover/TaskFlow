@@ -3,6 +3,7 @@ package com.taskflow.task.presentation.rest;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.taskflow.shared.presentation.rest.validation.NotBlankText;
+import com.taskflow.task.domain.DependencyType;
 import com.taskflow.task.domain.Priority;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -323,6 +324,85 @@ final class TaskRequests {
 
     /** 계약 {@code VersionRequest} — 보관·복원(D-009). */
     record VersionRequest(@NotNull @Min(0) Long version) {
+    }
+
+    /** 계약 {@code ChangeTaskStatusRequest} — 둘 다 필수, null 불가(누락·null → 400 {@code REQUIRED}). */
+    record ChangeTaskStatusRequest(@NotNull @Min(0) Long version, @NotNull UUID statusId) {
+    }
+
+    /**
+     * 계약 {@code ChangeTaskScheduleRequest} — 세 속성 모두 필수이고 두 날짜는 nullable({@code null} = 비움). 날짜를 <b>보내지 않으면</b>
+     * 400 {@code REQUIRED}(그 속성 경로) — 보냈는지는 setter 가 부른 값 상자({@link Sent})로 가린다(누락이면 상자가 없다). 날짜 형식·범위
+     * 는 전역 엄격 역직렬화기가 본다(D-063 — 1000-01-01 ~ 9999-12-31, {@code INVALID_FORMAT}·{@code OUT_OF_RANGE}).
+     */
+    static final class ChangeTaskScheduleRequest {
+
+        @NotNull
+        @Min(0)
+        private Long version;
+
+        @NotNull
+        private Sent<LocalDate> startDate;
+
+        @NotNull
+        private Sent<LocalDate> dueDate;
+
+        public void setVersion(Long version) {
+            this.version = version;
+        }
+
+        public void setStartDate(LocalDate startDate) {
+            this.startDate = new Sent<>(startDate);
+        }
+
+        public void setDueDate(LocalDate dueDate) {
+            this.dueDate = new Sent<>(dueDate);
+        }
+
+        long version() {
+            return version;
+        }
+
+        LocalDate startDate() {
+            return startDate.value();
+        }
+
+        LocalDate dueDate() {
+            return dueDate.value();
+        }
+    }
+
+    /**
+     * 계약 {@code AddTaskDependencyRequest} — {@code predecessorTaskId} 필수, {@code type} 은 생략하면 {@code FINISH_TO_START}(nullable
+     * 이 아니라 명시적 null 은 400). {@code version} 은 받지 않는다(증분 연산 — README §5, 보내면 {@code UNKNOWN_FIELD}).
+     */
+    static final class AddTaskDependencyRequest {
+
+        @NotNull
+        private UUID predecessorTaskId;
+
+        private DependencyType type;
+
+        public void setPredecessorTaskId(UUID predecessorTaskId) {
+            this.predecessorTaskId = predecessorTaskId;
+        }
+
+        @JsonSetter(nulls = Nulls.FAIL)
+        public void setType(DependencyType type) {
+            this.type = type;
+        }
+
+        UUID predecessorTaskId() {
+            return predecessorTaskId;
+        }
+
+        DependencyType type() {
+            return type == null ? DependencyType.DEFAULT : type;
+        }
+    }
+
+    /** 보낸 값 상자 — 요청 본문에 속성이 있었다는 표시(값은 null 일 수 있다). */
+    record Sent<T>(T value) {
     }
 
     /**

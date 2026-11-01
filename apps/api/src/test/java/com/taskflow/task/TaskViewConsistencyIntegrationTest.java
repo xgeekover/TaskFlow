@@ -1,0 +1,194 @@
+package com.taskflow.task;
+
+import static com.taskflow.support.api.TaskApi.boardPath;
+import static com.taskflow.support.api.TaskApi.createSubtask;
+import static com.taskflow.support.api.TaskApi.createTask;
+import static com.taskflow.support.api.TaskApi.dependency;
+import static com.taskflow.support.api.TaskApi.tasksPath;
+import static com.taskflow.support.api.TaskApi.timelinePath;
+import static com.taskflow.support.api.WorkflowApi.createStatus;
+import static com.taskflow.support.api.WorkflowApi.statusId;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.ProjectWorld;
+import com.taskflow.support.api.TaskApi;
+import com.taskflow.support.api.TestApi;
+import com.taskflow.support.api.TestApi.RegisteredUser;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.assertj.core.api.SoftAssertions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 리스트·칸반·간트 간 데이터 일관성 (Phase 5 게이트 — 원본 §11, 테스트 전략 §13.6 "뷰 일관성"·TS-12, CLAUDE.md §2 "같은 Task 를 다르게
+ * 보여 줄 뿐"). 같은 시드·같은 필터에서 {@code listTasks}(전 페이지)의 비보관 Task = {@code getBoard} 열의 합집합 = {@code getTimeline}
+ * 항목(일정 없는 Task 포함)이고, Task 마다 요약({@code TaskSummary} — 상태·날짜·담당자·지연 표시까지)이 셋에서 같다. 보관된 Task 는 셋 다
+ * 빠진다. 보드 카드는 자기 상태의 열에만 있고 열 개수의 합 = 리스트의 {@code totalElements}.
+ *
+ * <p>마일스톤 필터는 P5-T02 배선 전이라 셋 다 빈 결과(D-057) — 배선 단계에서 이 테스트에 실제 연결 사례를 더한다(D-064).
+ */
+@Tag("TS-12")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class TaskViewConsistencyIntegrationTest extends IntegrationTest {
+
+    @Autowired
+    MockMvc mockMvc;
+
+    private ProjectWorld world;
+    private final Set<String> archived = new LinkedHashSet<>();
+
+    /**
+     * 시드(읽기 전용 — DI-2): 상태 5(시드 4 + "검토"), 최상위 24 · 하위 4, 우선순위 5종 × 담당자 3종(pmember1·manager1·없음), 날짜는
+     * 있음·시작일만·마감일만·없음이 섞이고, 지난 마감(지연)도 있다. 보관 4(하위를 가진 부모 → 하위 연쇄 1 포함, 따로 보관한 하위 1). 상태·
+     * 일정은 일부를 Phase 5 전용 API({@code changeTaskStatus}·{@code changeTaskSchedule})로 바꿨고 의존성도 몇 개 있다.
+     */
+    @BeforeAll
+    void seed() {
+        world = ProjectWorld.create(new TestApi(mockMvc), "viewsame");
+        RegisteredUser actor = world.pmember1();
+        String review = createStatus(world.manager1(), world.p1(), "IN_PROGRESS", "검토");
+        List<String> statuses = List.of(statusId(world.manager1(), world.p1(), "To Do"),
+                statusId(world.manager1(), world.p1(), "In Progress"), statusId(world.manager1(), world.p1(), "Done"),
+                statusId(world.manager1(), world.p1(), "Cancelled"), review);
+        List<String> priorities = List.of("NONE", "LOW", "MEDIUM", "HIGH", "URGENT");
+        List<String> assignees = List.of(actor.id().toString(), world.manager1().id().toString());
+        List<String> titles = List.of("보고서", "회의", "Report", "점검");
+        List<String> top = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            Map<String, Object> fields = new HashMap<>();
+            fields.put("statusId", statuses.get(i % statuses.size()));
+            fields.put("priority", priorities.get(i % priorities.size()));
+            if (i % 3 != 2) {
+                fields.put("assigneeId", assignees.get(i % 3));
+            }
+            switch (i % 4) {
+                case 0 -> {
+                    fields.put("startDate", "2026-10-%02d".formatted(10 + i));
+                    fields.put("dueDate", "2026-11-%02d".formatted(1 + i));
+                }
+                case 1 -> fields.put("startDate", "2026-10-%02d".formatted(1 + i));
+                case 2 -> fields.put("dueDate", i < 12 ? "2026-01-15" : "2099-06-15");
+                default -> {
+                }
+            }
+            top.add(createTask(actor, world.p1(), titles.get(i % titles.size()) + " " + i, fields).json("$.id"));
+        }
+        List<String> children = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            children.add(createSubtask(actor, world.p1(), top.get(i), "하위 보고서 " + i));
+        }
+        TaskApi.changeStatus(actor, children.get(1), statuses.get(1)).expectStatus(200);
+        TaskApi.changeSchedule(actor, children.get(2), "2026-10-20", "2026-10-25").expectStatus(200);
+        TaskApi.changeStatus(actor, top.get(5), statuses.get(2)).expectStatus(200);
+        TaskApi.changeSchedule(actor, top.get(6), null, "2026-12-01").expectStatus(200);
+        dependency(actor, top.get(0), top.get(4));
+        dependency(actor, top.get(4), top.get(8));
+        dependency(actor, top.get(1), children.get(1));
+
+        TaskApi.archive(actor, top.get(3)).expectStatus(200); // 하위 children[3] 이 함께 보관된다
+        TaskApi.archive(actor, top.get(10)).expectStatus(200);
+        TaskApi.archive(actor, children.get(0)).expectStatus(200);
+        archived.addAll(List.of(top.get(3), children.get(3), top.get(10), children.get(0)));
+    }
+
+    /** 같은 필터면 세 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤. */
+    @Test
+    void theListTheBoardAndTheTimelineShowTheSameTasks() {
+        String pm = world.pmember1().id().toString();
+        String mgr = world.manager1().id().toString();
+        SoftAssertions softly = new SoftAssertions();
+        for (String query : List.of("", "assigneeId=" + pm, "unassigned=true", "assigneeId=" + pm + "&unassigned=true",
+                "assigneeId=" + pm + "&assigneeId=" + mgr, "priority=HIGH&priority=URGENT", "q=보고서", "q=report",
+                "assigneeId=" + mgr + "&priority=LOW", "unassigned=true&q=점검", "milestoneId=" + UUID.randomUUID())) {
+            Map<String, Map<String, Object>> list = listAllPages(query);
+            Map<String, Map<String, Object>> board = boardCards(query, softly);
+            Map<String, Map<String, Object>> timeline = timelineTasks(query);
+
+            softly.assertThat(board.keySet()).as("[%s] 보드 = 리스트", query).isEqualTo(list.keySet());
+            softly.assertThat(timeline.keySet()).as("[%s] 타임라인 = 리스트", query).isEqualTo(list.keySet());
+            softly.assertThat(list.keySet()).as("[%s] 보관 Task 제외", query).doesNotContainAnyElementsOf(archived);
+            for (String id : list.keySet()) {
+                softly.assertThat(board.get(id)).as("[%s] %s 의 보드 카드 = 리스트 요약", query, id).isEqualTo(list.get(id));
+                softly.assertThat(timeline.get(id)).as("[%s] %s 의 타임라인 막대 = 리스트 요약", query, id)
+                        .isEqualTo(list.get(id));
+            }
+        }
+        softly.assertAll();
+    }
+
+    /** 기준선: 필터 없음의 집합은 보관되지 않은 Task 전부(최상위 22 + 하위 2)이고, 보관된 것은 리스트 {@code archived=true} 에만 있다. */
+    @Test
+    void archivedTasksAppearOnlyInTheArchivedList() {
+        assertThat(listAllPages("")).hasSize(24);
+        assertThat(listAllPages("archived=true").keySet()).containsExactlyInAnyOrderElementsOf(archived);
+        assertThat(timelineTasks("").keySet()).doesNotContainAnyElementsOf(archived);
+    }
+
+    // ── 세 뷰 읽기 ─────────────────────────────────────────────────────────────────
+
+    /** 리스트 전 페이지(size 7 — 페이지 경계를 여러 번 넘긴다) → id → 요약({@code TaskListItem} 에서 필드 값을 뺀 {@code TaskSummary}). */
+    private Map<String, Map<String, Object>> listAllPages(String query) {
+        Map<String, Map<String, Object>> tasks = new LinkedHashMap<>();
+        RegisteredUser viewer = world.viewer1();
+        for (int page = 0; ; page++) {
+            ApiResponse response = viewer.browser().get(tasksPath(world.p1()) + "?size=7&page=" + page + "&" + query)
+                    .expectStatus(200);
+            List<Map<String, Object>> items = response.json("$.items");
+            for (Map<String, Object> item : items) {
+                Map<String, Object> summary = new LinkedHashMap<>(item);
+                summary.remove("customFieldValues");
+                assertThat(tasks.put((String) item.get("id"), summary)).as("페이지 사이 중복 없음").isNull();
+            }
+            if (page + 1 >= response.<Integer>json("$.totalPages")) {
+                assertThat(tasks).hasSize(response.<Integer>json("$.totalElements"));
+                return tasks;
+            }
+        }
+    }
+
+    /** 보드 카드 — 카드는 자기 상태의 열에만, 열 개수 = 카드 수(잘리지 않음), 중복 없음. */
+    private Map<String, Map<String, Object>> boardCards(String query, SoftAssertions softly) {
+        ApiResponse board = world.viewer1().browser().get(boardPath(world.p1()) + "?" + query).expectStatus(200);
+        softly.assertThat(board.<Boolean>json("$.truncated")).isFalse();
+        Map<String, Map<String, Object>> cards = new LinkedHashMap<>();
+        List<Map<String, Object>> columns = board.json("$.columns");
+        for (Map<String, Object> column : columns) {
+            String statusId = (String) ((Map<?, ?>) column.get("status")).get("id");
+            List<Map<String, Object>> tasks = castList(column.get("tasks"));
+            softly.assertThat(column.get("taskCount")).as("[%s] 열 %s 의 개수", query, statusId).isEqualTo(tasks.size());
+            for (Map<String, Object> card : tasks) {
+                softly.assertThat(card.get("statusId")).as("[%s] 카드는 자기 상태의 열에", query).isEqualTo(statusId);
+                softly.assertThat(cards.put((String) card.get("id"), card)).as("[%s] 카드 중복 없음", query).isNull();
+            }
+        }
+        return cards;
+    }
+
+    private Map<String, Map<String, Object>> timelineTasks(String query) {
+        ApiResponse timeline = world.viewer1().browser().get(timelinePath(world.p1()) + "?" + query).expectStatus(200);
+        assertThat(timeline.<Boolean>json("$.truncated")).isFalse();
+        Map<String, Map<String, Object>> tasks = new LinkedHashMap<>();
+        for (Map<String, Object> task : timeline.<List<Map<String, Object>>>json("$.tasks")) {
+            assertThat(tasks.put((String) task.get("id"), task)).as("타임라인 중복 없음").isNull();
+        }
+        return tasks;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> castList(Object value) {
+        return (List<Map<String, Object>>) value;
+    }
+}

@@ -65,13 +65,31 @@ public class TaskActivityRecorder {
 
     /**
      * {@code UPDATED} + {@code CUSTOM_FIELD} 한 건 — 스냅샷({@code {"fieldKey","name","fieldType","value","display"}} 또는 null)은
-     * customfield 가 만든다({@code CustomFieldValueService.ValueChange}). Phase 3 에서는 바뀌는 값이 없어 불리지 않는다.
+     * customfield 가 만든다({@code CustomFieldValueService.ValueChange}).
      */
     public void customFieldUpdated(Task task, UUID customFieldId, Object oldValue, Object newValue, UUID actorId,
             TaskActivityCause cause, Instant at) {
         Objects.requireNonNull(customFieldId, "customFieldId");
         activities.insert(new TaskActivity(idGenerator.newId(), task.projectId(), task.id(), actorId,
                 TaskActivityType.UPDATED, TaskActivityField.CUSTOM_FIELD, customFieldId, cause, oldValue, newValue, at));
+    }
+
+    /**
+     * {@code DEPENDENCY_ADDED} 한 건 — new 에 {@code {"dependencyId","role","task":{"id","title"}}}(old 는 null). {@code role} 은 <b>상대
+     * Task</b> 의 역할이다(계약 {@code TaskActivity} 표): 후행 Task 의 이력이면 상대 = 선행 → {@code PREDECESSOR}. 의존성 추가는 두 Task
+     * 모두에 한 건씩 남긴다(D-064 — Task 행은 바꾸지 않는다). 원인은 항상 {@code USER}.
+     */
+    public void dependencyAdded(UUID projectId, UUID taskId, UUID dependencyId, DependencyRole counterpartRole,
+            UUID counterpartId, String counterpartTitle, UUID actorId, Instant at) {
+        record(projectId, taskId, actorId, TaskActivityType.DEPENDENCY_ADDED, null, TaskActivityCause.USER, null,
+                dependency(dependencyId, counterpartRole, counterpartId, counterpartTitle), at);
+    }
+
+    /** {@code DEPENDENCY_REMOVED} 한 건 — old 에 {@link #dependencyAdded} 와 같은 형식(new 는 null). */
+    public void dependencyRemoved(UUID projectId, UUID taskId, UUID dependencyId, DependencyRole counterpartRole,
+            UUID counterpartId, String counterpartTitle, UUID actorId, Instant at) {
+        record(projectId, taskId, actorId, TaskActivityType.DEPENDENCY_REMOVED, null, TaskActivityCause.USER,
+                dependency(dependencyId, counterpartRole, counterpartId, counterpartTitle), null, at);
     }
 
     private void record(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
@@ -127,5 +145,24 @@ public class TaskActivityRecorder {
     /** {@code PRIORITY}: {@code Priority} 문자열. */
     public static String priority(Priority priority) {
         return priority.name();
+    }
+
+    /** {@code DEPENDENCY_ADDED}·{@code DEPENDENCY_REMOVED}: {@code {"dependencyId","role","task":{"id","title"}}}. */
+    public static Map<String, Object> dependency(UUID dependencyId, DependencyRole counterpartRole, UUID counterpartId,
+            String counterpartTitle) {
+        Map<String, Object> task = new LinkedHashMap<>();
+        task.put("id", counterpartId.toString());
+        task.put("title", counterpartTitle);
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("dependencyId", dependencyId.toString());
+        value.put("role", counterpartRole.name());
+        value.put("task", task);
+        return value;
+    }
+
+    /** 의존성 이력 payload 의 {@code role} — 상대 Task 가 선행인가 후행인가(계약 {@code TaskActivity} 표). */
+    public enum DependencyRole {
+        PREDECESSOR,
+        SUCCESSOR
     }
 }

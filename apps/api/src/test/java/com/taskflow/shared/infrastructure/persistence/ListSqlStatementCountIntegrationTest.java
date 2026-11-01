@@ -44,7 +44,9 @@ import org.springframework.test.web.servlet.MockMvc;
  *
  * <p>페이지가 있는 목록({@code listProjects}·{@code listTasks}·{@code listWorkspaceMembers})은 101건 이상인 같은 범위를
  * {@code size=20}·{@code size=100} 으로, 페이지 없는 목록({@code listProjectMembers}·{@code listTeams}·{@code listTeamMembers})은 20건·
- * 100건인 두 범위로 잰다. 픽스처는 공개 API 로 만든다(DI-4 — 사용자 101명·팀 120개·프로젝트 100개·Task 110개, 클래스당 한 번).
+ * 100건인 두 범위로 잰다. 보드·타임라인({@code getBoard}·{@code getTimeline} — 페이지 없는 구조화 응답, P5-T01)은 Task 20개인 "프로젝트 20"
+ * 과 "프로젝트 100" 을 같은 검색어({@code q=crowd-task-0} — 각각 20·100건)로 잰다(카드·막대마다 담당자·상태·부모·하위 수, 타임라인은
+ * 의존성 간선·경고까지). 픽스처는 공개 API 로 만든다(DI-4 — 사용자 101명·팀 120개·프로젝트 100개·Task 130개·의존성 36개, 클래스당 한 번).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("NFR-124")
@@ -112,7 +114,14 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 TaskApi.createTask(owner, project, "집계용 Task");
             }
         }
-        createTasks(people);
+        List<String> bigTopLevel = createTasks(people);
+        List<String> smallTopLevel = createSmallProjectTasks(people);
+        for (int i = 0; i < 30; i++) {
+            TaskApi.dependency(lead, bigTopLevel.get(i), bigTopLevel.get(i + 1));
+        }
+        for (int i = 0; i < 6; i++) {
+            TaskApi.dependency(lead, smallTopLevel.get(i), smallTopLevel.get(i + 1));
+        }
     }
 
     @Test
@@ -156,17 +165,42 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
         assertConstant("listWorkspaceMembers", owner, path + FEW, path + MANY);
     }
 
+    /** 보드 — 카드(열의 합) 20·100. 기본 정렬, 그리고 필터 2종 + 정렬 2키. 열·전환 규칙 조회는 요청마다 일정하다. */
+    @Test
+    void getBoard() throws Exception {
+        String query = "/board?q=crowd-task-0";
+        assertConstant("getBoard (기본 정렬)", lead, projectPath(smallProject) + query, projectPath(bigProject) + query,
+                "$.columns[*].tasks[*]");
+        String filtered = query + "&priority=HIGH&priority=LOW&unassigned=false&sort=dueDate,asc&sort=title,desc";
+        assertConstant("getBoard (필터 + 정렬 2키)", lead, projectPath(smallProject) + filtered,
+                projectPath(bigProject) + filtered, "$.columns[*].tasks[*]");
+    }
+
+    /** 타임라인 — 막대 20·100, 의존성 간선(6·30)과 경고는 한 번 읽은 간선으로 메모리에서 거른다. */
+    @Test
+    void getTimeline() throws Exception {
+        String query = "/timeline?q=crowd-task-0";
+        assertConstant("getTimeline (간선·경고)", lead, projectPath(smallProject) + query, projectPath(bigProject) + query,
+                "$.tasks[*]");
+    }
+
     // ── 측정 ───────────────────────────────────────────────────────────────────────
 
     /** 결과 20행·100행 요청이 같은 수의 SQL(세션 저장소 문장 제외)을 실행한다 — 다르면 문장별 실행 횟수를 보여 준다. */
     private void assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath)
             throws Exception {
+        assertConstant(operation, viewer, fewPath, manyPath, "$.items");
+    }
+
+    /** @param rowsPath 응답에서 "행"을 고르는 JsonPath(목록은 {@code $.items}, 보드는 열의 카드, 타임라인은 막대) */
+    private void assertConstant(String operation, RegisteredUser viewer, String fewPath, String manyPath,
+            String rowsPath) throws Exception {
         viewer.browser().get(fewPath).expectStatus(200);
         viewer.browser().get(manyPath).expectStatus(200);
         Measured<ApiResponse> few = SqlStatementCounter.measure(() -> viewer.browser().get(fewPath));
         Measured<ApiResponse> many = SqlStatementCounter.measure(() -> viewer.browser().get(manyPath));
-        assertThat(few.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 20행").hasSize(FEW);
-        assertThat(many.result().expectStatus(200).<List<Object>>json("$.items")).as("전제: 100행").hasSize(MANY);
+        assertThat(few.result().expectStatus(200).<List<Object>>json(rowsPath)).as("전제: 20행").hasSize(FEW);
+        assertThat(many.result().expectStatus(200).<List<Object>>json(rowsPath)).as("전제: 100행").hasSize(MANY);
         List<String> fewQueries = withoutSessionStore(few.statements());
         List<String> manyQueries = withoutSessionStore(many.statements());
         System.out.printf("E-19 %-36s 20행 %d문장(+세션 %d) · 100행 %d문장(+세션 %d) | 100행 순서: %s%n", operation,
@@ -189,8 +223,15 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 Map.of("teamId", team, "role", "MEMBER")).expectStatus(200);
     }
 
-    /** 프로젝트 100 의 Task 110개 — 담당자·참여자 둘·상태(시작 전/진행 중)·우선순위(HIGH/LOW)·마감일(열에 하나는 없음)·하위 10. */
-    private void createTasks(List<RegisteredUser> people) {
+    private static String projectPath(String projectId) {
+        return "/api/v1/projects/" + projectId;
+    }
+
+    /**
+     * 프로젝트 100 의 Task 110개 — 담당자·참여자 둘·상태(시작 전/진행 중)·우선순위(HIGH/LOW)·마감일(열에 하나는 없음)·하위 10. 최상위
+     * 100개의 ID 를 생성 순으로 돌려준다.
+     */
+    private List<String> createTasks(List<RegisteredUser> people) {
         Map<String, UUID> statuses = new LinkedHashMap<>();
         jdbc.sql("SELECT id, category FROM workflow_statuses WHERE project_id = :p AND archived_at IS NULL ORDER BY position")
                 .param("p", UUID.fromString(bigProject))
@@ -216,5 +257,39 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 topLevel.add(id);
             }
         }
+        return topLevel;
+    }
+
+    /**
+     * 프로젝트 20 의 Task 20개(보드·타임라인 E-19 의 "20행") — 제목 {@code crowd-task-000~019}, 프로젝트 100 과 같은 모양(담당자·참여자·
+     * 상태 둘·우선순위 HIGH/LOW·마감일·일부 시작일)에 하위 4개(부모 = 처음 넷). 최상위 16개의 ID 를 생성 순으로 돌려준다.
+     */
+    private List<String> createSmallProjectTasks(List<RegisteredUser> people) {
+        Map<String, UUID> statuses = new LinkedHashMap<>();
+        jdbc.sql("SELECT id, category FROM workflow_statuses WHERE project_id = :p AND archived_at IS NULL ORDER BY position")
+                .param("p", UUID.fromString(smallProject))
+                .query((rs, rowNum) -> Map.entry(rs.getString("category"), JdbcValues.getUuid(rs, "id")))
+                .list()
+                .forEach(status -> statuses.putIfAbsent(status.getKey(), status.getValue()));
+        List<String> topLevel = new ArrayList<>();
+        for (int i = 0; i < FEW; i++) {
+            Map<String, Object> fields = new LinkedHashMap<>();
+            fields.put("assigneeId", people.get(i % FEW).id().toString());
+            fields.put("participantIds", List.of(people.get((i + 1) % FEW).id().toString()));
+            fields.put("priority", i % 2 == 0 ? "HIGH" : "LOW");
+            fields.put("statusId", statuses.get(i % 2 == 0 ? "NOT_STARTED" : "IN_PROGRESS").toString());
+            fields.put("dueDate", LocalDate.of(2026, 11, 10).plusDays(i).toString());
+            if (i % 3 == 0) {
+                fields.put("startDate", LocalDate.of(2026, 11, 1).plusDays(i % 9).toString());
+            }
+            if (i >= 16) {
+                fields.put("parentTaskId", topLevel.get(i - 16));
+            }
+            String id = TaskApi.createTask(lead, smallProject, "crowd-task-%03d".formatted(i), fields).json("$.id");
+            if (i < 16) {
+                topLevel.add(id);
+            }
+        }
+        return topLevel;
     }
 }

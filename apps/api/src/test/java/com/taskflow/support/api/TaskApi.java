@@ -8,8 +8,8 @@ import java.util.UUID;
 import org.springframework.http.HttpMethod;
 
 /**
- * Task 오퍼레이션을 <b>실제 API 로</b> 부르는 테스트 단계(P3-T02) — 응답은 {@link Client} 가 계약으로 검증한다. 성공을 기대하는
- * 단계만 상태를 단언하고, 오류를 보려는 테스트는 {@code browser()} 로 직접 부른다.
+ * Task 오퍼레이션을 <b>실제 API 로</b> 부르는 테스트 단계(P3-T02, Phase 5 의 상태·일정 변경·보드·타임라인·의존성은 P5-T01) — 응답은
+ * {@link Client} 가 계약으로 검증한다. 성공을 기대하는 단계만 상태를 단언하고, 오류를 보려는 테스트는 {@code browser()} 로 직접 부른다.
  */
 public final class TaskApi {
 
@@ -78,5 +78,67 @@ public final class TaskApi {
     /** {@code PUT /tasks/{taskId}/participants} — 본문 그대로. */
     public static ApiResponse put(RegisteredUser actor, String taskId, Object body) {
         return actor.browser().perform(HttpMethod.PUT, taskPath(taskId) + "/participants", body);
+    }
+
+    // ── Phase 5 — 상태·일정 변경, 보드·타임라인, 의존성 (P5-T01) ─────────────────────────────
+
+    public static String statusPath(String taskId) {
+        return taskPath(taskId) + "/status";
+    }
+
+    public static String schedulePath(String taskId) {
+        return taskPath(taskId) + "/schedule";
+    }
+
+    public static String boardPath(String projectId) {
+        return "/api/v1/projects/" + projectId + "/board";
+    }
+
+    public static String timelinePath(String projectId) {
+        return "/api/v1/projects/" + projectId + "/timeline";
+    }
+
+    public static String dependenciesPath(String taskId) {
+        return taskPath(taskId) + "/dependencies";
+    }
+
+    public static String dependencyPath(String taskId, String dependencyId) {
+        return dependenciesPath(taskId) + "/" + dependencyId;
+    }
+
+    /** 최신 version 과 함께 상태 변경(응답은 단언하지 않는다). */
+    public static ApiResponse changeStatus(RegisteredUser actor, String taskId, String statusId) {
+        return actor.browser().patch(statusPath(taskId), Map.of("version", version(actor, taskId), "statusId", statusId));
+    }
+
+    /** 최신 version 과 함께 일정 변경(날짜는 {@code null} 가능 — 응답은 단언하지 않는다). */
+    public static ApiResponse changeSchedule(RegisteredUser actor, String taskId, String startDate, String dueDate) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("version", version(actor, taskId));
+        body.put("startDate", startDate);
+        body.put("dueDate", dueDate);
+        return actor.browser().patch(schedulePath(taskId), body);
+    }
+
+    /** 선행 → 후행(경로) 의존성 추가 요청(응답은 단언하지 않는다). */
+    public static ApiResponse addDependency(RegisteredUser actor, String successorId, String predecessorId) {
+        return actor.browser().post(dependenciesPath(successorId), Map.of("predecessorTaskId", predecessorId));
+    }
+
+    /** 선행 → 후행 의존성을 만들고 ID 를 돌려준다(201 단언). */
+    public static String dependency(RegisteredUser actor, String predecessorId, String successorId) {
+        return addDependency(actor, successorId, predecessorId).expectStatus(201).json("$.id");
+    }
+
+    public static ApiResponse dependencies(RegisteredUser viewer, String taskId) {
+        return viewer.browser().get(dependenciesPath(taskId)).expectStatus(200);
+    }
+
+    public static ApiResponse board(RegisteredUser viewer, String projectId) {
+        return viewer.browser().get(boardPath(projectId)).expectStatus(200);
+    }
+
+    public static ApiResponse timeline(RegisteredUser viewer, String projectId) {
+        return viewer.browser().get(timelinePath(projectId)).expectStatus(200);
     }
 }

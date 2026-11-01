@@ -4,7 +4,6 @@ import com.taskflow.project.application.spi.ProjectTaskCounts;
 import com.taskflow.shared.application.PageResult;
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.shared.infrastructure.persistence.JdbcValues;
-import com.taskflow.task.application.TaskViews.TaskPageQuery;
 import com.taskflow.task.application.TaskViews.TaskSort;
 import com.taskflow.task.application.port.TaskQueryRepository;
 import com.taskflow.task.domain.Priority;
@@ -24,13 +23,13 @@ import org.springframework.stereotype.Repository;
 
 /**
  * Task 표현·집계 JDBC 어댑터 — 표시에 필요한 프로젝트 이름·상태 이름·사용자 이름을 한 SQL 로 함께 읽는다(N+1 없음). 하위 모듈
- * 테이블({@code projects}·{@code workflow_statuses}·{@code users})은 읽기 전용 조인만 한다(overview §3.4 R1).
+ * 테이블({@code projects}·{@code workflow_statuses}·{@code users})은 읽기 전용 조인만 한다(overview §3.4 R1). 마일스톤 테이블은 읽지
+ * 않는다(상위 모듈 — 마일스톤 필터는 {@link TaskScope#onlyTaskIds()} 로 온다, D-064).
  *
- * <h2>목록 (계약 {@code listTasks}, 스키마 명세 §3 Q2·Q3·Q3b·Q12)</h2>
- * 접근 판정은 서비스가 먼저 했고(프로젝트 범위), 여기서는 {@code t.project_id = ?} 로 그 프로젝트만 본다. 필터는 모두 SQL 의 WHERE
- * — 값은 바인딩하고 정렬 열은 허용 목록의 열만 문자열로 들어간다(사용자 입력 없음). 기본 정렬 {@code createdAt,desc → id desc} 는
- * {@code ix_tasks__project_id_archived_at_created_at} 이 받친다(D-051). {@code q} 는 제목 콜레이션(uca1400_ai_ci — 대소문자·악센트
- * 무시) LIKE 이고 {@code \ % _} 를 이스케이프한다(스키마 명세 §5).
+ * <h2>목록·보드·타임라인 (계약 {@code listTasks}·{@code getBoard}·{@code getTimeline}, 스키마 명세 §3 Q2·Q3·Q3b·Q12)</h2>
+ * 접근 판정은 서비스가 먼저 했고, 조건은 셋 다 {@link TaskFilterSql} 하나로 만든다(같은 필터 = 같은 SQL — 뷰 간 일관성). 정렬 열은
+ * 허용 목록의 열만 문자열로 들어간다(사용자 입력 없음). 리스트 기본 정렬 {@code createdAt,desc → id desc} 는
+ * {@code ix_tasks__project_id_archived_at_created_at} 이 받친다(D-051). 보드·타임라인은 응답 상한(2,000 — D-011)만큼만 읽는다.
  */
 @Repository
 public class JdbcTaskQueryRepository implements TaskQueryRepository {
@@ -92,53 +91,69 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 페이지: 프로젝트·보관 범위 + 필터(상태·카테고리·담당자/미배정·우선순위·마감 범위·제목) → 정렬 → 마지막 키 {@code t.id}(방향은
-     * 마지막 정렬 키 — D-048 A-22). 마일스톤 필터는 마일스톤 연결이 생기기 전(Phase 5)이라 일치하는 Task 가 없다 — 쿼리 없이 빈 페이지.
+     * 페이지: 조건({@link TaskFilterSql} — 보드·타임라인과 같은 빌더) → 정렬 → 마지막 키 {@code t.id}(방향은 마지막 정렬 키 — D-048
+     * A-22). 개수와 항목은 같은 조건이다.
      */
     @Override
-    public PageResult<TaskSummaryRow> page(TaskPageQuery query) {
-        if (query.milestoneId() != null) {
-            return new PageResult<>(List.of(), query.page(), query.size(), 0);
-        }
-        StringBuilder where = new StringBuilder(" WHERE t.project_id = :projectId")
-                .append(query.archived() ? " AND t.archived_at IS NOT NULL" : " AND t.archived_at IS NULL");
-        if (!query.statusIds().isEmpty()) {
-            where.append(" AND t.status_id IN (:statusIds)");
-        }
-        if (!query.statusCategories().isEmpty()) {
-            where.append(" AND t.status_category IN (:statusCategories)");
-        }
-        if (!query.assigneeIds().isEmpty() && query.unassigned()) {
-            where.append(" AND (t.assignee_id IN (:assigneeIds) OR t.assignee_id IS NULL)");
-        } else if (!query.assigneeIds().isEmpty()) {
-            where.append(" AND t.assignee_id IN (:assigneeIds)");
-        } else if (query.unassigned()) {
-            where.append(" AND t.assignee_id IS NULL");
-        }
-        if (!query.priorities().isEmpty()) {
-            where.append(" AND t.priority IN (:priorities)");
-        }
-        if (query.dueBefore() != null) {
-            where.append(" AND t.due_date <= :dueBefore");
-        }
-        if (query.dueAfter() != null) {
-            where.append(" AND t.due_date >= :dueAfter");
-        }
-        String pattern = null;
-        if (query.search() != null) {
-            where.append(" AND t.title LIKE :pattern");
-            pattern = "%" + escapeLike(query.search()) + "%";
-        }
-        long total = bind(jdbc.sql("SELECT COUNT(*) FROM tasks t" + where), query, pattern)
+    public PageResult<TaskSummaryRow> page(TaskScope scope, int page, int size, List<TaskSort> sort) {
+        TaskFilterSql filter = TaskFilterSql.of(scope);
+        long total = filter.bind(jdbc.sql("SELECT COUNT(*) FROM tasks t" + filter.where()))
                 .query(Long.class)
                 .single();
-        List<TaskSummaryRow> items = bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + where
-                        + orderBy(query.sort()) + " LIMIT :limit OFFSET :offset"), query, pattern)
-                .param("limit", query.size())
-                .param("offset", PageResult.offset(query.page(), query.size()))
+        List<TaskSummaryRow> items = filter.bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + filter.where()
+                        + orderBy(sort) + " LIMIT :limit OFFSET :offset"))
+                .param("limit", size)
+                .param("offset", PageResult.offset(page, size))
                 .query((rs, rowNum) -> mapSummary(rs))
                 .list();
-        return new PageResult<>(items, query.page(), query.size(), total);
+        return new PageResult<>(items, page, size, total);
+    }
+
+    /** 보드 열 개수 — 리스트와 같은 조건 + 열(활성 상태) 범위, 상태별 {@code COUNT(*)}(잘린 응답이어도 실제 개수 — D-011). */
+    @Override
+    public Map<UUID, Integer> countByStatus(TaskScope scope, Collection<UUID> statusIds) {
+        Map<UUID, Integer> counts = new HashMap<>();
+        if (statusIds.isEmpty()) {
+            return counts;
+        }
+        TaskFilterSql filter = TaskFilterSql.of(scope).withinStatuses(statusIds);
+        filter.bind(jdbc.sql("SELECT t.status_id, COUNT(*) AS task_count FROM tasks t" + filter.where()
+                        + " GROUP BY t.status_id"))
+                .query((ResultSet rs) -> {
+                    counts.put(JdbcValues.getUuid(rs, "status_id"), rs.getInt("task_count"));
+                });
+        return counts;
+    }
+
+    /**
+     * 보드 카드 — 리스트와 같은 조건 + 열 범위, 열 순서(상태 {@code position} → {@code id}, 계약 {@code Board.columns}) → 열 안 정렬
+     * (계약 {@code BoardSort}) → {@code t.id} 로 앞에서부터 {@code limit} 건. 열 순서로 먼저 정렬하므로 잘릴 때 앞 열부터 채워진다(D-011).
+     */
+    @Override
+    public List<TaskSummaryRow> boardRows(TaskScope scope, Collection<UUID> statusIds, List<TaskSort> sort, int limit) {
+        if (statusIds.isEmpty()) {
+            return List.of();
+        }
+        TaskFilterSql filter = TaskFilterSql.of(scope).withinStatuses(statusIds);
+        return filter.bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + filter.where()
+                        + " ORDER BY s.position ASC, s.id ASC, " + sortKeys(sort) + " LIMIT :limit"))
+                .param("limit", limit)
+                .query((rs, rowNum) -> mapSummary(rs))
+                .list();
+    }
+
+    /**
+     * 타임라인 Task — 리스트와 같은 조건, 고정 정렬 {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id} 오름차순(계약
+     * {@code Timeline.tasks})으로 앞에서부터 {@code limit} 건.
+     */
+    @Override
+    public List<TaskSummaryRow> timelineRows(TaskScope scope, int limit) {
+        TaskFilterSql filter = TaskFilterSql.of(scope);
+        return filter.bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + filter.where()
+                        + " ORDER BY t.start_date IS NULL, t.start_date ASC, t.created_at ASC, t.id ASC LIMIT :limit"))
+                .param("limit", limit)
+                .query((rs, rowNum) -> mapSummary(rs))
+                .list();
     }
 
     @Override
@@ -187,41 +202,18 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         return counts;
     }
 
-    private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec statement, TaskPageQuery query,
-            String pattern) {
-        statement = statement.param("projectId", query.projectId());
-        if (!query.statusIds().isEmpty()) {
-            statement = statement.param("statusIds", List.copyOf(query.statusIds()));
-        }
-        if (!query.statusCategories().isEmpty()) {
-            statement = statement.param("statusCategories",
-                    query.statusCategories().stream().map(StatusCategory::name).toList());
-        }
-        if (!query.assigneeIds().isEmpty()) {
-            statement = statement.param("assigneeIds", List.copyOf(query.assigneeIds()));
-        }
-        if (!query.priorities().isEmpty()) {
-            statement = statement.param("priorities", query.priorities().stream().map(Priority::name).toList());
-        }
-        if (query.dueBefore() != null) {
-            statement = statement.param("dueBefore", query.dueBefore());
-        }
-        if (query.dueAfter() != null) {
-            statement = statement.param("dueAfter", query.dueAfter());
-        }
-        if (pattern != null) {
-            statement = statement.param("pattern", pattern);
-        }
-        return statement;
+    /** 리스트 정렬 — {@code " ORDER BY "} + {@link #sortKeys}. */
+    static String orderBy(List<TaskSort> sort) {
+        return " ORDER BY " + sortKeys(sort);
     }
 
     /**
-     * 정렬 — 허용 목록(계약 {@code TaskSort})의 열만. {@code priority} 는 랭크 식(NONE < … < URGENT — 코드의 알파벳 순과 다르다),
-     * {@code status} 는 상태의 {@code position}, 날짜의 null 은 방향과 관계없이 마지막. 마지막 키는 {@code t.id}(마지막 정렬 키의
-     * 방향).
+     * 정렬 키 — 허용 목록(계약 {@code TaskSort}·{@code BoardSort})의 열만. {@code priority} 는 랭크 식(NONE < … < URGENT — 코드의
+     * 알파벳 순과 다르다), {@code status} 는 상태의 {@code position}, 날짜의 null 은 방향과 관계없이 마지막. 마지막 키는 {@code t.id}
+     * (마지막 정렬 키의 방향 — D-048 A-22).
      */
-    static String orderBy(List<TaskSort> sort) {
-        StringJoiner order = new StringJoiner(", ", " ORDER BY ", "");
+    static String sortKeys(List<TaskSort> sort) {
+        StringJoiner order = new StringJoiner(", ");
         SortDirection last = SortDirection.ASC;
         for (TaskSort key : sort) {
             String direction = key.direction() == SortDirection.DESC ? " DESC" : " ASC";
@@ -248,11 +240,6 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
             rank.append(" WHEN '").append(priority.name()).append("' THEN ").append(priority.rank());
         }
         return rank.append(" END").toString();
-    }
-
-    /** LIKE 의 특수 문자({@code \ % _})를 기본 이스케이프 문자({@code \})로 감싼다. */
-    static String escapeLike(String text) {
-        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private static TaskSummaryRow mapSummary(ResultSet rs) throws SQLException {

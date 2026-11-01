@@ -2373,7 +2373,7 @@ paths:
           아니다**(D-048 A-04) — 프로젝트의 활성 Task 는 2,000건을 넘을 수 있고, 잘린 Task 는 리스트(`listTasks`, 페이지)나 필터로 본다.
         - `enforceTransitions`·`transitions` 가 함께 와서 드래그 가능한 열을 미리 표시할 수 있다(최종 판정은 서버).
         - 열 안 기본 순서는 우선순위 높은 순 → 마감일 빠른 순(없음은 뒤) → 생성 시각 오래된 순 → `id` 이며 수동 재정렬은 없다(FR-065, A-10).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2411,7 +2411,7 @@ paths:
         - 같은 프로젝트의 활성 상태여야 한다(없음·다른 프로젝트·보관됨 → 422 `INVALID_STATUS`).
         - `enforceTransitions=true` 이고 (현재 → 대상) 전환이 없으면 422 `TRANSITION_NOT_ALLOWED`(D-015). 같은 상태면 변경 없이 200.
         - DONE 카테고리로 들어가면 `completedAt` 설정, 나오면 해제. 활동 이력 `UPDATED`(field `STATUS`).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2461,7 +2461,7 @@ paths:
         응답 상한이지 데이터 상한이 아니다(D-048 A-04 — 프로젝트의 활성 Task 수는 제한하지 않는다).
         의존성과 날짜가 어긋나도(후행 `startDate` < 선행 `dueDate`) 막지 않고 `warnings` 에 `DEPENDENCY_SCHEDULE_CONFLICT` 로
         알린다 — 자동 일정 조정은 없다(D-022). `today` 는 사용자 시간대 기준 오늘(간트의 오늘 선).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2497,7 +2497,7 @@ paths:
         권한 `MEMBER` 이상. `version` 필수. 시작일·마감일을 **둘 다** 보낸다(`null` = 비움).
         `startDate ≤ dueDate` 가 아니면 422 `INVALID_SCHEDULE`. 의존성과 어긋나는 일정은 막지 않는다 —
         경고는 타임라인 `warnings` 와 의존성 목록의 `scheduleConflict` 로 본다(D-022). 활동 이력 `UPDATED`(field `START_DATE`/`DUE_DATE`).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2544,7 +2544,7 @@ paths:
         이 Task 의 선행(`predecessors` — 이 Task 가 기다리는 것)과 후행(`successors` — 이 Task 를 기다리는 것) 의존성.
         상대 Task 요약과 일정 충돌 여부(`scheduleConflict`)가 함께 온다. 보관된 상대 Task 도 포함된다(`archived` 로 구분).
         페이지 없음 — Task 당 의존성(선행+후행, 보관된 상대 포함)은 최대 100개라(D-049, `addTaskDependency` 에서 강제) 두 배열을 합쳐 최대 100건.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2574,7 +2574,7 @@ paths:
           422 `LIMIT_EXCEEDED`(새 의존성은 양쪽 Task 의 목록에 모두 나타나므로 둘 다 검사한다).
         - 일정이 어긋나도 만든다(`scheduleConflict=true`). 추가·삭제는 증분 연산이라 `version` 을 받지 않는다(README).
         - 두 Task 모두에 활동 이력 `DEPENDENCY_ADDED`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []
@@ -2621,7 +2621,7 @@ paths:
       description: |
         권한 `MEMBER` 이상. 경로의 Task 가 선행 또는 후행인 의존성이어야 한다(아니면 404).
         둘 중 하나라도 보관된 Task 면 409 `TASK_ARCHIVED`(D-018). 두 Task 모두에 활동 이력 `DEPENDENCY_REMOVED`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
         - sessionCookie: []

@@ -7,8 +7,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 완료 시각(D-015), 지연·마감 임박(D-026a), 칸반 열 안 순서(스키마 명세 §4).
- * 순수 Java(D-029).
+ * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011), 완료 시각(D-015),
+ * 지연·마감 임박(D-026a), 칸반 열 안 순서(스키마 명세 §4). 순수 Java(D-029).
  */
 public final class TaskPolicies {
 
@@ -21,7 +21,29 @@ public final class TaskPolicies {
     /** 새 {@code position} 의 간격 — 열 끝 = 그 열의 최댓값 + 65,536(빈 열이면 65,536, 스키마 명세 §4). */
     public static final long POSITION_STEP = 65_536L;
 
+    /**
+     * Task 당 의존성(선행 + 후행, <b>상대가 보관된 것 포함</b> — 계약 README §4.1, D-049). 추가할 때 경로 Task·선행 Task 양쪽을 본다
+     * (새 의존성은 두 목록에 모두 나타난다). 넘으면 422 {@code LIMIT_EXCEEDED}. 완전 삭제가 없어 찬 상한은 풀리지 않는다(수용).
+     */
+    public static final int MAX_DEPENDENCIES_PER_TASK = 100;
+
+    /**
+     * 보드·타임라인 한 응답에 담는 Task 수 — <b>응답 상한</b>이지 데이터 상한이 아니다(D-011·D-048 A-04): 넘으면 정렬 순서로 앞에서부터
+     * 이만큼만 담고 {@code truncated = true}. 프로젝트의 활성 Task 수는 제한하지 않는다(생성·복원은 이 수 때문에 거부되지 않는다).
+     */
+    public static final int MAX_VIEW_TASKS = 2_000;
+
     private TaskPolicies() {
+    }
+
+    /**
+     * 의존성과 일정이 어긋나는가 (D-022, ADR-009 §3.3, 계약 {@code TaskDependency.scheduleConflict}·{@code TimelineWarning}) — 후행의
+     * 시작일이 선행의 마감일보다 <b>이르면</b> 참. 둘 중 하나라도 없으면 거짓, 같은 날도 거짓(날짜 단위 FS 는 같은 날 이어서 시작을 허용).
+     * 막지 않고 경고만 한다 — 자동 일정 조정은 없다.
+     */
+    public static boolean isScheduleConflict(LocalDate predecessorDueDate, LocalDate successorStartDate) {
+        return predecessorDueDate != null && successorStartDate != null
+                && successorStartDate.isBefore(predecessorDueDate);
     }
 
     /**

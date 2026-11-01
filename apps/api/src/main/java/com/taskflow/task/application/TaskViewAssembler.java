@@ -5,37 +5,62 @@ import com.taskflow.customfield.application.CustomFieldViews.CustomFieldValueVie
 import com.taskflow.identity.application.UserQueryService;
 import com.taskflow.identity.application.UserSummary;
 import com.taskflow.shared.application.PageResult;
+import com.taskflow.task.application.TaskViews.BoardColumnView;
+import com.taskflow.task.application.TaskViews.BoardQuery;
+import com.taskflow.task.application.TaskViews.BoardView;
+import com.taskflow.task.application.TaskViews.DependencyEdgeView;
+import com.taskflow.task.application.TaskViews.MilestoneRef;
 import com.taskflow.task.application.TaskViews.ProjectRef;
 import com.taskflow.task.application.TaskViews.StatusRef;
 import com.taskflow.task.application.TaskViews.TaskDetailView;
+import com.taskflow.task.application.TaskViews.TaskFilter;
 import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
 import com.taskflow.task.application.TaskViews.TaskRef;
 import com.taskflow.task.application.TaskViews.TaskSummaryView;
+import com.taskflow.task.application.TaskViews.TimelineMilestoneView;
+import com.taskflow.task.application.TaskViews.TimelineQuery;
+import com.taskflow.task.application.TaskViews.TimelineView;
+import com.taskflow.task.application.TaskViews.TimelineWarningType;
+import com.taskflow.task.application.TaskViews.TimelineWarningView;
 import com.taskflow.task.application.TaskViews.UserRef;
+import com.taskflow.task.application.port.TaskDependencyRepository;
 import com.taskflow.task.application.port.TaskQueryRepository;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskDetailRow;
+import com.taskflow.task.application.port.TaskQueryRepository.TaskScope;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskSummaryRow;
 import com.taskflow.task.application.port.TaskRepository;
+import com.taskflow.task.domain.TaskDependency;
 import com.taskflow.task.domain.TaskPolicies;
+import com.taskflow.workflow.application.WorkflowViews.TransitionConfigView;
+import com.taskflow.workflow.application.WorkflowViews.WorkflowStatusView;
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 
 /**
- * 조회 재료 → 계약 표현({@link TaskSummaryView}·{@link TaskListItemView}·{@link TaskDetailView}). 권한 판정은 하지 않는다 —
- * 호출자({@link TaskQueryService}·{@link TaskService})가 먼저 했다. 자체 트랜잭션이 없어 호출자 트랜잭션에서 돈다(쓰기 직후의
- * 응답은 같은 트랜잭션의 미커밋 값을 본다).
+ * 조회 재료 → 계약 표현(상세·리스트·보드·타임라인). 권한 판정은 하지 않는다 — 호출자({@link TaskQueryService}·{@link TaskService})가
+ * 먼저 했다. 자체 트랜잭션이 없어 호출자 트랜잭션에서 돈다(쓰기 직후의 응답은 같은 트랜잭션의 미커밋 값을 본다).
  *
- * <p>"오늘"은 요청한 사용자의 시간대 기준이다(D-007) — {@code overdue}·{@code dueSoon}(D-026a, 범위는 {@link TaskSettings}).
- * 사용자 정의 필드 값은 customfield 의 {@link CustomFieldValueQuery} 로 <b>한 번에</b> 붙인다(활성 필드 값만 — 보관된 필드의 값은
- * 숨는다, D-021). 목록은 페이지의 Task 전부를 한 번에 조회해 문장 수가 행 수와 무관하다(N+1 금지 — E-19). 마일스톤(Phase 5)은 아직
- * 없다 — null.
+ * <p>"오늘"은 요청한 사용자의 시간대 기준이다(D-007) — {@code overdue}·{@code dueSoon}(D-026a, 범위는 {@link TaskSettings})과
+ * 타임라인의 {@code today} 가 같은 값을 쓴다. 사용자 정의 필드 값은 customfield 의 {@link CustomFieldValueQuery} 로 <b>한 번에</b>
+ * 붙인다(활성 필드 값만 — 보관된 필드의 값은 숨는다, D-021). 목록·보드·타임라인은 응답의 Task 전부를 한 번에 조회해 문장 수가 행 수와
+ * 무관하다(N+1 금지 — E-19).
+ *
+ * <p><b>마일스톤은 이 클래스의 "마일스톤 자리" 세 메서드에서만 정한다</b>(아래 절) — 필터의 Task ID 집합, Task 마다의 연결 마일스톤,
+ * 타임라인의 마일스톤 목록. 연결은 milestone 모듈 소유라(D-064) task 는 조회 SPI({@code task.application.spi.TaskMilestoneLookup} —
+ * P5-T02 가 정의·구현)로만 얻는다. 배선 전까지는 연결이 없으므로 셋 다 빈 값이다.
  */
 @Component
 class TaskViewAssembler {
@@ -45,15 +70,17 @@ class TaskViewAssembler {
 
     private final TaskQueryRepository queries;
     private final TaskRepository tasks;
+    private final TaskDependencyRepository dependencies;
     private final UserQueryService users;
     private final CustomFieldValueQuery customFieldValues;
     private final TaskSettings settings;
     private final Clock clock;
 
-    TaskViewAssembler(TaskQueryRepository queries, TaskRepository tasks, UserQueryService users,
-            CustomFieldValueQuery customFieldValues, TaskSettings settings, Clock clock) {
+    TaskViewAssembler(TaskQueryRepository queries, TaskRepository tasks, TaskDependencyRepository dependencies,
+            UserQueryService users, CustomFieldValueQuery customFieldValues, TaskSettings settings, Clock clock) {
         this.queries = queries;
         this.tasks = tasks;
+        this.dependencies = dependencies;
         this.users = users;
         this.customFieldValues = customFieldValues;
         this.settings = settings;
@@ -65,14 +92,16 @@ class TaskViewAssembler {
         TaskDetailRow row = queries.findDetail(taskId).orElseThrow(TaskErrors::notFound);
         LocalDate today = today(viewerId);
         TaskSummaryRow summary = row.summary();
-        List<TaskSummaryView> subtasks = summary.parentTaskId() != null ? List.of()
-                : queries.findSubtasks(summary.projectId(), summary.id()).stream()
-                        .map(subtask -> summary(subtask, today))
-                        .toList();
+        List<TaskSummaryRow> subtaskRows = summary.parentTaskId() != null ? List.of()
+                : queries.findSubtasks(summary.projectId(), summary.id());
+        Map<UUID, MilestoneRef> milestones = milestonesOf(
+                Stream.concat(Stream.of(summary), subtaskRows.stream()).map(TaskSummaryRow::id).toList());
+        List<TaskSummaryView> subtasks = subtaskRows.stream().map(subtask -> summary(subtask, today, milestones))
+                .toList();
         UserRef archivedBy = row.archivedById() == null ? null : new UserRef(row.archivedById(), row.archivedByName());
         List<CustomFieldValueView> values = customFieldValues.valuesFor(List.of(summary.id()))
                 .getOrDefault(summary.id(), List.of());
-        return new TaskDetailView(summary(summary, today), row.description(),
+        return new TaskDetailView(summary(summary, today, milestones), row.description(),
                 tasks.participants(summary.projectId(), summary.id()), subtasks, values, archivedBy,
                 row.archivedViaParent(), new UserRef(row.createdById(), row.createdByName()));
     }
@@ -80,13 +109,83 @@ class TaskViewAssembler {
     /** 목록 페이지 — 항목마다 활성 필드 값(페이지 전체를 한 번에 조회). */
     PageResult<TaskListItemView> page(UUID viewerId, TaskPageQuery query) {
         LocalDate today = today(viewerId);
-        PageResult<TaskSummaryRow> rows = queries.page(query);
-        Map<UUID, List<CustomFieldValueView>> values = rows.items().isEmpty() ? Map.of()
-                : customFieldValues.valuesFor(rows.items().stream().map(TaskSummaryRow::id).toList());
-        return rows.map(row -> new TaskListItemView(summary(row, today), values.getOrDefault(row.id(), List.of())));
+        PageResult<TaskSummaryRow> rows = queries.page(scope(query.projectId(), query.filter()), query.page(),
+                query.size(), query.sort());
+        List<UUID> ids = rows.items().stream().map(TaskSummaryRow::id).toList();
+        Map<UUID, MilestoneRef> milestones = milestonesOf(ids);
+        Map<UUID, List<CustomFieldValueView>> values = ids.isEmpty() ? Map.of() : customFieldValues.valuesFor(ids);
+        return rows.map(row -> new TaskListItemView(summary(row, today, milestones),
+                values.getOrDefault(row.id(), List.of())));
     }
 
-    TaskSummaryView summary(TaskSummaryRow row, LocalDate today) {
+    /**
+     * 보드 — 열은 {@code columns}(활성 상태, {@code position} → {@code id}), 카드는 리스트와 같은 조건으로 열 순서 → 열 안 정렬 순서로
+     * 앞에서부터 응답 상한({@link TaskPolicies#MAX_VIEW_TASKS})까지. 상한을 하나 넘겨 읽어 그 한 건이 있으면 잘린 것이다
+     * ({@code truncated} — 카드를 읽은 같은 문장이 판정한다). 열의 {@code taskCount} 는 잘려도 실제 개수.
+     *
+     * @param columns     활성 상태(workflow 공개 API {@code WorkflowQueryService.list} — 활성 먼저 → {@code position} → {@code id})
+     * @param transitions 전환 규칙(workflow 공개 API {@code WorkflowTransitionService.get})
+     */
+    BoardView board(UUID viewerId, BoardQuery query, List<WorkflowStatusView> columns,
+            TransitionConfigView transitions) {
+        LocalDate today = today(viewerId);
+        TaskScope scope = scope(query.projectId(), query.filter());
+        List<UUID> statusIds = columns.stream().map(WorkflowStatusView::id).toList();
+        Map<UUID, Integer> counts = queries.countByStatus(scope, statusIds);
+        List<TaskSummaryRow> rows = queries.boardRows(scope, statusIds, query.sort(), TaskPolicies.MAX_VIEW_TASKS + 1);
+        boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
+        List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
+        Map<UUID, MilestoneRef> milestones = milestonesOf(shown.stream().map(TaskSummaryRow::id).toList());
+        Map<UUID, List<TaskSummaryView>> cards = new HashMap<>();
+        for (TaskSummaryRow row : shown) {
+            cards.computeIfAbsent(row.statusId(), id -> new ArrayList<>()).add(summary(row, today, milestones));
+        }
+        List<BoardColumnView> boardColumns = columns.stream()
+                .map(status -> new BoardColumnView(
+                        new StatusRef(status.id(), status.category(), status.nameKo(), status.nameEn(), status.color()),
+                        status.isDefault(), counts.getOrDefault(status.id(), 0),
+                        cards.getOrDefault(status.id(), List.of())))
+                .toList();
+        return new BoardView(query.projectId(), transitions.enforceTransitions(), transitions.transitions(),
+                boardColumns, truncated);
+    }
+
+    /**
+     * 타임라인 — 리스트와 같은 조건의 보관되지 않은 Task(일정 없는 Task 포함)를 {@code startDate}(null 은 마지막) → {@code createdAt} →
+     * {@code id} 순으로 응답 상한까지, 양끝이 응답에 있는 의존성만(잘리거나 필터로 빠진 Task·보관된 Task 의 간선은 빠진다), 그 간선 중
+     * 일정이 어긋난 것은 경고(ADR-009 §3.3 — {@link TaskPolicies#isScheduleConflict}). 간선·경고는 의존성 생성 순({@code id}).
+     */
+    TimelineView timeline(UUID viewerId, TimelineQuery query) {
+        LocalDate today = today(viewerId);
+        List<TaskSummaryRow> rows = queries.timelineRows(scope(query.projectId(), query.filter()),
+                TaskPolicies.MAX_VIEW_TASKS + 1);
+        boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
+        List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
+        Map<UUID, TaskSummaryRow> byId = new LinkedHashMap<>();
+        shown.forEach(row -> byId.put(row.id(), row));
+        List<DependencyEdgeView> edges = new ArrayList<>();
+        List<TimelineWarningView> warnings = new ArrayList<>();
+        if (!byId.isEmpty()) {
+            for (TaskDependency dependency : dependencies.listByProject(query.projectId())) {
+                TaskSummaryRow predecessor = byId.get(dependency.predecessorTaskId());
+                TaskSummaryRow successor = byId.get(dependency.successorTaskId());
+                if (predecessor == null || successor == null) {
+                    continue;
+                }
+                edges.add(new DependencyEdgeView(dependency.id(), dependency.type(), predecessor.id(), successor.id()));
+                if (TaskPolicies.isScheduleConflict(predecessor.dueDate(), successor.startDate())) {
+                    warnings.add(new TimelineWarningView(TimelineWarningType.DEPENDENCY_SCHEDULE_CONFLICT,
+                            dependency.id(), predecessor.id(), successor.id()));
+                }
+            }
+        }
+        Map<UUID, MilestoneRef> milestones = milestonesOf(byId.keySet());
+        return new TimelineView(query.projectId(), today,
+                shown.stream().map(row -> summary(row, today, milestones)).toList(), edges,
+                timelineMilestones(query.projectId(), today), warnings, truncated);
+    }
+
+    TaskSummaryView summary(TaskSummaryRow row, LocalDate today, Map<UUID, MilestoneRef> milestones) {
         TaskRef parent = row.parentTaskId() == null ? null
                 : new TaskRef(row.parentTaskId(), row.parentTitle(), row.parentStatusCategory(),
                         row.parentArchivedAt() != null);
@@ -98,8 +197,8 @@ class TaskViewAssembler {
                 row.dueDate(), row.completedAt(),
                 TaskPolicies.isOverdue(row.dueDate(), row.statusCategory(), today),
                 TaskPolicies.isDueSoon(row.dueDate(), row.statusCategory(), today, settings.dueSoonDays()),
-                null, row.parentTaskId() == null ? row.subtaskCount() : 0, row.archivedAt(), row.version(),
-                row.createdAt(), row.updatedAt());
+                milestones.get(row.id()), row.parentTaskId() == null ? row.subtaskCount() : 0, row.archivedAt(),
+                row.version(), row.createdAt(), row.updatedAt());
     }
 
     /** 그 사용자의 시간대로 본 오늘(D-007). */
@@ -115,5 +214,34 @@ class TaskViewAssembler {
         } catch (DateTimeException e) {
             return DEFAULT_ZONE;
         }
+    }
+
+    /** 조회 범위 — 마일스톤 필터가 있으면 그 Task ID 집합으로 푼다(task 의 SQL 은 마일스톤 테이블을 읽지 않는다 — D-064). */
+    private TaskScope scope(UUID projectId, TaskFilter filter) {
+        return new TaskScope(projectId, filter,
+                filter.milestoneId() == null ? null : milestoneTaskIds(projectId, filter.milestoneId()));
+    }
+
+    // ── 마일스톤 자리 (D-057·D-064) — P5-T02 2단계가 조회 SPI TaskMilestoneLookup 으로 이 세 메서드만 배선한다 ──────────
+
+    /**
+     * 마일스톤 필터({@code listTasks}·{@code getBoard}·{@code getTimeline} 의 {@code milestoneId})의 Task ID 집합 — 다른 프로젝트·없는
+     * 마일스톤은 빈 집합(존재를 드러내지 않는 빈 결과 — README §3). 지금은 연결이 없어 늘 빈 집합이다.
+     */
+    private Set<UUID> milestoneTaskIds(UUID projectId, UUID milestoneId) {
+        return Set.of();
+    }
+
+    /** Task 마다 연결된 마일스톤(계약 {@code TaskSummary.milestone}) — ID 묶음 한 번(N+1 금지). 지금은 연결이 없다. */
+    private Map<UUID, MilestoneRef> milestonesOf(Collection<UUID> taskIds) {
+        return Map.of();
+    }
+
+    /**
+     * 타임라인의 마일스톤(계약 {@code Timeline.milestones}) — 보관되지 않은 것, {@code dueDate} → {@code id}, {@code taskCounts} 는
+     * task 가 {@code Project.taskCounts} 와 같은 규칙으로 센다(D-064 — "오늘"은 {@code today}). 지금은 없다.
+     */
+    private List<TimelineMilestoneView> timelineMilestones(UUID projectId, LocalDate today) {
+        return List.of();
     }
 }

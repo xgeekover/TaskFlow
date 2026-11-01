@@ -2,7 +2,8 @@ package com.taskflow.task.application.port;
 
 import com.taskflow.project.application.spi.ProjectTaskCounts;
 import com.taskflow.shared.application.PageResult;
-import com.taskflow.task.application.TaskViews.TaskPageQuery;
+import com.taskflow.task.application.TaskViews.TaskFilter;
+import com.taskflow.task.application.TaskViews.TaskSort;
 import com.taskflow.task.domain.Priority;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
@@ -10,12 +11,17 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Task 표현·집계 조회 포트 — 표시에 필요한 프로젝트·상태·사용자 이름을 한 SQL 로 함께 읽는다(N+1 금지, overview §3.4 R1: 하위
  * 모듈 테이블은 표시 목적으로 읽기 전용 조인). 접근 판정은 호출자가 먼저 했다.
+ *
+ * <p>리스트({@link #page})·보드({@link #countByStatus}·{@link #boardRows})·타임라인({@link #timelineRows})은 같은 {@link TaskScope}
+ * 를 <b>같은 조건 SQL</b> 로 바꾼다(뷰 간 일관성 — 같은 필터면 같은 Task 집합).
  */
 public interface TaskQueryRepository {
 
@@ -26,7 +32,21 @@ public interface TaskQueryRepository {
     List<TaskSummaryRow> findSubtasks(UUID projectId, UUID parentTaskId);
 
     /** 프로젝트의 Task 페이지 — 필터·정렬(허용 목록의 열만 SQL 에 들어간다)·마지막 키 {@code id}. */
-    PageResult<TaskSummaryRow> page(TaskPageQuery query);
+    PageResult<TaskSummaryRow> page(TaskScope scope, int page, int size, List<TaskSort> sort);
+
+    /**
+     * 보드 열마다 필터에 맞는 <b>실제</b> Task 수 — {@code statusIds}(보드의 열 = 활성 상태) 안에서만. Task 가 없는 상태는 빠진다.
+     */
+    Map<UUID, Integer> countByStatus(TaskScope scope, Collection<UUID> statusIds);
+
+    /**
+     * 보드 카드 — {@code statusIds} 안에서 열 순서(상태 {@code position} → {@code id}) → 열 안 정렬 → 마지막 키 {@code id} 로 앞에서부터
+     * 최대 {@code limit} 건(응답 상한 판정은 호출자가 {@code limit} 을 하나 크게 줘서 한다).
+     */
+    List<TaskSummaryRow> boardRows(TaskScope scope, Collection<UUID> statusIds, List<TaskSort> sort, int limit);
+
+    /** 타임라인 Task — {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id} 오름차순으로 앞에서부터 최대 {@code limit} 건. */
+    List<TaskSummaryRow> timelineRows(TaskScope scope, int limit);
 
     /**
      * 프로젝트별 <b>보관되지 않은</b> Task 집계(계약 {@code TaskCounts} — {@code ProjectTaskStatistics} 구현용). Task 가 없는 프로젝트는
@@ -38,6 +58,21 @@ public interface TaskQueryRepository {
 
     /** 그 프로젝트의 상태별 보관되지 않은 Task 수(계약 {@code WorkflowStatus.taskCount}). Task 가 없는 상태는 빠진다. */
     Map<UUID, Integer> activeTaskCountsByStatus(UUID projectId);
+
+    /**
+     * 조회 범위 — 프로젝트 + 필터 + 마일스톤 필터를 풀어 둔 Task ID 집합. 마일스톤 연결은 milestone 모듈 소유라 task 의 SQL 은 그 테이블을
+     * 읽지 않고(overview §3.4 R1), 조회 SPI 가 준 ID 집합으로만 거른다(D-064).
+     *
+     * @param onlyTaskIds null 이면 제한 없음, 비어 있으면 결과 없음(일치하는 Task 가 없는 필터 — README §3 "빈 결과")
+     */
+    record TaskScope(UUID projectId, TaskFilter filter, Set<UUID> onlyTaskIds) {
+
+        public TaskScope {
+            Objects.requireNonNull(projectId, "projectId");
+            Objects.requireNonNull(filter, "filter");
+            onlyTaskIds = onlyTaskIds == null ? null : Set.copyOf(onlyTaskIds);
+        }
+    }
 
     /**
      * 계약 {@code TaskSummary} 재료 — {@code overdue}·{@code dueSoon} 은 요청자의 "오늘"로 서비스가 계산한다.

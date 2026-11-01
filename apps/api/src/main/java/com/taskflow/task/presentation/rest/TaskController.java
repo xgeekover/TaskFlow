@@ -16,10 +16,13 @@ import com.taskflow.task.application.TaskQueryService;
 import com.taskflow.task.application.TaskService;
 import com.taskflow.task.application.TaskService.NewTask;
 import com.taskflow.task.application.TaskService.TaskChange;
+import com.taskflow.task.application.TaskViews.TaskFilter;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
 import com.taskflow.task.application.TaskViews.TaskSort;
 import com.taskflow.task.application.TaskViews.TaskSortField;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.task.presentation.rest.TaskRequests.ChangeTaskScheduleRequest;
+import com.taskflow.task.presentation.rest.TaskRequests.ChangeTaskStatusRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.CreateTaskRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.ReplaceTaskParticipantsRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.UpdateTaskRequest;
@@ -56,8 +59,10 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Task (계약 {@code listTasks}·{@code createTask}·{@code getTask}·{@code updateTask}·{@code archiveTask}·{@code restoreTask}·
- * {@code replaceTaskParticipants}). Task 삭제 오퍼레이션은 없다(보관·복원만 — AC-053: {@code DELETE /tasks/{id}} 는 405).
+ * Task (계약 {@code listTasks}·{@code createTask}·{@code getTask}·{@code updateTask}·{@code changeTaskStatus}·
+ * {@code changeTaskSchedule}·{@code archiveTask}·{@code restoreTask}·{@code replaceTaskParticipants}). Task 삭제 오퍼레이션은 없다
+ * (보관·복원만 — AC-053: {@code DELETE /tasks/{id}} 는 405). 보드·타임라인은 {@link TaskViewController}, 의존성은
+ * {@link TaskDependencyController}.
  *
  * <p>핸들러 인자는 경로 → 쿼리 → 본문 순서로 둔다 — Spring 이 선언 순서대로 해석하므로 그것이 오류 판정 순서가 된다(README §2.2).
  */
@@ -110,10 +115,11 @@ public class TaskController {
         List<UUID> assigneeIds = uuidList(request, "assigneeId", MAX_ID_FILTERS);
         List<Priority> priorities = EnumListParameters.read(request, "priority", Priority.class, MAX_PRIORITY_FILTERS);
         List<String> sort = SortParameters.read(request, "sort", SORT_FIELDS, MAX_SORT_KEYS);
-        TaskPageQuery query = new TaskPageQuery(projectId, archived, new LinkedHashSet<>(statusIds),
+        TaskFilter filter = new TaskFilter(archived, new LinkedHashSet<>(statusIds),
                 categories.isEmpty() ? Set.of() : EnumSet.copyOf(categories), new LinkedHashSet<>(assigneeIds),
                 unassigned, priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), dueBefore, dueAfter,
-                milestoneId, search, page, size, parseSort(sort));
+                milestoneId, search);
+        TaskPageQuery query = new TaskPageQuery(projectId, filter, page, size, parseSort(sort));
         return PageResponse.of(queries.list(Actors.require(actor).userId(), query), TaskListItemResponse::from);
     }
 
@@ -174,6 +180,36 @@ public class TaskController {
             @Valid @RequestBody ReplaceTaskParticipantsRequest body) {
         return TaskResponse.from(tasks.replaceParticipants(Actors.require(actor).userId(), taskId, body.version(),
                 body.participantIds()));
+    }
+
+    /**
+     * 상태 변경(칸반 이동) — MEMBER 이상, {@code version} 필수. {@code updateTask} 의 {@code statusId} 변경과 같은 규칙(같은 코드 경로).
+     */
+    @PatchMapping("/tasks/{taskId}/status")
+    TaskResponse changeTaskStatus(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable UUID taskId,
+            @Valid @RequestBody ChangeTaskStatusRequest body) {
+        return TaskResponse.from(tasks.changeStatus(Actors.require(actor).userId(), taskId, body.version(),
+                body.statusId()));
+    }
+
+    /** 일정 변경(간트 이동·크기 조절) — MEMBER 이상, {@code version} 필수, 두 날짜 모두 필수({@code null} = 비움). */
+    @PatchMapping("/tasks/{taskId}/schedule")
+    TaskResponse changeTaskSchedule(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable UUID taskId,
+            @Valid @RequestBody ChangeTaskScheduleRequest body) {
+        return TaskResponse.from(tasks.changeSchedule(Actors.require(actor).userId(), taskId, body.version(),
+                body.startDate(), body.dueDate()));
+    }
+
+    /**
+     * 보드·타임라인의 필터(계약 {@code getBoard}·{@code getTimeline} 파라미터 — 리스트와 같은 이름·같은 검사·같은 의미): 반복
+     * {@code assigneeId}(UUID, 최대 50, 중복 400)·{@code priority}(최대 5, 중복 400)는 원래 값으로 읽고, {@code unassigned}·
+     * {@code milestoneId}·{@code q} 는 핸들러 인자로 받은 값이다(검사는 Spring 바인딩 — 리스트와 같다).
+     */
+    static TaskFilter viewFilter(HttpServletRequest request, boolean unassigned, UUID milestoneId, String search) {
+        List<UUID> assigneeIds = uuidList(request, "assigneeId", MAX_ID_FILTERS);
+        List<Priority> priorities = EnumListParameters.read(request, "priority", Priority.class, MAX_PRIORITY_FILTERS);
+        return TaskFilter.ofView(new LinkedHashSet<>(assigneeIds), unassigned,
+                priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), milestoneId, search);
     }
 
     /**
