@@ -5,7 +5,7 @@
 | 날짜 | 2026-10-25 |
 | 근거 결정 | D-022(의존성과 간트), D-018(보관), D-019(복합 FK), D-011(타임라인 응답 상한), D-009(version), D-002(간트 라이브러리는 Phase 5 선정), D-004(접근성 원칙), D-041 P-07(복합 키 순서), D-042(READ COMMITTED — 순환 검사의 전제), D-048 A-04(2,000 은 응답 상한), D-049(Task 당 의존성 100, 원칙 예외 E-3), D-050(의존성 100 의 계수 기준 — 상대가 보관된 것 포함, 양쪽 검사, 복원 시 재검사 없음) |
 | 관련 | ADR-011(격리 수준·잠금), ADR-006(폴링), `architecture-overview.md` §3.3·§7, 계약 `addTaskDependency`·`getTimeline`, `docs/database/schema-specification.md` §2.18 |
-| 갱신 | 2026-10-25 P0-T08-ADR — 컬럼 이름을 명세에, 오류 코드를 계약에 맞춤. 간트 UI 렌더링 방식만 Proposed |
+| 갱신 | 2026-10-25 P0-T08-ADR — 컬럼 이름을 명세에, 오류 코드를 계약에 맞춤 · 2026-11-01 P5-T00 — 간트 UI 렌더링 방식 Accepted(자체 구현, D-067) |
 
 ## 1. 상태
 
@@ -18,7 +18,7 @@
 | 타임라인 Task 2,000 은 **응답 상한**(`truncated`) — 데이터 상한이 아니다 | **Accepted** (D-011·D-048 A-04) |
 | 타임라인 마일스톤·`TaskSummary.milestone` 을 조회 SPI 로 채움(§3.4) | **Accepted(구현 채택)** — 규칙 AR-15 가 P1-T06 이식으로 빌드에 들어갔다(ADR-002). SPI 구현은 Phase 5 |
 | 간트 UI 의 접근성 요구(키보드 대안·텍스트 병기) | **Accepted** (D-004, §3.6) |
-| **간트 UI 렌더링 방식** | **Proposed** — 후보·평가 기준(§4.2)으로 Phase 5 스파이크에서 결정(D-022) |
+| **간트 UI 렌더링 방식** | **Accepted** (D-067, P5-T00 2026-11-01) — 자체 구현(HTML 막대 + SVG 화살표 층), 추가 패키지 없음 |
 
 ## 2. 문맥과 문제
 
@@ -87,7 +87,17 @@
 - 간트 왼쪽 표(Task 목록)는 키보드로 탐색·선택할 수 있고, 선택한 Task 의 날짜 편집으로 바로 갈 수 있다.
 - 막대는 접근 가능한 이름(제목·기간·상태)을 가진다. 상태는 색 + 아이콘/텍스트.
 - 의존성 경고는 색만이 아니라 아이콘·목록으로도 보인다.
-- 렌더링 방식(자체 구현 / 라이브러리)은 **Proposed** — §4.2 의 후보·평가 기준으로 Phase 5 에 결정한다.
+- **렌더링 방식: 자체 구현 (Accepted — D-067, P5-T00)**
+  - 행·막대는 HTML 요소다. 차트 전체가 탭 정지 1개인 ARIA grid 이고(로빙 tabindex), ↑↓·PageUp/Down·Home/End 로 Task 를
+    옮겨 다닌다. 막대는 `role="button"`·`aria-haspopup="dialog"`, 접근 이름 = "제목, 기간(n일 또는 '시작만/마감만 — 1일
+    표시'), 상태 이름". Enter/Space → 일정 대화상자(네이티브 날짜 입력, D-063 min/max) → `changeTaskSchedule`. 닫히면 같은
+    Task 의 막대로 포커스가 돌아간다(행이 재정렬·가상화로 옮겨져도 Task ID 로 찾는다).
+  - 의존성 화살표는 SVG 한 층(`aria-hidden`). 충돌 경고는 화살표 선 모양 + 막대 옆 ⚠ "일정 충돌" 텍스트 + `aria-describedby`
+    상세 + 상단 건수 배지 — 색만으로 구분하지 않는다. 마일스톤은 세로선 + ◆ 이름(FR-126).
+  - 날짜는 `YYYY-MM-DD` → UTC 일 번호 정수로만 계산한다(지역 `Date`·DST 영향 없음). 오늘 선은 서버 `Timeline.today`.
+  - 드래그(이동·양끝 크기 조절)는 Pointer Events + pointer capture, 4 px 이상 움직여야 시작. 실패(409·422·403)는 원위치 +
+    안내, 409 는 타임라인 재조회. 드래그한 Task 만 바꾼다(D-022 — 후속 자동 이동 없음).
+  - 검증 근거: P5-T00 `spike-report.md`(필수 4종 실측, 2,000건 렌더·스크롤·확대, StrictMode 누수 0, 서울/LA 날짜 일치).
 
 ## 4. 대안
 
@@ -110,7 +120,7 @@
 | 후보 | 라이선스 | React 19 | npm 패키지 크기(압축 전, 의존성 제외) | 의존성 | ko 로캘 | 키보드·접근성 | 최근 게시 |
 |---|---|---|---|---|---|---|---|
 | 자체 SVG 구현 | — | 우리 코드 | 0 | 없음(dayjs·Mantine 은 이미 있음) | i18n 키 그대로 | 우리가 설계(완전 통제) | — |
-| `@svar-ui/react-gantt` 2.8.1 | MIT (**별도 상용 PRO 판** 있음 — 기준선·MS Project 가져오기 등은 PRO) | peer `react >=18`, README 에 "ready for React 19" | 약 1.2MB | 16개 `@svar-ui/*` + `date-fns` 3.6.0 | 제공 로캘 `cn`·`en` 뿐(코어 로캘도 `ko` 없음) → 직접 작성 | README 에 언급 없음 → 실측 필요 | 2026-10-12 |
+| `@svar-ui/react-gantt` 2.8.1 (2026-11-01 재실측 2.8.2 — 결과는 아래 "결과" 절) | MIT (**별도 상용 PRO 판** 있음 — 기준선·MS Project 가져오기 등은 PRO) | peer `react >=18`, README 에 "ready for React 19" | 약 1.2MB | 16개 `@svar-ui/*` + `date-fns` 3.6.0 | 제공 로캘 `cn`·`en` 뿐(코어 로캘도 `ko` 없음) → 직접 작성 | README 에 언급 없음 → 실측 필요 | 2026-10-12 |
 | `frappe-gantt` 1.2.2 | MIT | React 래퍼 없음(바닐라 DOM) → `useEffect` 로 명령형 연동 | 약 250KB | 없음 | `language` 옵션(ISO 639-1) — `ko` 표시 실측 필요 | README 에 언급 없음 → 실측 필요 | 2026-02-25 |
 
 #### 평가 기준
@@ -133,6 +143,17 @@
 
 Phase 5 시작 시 1~2일 스파이크: 세 후보로 같은 시나리오 3개(2,000 Task 렌더, 드래그 일정 변경 + 409 되돌리기, 키보드 일정 변경)를 구현 → 표로 채점 → 선택 결과를 §3.6 에 **Accepted** 로 옮기고 선택 버전을 D-002 에 고정(Queen 승인). 선택되지 않은 후보는 이 절에 기각 이유와 함께 남긴다.
 현재 정보로 본 위험: SVAR 은 기능이 가장 많지만 ko 로캘 부재·의존성 17개·접근성 미확인, frappe-gantt 는 React 밖 DOM 조작이라 React 상태와의 동기화 비용, 자체 SVG 는 개발량이 가장 크지만 접근성·로캘·의존성 위험이 가장 낮다.
+
+#### 결과 — P5-T00 스파이크 (2026-11-01, Chromium 156 · Apple M4, 2,000 Task · 의존성 400 · 마일스톤 8)
+
+| 후보 | 판정 | 필수 4종 (접근성 / 라이선스 / React 19 / 날짜) | 기각 이유 |
+|---|---|---|---|
+| 자체 구현 | **채택** (§3.6, D-067) | 통과 / 통과 / 통과 / 통과 | — |
+| `@svar-ui/react-gantt` 2.8.2 | 기각 | **탈락** / 조건부 / 통과 / 통과 | 막대가 Tab 으로 도달 불가(차트 `tabIndex=-1`), role·접근 이름 없음(AX `generic`), 왼쪽 표 Enter 로 편집 불가, `aria-rowindex="0"`(axe critical). 무료판 `init()` 이 markers·unscheduledTasks·conflicts·undo·calendar 를 끈다(`gantt-store` `DataStore.ts:3132-3166`). lazy 청크 89 kB + CSS 22 kB gzip, 설치 패키지 39, 첫 렌더 롱태스크(CPU 4배 494 ms), store 이중화 |
+| `frappe-gantt` 1.2.2 | 기각 | **탈락** / 통과 / **탈락** / **부분 탈락** | 접근성 코드 0. `document` mouseup 해제 없음·`destroy()` 없음 → 마운트 5회 DOM 28만·리스너 21만 누수, `SVGElement.prototype` 전역 수정. 오늘 선이 브라우저 시계. 막대 이름 `innerHTML` → 제목 스크립트 실행(XSS). 기본 `move_dependencies: true`(D-022 충돌). 가로 스크롤 35 fps(4배 8.8 fps) |
+
+칸반 드래그(같은 스파이크): 포인터 이벤트 직접 구현 채택. `@dnd-kit/react` 0.5.3(0.x, 33.94 kB, 설치 패키지 8)과
+`@dnd-kit/core` 6.3.1(Legacy 동결, 카드 안 버튼 Enter 가로채기, 놓은 뒤 가로 스크롤 초기화)은 기각 — D-067.
 
 ## 5. 장점과 단점
 
@@ -170,5 +191,5 @@ Phase 5 시작 시 1~2일 스파이크: 세 후보로 같은 시나리오 3개(2
 - [ ] 의존성 100개인 Task(선행 쪽이든 후행 쪽이든)에 추가 → 422 `LIMIT_EXCEEDED`, 상대가 보관된 의존성도 센다(D-049). 상한과 순환이 겹치는 요청의 422 코드 순서를 정해 테스트로 고정했다(계약 미정 — §3.2).
 - [ ] 타임라인의 `milestones` 와 `TaskSummary.milestone` 이 `TaskMilestoneLookup` 구현(milestone 모듈)으로 채워지고, task 모듈 코드·SQL 에 milestone 참조가 없다(AR-07·AR-15 통과).
 - [ ] 활성 Task 가 2,000건을 넘는 프로젝트의 타임라인이 `Timeline.tasks` 정렬 순서로 2,000건을 채우고 `truncated: true` 를 돌려준다(응답 상한 — 생성은 막히지 않는다).
-- [ ] 간트 스파이크 결과표와 선택 근거가 §4.2 에, 선택 결과가 §3.6 에 Accepted 로 기록됐다(Phase 5).
+- [x] 간트 스파이크 결과표와 선택 근거가 §4.2 에, 선택 결과가 §3.6 에 Accepted 로 기록됐다(P5-T00 · D-067, 2026-11-01).
 - [ ] 키보드만으로 일정 변경 E2E(흐름 8 의 접근성 변형)가 통과한다.

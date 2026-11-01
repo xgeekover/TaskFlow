@@ -64,7 +64,7 @@
 | typescript-eslint | 8.72.0 | |
 | eslint-plugin-react-hooks / react-refresh / jsx-a11y | 7.1.1 / 0.5.7 / 6.10.2 | |
 | dayjs | 1.11.23 | Mantine dates 의존 |
-| @dnd-kit/* , 간트 | Phase 5 에서 선정 | 후보: @dnd-kit/core 6.3.1, 간트는 자체 SVG 또는 @svar-ui/react-gantt(MIT) — ADR-009 |
+| 간트 렌더링 · 칸반 드래그 | **추가 패키지 없음** (자체 구현 — D-067) | P5-T00 스파이크(2026-11-01) 실측으로 결정. 검토 후 기각: `@svar-ui/react-gantt` 2.8.2, `frappe-gantt` 1.2.2, `@dnd-kit/react` 0.5.3, `@dnd-kit/core` 6.3.1 — 이유는 ADR-009 §4.2. 나중에 라이브러리를 들일 때도 레지스트리 실측 → 이 표에 정확한 버전 고정이 먼저 |
 
 **프런트 버전 보정 (2026-10-25, P1-T03 통합 시 Queen 결정)**
 - `@hookform/resolvers` **5.9.2**(표의 6.0.0 대신): 6.0.0(2026-10-19 출시)은 npm 11 에서 설치되지도 않는 선택 peer 끼리(`effect ^4` vs `@typeschema/main` 의 `effect ^3`) ERESOLVE 를 일으켜 `overrides` 2개가 필요했다. 5.9.2 는 `zod ^3.25 || ^4`, `react-hook-form ^7.55` peer 로 override 없이 설치되고 테스트 통과(실측).
@@ -285,6 +285,23 @@
 - 보정(P1-T04): `TASKFLOW_MAIL_PORT` 는 compose 도 Mailpit SMTP 호스트 포트로 쓴다(api 와 어긋나지 않게).
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
+
+## D-067 · 간트 렌더링·칸반 드래그 방식 (P5-T00 결과) · Accepted · 2026-11-01
+- 간트: 자체 구현. 행·막대는 HTML 요소 — 차트 전체가 탭 정지 1개인 ARIA grid(로빙 tabindex), 막대 = `role="button"` +
+  접근 이름 "제목, 기간(n일), 상태 이름", Enter/Space → 일정 대화상자(네이티브 날짜 입력, min/max D-063). 의존성 화살표만
+  SVG 한 층(`aria-hidden` — 경고는 아이콘 + 텍스트 + `aria-describedby` 로 따로). 행 세로 가상화. 날짜는 UTC 일 번호
+  정수(지역 `Date` 금지 — ADR-007 §3.6), 오늘 선은 서버 `Timeline.today`. 드래그는 Pointer Events + pointer capture, 후속
+  작업을 같이 옮기지 않는다(D-022). 추가 패키지 없음.
+- 칸반 드래그: 포인터 이벤트 직접 구현(열 사이 이동만 — FR-065), `elementsFromPoint` 로 놓을 열 판정, 가장자리 자동
+  스크롤(활성 상태 30열 — FR-145), Esc 취소. 키보드·스크린 리더 경로는 카드의 "상태 변경" 메뉴(FR-064·K-3). 추가 패키지 없음.
+- 근거(P5-T00 보고서): 간트 필수 4종 — 자체만 4/4(SVAR 접근성 탈락·무료판이 마커/일정 없음/충돌 표시를 끔, frappe 접근성·
+  StrictMode 누수·브라우저 시계 오늘 선 탈락 + innerHTML XSS). 높음·중간 가중 점수 29 / 15 / 9. 2,000건 첫 렌더 51 / 197 /
+  318 ms(CPU 4배 179 / 795 / 1,419 ms), lazy 청크 gzip 4.26 / 89.21 / 15.15 kB. 칸반 직접 구현은 성공·409·422·FR-068·
+  30열 자동 스크롤·Esc·StrictMode·Playwright 드래그를 모두 통과, 1.48 kB. `@dnd-kit/react` 0.5.3 = 0.x·33.94 kB·설치 패키지 8,
+  `@dnd-kit/core` 6.3.1 = Legacy 동결 + 카드 안 버튼 Enter 가로채기·놓은 뒤 가로 스크롤 초기화.
+- 다시 볼 조건: 열 안 수동 정렬·터치 드래그가 요구가 되면 칸반 드래그 라이브러리 재평가, 간트에 기준선·자동 일정·자원 등이
+  들어오면 간트 라이브러리 재평가(레지스트리 재실측 → D-002 고정).
+- 영향: P5-T03 `package.json` 변경 없음(드래그 패키지 추가 허용 문구는 해당 없음). P5-T04 간트는 `features/timeline/**` 자체 코드.
 
 ## D-066 · Phase 5 백엔드 task(P5-T01) 중 확정한 것 · Accepted · 2026-11-01
 - **의존성 추가 판정 순서**: 400 → 404(경로 Task 없음·읽을 수 없음) → 403(MEMBER 이상 — **잠금 전에**, VIEWER 가 프로젝트 행 배타 잠금을 잡지 못하게) → 프로젝트 행 `FOR UPDATE`(첫 **잠금** 문장 — 그 앞은 잠그지 않는 위치 찾기·접근 판정뿐. 배타 잠금이 `requireWritable` 의 공유 잠금보다 먼저 — 공유를 쥔 둘이 배타로 올리면 교착) → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED`(경로 Task) → 422 `TASK_NOT_IN_PROJECT`(선행 Task — 없음·다른 프로젝트·다른 워크스페이스가 같은 본문) → 409 `TASK_ARCHIVED`(선행 Task — D-065 원칙: 참조 판정이 보관 판정보다 먼저) → 409 `DEPENDENCY_ALREADY_EXISTS` → 422 `DEPENDENCY_CYCLE`(자기 참조 포함) → 422 `LIMIT_EXCEEDED`. **422 끼리는 순환이 상한보다 먼저**(ADR-009 §3.2 가 구현에 맡긴 것 — 순환 간선은 자리를 비워도 만들 수 없으므로 먼저 알린다). 중복·순환·개수는 프로젝트 간선 전부(보관 포함)를 한 번 읽어 메모리에서 판정.
@@ -578,5 +595,6 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-01 | D-067(P5-T00 스파이크 — 간트·칸반 드래그 모두 자체 구현, 추가 패키지 없음, D-002 표 갱신) | Queen |
 | 2026-11-01 | D-065(P5-T02 milestone 1단계 — 연결·해제 판정 순서, 참조 판정이 보관 판정보다 먼저, 마일스톤 행 version 불변, 감사 대상 아님), D-066(P5-T01 task — 의존성 판정 순서·순환이 상한보다 먼저, 보드 truncated 판정, 테스트 차단기·경쟁 횟수) | Queen |
 | 2026-11-01 | D-064(Phase 5 계획 — task ↔ milestone 경계(SPI·집계), 증분 연산은 Task version 불변, 잠금 순서, 간트·드래그는 스파이크 뒤, 동시 작업자 3 — D-057 의 "실제 조인" 정정) | Queen |
