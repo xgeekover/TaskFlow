@@ -23,6 +23,7 @@ import com.taskflow.support.api.TestApi;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.text.Normalizer;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -207,6 +208,74 @@ class AttachmentUploadIntegrationTest extends IntegrationTest {
         assertThat(response.<Boolean>json("$.previewable")).isFalse();
         AttachmentApi.preview(world.viewer1().browser(), response.json("$.id"))
                 .expectProblem(422, "PREVIEW_NOT_SUPPORTED");
+    }
+
+    /**
+     * ADR-008 체크리스트 #3 — 클라이언트가 붙인 이름·형식을 믿지 않는다(U-01·U-02): PDF 바이트를 {@code photo.png} 로, HTML·SVG·PDF 를
+     * {@code .png} 이름과 파트 {@code Content-Type: image/png} 로 보내도 415 {@code FILE_TYPE_NOT_ALLOWED} 이고 행·파일(임시 영역 포함)이
+     * 남지 않는다. 위 거부 표({@link #disguisedAndForbiddenFilesAre415FileTypeNotAllowed})는 도우미 기본 파트 형식
+     * ({@code application/octet-stream})이라 형식을 위조하지 않는다 — 여기서 위조한다. 같은 바이트를 맞는 이름으로 보내면 받는다(대조).
+     */
+    @Test
+    void namesAndPartTypesClaimedByTheClientCannotSmuggleAType() {
+        String task = task("이름·형식 위조");
+        String path = taskAttachmentsPath(task);
+        byte[] html = ascii("<!doctype html><html><script>alert(1)</script></html>");
+        byte[] svg = ascii("<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>");
+        Set<String> before = StorageFiles.all();
+
+        upload(member(), path, "photo.png", Samples.pdf()).expectProblem(415, "FILE_TYPE_NOT_ALLOWED");
+        Map<String, byte[]> disguised = new java.util.LinkedHashMap<>();
+        disguised.put("photo.png", Samples.pdf());
+        disguised.put("page.png", html);
+        disguised.put("vector.png", svg);
+        disguised.put("page.html", html);
+        disguised.put("vector.svg", svg);
+        disguised.forEach((name, bytes) -> {
+            ApiResponse response = upload(member(), path, name, MediaType.IMAGE_PNG_VALUE, bytes);
+            response.expectProblem(415, "FILE_TYPE_NOT_ALLOWED");
+            assertThat(response.<List<Object>>json("$.fieldErrors")).as(name).isEmpty();
+        });
+
+        assertThat(rows(task)).as("행 없음").isZero();
+        assertThat(StorageFiles.all()).as("파일·임시 파일 없음").isEqualTo(before);
+        assertThat(upload(member(), path, "real.pdf", MediaType.IMAGE_PNG_VALUE, Samples.pdf()).expectStatus(201)
+                .<String>json("$.contentType")).as("대조: 맞는 이름이면 받고 형식은 판별값").isEqualTo("application/pdf");
+    }
+
+    /**
+     * ADR-008 체크리스트 #7 — 미리보기는 래스터 이미지만: ZIP(과 PDF·DOCX·TXT)의 미리보기 요청은 422 {@code PREVIEW_NOT_SUPPORTED}
+     * problem 이고 인라인으로 서빙되지 않는다 — {@code Content-Disposition}(inline) 헤더가 없고 본문에 파일 바이트가 없다(problem JSON 뿐).
+     * 다운로드는 그대로 된다(대조).
+     */
+    @Test
+    void nonRasterPreviewsAre422WithoutServingTheBytesInline() {
+        String task = task("미리보기 거부");
+        Map<String, byte[]> files = new java.util.LinkedHashMap<>();
+        files.put("archive.zip", Samples.zip());
+        files.put("report.pdf", Samples.pdf());
+        files.put("letter.docx", Samples.docx());
+        files.put("notes.txt", Samples.text("미리보기 금지 본문"));
+
+        files.forEach((name, bytes) -> {
+            String id = AttachmentApi.uploadToTask(world.pmember1(), task, name, bytes);
+            Binary preview = AttachmentApi.preview(world.viewer1().browser(), id).expectProblem(422,
+                    "PREVIEW_NOT_SUPPORTED");
+            assertThat(preview.header("Content-Disposition")).as("%s — inline 으로 서빙하지 않는다", name).isNull();
+            assertThat(preview.contentType()).as(name).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            assertThat(Collections.indexOfSubList(bytesOf(preview.body()), bytesOf(bytes)))
+                    .as("%s — 본문에 파일 바이트가 없다", name).isEqualTo(-1);
+            assertThat(AttachmentApi.download(world.viewer1().browser(), id).expectOk().body()).as("대조 — %s", name)
+                    .isEqualTo(bytes);
+        });
+    }
+
+    private static List<Byte> bytesOf(byte[] bytes) {
+        List<Byte> list = new java.util.ArrayList<>(bytes.length);
+        for (byte b : bytes) {
+            list.add(b);
+        }
+        return list;
     }
 
     @Test

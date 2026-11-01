@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -39,6 +40,9 @@ class NotificationSqlStatementCountIntegrationTest extends IntegrationTest {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    JdbcClient jdbc;
 
     private RegisteredUser recipient;
     private RegisteredUser historyViewer;
@@ -75,6 +79,34 @@ class NotificationSqlStatementCountIntegrationTest extends IntegrationTest {
     void listTaskActivities() throws Exception {
         String path = NotificationApi.activitiesPath(historyTask) + "?size=";
         assertConstant("listTaskActivities", historyViewer, path + FEW, path + MANY);
+    }
+
+    /**
+     * ADR-012 체크리스트 #9 — 미읽음 수는 카운터 컬럼이 아니라 목록과 같은 필터의 {@code COUNT(*)} 다(§3.4): {@code GET
+     * /notifications/unread-count} 가 실행한 SQL(세션 저장소 제외) 중 {@code notifications} 를 건드리는 것은 {@code SELECT COUNT(*) FROM
+     * notifications …} 하나뿐이고, 쓰는 문장은 없다(읽기가 카운터를 고치지 않는다). 스키마에도 미읽음 카운터 컬럼이 없다.
+     */
+    @Test
+    @Tag("ADR-012")
+    void unreadCountIsACountOfTheRowsNotAStoredCounter() throws Exception {
+        recipient.browser().get(NotificationApi.UNREAD_COUNT).expectStatus(200);
+        Measured<ApiResponse> measured = SqlStatementCounter.measure(
+                () -> recipient.browser().get(NotificationApi.UNREAD_COUNT));
+
+        assertThat(measured.result().expectStatus(200).<Integer>json("$.count")).as("배정 알림 %d건 모두 미읽음", ROWS)
+                .isEqualTo(ROWS);
+        List<String> queries = withoutSessionStore(measured.statements());
+        assertThat(queries.stream().filter(sql -> sql.toLowerCase(Locale.ROOT).matches(".*\\bnotifications\\b.*")))
+                .as("notifications 를 건드리는 문장 — %s", queries).singleElement()
+                .satisfies(sql -> assertThat(sql).startsWithIgnoringCase("SELECT COUNT(*) FROM notifications")
+                        .containsIgnoringCase("read_at IS NULL"));
+        assertThat(queries).as("읽기 요청은 아무것도 쓰지 않는다 — %s", queries)
+                .noneMatch(sql -> sql.toUpperCase(Locale.ROOT).matches("^(INSERT|UPDATE|DELETE|REPLACE)\\b.*"));
+        assertThat(jdbc.sql("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND (LOWER(COLUMN_NAME) LIKE '%unread%'
+                       OR LOWER(COLUMN_NAME) LIKE '%notification%count%')
+                """).query(Integer.class).single()).as("미읽음 카운터 컬럼 없음").isZero();
     }
 
     /** 결과 20행·100행 요청이 같은 수의 SQL(세션 저장소 문장 제외)을 실행한다 — 다르면 문장별 실행 횟수를 보여 준다. */

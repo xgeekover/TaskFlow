@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.AttachmentApi.Samples;
+import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
@@ -17,7 +18,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -142,6 +145,53 @@ class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
         assertProblem(anonymous.postMultipart(path(task), filePartHead("a.png"), Samples.png(), closing()), 401,
                 "AUTHENTICATION_REQUIRED");
         assertThat(rows(task)).isZero();
+    }
+
+    /**
+     * ADR-008 체크리스트 #8 — CSRF·인증 판정은 <b>본문 판정보다도</b> 먼저다(보안 필터가 multipart 해석·핸들러보다 앞 — D-076): 그 자체로
+     * 본문 오류인 작은 요청(막힌 형식 {@code a.exe}·빈 파일·{@code file} 파트 없음·깨진 multipart·JSON 본문)도 CSRF 헤더가 없으면 403
+     * {@code CSRF_INVALID}, 익명이면 401 {@code AUTHENTICATION_REQUIRED} 다 — 415·400 이 아니다. 대조: 로그인 + CSRF 헤더면 같은 요청이
+     * 각자의 본문 오류다. Task 첨부·댓글 첨부 두 경로. 위 테스트는 정상 본문만 쓴다. 큰 본문은 쓰지 않는다(거부 뒤 Tomcat 이 남은 본문을
+     * 끝까지 읽지 않고 연결을 끊을 수 있다 — 보안 검토 P6 관찰 2).
+     */
+    @Test
+    void csrfAndAuthenticationAlsoComeBeforeBodyErrors() {
+        String task = task("CSRF·인증 먼저");
+        String comment = CommentApi.createComment(world.pmember1(), task, "CSRF·인증 먼저");
+        String multipart = "multipart/form-data; boundary=" + AttachmentHttp.BOUNDARY;
+        record Case(String label, String contentType, byte[][] body, String bodyOutcome) {
+        }
+        List<Case> cases = List.of(
+                new Case("막힌 형식 a.exe", multipart, new byte[][] {filePartHead("a.exe"), Samples.pdf(), closing()},
+                        "415 FILE_TYPE_NOT_ALLOWED"),
+                new Case("빈 파일", multipart, new byte[][] {filePartHead("a.png"), new byte[0], closing()},
+                        "400 VALIDATION_FAILED"),
+                new Case("file 파트 없음", multipart, new byte[][] {partHead("name=\"note\"", "text/plain"),
+                    "x".getBytes(StandardCharsets.US_ASCII), closing()}, "400 VALIDATION_FAILED"),
+                new Case("깨진 multipart", multipart, new byte[][] {filePartHead("a.png"), Samples.png()},
+                        "400 MALFORMED_REQUEST"),
+                new Case("JSON 본문", "application/json",
+                        new byte[][] {"{\"file\":\"x\"}".getBytes(StandardCharsets.UTF_8)}, "415 UNSUPPORTED_MEDIA_TYPE"));
+        AttachmentHttp anonymous = AttachmentHttp.anonymous(port);
+
+        SoftAssertions softly = new SoftAssertions();
+        for (String path : List.of(path(task), "/api/v1/comments/" + comment + "/attachments")) {
+            for (Case c : cases) {
+                String label = path + " — " + c.label();
+                softly.assertThat(outcome(member.postMultipart(path, c.contentType(), false, c.body())))
+                        .as("CSRF 헤더 없음: %s", label).isEqualTo("403 CSRF_INVALID");
+                softly.assertThat(outcome(anonymous.postMultipart(path, c.contentType(), true, c.body())))
+                        .as("익명: %s", label).isEqualTo("401 AUTHENTICATION_REQUIRED");
+                softly.assertThat(outcome(member.postMultipart(path, c.contentType(), true, c.body())))
+                        .as("대조(로그인 + CSRF 헤더): %s", label).isEqualTo(c.bodyOutcome());
+            }
+        }
+        softly.assertAll();
+        assertThat(rows(task)).isZero();
+    }
+
+    private static String outcome(AttachmentHttp.Response response) {
+        return response.status() + " " + response.code();
     }
 
     // ── 본문 해석 (U-10·U-17, D-049) ────────────────────────────────────────────────────

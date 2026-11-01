@@ -38,6 +38,8 @@ import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.annotation.Schedules;
 import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,6 +60,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
  *   <li>보안 필터 체인 위치: ADR §3.1 표의 {@code identity.presentation.security} 가 아니라 실제 코드의
  *       {@code identity.infrastructure.security} 가 정본(Queen 결정 B-26). 이 배치를 막는 규칙은 없다 — 프레임워크 설정은
  *       infrastructure 이고, problem 응답은 presentation 을 직접 부르지 않고 {@code HandlerExceptionResolver} 로 위임한다.</li>
+ *   <li>AR-16a·b(스케줄 트리거의 자리·의존 — ADR-012 체크리스트 #10): P6-FIX-B1 에서 더했다, ADR-002 §3.3 에는 아직 없다.</li>
  * </ul>
  * D-029a {@code shared} 예외: 다른 모듈은 shared 의 어느 클래스든 쓸 수 있지만(AR-06 공개 API 에 shared 전부), 계층 방향은
  * shared 에도 적용되고(AR-03 — 예: {@code task.infrastructure → shared.infrastructure} 는 같은 계층이라 허용,
@@ -299,4 +302,52 @@ class ArchitectureRulesTest {
             .as("AR-15b application.spi 에는 인터페이스와 record 만")
             // 빈 대상 허용: spi 패키지가 아직 없다(AR-15a 와 같음).
             .allowEmptyShould(true);
+
+    // AR-16 스케줄 작업의 자리 (ADR-012 §8·체크리스트 #10, D-032·D-073 — P6-FIX-B1 에서 추가, ADR-002 §3.3 에는 아직 없다)
+    //   16a: @Scheduled 메서드는 <모듈>.infrastructure.scheduling 에만 — 트리거는 프레임워크 진입점일 뿐이고 일은 application 서비스가 한다
+    //        (트랜잭션 경계는 application 에 — AR-10).
+    @ArchTest
+    static final ArchRule AR16a_scheduled_methods_only_in_infrastructure_scheduling = methods()
+            .that().areAnnotatedWith(Scheduled.class).or().areAnnotatedWith(Schedules.class)
+            .should().beDeclaredInClassesThat().resideInAPackage("com.taskflow.*.infrastructure.scheduling..")
+            .as("AR-16a @Scheduled 메서드는 <모듈>.infrastructure.scheduling 에만");
+
+    //   16b: infrastructure.scheduling 은 같은 모듈의 application·shared(domain·application)·JDK·Spring 스케줄링/컨텍스트·SLF4J 에만
+    //        의존한다 — 저장소 어댑터·JDBC·웹·다른 모듈을 직접 부르지 않는다(AR-07·AR-12 는 infrastructure 의 이런 호출을 막지 않는다).
+    //        켜고 끄는 조건(Boot autoconfigure.condition — D-074 의 @ConditionalOnBooleanProperty)도 허용한다.
+    static final ArchCondition<JavaClass> ONLY_CALL_ITS_OWN_APPLICATION =
+            new ArchCondition<>("같은 모듈 application·shared(domain·application)·JDK·Spring 스케줄링/컨텍스트(+조건)·SLF4J 에만 의존한다") {
+                @Override
+                public void check(JavaClass trigger, ConditionEvents events) {
+                    String module = trigger.getPackageName().split("\\.")[2];
+                    for (Dependency d : trigger.getDirectDependenciesFromSelf()) {
+                        JavaClass target = d.getTargetClass().getBaseComponentType();
+                        if (!target.isPrimitive() && !allowedFromScheduling(target.getPackageName(), module)) {
+                            events.add(SimpleConditionEvent.violated(d, trigger.getName()
+                                    + " 가 스케줄 트리거에 허용되지 않은 것에 의존한다 — " + d.getDescription()));
+                        }
+                    }
+                }
+            };
+
+    private static boolean allowedFromScheduling(String target, String module) {
+        String own = "com.taskflow." + module;
+        return target.startsWith("java.")
+                || inPackage(target, own + ".application") || inPackage(target, own + ".infrastructure.scheduling")
+                || inPackage(target, "com.taskflow.shared.domain") || inPackage(target, "com.taskflow.shared.application")
+                || inPackage(target, "org.springframework.scheduling") || inPackage(target, "org.springframework.context")
+                || inPackage(target, "org.springframework.boot.autoconfigure.condition")
+                || inPackage(target, "org.slf4j");
+    }
+
+    private static boolean inPackage(String target, String base) {
+        return target.equals(base) || target.startsWith(base + ".");
+    }
+
+    @ArchTest
+    static final ArchRule AR16b_scheduling_only_calls_its_own_application = classes()
+            .that().resideInAPackage("com.taskflow.*.infrastructure.scheduling..")
+            .should(ONLY_CALL_ITS_OWN_APPLICATION)
+            .as("AR-16b infrastructure.scheduling 은 같은 모듈 application·shared(domain·application)·JDK·Spring 스케줄링/"
+                    + "컨텍스트(+조건 스위치)·SLF4J 에만 의존한다");
 }
