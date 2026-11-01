@@ -184,15 +184,16 @@ Phase 5 시작 시 1~2일 스파이크: 세 후보로 같은 시나리오 3개(2
 
 ## 8. 구현 시 확인할 항목
 
-- [ ] 마이그레이션 제약 테스트: 다른 프로젝트 Task 간 간선 INSERT → FK 위반, 자기 참조 → CHECK 위반, 중복 → UNIQUE 위반 — 테스트 있음(`migration.TaskConstraintsTest`, P1-T02).
-- [ ] `DependencyGraph` 단위 테스트(자기·2-순환·긴 사슬·다이아몬드·보관 Task 경유 순환).
-- [ ] **동시성 테스트**: 두 트랜잭션이 동시에 A→B, B→A 추가 → 정확히 하나만 성공(필수 시나리오 8). REPEATABLE READ 로 바꾸면 이 테스트가 실패하는지도 한 번 확인(가드 부수기, D-030).
-- [ ] 첫 문장이 `projects … FOR UPDATE` 이고, 그 뒤 간선 조회가 일반 SELECT 여도 최신 커밋을 본다(READ COMMITTED).
-- [ ] `start > due` → 422 `INVALID_SCHEDULE`, 어긋난 의존 날짜는 저장되고 타임라인 경고에 나온다.
-- [ ] 보관된 Task 가 끼면 의존성 추가·삭제 409 `TASK_ARCHIVED`, 타임라인 응답에서 빠진다(타임라인은 보관된 Task 를 담지 않는다).
-- [ ] 같은 쌍 재추가 → 409 `DEPENDENCY_ALREADY_EXISTS`, 자기 참조 → 422 `DEPENDENCY_CYCLE`, 다른 프로젝트·없는 선행 Task → 422 `TASK_NOT_IN_PROJECT`.
-- [ ] 의존성 100개인 Task(선행 쪽이든 후행 쪽이든)에 추가 → 422 `LIMIT_EXCEEDED`, 상대가 보관된 의존성도 센다(D-049). 상한과 순환이 겹치는 요청의 422 코드 순서를 정해 테스트로 고정했다(계약 미정 — §3.2).
-- [ ] 타임라인의 `milestones` 와 `TaskSummary.milestone` 이 `TaskMilestoneLookup` 구현(milestone 모듈)으로 채워지고, task 모듈 코드·SQL 에 milestone 참조가 없다(AR-07·AR-15 통과).
-- [ ] 활성 Task 가 2,000건을 넘는 프로젝트의 타임라인이 `Timeline.tasks` 정렬 순서로 2,000건을 채우고 `truncated: true` 를 돌려준다(응답 상한 — 생성은 막히지 않는다).
+- [x] 마이그레이션 제약 테스트: 다른 프로젝트 Task 간 간선 INSERT → FK 위반, 자기 참조 → CHECK 위반, 중복 → UNIQUE 위반 — 테스트 있음(`migration.TaskConstraintsTest`, P1-T02).
+- [x] `DependencyGraph` 단위 테스트(자기·2-순환·긴 사슬·다이아몬드·보관 Task 경유 순환).
+- [x] **동시성 테스트**: 두 트랜잭션이 동시에 A→B, B→A 추가 → 정확히 하나만 성공(필수 시나리오 8). REPEATABLE READ 로 바꾸면 이 테스트가 실패하는지도 한 번 확인(가드 부수기, D-030).
+- [x] 첫 문장이 `projects … FOR UPDATE` 이고, 그 뒤 간선 조회가 일반 SELECT 여도 최신 커밋을 본다(READ COMMITTED).
+- [x] `start > due` → 422 `INVALID_SCHEDULE`, 어긋난 의존 날짜는 저장되고 타임라인 경고에 나온다.
+- [x] 보관된 Task 가 끼면 의존성 추가·삭제 409 `TASK_ARCHIVED`, 타임라인 응답에서 빠진다(타임라인은 보관된 Task 를 담지 않는다).
+- [x] 같은 쌍 재추가 → 409 `DEPENDENCY_ALREADY_EXISTS`, 자기 참조 → 422 `DEPENDENCY_CYCLE`, 다른 프로젝트·없는 선행 Task → 422 `TASK_NOT_IN_PROJECT`.
+- [x] 의존성 100개인 Task(선행 쪽이든 후행 쪽이든)에 추가 → 422 `LIMIT_EXCEEDED`, 상대가 보관된 의존성도 센다(D-049). 상한과 순환이 겹치는 요청의 422 코드 순서를 정해 테스트로 고정했다(계약 미정 — §3.2).
+- [x] 타임라인의 `milestones` 와 `TaskSummary.milestone` 이 `TaskMilestoneLookup` 구현(milestone 모듈)으로 채워지고, task 모듈 코드·SQL 에 milestone 참조가 없다(AR-07·AR-15 통과).
+- [x] 활성 Task 가 2,000건을 넘는 프로젝트의 타임라인이 `Timeline.tasks` 정렬 순서로 2,000건을 채우고 `truncated: true` 를 돌려준다(응답 상한 — 생성은 막히지 않는다).
 - [x] 간트 스파이크 결과표와 선택 근거가 §4.2 에, 선택 결과가 §3.6 에 Accepted 로 기록됐다(P5-T00 · D-067, 2026-11-01).
-- [ ] 키보드만으로 일정 변경 E2E(흐름 8 의 접근성 변형)가 통과한다.
+- [x] 키보드만으로 일정 변경 E2E(흐름 8 의 접근성 변형)가 통과한다.
+- 위 항목은 Phase 5 게이트(2026-11-01, current-status "Phase 5 게이트" 표)에서 확인했다 — 근거 테스트: `migration.TaskConstraintsTest`, `task.domain.DependencyGraphTest`, `task.TaskDependencyIntegrationTest`·`TaskDependencyLockIntegrationTest`(REPEATABLE READ 확인 포함 — D-066), `TaskScheduleChangeIntegrationTest`, `TaskTimelineIntegrationTest`·`TaskViewLimitIntegrationTest`, `TaskMilestoneWiringIntegrationTest`(AR-07·AR-15 통과), E2E-08 키보드 대화상자 경로. 422 끼리의 순서는 순환 → 상한(D-066).

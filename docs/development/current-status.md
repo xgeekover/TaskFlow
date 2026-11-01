@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4 게이트 통과**, Phase 5(업무 뷰) 카드화 완료(`implementation-plan.md` §5D·D-064). 다음은 1차 작업 P5-T00 ∥ P5-T01 ∥ P5-T02.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4·5 게이트 통과**. 다음은 Phase 6(협업 — 댓글·첨부·활동 이력·알림) 카드화.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-064) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-072) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -44,7 +44,21 @@
     6. 🔧 **P4-T03 프런트**(frontend-engineer — Phase 3 게이트와 무관해 겹쳐 시작, 백엔드 없이 FakeApi): 워크플로·사용자 정의 필드 설정 화면, Task 폼 유형별 입력. 첫 작업자는 설계만 하고 EPERM 으로 중단(파일 0) → 2026-10-31 19:2x 격리 worktree 에서 재배정(설계 승계 + D-060). 끝나면 worktree 로컬 커밋을 cherry-pick.
     - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
 - **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
-- **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — 🔧 카드화 완료 (2026-11-01, `implementation-plan.md` §5D, 결정 D-064). 진행은 아래 "다음 작업" 절
+- **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
+
+### Phase 5 게이트 (P5-T08 — 원본 §11 Phase 5 + 카드 §5D) — ✅ 통과 (Queen, 2026-11-01)
+| 기준 | 결과 (Queen 재실행 — main `23b1c4f`) |
+|---|---|
+| 리스트·칸반·간트 간 데이터 일관성 | `task.TaskViewConsistencyIntegrationTest`(같은 시드에서 리스트 전 페이지 = 보드 열 합 = 타임라인, 상태·날짜 동일, 보관 제외, **마일스톤 필터 6종 포함**), `TaskMilestoneWiringIntegrationTest`·`TaskCountsConsistencyIntegrationTest`(`Project`·`Milestone`·`Timeline.milestones` 의 `taskCounts` 일치), 프런트 쿼리 키 규칙(모든 Task 투영이 `taskKeys.all` 아래 — D-064, RTL 가드), **E2E-07**(보드에서 옮긴 상태가 새로고침 뒤·리스트에서도 같음) |
+| 순환 의존성 차단 | TS-08 — `DependencyGraphTest` 13·`TaskDependencyIntegrationTest`(자기 참조·2-순환·긴 사슬·다이아몬드 허용·**보관 Task 경유 순환**)·`TaskDependencyLockIntegrationTest`(프로젝트 행 잠금 결정적 검증, A→B/B→A 경쟁 50회 매회 하나만, REPEATABLE READ 로 바꾸면 빨강 — ADR-009 §8), `ReachableSuccessorsTest`(단계별 도달 탐색), **E2E-09**(C→A 거부·기존 의존성 유지) |
+| 일정 검증 | `TaskScheduleChangeIntegrationTest`(422 `INVALID_SCHEDULE`·D-063 범위·의존 어긋남은 저장 + 경고), 타임라인 `warnings`(`DEPENDENCY_SCHEDULE_CONFLICT`), **E2E-08** 서울·LA 두 번(시작 > 마감 차단·의존 어긋남 경고·하루 밀림 없음 — 날짜 포맷 가드를 LA 실행만 잡음) |
+| 주요 사용자 동선 E2E 통과 | `npm run e2e` **연속 2회 25/25**(ko 18 + en 7, unexpected·flaky·skipped 0, 재시도 없음, teardown "39 accounts in taskflow_e2e, 0 in taskflow"), **preview 25/25**(`npm run e2e:preview` — 빌드 산출물, web → API 8091 → `taskflow_e2e`), 새 화면 axe serious/critical 0 |
+| (카드) 보안 | P5-T06: CRITICAL/HIGH 0, MEDIUM 2·LOW 3 CONFIRMED → **전부 수정**(P5-FIX-B1 — D-069·D-071) + 같은 종류 1건 추가 수정(P5-FIX-B2 — workflow 상태 잠금 오라클), `security-review.md` P5-9 |
+| (카드) 성능 NFR-123 | `./gradlew perfTest` 8 통과 — 활성 2,000 Task `getBoard` p95 **28.3 ms**·`getTimeline` p95 **47.8 ms**(기준 < 1,000 ms), 기록: 2,500 Task(`truncated`) 27~36 ms, 2만 Task 보드 57.8 ms(수정 전 약 51 s), Apple M4·Docker CPU 10/7.75 GiB·load 3.7~4.0 |
+| (카드) N+1 E-19 | 보드·타임라인·`listMilestones`·마일스톤 필터의 20행·100행 SQL 수 동일(`ListSqlStatementCountIntegrationTest`·`MilestoneListSqlStatementCountIntegrationTest`) |
+| (카드) 간트 결정 | ADR-009 §3.6 **Accepted**(자체 구현, 추가 패키지 없음 — D-067), §4.2 결과표 |
+| 전체 | 백엔드 `./gradlew clean build` **1474 통과**(139 스위트, 실패·건너뜀 0 — ArchUnit·계약 드리프트·응답 스키마 검증·마이그레이션 포함, 성능 테스트는 기본 빌드에서 빠짐), 프런트 lint 0 · typecheck 0 · **test 659**(55 파일) · build, 계약 **69/88 implemented**, 새 마이그레이션 없음(V1~V9) |
+| 미검증(기록) | 2,000 카드 보드·수천 화살표 간트의 **실제 브라우저** 렌더 시간(jsdom 보드 3.1 s — 카드마다 Mantine Menu), 스크린 리더 실제 낭독, Firefox·WebKit, 응답 압축(Phase 8), 쓰기 레이트 리밋·본문 크기 상한(Phase 8), Java SCA, CI 의 GitHub 실행 |
 
 ### Phase 4 게이트 (P4-T06 — 원본 §11 Phase 4 + 카드 §5C) — ✅ 통과 (Queen, 2026-11-01)
 | 기준 | 결과 (Queen 재실행 — main `3cb43f2`) |
@@ -120,7 +134,11 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 5 — 업무 뷰, 카드: `implementation-plan.md` §5D)
+## 다음 작업 (Phase 6 — 협업: 댓글·첨부(P0), 활동 이력·알림(P1))
+1. ⏳ **다음 = Phase 6 카드화**: `taskflow-plan` 으로 `implementation-plan.md` §5E 신설. 대상은 계약 `x-taskflow-phase: 6`(15 오퍼레이션 — 댓글·첨부·활동 이력·알림).
+2. 넘겨받을 것: P5-T06 검토 제안(활동 이력 API 가 `DEPENDENCY_*`·`MILESTONE` 스냅샷을 누구에게 보이는지, P5-S-01 이전의 "보관 뒤 이력"), 깨진 multipart → 400 `MALFORMED_REQUEST`(D-049·D-052), Phase 6 의존성(프런트 업로드 등) 점검, 응답 압축·쓰기 레이트 리밋(Phase 8 — 첨부가 커지기 전에 검토), Mantine 대화상자·메뉴 axe moderate/critical(열린 상태) — Phase 8 접근성 전수 점검, D-072 의 남긴 것.
+
+## Phase 5 진행 기록 (완료 — 카드: `implementation-plan.md` §5D)
 - 대상 14 오퍼레이션(task 7 — 보드·상태 변경·타임라인·일정 변경·의존성 3 / milestone 7) + `listTasks` 의 `milestoneId` 필터·`TaskSummary.milestone` 완성 → 계약 69/88. 새 마이그레이션 없음 예상(V5·V7 에 이미 있음).
 - 모듈 경계(D-064): task 는 milestone 테이블을 읽지 않는다 — 조회 SPI `task.application.spi.TaskMilestoneLookup`(milestone 구현), `Milestone.taskCounts` 는 task 가 센다, milestone 의 Task 검증·잠금·이력은 task 의 새 공개 API. 의존성·마일스톤 연결은 Task `version` 을 바꾸지 않는다.
 - 순서: 1차 **P5-T00 간트·드래그 스파이크 ∥ P5-T01 백엔드 task(메인 트리) ∥ P5-T02 1단계 백엔드 milestone(worktree)** → P5-T00 결정(D-002·ADR-009) 뒤 P5-T03 프런트 리스트·칸반(공용 선행 커밋 먼저 — 한도 상수·뷰 내비·쿼리 키) → 자리가 나면 P5-T04 프런트 간트·마일스톤 → P5-T01 커밋 뒤 P5-T02 2단계(SPI 배선) → P5-T06 보안 ∥ P5-T07 성능 → P5-T05 E2E → 수정 → P5-T08 게이트. 동시 작업자 최대 3.
@@ -184,7 +202,11 @@
 | 세션 쿠키 심기(계정 혼동) | Phase 8 보안 강화(D-012a) |
 | 깨진 multipart → 500 | Phase 6 에서 400 `MALFORMED_REQUEST`(D-049), multipart 413 vs 경로 404 순서 고정(D-052) |
 | ZIP 내부 실행 파일·운영 악성 파일 검사 | 확장자 거부 목록·이중 검사(D-050), 운영 스캐너는 ADR-008 운영 과제 |
-| 간트 UI 렌더링 방식·칸반 드래그 라이브러리 | P5-T00 스파이크 → Queen 결정(ADR-009 Proposed → Accepted, D-002 버전 고정) |
+| 간트 UI 렌더링 방식·칸반 드래그 라이브러리 | ✅ 해소 — 자체 구현, 추가 패키지 없음(D-067, ADR-009 §3.6 Accepted) |
+| 응답 압축 없음 | 보드 1.88 MB·타임라인 2.21 MB(활성 2,000)가 비압축 전송 — Phase 8(devops·backend) |
+| 큰 보드·간트의 실제 브라우저 렌더 | jsdom 기준 2,000 카드 보드 3.1 s(카드마다 Mantine Menu) — 실제 브라우저 측정은 Phase 7/8 성능 점검, 느리면 메뉴 지연 생성 |
+| 의존성 순환 판정 문턱(32) | 깊이 33 부터 프로젝트 간선 전체 읽기(약 113 ms) — 64 로 올리면 밀집 그래프 54~69 ms(권고, 선택). 측정한 모든 경우 HTTP p95 121 ms 이하라 유지(D-072) |
+| 개발 DB 의 e2e 잔재 계정 130건 | 2026-10-25(D-058 이전 Phase 2) 생성분 — 개발 데이터라 그대로(사용자가 원하면 정리) |
 | 사용량 한도 | 이 세션에서 작업자들이 한도로 두 번 중단됨 — 재개(SendMessage)로 이어감. 동시 작업자 수를 줄이면 중단 시 재로딩 비용이 준다 |
 
 ## 외부 승인·자격 증명이 필요한 작업
