@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
-import { installFakeApi, json, problem } from '../../support/fake-api';
+import { type FakeApi, installFakeApi, json, problem } from '../../support/fake-api';
 import {
   attachment,
   comment,
@@ -445,7 +445,7 @@ function texts(from: number, to: number): string[] {
   return Array.from({ length: to - from + 1 }, (_, index) => `답글 ${from + index}`);
 }
 
-function replyCalls(api: { callsTo: (method: 'GET', path: string) => { path: string; query: URLSearchParams }[] }) {
+function replyCalls(api: FakeApi): string[] {
   return api
     .callsTo('GET', '/comments/:commentId/replies')
     .map((call) => `${call.path}?page=${call.query.get('page')}&size=${call.query.get('size')}`);
@@ -587,6 +587,43 @@ describe('long threads: the first replies and "답글 N개 더 보기" (D-080, P
     expect(within(commentsPanel()).queryByText('답글을 불러오지 못했습니다.')).not.toBeInTheDocument();
     expect(within(commentsPanel()).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
     await waitFor(() => expect(within(repliesList()).getAllByRole('article')[5]).toHaveFocus());
+  });
+
+  it('keeps an opened thread\'s replies when reloading them fails, and retries once however often the busy button is pressed', async () => {
+    const { comments, replies } = longThread(7);
+    const { api, user } = await openTask({ comments });
+    await user.click(await within(commentsPanel()).findByRole('button', { name: '답글 2개 더 보기' }));
+    await waitFor(() => expect(shownReplies(repliesList())).toEqual(texts(1, 7)));
+
+    // A later write reloads the opened thread with the page — and reading its replies fails this time.
+    api.on('GET', '/comments/:commentId/replies', problem(500, 'INTERNAL_ERROR'));
+    await user.type(within(commentsPanel()).getByRole('textbox', { name: '댓글 작성' }), '새 의견');
+    await user.click(within(commentsPanel()).getByRole('button', { name: '댓글 등록' }));
+
+    expect(await within(commentsPanel()).findByText('답글을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(shownReplies(repliesList())).toEqual(texts(1, 7));
+    const retry = within(commentsPanel()).getByRole('button', { name: '다시 시도' });
+    expect(replyCalls(api)).toHaveLength(2);
+
+    // While it retries, more presses ask nothing more (with replies on screen a second request would cancel the
+    // first and start over).
+    const held = heldReplies(replies);
+    api.on('GET', '/comments/:commentId/replies', held.respond);
+    await user.click(retry);
+    expect(await within(commentsPanel()).findByText('답글을 불러오는 중…')).toBeInTheDocument();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveAccessibleName('다시 시도');
+    await user.click(retry);
+    await user.keyboard('{Enter}');
+    expect(replyCalls(api)).toHaveLength(3);
+
+    held.release();
+    await waitFor(() =>
+      expect(within(commentsPanel()).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument(),
+    );
+    expect(within(commentsPanel()).queryByText('답글을 불러오지 못했습니다.')).not.toBeInTheDocument();
+    expect(shownReplies(repliesList())).toEqual(texts(1, 7));
+    expect(replyCalls(api)).toHaveLength(3);
   });
 
   it.each([
