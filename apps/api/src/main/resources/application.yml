@@ -114,6 +114,15 @@ logging:
   pattern:
     # TraceIdFilter 가 MDC 에 넣는 traceId 를 모든 로그 줄에 붙인다 (D-033).
     correlation: "[%X{traceId:-}] "
+  level:
+    # 거부된 입력값을 DEBUG 로 그대로 남기는 Spring MVC 로거를 INFO 로 고정한다(D-080 P6-S-05 — 모든 프로필). 자식 로거에 적은 수준은
+    # 부모(org.springframework.web·org.springframework)를 DEBUG 로 켜도 바뀌지 않는다.
+    #  ExceptionHandlerExceptionResolver  "Resolved [<예외>]" — 검증 예외의 rejected value(정책을 어긴 비밀번호·128자를 넘긴 재설정
+    #                                     토큰·10,000자를 넘는 댓글 본문), 본문 해석 예외의 Jackson 메시지(따옴표 없는 값·숫자 값)
+    #  HandlerMethod                      "Could not resolve parameter …: <예외 메시지>" — 같은 Jackson 메시지
+    # 받아들여진 요청·응답의 "Read …"·"Writing …"(RequestResponseBodyMethodProcessor)은 DTO 의 toString 이 비밀을 가린다.
+    org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver: INFO
+    org.springframework.web.method.HandlerMethod: INFO
 
 taskflow:
   app:

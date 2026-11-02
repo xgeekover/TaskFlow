@@ -11,9 +11,17 @@ final class IdentityResponses {
     private IdentityResponses() {
     }
 
-    /** 계약 {@code CsrfToken} — {@code token} 은 {@code XSRF-TOKEN} 쿠키와 같은 원문. */
+    /**
+     * 계약 {@code CsrfToken} — {@code token} 은 {@code XSRF-TOKEN} 쿠키와 같은 원문. {@code toString()} 은 토큰을 싣지 않는다(D-080 P6-S-05 —
+     * DEBUG 의 응답 로그 "Writing […]" 으로 쿠키 값이 새지 않게, D-033).
+     */
     @JsonPropertyOrder({"headerName", "token"})
     record CsrfTokenResponse(String headerName, String token) {
+
+        @Override
+        public String toString() {
+            return "CsrfTokenResponse[headerName=" + headerName + ", token=****]";
+        }
     }
 
     /** 계약 {@code CurrentUser}. */

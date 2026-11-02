@@ -316,16 +316,19 @@ class Phase6CommentInputSecurityTest extends IntegrationTest {
     // ── P6-S-05: DEBUG 웹 로그의 거부 값 ──────────────────────────────────────────────────────────
 
     /**
-     * <b>P6-S-05 (LOW) 재현 — 현재 동작(결함)을 고정한 녹색. 고치면 "DEBUG 에 남는다" 단언을 뒤집는다.</b> {@code org.springframework.web} 을
-     * DEBUG 로 켜면 Spring 의 {@code ExceptionHandlerExceptionResolver} "Resolved […]"(검증 예외의 {@code rejected value […]})와
-     * {@code HandlerMethod} "Could not resolve parameter …"(Jackson 예외 메시지)가 <b>거부된 입력값</b>을 그대로 남긴다: 정책 위반
-     * 비밀번호(가입·변경·재설정), 128자를 넘긴 재설정 토큰 — 진짜 토큰 뒤에 무엇이 붙었으면 <b>진짜 토큰</b>이 로그에 남고 그 토큰은 여전히
-     * 유효하다(로그를 읽는 사람이 30분 안에 비밀번호를 바꿀 수 있다), 따옴표 없는 비밀번호(JSON 오류 토큰), 숫자 비밀번호, 10,000자를 넘는
-     * 댓글 본문(D-046). 기본 INFO 에서는 같은 요청이 아무것도 남기지 않는다(같은 테스트에서 확인 — 이 부분은 고친 뒤에도 녹색).
+     * <b>P6-S-05 (LOW) 회귀 — D-080, P6-FIX-B2 가 재현을 뒤집었다(옛 이름 {@code p6s05RejectedSecretsReachTheDebugWebLogVerbatim}).</b>
+     * 고치기 전에는 {@code org.springframework.web} 을 DEBUG 로 켜면 Spring 의 {@code ExceptionHandlerExceptionResolver} "Resolved […]"(검증
+     * 예외의 {@code rejected value […]})와 {@code HandlerMethod} "Could not resolve parameter …"(Jackson 예외 메시지)가 <b>거부된 입력값</b>을
+     * 그대로 남겼다 — 정책 위반 비밀번호(가입·변경·재설정), 128자를 넘긴 재설정 토큰(진짜 토큰 뒤에 무엇이 붙은 값이면 <b>진짜 토큰</b>이
+     * 남고 그 토큰은 여전히 유효 — 로그 열람자의 계정 탈취 경로), 따옴표 없는 비밀번호(JSON 오류 토큰), 숫자 비밀번호, 10,000자를 넘는 댓글
+     * 본문(D-046), 그리고 {@code GET /auth/csrf} 응답 "Writing […]" 의 CSRF 토큰(= {@code XSRF-TOKEN} 쿠키 값 — D-033). 이제 두 로거는
+     * {@code application.yml} 에서 INFO 로 고정이라 부모({@code org.springframework.web}, 그리고 {@code org.springframework} 전체)를 DEBUG 로
+     * 켜도 어느 것도 남지 않고, {@code CsrfTokenResponse.toString} 은 토큰을 가린다. 기본 INFO 에서도 없다. 대조군: 로그에 없을 뿐 그 재설정
+     * 토큰은 살아 있다(128자 초과 요청은 400 이라 소비되지 않는다) — 고정이 빠지면 로그 열람자가 이 토큰으로 계정을 넘겨받는다.
      */
     @Test
     @Tag("P6-S-05")
-    void p6s05RejectedSecretsReachTheDebugWebLogVerbatim(CapturedOutput output) {
+    void p6s05RejectedSecretsAndCsrfTokensStayOutOfTheDebugWebLog(CapturedOutput output) {
         RegisteredUser victim = api.register("p6cin-reset");
         String task = TaskApi.createTask(world.member, world.project, "DEBUG 거부 값");
         LoggingSystem logging = LoggingSystem.get(getClass().getClassLoader());
@@ -336,39 +339,42 @@ class Phase6CommentInputSecurityTest extends IntegrationTest {
             assertThat(infoLogs).as("기본 INFO — %s 없음", canary.getKey()).doesNotContain(canary.getValue());
         }
 
-        int start = output.getAll().length();
         api.anonymous().post("/api/v1/auth/password-reset/request", Map.of("email", victim.email())).expectStatus(202);
         Matcher matcher = RESET_TOKEN.matcher(mail.awaitMessageTo(victim.email(), 1, Duration.ofSeconds(10))
                 .orElseThrow().body());
         assertThat(matcher.find()).isTrue();
         String token = matcher.group(1);
-        Map<String, String> atDebug;
-        String csrfToken;
-        logging.setLogLevel("org.springframework.web", LogLevel.DEBUG);
-        try {
-            atDebug = rejectEverything(task, victim, "DEBUG");
-            api.anonymous().post("/api/v1/auth/password-reset/confirm", Map.of("token", token + "~".repeat(100),
-                    "newPassword", "Reset-Valid-Pass!9")).expectProblem(400, "VALIDATION_FAILED");
-            csrfToken = api.anonymous().get("/api/v1/auth/csrf").expectStatus(200).json("$.token");
-        } finally {
-            logging.setLogLevel("org.springframework.web", null);
-        }
-        String debugLogs = output.getAll().substring(start);
-        assertThat(debugLogs).as("전제: DEBUG 가 실제로 켜졌다(본문 바인딩 로그 — 고친 뒤에도 남는 줄)")
-                .contains("Read \"application/json");
         SoftAssertions softly = new SoftAssertions();
-        for (Map.Entry<String, String> canary : atDebug.entrySet()) {
-            softly.assertThat(debugLogs).as("P6-S-05 — DEBUG 에 거부 값이 남는다: %s", canary.getKey())
-                    .contains(canary.getValue());
+        for (String parent : List.of("org.springframework.web", "org.springframework")) {
+            int start = output.getAll().length();
+            Map<String, String> atDebug;
+            String csrfToken;
+            logging.setLogLevel(parent, LogLevel.DEBUG);
+            try {
+                atDebug = rejectEverything(task, victim, "DEBUG");
+                api.anonymous().post("/api/v1/auth/password-reset/confirm", Map.of("token", token + "~".repeat(100),
+                        "newPassword", "Reset-Valid-Pass!9")).expectProblem(400, "VALIDATION_FAILED");
+                csrfToken = api.anonymous().get("/api/v1/auth/csrf").expectStatus(200).json("$.token");
+            } finally {
+                logging.setLogLevel(parent, null);
+            }
+            String debugLogs = output.getAll().substring(start);
+            assertThat(debugLogs).as("전제(%s DEBUG): DEBUG 가 실제로 켜졌다 — 본문 바인딩 로그", parent)
+                    .contains("Read \"application/json");
+            for (Map.Entry<String, String> canary : atDebug.entrySet()) {
+                softly.assertThat(debugLogs).as("P6-S-05(%s DEBUG) — 거부 값 없음: %s", parent, canary.getKey())
+                        .doesNotContain(canary.getValue());
+            }
+            softly.assertThat(debugLogs).as("P6-S-05(%s DEBUG) — 128자를 넘긴 요청 속 진짜 재설정 토큰 없음", parent)
+                    .doesNotContain(token);
+            softly.assertThat(debugLogs).as("P6-S-05(%s DEBUG) — CSRF 토큰(= XSRF-TOKEN 쿠키 값) 없음", parent)
+                    .doesNotContain(csrfToken);
         }
-        softly.assertThat(debugLogs).as("P6-S-05 — 진짜 재설정 토큰이 남는다").contains(token);
-        softly.assertThat(debugLogs).as("P6-S-05 — CSRF 토큰(= XSRF-TOKEN 쿠키 값)이 응답 \"Writing […]\" 으로 남는다")
-                .contains(csrfToken);
         softly.assertAll();
         api.anonymous().post("/api/v1/auth/password-reset/confirm", Map.of("token", token, "newPassword",
                 "Reset-Valid-Pass!9")).expectStatus(204);
         assertThat(api.anonymous().post("/api/v1/auth/login", Map.of("email", victim.email(), "password",
-                "Reset-Valid-Pass!9")).status()).as("로그에 남은 토큰으로 계정을 넘겨받는다").isEqualTo(200);
+                "Reset-Valid-Pass!9")).status()).as("대조군 — 그 토큰은 살아 있었다(로그에만 없다)").isEqualTo(200);
     }
 
     /** 거부될 요청 6종 — 값마다 고유 카나리(라벨 → 카나리). */
