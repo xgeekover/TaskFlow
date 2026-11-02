@@ -3219,7 +3219,7 @@ paths:
         그대로 돌려주고, 삭제된 대댓글은 자리 표시로 포함한다(`deleted=true`, `body=null`, `attachments=[]`). 대댓글의 ID 를 주면
         빈 페이지다(대댓글에는 대댓글이 없다 — 한 단계, D-024). 보관된 Task·프로젝트의 댓글도 조회할 수 있다. `totalElements` 는
         그 스레드의 대댓글 수(= `CommentThread.replyCount`, 최대 500 — D-049)다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 6
       security:
         - sessionCookie: []
