@@ -27,7 +27,10 @@ public interface CommentRepository {
     /** 그 Task 의 댓글 행을 {@code FOR UPDATE} 로 잠그고 읽는다(삭제 여부 무관). 없거나 다른 Task 면 비어 있다. */
     Optional<Comment> lockById(UUID taskId, UUID commentId);
 
-    /** 그 최상위 댓글의 대댓글 수 — <b>삭제된 것 포함</b>(D-049). 호출자가 부모 행을 잠근 뒤 센다. */
+    /**
+     * 그 최상위 댓글의 대댓글 수 — <b>삭제된 것 포함</b>(D-049). 답글 상한 판정은 호출자가 부모 행을 잠근 뒤 세고, 대댓글 목록
+     * ({@code listCommentReplies} 의 {@code totalElements})은 잠그지 않고 센다.
+     */
     int countReplies(UUID taskId, UUID parentCommentId);
 
     /**
@@ -49,10 +52,20 @@ public interface CommentRepository {
     List<CommentRow> pageTopLevel(UUID taskId, int page, int size, SortDirection direction);
 
     /**
-     * 그 Task 의 최상위 댓글들의 대댓글 전부(삭제된 것 포함) — 부모마다 {@code created_at} 오름차순 → {@code id}. 한 문장(부모 수와 무관 —
-     * N+1 없음). 부모가 비면 문장 없이 빈 목록.
+     * 그 Task 의 최상위 댓글들의 대댓글 <b>앞쪽 {@code limit} 건씩</b>(삭제된 것 포함 — 부모마다 {@code created_at} 오름차순 → {@code id})과
+     * 부모마다의 대댓글 전체 수(D-080 응답 상한 — 계약 {@code CommentThread.replies}·{@code replyCount}). 한 문장(부모 수와 무관 — N+1
+     * 없음)이고 본문은 실리는 행만 읽는다. 결과는 부모 → {@code created_at} → {@code id} 순. 대댓글이 없는 부모는 결과에 없다(전체 수 0).
+     * 부모가 비면 문장 없이 빈 목록.
+     *
+     * @param limit 부모 하나에 싣는 최대 대댓글 수(≥ 1)
      */
-    List<CommentRow> repliesOf(UUID taskId, Collection<UUID> parentCommentIds);
+    List<PreviewedReply> replyPreviews(UUID taskId, Collection<UUID> parentCommentIds, int limit);
+
+    /**
+     * 그 최상위 댓글의 대댓글 한 페이지(삭제된 것 포함) — {@code created_at} 오름차순 → {@code id} 고정(계약 {@code listCommentReplies}).
+     * 대댓글에는 대댓글이 없으므로(작성 규칙 — D-024) 대댓글의 ID 를 주면 빈 목록이다.
+     */
+    List<CommentRow> pageReplies(UUID taskId, UUID parentCommentId, int page, int size);
 
     /** 댓글 하나의 응답 재료(작성자 표시 이름 포함). 없으면 비어 있다. */
     Optional<CommentRow> findRow(UUID commentId);
@@ -74,6 +87,21 @@ public interface CommentRepository {
         public CommentRow {
             Objects.requireNonNull(comment, "comment");
             Objects.requireNonNull(authorDisplayName, "authorDisplayName");
+        }
+    }
+
+    /**
+     * 미리보기에 실린 대댓글 하나 + 그 스레드의 대댓글 전체 수(삭제 포함 — 같은 부모의 행은 모두 같은 값).
+     *
+     * @param threadReplyCount 부모의 대댓글 전체 수(≥ 1 — 이 행이 그중 하나다)
+     */
+    record PreviewedReply(CommentRow row, int threadReplyCount) {
+
+        public PreviewedReply {
+            Objects.requireNonNull(row, "row");
+            if (!row.comment().isReply() || threadReplyCount < 1) {
+                throw new IllegalArgumentException("대댓글 행이고 전체 수는 1 이상이다: " + threadReplyCount);
+            }
         }
     }
 }

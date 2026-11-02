@@ -17,6 +17,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,7 +45,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * P6-T06 2단계 — 실제 HTTP(무작위 포트의 내장 Tomcat)로만 보이는 댓글 면: 댓글 첨부 업로드의 413·깨진 multipart 400 은 핸들러를 고르기
  * 전에 나오고(D-076 — 계약 README §2.2 예외) 형식 415 는 댓글 판정보다 먼저라, <b>있지만 읽을 수 없는 댓글</b>·없는 댓글·작성자가 아닌
  * 댓글·지운 댓글이 같은 답이다(크기·구조·형식으로 존재·작성자·삭제 여부를 캐지 못한다). 그리고 <b>P6-S-04</b> — 댓글 목록 한 페이지의 응답
- * 크기에 상한이 없음(재현, 현재 동작). 컨텍스트는 다른 실제 HTTP 테스트와 같은 구성(RANDOM_PORT + test-support 프로필)이라 공유된다.
+ * 크기 상한(D-080 — P6-FIX-B2 가 재현을 회귀 테스트로 뒤집었다). 컨텍스트는 다른 실제 HTTP 테스트와 같은 구성(RANDOM_PORT + test-support
+ * 프로필)이라 공유된다.
  * 로그인은 MockMvc 세션을 옮겨 쓴다({@link RealHttpBrowser}).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
@@ -55,6 +57,8 @@ class Phase6CommentHttpSecurityTest extends IntegrationTest {
     private static final int MAX = 20 * 1024 * 1024;
     private static final int REPLIES = 500;
     private static final int BODY = 10_000;
+    /** 목록이 스레드마다 싣는 대댓글 수 — {@code taskflow.collaboration.reply-preview-size} 기본값(D-080). */
+    private static final int PREVIEW = 5;
 
     @LocalServerPort
     int port;
@@ -154,16 +158,17 @@ class Phase6CommentHttpSecurityTest extends IntegrationTest {
     // ── P6-S-04: 댓글 목록 한 페이지의 크기 ─────────────────────────────────────────────────────────
 
     /**
-     * <b>P6-S-04 (MEDIUM) 재현 — 현재 동작(결함)을 고정한 녹색. 고치면(응답 상한·대댓글 별도 페이지 등) 이 단언을 뒤집는다.</b> 계약은
-     * 최상위 댓글을 {@code size} ≤ 100 의 페이지로, 각 최상위 댓글에 대댓글 <b>전부</b>(≤ 500, 본문 ≤ 10,000 코드 포인트)를 붙인다 — 한
-     * 응답의 상한이 100 × 501 × 10,000 코드 포인트다. 여기서는 최상위 댓글 하나(앱이 그대로 만들 수 있는 모양 — 10,000자 답글은 API 로도
-     * 받아지고 501번째 답글은 API 가 422 로 막는다)로 {@code size=1} 한 번의 GET 이 약 15 MB 를 돌려줌을 고정한다. 실측(스크래치 —
-     * 기계에 달려 고정하지 않음): 최상위 K 개 × 501 × 한글 10,000자 → K=1 14.5 MB·할당 86 MB, K=12 174 MB·할당 1,008 MB·힙 정점 +388 MB
-     * (512 MB 테스트 JVM) — 선형이라 화면 기본 {@code size=20} 이면 약 290 MB, {@code size=100} 이면 약 1.45 GB.
+     * <b>P6-S-04 (MEDIUM) 회귀 — 응답 상한(D-080, P6-FIX-B2 가 재현을 뒤집었다 — 옛 이름
+     * {@code p6s04OneListPageCarriesEveryReplyInFullSoItsSizeHasNoBound}).</b> 재현과 같은 데이터 — 최상위 댓글 하나 × 대댓글 500 × 한글
+     * 10,000자(앱이 그대로 만들 수 있는 모양: 10,000자 답글은 API 가 받고 501번째는 422) — 에서 고치기 전에는 {@code size=1} 한 번의 GET 이
+     * 답글 500 개를 본문째 모두 실어 약 15 MB 였다(최상위 K 개면 K × 15 MB — 화면 기본 {@code size=20} 이면 약 290 MB). 이제 목록은 스레드마다
+     * 대댓글 앞쪽 {@value #PREVIEW} 건(작성순)과 전체 수 {@code replyCount} 500 만 실어 미리보기 분량(약 0.2 MB)을 넘지 않고, 나머지는
+     * {@code listCommentReplies}(최대 100 건씩 — 한 페이지 ≤ 100 × 10,000자)로 작성순·중복 없이 빠짐없이 받는다. 목록 한 페이지의 최악은
+     * 최상위 100 × (1 + {@value #PREVIEW}) × 10,000자(약 18 MB)로 묶인다 — 대댓글 수와 무관하다.
      */
     @Test
     @Tag("P6-S-04")
-    void p6s04OneListPageCarriesEveryReplyInFullSoItsSizeHasNoBound() {
+    void p6s04OneListPageCarriesOnlyAReplyPreviewAndTheRestPagesThroughListCommentReplies() {
         String task = TaskApi.createTask(world.member, world.project, "응답 크기");
         String top = CommentApi.createComment(world.member, task, "최상위");
         String fullBody = "가".repeat(BODY);
@@ -175,21 +180,42 @@ class Phase6CommentHttpSecurityTest extends IntegrationTest {
                 """).param("task", UUID.fromString(task)).param("parent", UUID.fromString(top))
                 .param("author", world.viewer.id()).update();
         CommentApi.createReply(world.viewer, task, top, "501번째").expectProblem(422, "LIMIT_EXCEEDED");
+        List<String> writingOrder = jdbc.sql("""
+                SELECT CAST(id AS CHAR) FROM task_comments WHERE parent_comment_id = :p ORDER BY created_at, id
+                """).param("p", UUID.fromString(top)).query(String.class).list();
 
         RealHttpBrowser viewer = RealHttpBrowser.sameSessionAs(port, world.viewer.browser());
         RealHttpBrowser.Response page = viewer.get(CommentApi.commentsPath(task) + "?size=1");
 
         assertThat(page.status()).isEqualTo(200);
-        assertThat(page.body().length).as("P6-S-04 — 요청 한 번(size=1)에 약 15 MB: 답글 500 × 10,000자를 모두 싣는다")
-                .isGreaterThan(REPLIES * BODY * 3);
+        assertThat(page.body().length).as("P6-S-04 — 목록 한 번은 미리보기 분량(최상위 + 대댓글 %d × 10,000자)까지만", PREVIEW)
+                .isLessThan((1 + PREVIEW) * BODY * 3 + 64 * 1024);
         String text = page.text();
         Matcher replies = Pattern.compile("\"parentCommentId\":\"" + top + "\"").matcher(text);
         int count = 0;
         while (replies.find()) {
             count++;
         }
-        assertThat(count).as("답글 전부(잘리지 않음)").isEqualTo(REPLIES);
-        assertThat(text.split(fullBody, -1).length - 1).as("본문 전부(잘리지 않음)").isEqualTo(REPLIES);
+        assertThat(count).as("실린 답글은 미리보기만").isEqualTo(PREVIEW);
+        assertThat(text.split(fullBody, -1).length - 1).as("본문도 미리보기 행만").isEqualTo(PREVIEW);
+        assertThat(page.<Integer>json("$.items[0].replyCount")).as("전체 수는 그대로 알린다").isEqualTo(REPLIES);
+        assertThat(page.<List<String>>json("$.items[0].replies[*].id")).as("미리보기 = 작성순 앞쪽")
+                .containsExactlyElementsOf(writingOrder.subList(0, PREVIEW));
+
+        List<String> paged = new ArrayList<>();
+        int largestPage = 0;
+        for (int index = 0; index * 100 < REPLIES; index++) {
+            RealHttpBrowser.Response replyPage = viewer.get(CommentApi.repliesPath(top) + "?size=100&page=" + index);
+            assertThat(replyPage.status()).as("대댓글 페이지 %d", index).isEqualTo(200);
+            assertThat(replyPage.<Integer>json("$.totalElements")).isEqualTo(REPLIES);
+            largestPage = Math.max(largestPage, replyPage.body().length);
+            paged.addAll(replyPage.json("$.items[*].id"));
+        }
+        assertThat(paged).as("나머지는 대댓글 목록으로 빠짐없이 — 작성순, 중복 없음").doesNotHaveDuplicates()
+                .containsExactlyElementsOf(writingOrder);
+        assertThat(largestPage).as("대댓글 한 페이지도 상한(100 × 10,000자)").isLessThan(100 * BODY * 3 + 256 * 1024);
+        assertThat(viewer.get(CommentApi.repliesPath(top) + "?size=100&page=5").<List<Object>>json("$.items"))
+                .as("마지막 페이지 뒤").isEmpty();
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────

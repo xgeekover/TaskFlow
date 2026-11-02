@@ -59,25 +59,28 @@ final class CommentResponses {
         }
     }
 
-    /** 계약 {@code CommentThread} = {@code Comment} + {@code replies}(대댓글 전부 — {@code createdAt} 오름차순 → {@code id}). */
+    /**
+     * 계약 {@code CommentThread} = {@code Comment} + {@code replies}(대댓글의 앞쪽 일부 — {@code createdAt} 오름차순 → {@code id}, 응답 상한
+     * D-080) + {@code replyCount}(대댓글 전체 수 — 더 많으면 나머지는 {@code listCommentReplies}).
+     */
     @JsonPropertyOrder({"id", "taskId", "parentCommentId", "author", "body", "deleted", "deletedAt", "editedAt",
-            "attachments", "version", "createdAt", "updatedAt", "replies"})
+            "attachments", "version", "createdAt", "updatedAt", "replies", "replyCount"})
     record CommentThreadResponse(UUID id, UUID taskId, UUID parentCommentId, UserSummaryResponse author, String body,
             boolean deleted, Instant deletedAt, Instant editedAt, List<CommentAttachmentResponse> attachments,
-            long version, Instant createdAt, Instant updatedAt, List<CommentResponse> replies) {
+            long version, Instant createdAt, Instant updatedAt, List<CommentResponse> replies, int replyCount) {
 
         static CommentThreadResponse from(CommentThreadView thread) {
             CommentResponse top = CommentResponse.from(thread.comment());
             return new CommentThreadResponse(top.id(), top.taskId(), top.parentCommentId(), top.author(), top.body(),
                     top.deleted(), top.deletedAt(), top.editedAt(), top.attachments(), top.version(), top.createdAt(),
-                    top.updatedAt(), thread.replies().stream().map(CommentResponse::from).toList());
+                    top.updatedAt(), thread.replies().stream().map(CommentResponse::from).toList(), thread.replyCount());
         }
 
         @Override
         public String toString() {
             return "CommentThreadResponse[id=" + id + ", taskId=" + taskId + ", body=" + CommentRequests.describe(body)
                     + ", deleted=" + deleted + ", attachments=" + attachments.size() + ", version=" + version
-                    + ", replies=" + replies.size() + "]";
+                    + ", replies=" + replies.size() + ", replyCount=" + replyCount + "]";
         }
     }
 }

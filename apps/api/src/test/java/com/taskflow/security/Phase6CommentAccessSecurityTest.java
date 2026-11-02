@@ -51,6 +51,7 @@ import org.springframework.test.web.servlet.MockMvc;
  *
  * <p>셀 규칙(§6.1): 상태 + 계약 코드, 대조군(MANAGER·작성자는 성공), 거부 뒤 부작용 없음(그 Task 의 댓글 행·알림·삭제 감사), 404 = 무작위
  * UUID 요청의 problem 과 필드 단위로 같음, 본문에 내부 정보·이메일·제목/본문 카나리 없음. 셀마다 새 Task·댓글을 만든다(셀 순서와 무관).
+ * P6-FIX-B2 에서 대댓글 목록({@code listCommentReplies} — D-080, 목록과 같은 권한) 행을 더했다.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class Phase6CommentAccessSecurityTest extends IntegrationTest {
@@ -120,10 +121,18 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
 
     /**
      * 행 — {@code prepare} 는 그 셀의 행위자에게 맞는 새 대상을 만들고, {@code call} 은 행위자의 브라우저로 {@code scope}(Task 또는 댓글
-     * ID)에 요청한다(404 셀은 같은 요청을 무작위 UUID 로 한 번 더 보내 비교한다).
+     * ID)에 요청한다(404 셀은 같은 요청을 무작위 UUID 로 한 번 더 보내 비교한다). {@code path} 는 그 요청의 경로(ID → 경로 — 계약 대조용).
      */
     private record Row(String operationId, String cell, HttpMethod method, Function<Who, Target> prepare,
-            boolean commentScoped, BiFunction<Client, Target, ApiResponse> call, Map<Who, Integer> expected) {
+            boolean commentScoped, BiFunction<Client, Target, ApiResponse> call, Map<Who, Integer> expected,
+            Function<String, String> path) {
+
+        /** 경로가 {@code /tasks/{id}/comments} 또는 {@code /comments/{id}} 인 행. */
+        Row(String operationId, String cell, HttpMethod method, Function<Who, Target> prepare, boolean commentScoped,
+                BiFunction<Client, Target, ApiResponse> call, Map<Who, Integer> expected) {
+            this(operationId, cell, method, prepare, commentScoped, call, expected,
+                    commentScoped ? CommentApi::commentPath : CommentApi::commentsPath);
+        }
 
         @Override
         public String toString() {
@@ -136,6 +145,10 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
                 // M-20 — 목록(VIEWER 포함 읽기)
                 new Row("listComments", "M-20", HttpMethod.GET, who -> new Target(task(who, "목록"), null), false,
                         (client, target) -> client.get(commentsPath(target.task())), readers(200)),
+                // M-20 — 대댓글 목록(D-080 — 목록과 같은 권한, 접근을 잃은 작성자는 자기 스레드도 404)
+                new Row("listCommentReplies", "M-20 대댓글", HttpMethod.GET, this::threadWithReplies, true,
+                        (client, target) -> client.get(CommentApi.repliesPath(target.comment())), readers(200),
+                        CommentApi::repliesPath),
                 // M-21 — 최상위 댓글 작성(VIEWER 도 쓴다 — D-013)
                 new Row("createComment", "M-21 최상위", HttpMethod.POST, who -> new Target(task(who, "작성"), null), false,
                         (client, target) -> client.post(commentsPath(target.task()), Map.of("body", "secret-작성 본문")),
@@ -217,8 +230,8 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
         Set<String> covered = rows().map(Row::operationId).collect(Collectors.toCollection(TreeSet::new));
         assertThat(covered).containsAll(SecurityWorld.implementedOperations(6, Set.of("collaboration")));
         String any = UUID.randomUUID().toString();
-        rows().forEach(row -> assertThat(SecurityWorld.operationIdOf(row.method(), row.commentScoped()
-                ? commentPath(any) : commentsPath(any))).as(row.toString()).isEqualTo(row.operationId()));
+        rows().forEach(row -> assertThat(SecurityWorld.operationIdOf(row.method(), row.path().apply(any)))
+                .as(row.toString()).isEqualTo(row.operationId()));
     }
 
     // ── 접근 회수 × 대상 상태 + 같은 세션의 복귀 ──────────────────────────────────────────────
@@ -564,6 +577,20 @@ class Phase6CommentAccessSecurityTest extends IntegrationTest {
     private Target parentOnFreshTask(Who who) {
         String task = task(who, "답글");
         return new Target(task, CommentApi.createComment(world.member, task, "secret-부모"));
+    }
+
+    /**
+     * 대댓글 목록 행의 대상(D-080) — 새 Task 의 MEMBER 최상위 댓글과 답글 둘. 접근을 잃은 칸은 잃기 전에 쓴 자기 최상위 댓글(그 칸은 자기
+     * 스레드여도 404 — 읽기만 하므로 다른 행과 겹쳐도 상관없다).
+     */
+    private Target threadWithReplies(Who who) {
+        if (LOST.contains(who)) {
+            return lostOwn.get(who).getFirst();
+        }
+        Target thread = parentOnFreshTask(who);
+        CommentApi.reply(world.viewer, thread.task(), thread.comment(), "secret-대댓글 1");
+        CommentApi.reply(world.manager, thread.task(), thread.comment(), "secret-대댓글 2");
+        return thread;
     }
 
     /**

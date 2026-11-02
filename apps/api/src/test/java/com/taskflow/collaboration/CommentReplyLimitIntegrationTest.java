@@ -80,7 +80,8 @@ class CommentReplyLimitIntegrationTest extends IntegrationTest {
 
     /**
      * AC-212: 대댓글 500(삭제되지 않은 499 + 삭제된 1)인 Cr 에 답글 → 422 {@code LIMIT_EXCEEDED}, 답글 없음 — 삭제된 것도 센다. 499 개인 Cs 에
-     * 답글 → 201(500번째), 하나 더 → 422. 목록의 {@code replies} 는 삭제 자리 표시를 포함해 500건이고 마지막이 새 답글이다.
+     * 답글 → 201(500번째), 하나 더 → 422. 목록의 스레드는 {@code replyCount} 500 과 앞쪽 일부(미리보기 — D-080 응답 상한)만 싣고, 대댓글
+     * 목록({@code listCommentReplies})이 삭제 자리 표시를 포함한 500건을 주며 마지막이 새 답글이다.
      */
     @Test
     @Tag("L-13")
@@ -101,11 +102,13 @@ class CommentReplyLimitIntegrationTest extends IntegrationTest {
         assertThat(replyCount(cs)).isEqualTo(500);
 
         Map<String, Object> thread = CommentApi.find(world.viewer1(), task, cs);
-        assertThat(CommentApi.replyIds(thread)).hasSize(500).last().isEqualTo(fiveHundredth);
-        Map<String, Object> crThread = CommentApi.find(world.viewer1(), task, cr);
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> crReplies = (List<Map<String, Object>>) crThread.get("replies");
-        assertThat(crReplies).hasSize(500).filteredOn(reply -> Boolean.TRUE.equals(reply.get("deleted")))
+        assertThat(thread).containsEntry("replyCount", 500);
+        assertThat(CommentApi.replyIds(thread)).as("목록은 미리보기만").hasSizeLessThan(500);
+        assertThat(CommentApi.allReplies(world.viewer1(), cs)).hasSize(500).last()
+                .satisfies(reply -> assertThat(reply).containsEntry("id", fiveHundredth));
+        assertThat(CommentApi.find(world.viewer1(), task, cr)).containsEntry("replyCount", 500);
+        assertThat(CommentApi.allReplies(world.viewer1(), cr)).hasSize(500)
+                .filteredOn(reply -> Boolean.TRUE.equals(reply.get("deleted")))
                 .singleElement().satisfies(reply -> assertThat(reply).containsEntry("body", null));
     }
 

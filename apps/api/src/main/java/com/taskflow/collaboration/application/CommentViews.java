@@ -101,12 +101,21 @@ public final class CommentViews {
         }
     }
 
-    /** 계약 {@code CommentThread} — 최상위 댓글 + 대댓글 전부(삭제된 것 포함, {@code createdAt} 오름차순 → {@code id}, 최대 500). */
-    public record CommentThreadView(CommentView comment, List<CommentView> replies) {
+    /**
+     * 계약 {@code CommentThread} — 최상위 댓글 + 대댓글의 <b>앞쪽 일부</b>(삭제된 것 포함, {@code createdAt} 오름차순 → {@code id} — 설정
+     * {@code reply-preview-size} 건까지, D-080 응답 상한) + 대댓글 전체 수.
+     *
+     * @param replyCount 그 스레드의 대댓글 전체 수(삭제 자리 표시 포함, 최대 500 — D-049). {@code replies} 보다 많으면 나머지는
+     *                   {@code listCommentReplies}
+     */
+    public record CommentThreadView(CommentView comment, List<CommentView> replies, int replyCount) {
 
         public CommentThreadView {
             Objects.requireNonNull(comment, "comment");
             replies = List.copyOf(replies);
+            if (replyCount < replies.size()) {
+                throw new IllegalArgumentException("replyCount ≥ replies: " + replyCount + " < " + replies.size());
+            }
         }
     }
 }

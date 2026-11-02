@@ -44,9 +44,10 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 /**
- * 댓글 (계약 {@code listComments}·{@code createComment}·{@code updateComment}·{@code deleteComment}, D-024). 목록·작성은 Task 아래, 수정·
- * 삭제는 경로에 프로젝트·Task 가 없다({@code /comments/{commentId}} — 권한은 댓글의 Task 의 프로젝트로 판정하고, 읽을 수 없으면 없는 ID 와
- * 같은 404). 댓글 첨부 업로드({@code uploadCommentAttachment} — {@code POST /comments/{commentId}/attachments})도 여기서 받는다
+ * 댓글 (계약 {@code listComments}·{@code listCommentReplies}·{@code createComment}·{@code updateComment}·{@code deleteComment}, D-024·
+ * D-080). 목록·작성은 Task 아래, 대댓글 목록·수정·삭제는 경로에 프로젝트·Task 가 없다({@code /comments/{commentId}…} — 권한은 댓글의 Task 의
+ * 프로젝트로 판정하고, 읽을 수 없으면 없는 ID 와 같은 404). 댓글 첨부 업로드({@code uploadCommentAttachment} —
+ * {@code POST /comments/{commentId}/attachments})도 여기서 받는다
  * (overview T8 — 댓글 판정은 collaboration, 저장은 attachment 의 {@code storeForComment}).
  *
  * <p>핸들러 인자는 경로 → 쿼리 → 본문 순서로 둔다 — Spring 이 선언 순서대로 해석하므로 그것이 오류 판정 순서가 된다(README §2.2 — 경로
@@ -72,7 +73,8 @@ public class CommentController {
     }
 
     /**
-     * 최상위 댓글 페이지 + 대댓글 전부 — 소속 프로젝트를 읽을 수 있으면(VIEWER 포함, 보관된 Task 포함). 기본 작성순({@code createdAt,asc}
+     * 최상위 댓글 페이지 + 스레드마다 대댓글의 앞쪽 일부와 전체 수({@code replyCount} — 응답 상한 D-080, 나머지는
+     * {@link #listCommentReplies}) — 소속 프로젝트를 읽을 수 있으면(VIEWER 포함, 보관된 Task 포함). 기본 작성순({@code createdAt,asc}
      * → {@code id}), {@code createdAt,desc} 는 최신순(최상위만 — 대댓글은 항상 작성순). 다른 정렬 필드·형식·두 번 이상은 400.
      */
     @GetMapping("/tasks/{taskId}/comments")
@@ -86,6 +88,20 @@ public class CommentController {
                 : SortDirection.ASC;
         return PageResponse.of(queries.listByTask(Actors.require(actor).userId(), taskId, page, size, direction),
                 CommentThreadResponse::from);
+    }
+
+    /**
+     * 최상위 댓글 하나의 대댓글 페이지(D-080) — 정렬은 작성순 고정({@code createdAt} 오름차순 → {@code id}, {@code sort} 없음). 권한은
+     * {@link #listComments} 와 같다. 판정 순서: 401(보안 체인) → 경로 형식 404 → 400({@code page}·{@code size}) → 404(없음·읽을 수 없음 — 같은
+     * 본문). 대댓글의 ID 면 빈 페이지.
+     */
+    @GetMapping("/comments/{commentId}/replies")
+    PageResponse<CommentResponse> listCommentReplies(@AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable UUID commentId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return PageResponse.of(queries.listReplies(Actors.require(actor).userId(), commentId, page, size),
+                CommentResponse::from);
     }
 
     /** 작성 — VIEWER 이상(작성자 = 세션 사용자). 대댓글은 같은 Task 의 삭제되지 않은 최상위 댓글에만(422·409), 부모당 500개(422). */
