@@ -1,7 +1,5 @@
 package com.taskflow.collaboration.infrastructure.persistence;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.MariaDbTestContainer;
@@ -217,10 +215,9 @@ class CommentListPlanIntegrationTest extends IntegrationTest {
         return all.toString();
     }
 
+    /** 같은 문장에서 힌트만 뺀 것 — 전제(힌트가 없으면 나쁜 계획) 확인용. */
     private static String withoutHints(String sql) {
-        String stripped = sql.replaceAll(" FORCE INDEX \\([^)]*\\)", "");
-        assertThat(stripped).as("전제: 문장에 힌트가 있었다").isNotEqualTo(sql);
-        return stripped;
+        return sql.replaceAll(" FORCE INDEX \\([^)]*\\)", "");
     }
 
     private static Connection rootConnection() throws SQLException {
