@@ -17,7 +17,7 @@ import com.taskflow.support.api.WorkflowApi;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -92,21 +92,22 @@ class DashboardSqlStatementCountIntegrationTest extends IntegrationTest {
                     "dcount 상태 %02d".formatted(i))), category));
         }
 
-        // 내 지연 Task 130개 — 앞 세 프로젝트에 나눠, 10개마다 하위 Task 하나, 셋에 하나는 마일스톤에 연결.
-        List<UUID> spread = bigProjects.subList(0, 3).stream().map(UUID::fromString).toList();
-        List<UUID> milestones = spread.stream().map(this::milestone).toList();
-        List<UUID> parents = new ArrayList<>(Collections.nCopies(spread.size(), (UUID) null));
+        // 내 지연 Task 130개 — 마감이 가장 이른 20개는 첫 프로젝트에만, 나머지는 12개 프로젝트에 나눈다(20행 페이지 = 프로젝트 1개,
+        // 100행 페이지 = 프로젝트 12개 — 프로젝트마다 도는 조회도 잡힌다). 10개마다 하위 Task 하나, 셋에 하나는 그 프로젝트의 마일스톤에 연결.
+        Map<UUID, UUID> milestones = new HashMap<>();
+        bigProjects.forEach(project -> milestones.put(UUID.fromString(project), milestone(UUID.fromString(project))));
+        Map<UUID, UUID> lastParent = new HashMap<>();
         for (int i = 0; i < MY_TASKS; i++) {
-            int slot = i % spread.size();
-            UUID project = spread.get(slot);
-            UUID parent = i % 10 == 9 ? parents.get(slot) : null;
-            UUID task = insertTask(project, todo(project), "NOT_STARTED", me.id(), LocalDate.of(2000, 1, 1 + i % 28),
-                    parent, i % 4 == 0 ? "HIGH" : "NONE");
+            UUID project = UUID.fromString(bigProjects.get(i < FEW ? 0 : i % BIG_PROJECTS));
+            LocalDate due = i < FEW ? LocalDate.of(2000, 1, 1) : LocalDate.of(2000, 1, 2).plusDays(i % 20);
+            UUID parent = i % 10 == 9 ? lastParent.get(project) : null;
+            UUID task = insertTask(project, todo(project), "NOT_STARTED", me.id(), due, parent,
+                    i % 4 == 0 ? "HIGH" : "NONE");
             if (parent == null) {
-                parents.set(slot, task);
+                lastParent.put(project, task);
             }
             if (i % 3 == 0) {
-                link(project, milestones.get(slot), task);
+                link(project, milestones.get(project), task);
             }
         }
         // 붐비는 프로젝트: 담당자 15명 × 상태 둘(추가 상태), 담당자 없음 몇 개.
@@ -129,10 +130,14 @@ class DashboardSqlStatementCountIntegrationTest extends IntegrationTest {
 
     @Test
     void myTasksPagesRunTheSameStatementsForTwentyAndAHundredRows() throws Exception {
+        ApiResponse few = me.browser().get(DashboardApi.MY_TASKS + "?size=" + FEW).expectStatus(200);
+        assertThat(few.<List<String>>json("$.items[*].projectId")).as("20행 페이지 — 프로젝트 하나").containsOnly(crowdedProject);
         ApiResponse many = assertConstant("listMyTasks", DashboardApi.MY_TASKS + "?size=" + FEW,
                 DashboardApi.MY_TASKS + "?size=" + MANY);
         List<Map<String, Object>> items = DashboardApi.items(many);
         assertThat(items).hasSize(MANY);
+        assertThat(items.stream().map(item -> item.get("projectId")).distinct()).as("100행 페이지 — 프로젝트 12개")
+                .hasSize(BIG_PROJECTS);
         assertThat(items).as("마일스톤이 붙은 항목이 있다").anySatisfy(item -> assertThat(item.get("milestone")).isNotNull());
         assertThat(items).as("하위 Task 수가 붙은 항목이 있다").anySatisfy(item -> assertThat(item.get("subtaskCount")).isEqualTo(1));
         assertThat(items).as("부모가 붙은 항목이 있다").anySatisfy(item -> assertThat(item.get("parentTask")).isNotNull());
@@ -143,6 +148,8 @@ class DashboardSqlStatementCountIntegrationTest extends IntegrationTest {
         ApiResponse many = assertConstant("listOverdueTasks", DashboardApi.OVERDUE + "?size=" + FEW,
                 DashboardApi.OVERDUE + "?size=" + MANY);
         assertThat(DashboardApi.items(many)).hasSize(MANY);
+        assertThat(DashboardApi.items(many).stream().map(item -> item.get("projectId")).distinct())
+                .as("100행 페이지 — 프로젝트 12개").hasSize(BIG_PROJECTS);
         assertThat(DashboardApi.items(many)).allSatisfy(item -> assertThat(item).containsEntry("overdue", true));
     }
 
