@@ -3549,7 +3549,7 @@ paths:
         접근 제한은 SQL 에서 먼저 건다(D-013). `myTasks` 는 나에게 배정된 Task, `allTasks` 는 대상 프로젝트 전체.
         완료(DONE)와 취소(CANCELLED)를 따로 센다(D-015). `workspaceId` 로 한 워크스페이스로 좁힐 수 있다(접근 불가 → 404).
         프로젝트별 진행률은 `GET /projects`(항목마다 `taskCounts`), 지연 목록은 `GET /dashboard/overdue` 로 본다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 7
       security:
         - sessionCookie: []
@@ -3579,7 +3579,7 @@ paths:
         접근 가능한 모든 프로젝트(보관 제외)에서 **나에게 배정된**(`assigneeId = 나`) 보관되지 않은 Task (D-014).
         "내 업무" 화면은 보통 `statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS` 로 부른다. 기본 정렬은 `dueDate,asc`
         (없음은 뒤) → `priority,desc`(요구사항 A-23) → `id`. `dueSoon=true` 면 마감 임박 Task 만 — 대시보드의 마감 임박 목록(FR-264)이 이것을 쓴다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 7
       security:
         - sessionCookie: []
@@ -3616,7 +3616,7 @@ paths:
       description: |
         접근 가능한 프로젝트(보관 제외)의 보관되지 않은 Task 중 **지연**인 것: `dueDate < 오늘(사용자 시간대)` 이고 상태 카테고리가
         DONE·CANCELLED 가 아님(D-007·D-015). 나에게 배정된 것만 보려면 `assigneeId` 에 내 ID 를 넣는다. 기본 정렬 `dueDate,asc` → `id`.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 7
       security:
         - sessionCookie: []
@@ -3653,7 +3653,7 @@ paths:
         프로젝트 하나의 진행 현황: 카테고리별 집계·진행률 재료(`taskCounts`), 상태별 개수, 담당자별 집계.
         보관되지 않은 Task 만 센다. 접근할 수 있으면 조회한다(VIEWER 포함, 보관된 프로젝트도 조회 가능).
         마감 임박·지연 목록은 `GET /projects/{projectId}/tasks` 의 날짜·카테고리 필터로 본다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 7
       security:
         - sessionCookie: []

@@ -99,8 +99,11 @@ class TaskCounting {
         return result;
     }
 
-    /** 임박 범위의 끝(포함) — {@code today ≤ dueDate ≤ today + dueSoonDays}(D-026a). */
-    private LocalDate dueSoonUntil(LocalDate today) {
+    /**
+     * 임박 범위의 끝(포함) — {@code today ≤ dueDate ≤ today + dueSoonDays}(D-026a). 대시보드의 집계·마감 임박 목록도 이것을 쓴다
+     * ({@link TaskDashboardQueries} — 임박 창 하나, D-081).
+     */
+    LocalDate dueSoonUntil(LocalDate today) {
         return today.plusDays(settings.dueSoonDays());
     }
 

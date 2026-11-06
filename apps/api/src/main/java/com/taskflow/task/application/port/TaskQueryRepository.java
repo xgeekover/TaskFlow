@@ -92,6 +92,77 @@ public interface TaskQueryRepository {
      */
     List<DueCandidateRow> dueCandidates(LocalDate dueFrom, LocalDate dueTo, UUID afterTaskId, int limit);
 
+    // ── 대시보드(dashboard)가 쓰는 조회 — TaskDashboardQueries (P7-T01, D-081) ─────────────────────
+    // 범위(프로젝트 ID 묶음 — 접근 가능·보관되지 않은 프로젝트)는 호출자가 정했다. 세는 행·목록 행은 그 안의 보관되지 않은 Task 다.
+
+    /**
+     * 프로젝트 묶음 안 <b>보관되지 않은</b> Task 의 담당자별 집계 — {@link #countsByProject} 와 같은 판정식·같은 문장이고 묶음 키만
+     * 담당자다(담당자 없는 Task 는 {@code null} 키 — 돌려주는 지도는 {@code null} 키를 받는다). Task 가 없는 담당자는 빠진다. 한 문장.
+     */
+    Map<UUID, TaskCountsRow> countsByAssignee(Collection<UUID> projectIds, LocalDate today, LocalDate dueSoonUntil);
+
+    /**
+     * 그 프로젝트의 <b>보관되지 않은</b> Task 를 (상태, 담당자) 별로 센 행 — 같은 판정식, 한 문장(계약 {@code ProjectDashboard} 의
+     * {@code taskCounts}·{@code byStatus}·{@code byAssignee} 를 같은 행에서 더한다). 행 순서는 담당자 표시 이름(DB 콜레이션 — 구성원
+     * 목록과 같은 정렬) → 담당자 {@code id}, 담당자 없음은 마지막 → 상태 {@code id}.
+     */
+    List<StatusAssigneeCountsRow> countsByStatusAndAssignee(UUID projectId, LocalDate today, LocalDate dueSoonUntil);
+
+    /**
+     * 대시보드 Task 페이지 — 범위·조건({@link DashboardTaskScope}) → 정렬(허용 목록의 열만 SQL 에 들어간다) → 마지막 키 {@code id}(방향은
+     * 마지막 정렬 키 — D-048 A-22). 개수와 항목은 같은 조건이다. 범위가 비면 문장 없이 빈 페이지.
+     */
+    PageResult<TaskSummaryRow> dashboardPage(DashboardTaskScope scope, int page, int size, List<TaskSort> sort);
+
+    /**
+     * 여러 프로젝트에 걸친 부모 Task 들의 <b>보관되지 않은</b> 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정·같은 인덱스 고정이고
+     * 범위만 (프로젝트, 부모) 쌍의 묶음이다. 한 문장(묶음 크기·프로젝트 수와 무관 — E-19). 하위 Task 가 없는 부모는 빠진다(→ 0).
+     *
+     * @param parentTaskIdsByProject 프로젝트 ID → 그 프로젝트의 부모 Task ID
+     */
+    Map<UUID, Integer> activeSubtaskCountsAcrossProjects(Map<UUID, ? extends Collection<UUID>> parentTaskIdsByProject);
+
+    /** {@link #countsByStatusAndAssignee} 한 행 — {@code assigneeId}·{@code assigneeName} 은 담당자 없음이면 null. */
+    record StatusAssigneeCountsRow(UUID statusId, UUID assigneeId, String assigneeName, TaskCountsRow counts) {
+
+        public StatusAssigneeCountsRow {
+            Objects.requireNonNull(statusId, "statusId");
+            Objects.requireNonNull(counts, "counts");
+        }
+    }
+
+    /** 끝나지 않은(NOT_STARTED·IN_PROGRESS) Task 의 마감 판정 — 집계의 {@code overdue}·{@code dueSoon} 과 같은 정의(D-026a). */
+    enum DueState {
+        /** {@code dueDate < today}. */
+        OVERDUE,
+        /** {@code today ≤ dueDate ≤ dueSoonUntil}(경계 포함). */
+        DUE_SOON
+    }
+
+    /**
+     * 대시보드 Task 목록의 범위·조건 — 서로 다른 조건은 AND, 같은 조건의 여러 값은 OR(README §4).
+     *
+     * @param projectIds       범위(호출자가 접근 가능·보관되지 않은 프로젝트로 정했다) — 비면 결과 없음
+     * @param assigneeIds      비면 담당자 무관, 아니면 그 담당자 중 하나(일치 없음 = 빈 결과)
+     * @param statusCategories 비면 무관
+     * @param dueBefore        {@code dueDate ≤ dueBefore}(마감일 없는 Task 제외) 또는 null
+     * @param dueAfter         {@code dueDate ≥ dueAfter}(마감일 없는 Task 제외) 또는 null
+     * @param dueState         마감 판정 또는 null(무관)
+     * @param today            요청자 시간대의 오늘 — {@code dueState} 의 기준
+     * @param dueSoonUntil     임박의 끝(포함) = {@code today + dueSoonDays}
+     */
+    record DashboardTaskScope(Set<UUID> projectIds, Set<UUID> assigneeIds, Set<StatusCategory> statusCategories,
+            LocalDate dueBefore, LocalDate dueAfter, DueState dueState, LocalDate today, LocalDate dueSoonUntil) {
+
+        public DashboardTaskScope {
+            projectIds = Set.copyOf(projectIds);
+            assigneeIds = assigneeIds == null ? Set.of() : Set.copyOf(assigneeIds);
+            statusCategories = statusCategories == null ? Set.of() : Set.copyOf(statusCategories);
+            Objects.requireNonNull(today, "today");
+            Objects.requireNonNull(dueSoonUntil, "dueSoonUntil");
+        }
+    }
+
     /** {@link #references} 한 행 — 계약 {@code TaskRef}·{@code ProjectRef} 재료. */
     record TaskReferenceRow(UUID id, String title, StatusCategory statusCategory, Instant archivedAt, UUID projectId,
             String projectName, UUID workspaceId) {

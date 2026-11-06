@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +33,8 @@ import org.springframework.stereotype.Repository;
  *
  * <h2>집계 (계약 {@code TaskCounts})</h2>
  * 프로젝트별({@link #countsByProject})과 Task 별({@link #countsByTask} — 마일스톤 묶음의 재료)이 판정식 하나({@link #COUNT_COLUMNS})와
- * 문장 하나({@link #counts})를 함께 쓴다 — 묶음 키만 다르다.
+ * 문장 하나({@link #counts})를 함께 쓴다 — 묶음 키만 다르다. 대시보드(P7-T01)의 담당자별({@link #countsByAssignee})도 같은 문장이고,
+ * (상태, 담당자)별({@link #countsByStatusAndAssignee})은 같은 판정식을 두 키로 묶는다.
  */
 @Repository
 public class JdbcTaskQueryRepository implements TaskQueryRepository {
@@ -344,6 +346,154 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                         JdbcValues.getLocalDate(rs, "due_date"), StatusCategory.valueOf(rs.getString("status_category")),
                         rs.getString("time_zone")))
                 .list();
+    }
+
+    // ── 대시보드(dashboard)가 쓰는 조회 (P7-T01, D-081) ─────────────────────────────────────────
+    // 범위는 호출자가 정한 프로젝트 ID 묶음(접근 가능·보관되지 않은 프로젝트 — R2: 역할 규칙을 여기서 다시 쓰지 않는다)이고, 세는 행·목록
+    // 행은 그 안의 보관되지 않은 Task 다(D-018). 집계는 COUNT_COLUMNS(판정식의 한 곳)를 그대로 쓴다.
+
+    /**
+     * 목록 필터 "지연" — {@link #COUNT_COLUMNS} 의 {@code overdue} 와 <b>같은 식</b>(끝나지 않음 AND {@code due_date < today}). 두 곳이
+     * 어긋나지 않는다는 것은 테스트가 묶는다(같은 범위에서 {@code listOverdueTasks.totalElements} = 집계의 {@code overdue}).
+     */
+    private static final String OVERDUE_CONDITION =
+            "t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date < :today";
+
+    /** 목록 필터 "마감 임박" — {@link #COUNT_COLUMNS} 의 {@code due_soon} 과 같은 식(경계 포함 — 지연과 겹치지 않는다). */
+    private static final String DUE_SOON_CONDITION =
+            "t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date BETWEEN :today AND :dueSoonUntil";
+
+    /** 담당자별 — {@link #COUNT_COLUMNS} 를 {@code t.assignee_id} 로 묶는다(담당자 없음 = {@code null} 키, 계약 overview). */
+    @Override
+    public Map<UUID, TaskCountsRow> countsByAssignee(Collection<UUID> projectIds, LocalDate today,
+            LocalDate dueSoonUntil) {
+        if (projectIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        return counts("t.assignee_id", "t.project_id IN (:ids)", Map.of("ids", List.copyOf(projectIds)), today,
+                dueSoonUntil);
+    }
+
+    /**
+     * (상태, 담당자) 별 — 같은 판정식, 행 순서는 담당자 표시 이름(DB 콜레이션 uca1400_ai_ci — 구성원·참여자 목록의 {@code ORDER BY
+     * u.display_name, u.id} 와 같은 정렬) → 담당자 {@code id}, 담당자 없음은 마지막 → 상태 {@code id}. 표시 이름은 하위 모듈 테이블
+     * {@code users} 를 읽기 전용으로 조인한다(R1).
+     */
+    @Override
+    public List<StatusAssigneeCountsRow> countsByStatusAndAssignee(UUID projectId, LocalDate today,
+            LocalDate dueSoonUntil) {
+        return jdbc.sql("SELECT t.status_id, t.assignee_id, au.display_name AS assignee_name, " + COUNT_COLUMNS + """
+
+                  FROM tasks t
+                  LEFT JOIN users au ON au.id = t.assignee_id
+                 WHERE t.project_id = :projectId AND t.archived_at IS NULL
+                 GROUP BY t.status_id, t.assignee_id, au.display_name
+                 ORDER BY t.assignee_id IS NULL, au.display_name, t.assignee_id, t.status_id
+                """)
+                .param("projectId", projectId)
+                .param("today", today)
+                .param("dueSoonUntil", dueSoonUntil)
+                .query((rs, rowNum) -> new StatusAssigneeCountsRow(JdbcValues.getUuid(rs, "status_id"),
+                        JdbcValues.getUuid(rs, "assignee_id"), rs.getString("assignee_name"), countsRow(rs)))
+                .list();
+    }
+
+    /**
+     * 대시보드 페이지 — 조건은 프로젝트 묶음 범위 + 보관되지 않음 + 담당자·카테고리·마감 범위·마감 판정({@link #OVERDUE_CONDITION}·
+     * {@link #DUE_SOON_CONDITION}), 정렬은 리스트와 같은 {@link #orderBy}. 표시 재료는 리스트와 같은 한 문장({@link #SUMMARY_FROM}).
+     * 조건 문자열은 이 클래스의 상수뿐이고 값은 모두 바인딩한다.
+     */
+    @Override
+    public PageResult<TaskSummaryRow> dashboardPage(DashboardTaskScope scope, int page, int size, List<TaskSort> sort) {
+        if (scope.projectIds().isEmpty()) {
+            return new PageResult<>(List.of(), page, size, 0);
+        }
+        StringBuilder where = new StringBuilder(" WHERE t.project_id IN (:projectIds) AND t.archived_at IS NULL");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("projectIds", List.copyOf(scope.projectIds()));
+        if (!scope.assigneeIds().isEmpty()) {
+            where.append(" AND t.assignee_id IN (:assigneeIds)");
+            params.put("assigneeIds", List.copyOf(scope.assigneeIds()));
+        }
+        if (!scope.statusCategories().isEmpty()) {
+            where.append(" AND t.status_category IN (:statusCategories)");
+            params.put("statusCategories", scope.statusCategories().stream().map(StatusCategory::name).sorted()
+                    .toList());
+        }
+        if (scope.dueBefore() != null) {
+            where.append(" AND t.due_date <= :dueBefore");
+            params.put("dueBefore", scope.dueBefore());
+        }
+        if (scope.dueAfter() != null) {
+            where.append(" AND t.due_date >= :dueAfter");
+            params.put("dueAfter", scope.dueAfter());
+        }
+        if (scope.dueState() == DueState.OVERDUE) {
+            where.append(" AND ").append(OVERDUE_CONDITION);
+            params.put("today", scope.today());
+        } else if (scope.dueState() == DueState.DUE_SOON) {
+            where.append(" AND ").append(DUE_SOON_CONDITION);
+            params.put("today", scope.today());
+            params.put("dueSoonUntil", scope.dueSoonUntil());
+        }
+        long total = jdbc.sql("SELECT COUNT(*) FROM tasks t" + where)
+                .params(params)
+                .query(Long.class)
+                .single();
+        List<TaskSummaryRow> items = jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + where + orderBy(sort)
+                        + " LIMIT :limit OFFSET :offset")
+                .params(params)
+                .param("limit", size)
+                .param("offset", PageResult.offset(page, size))
+                .query((rs, rowNum) -> mapSummary(rs))
+                .list();
+        return new PageResult<>(items, page, size, total);
+    }
+
+    /**
+     * 프로젝트를 가로지르는 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정({@code parent_depth = 0}·보관되지 않음)·같은
+     * {@code FORCE INDEX}(통계에 기대지 않는다 — D-069·D-071). 범위는 {@code (project_id = ? AND parent_task_id IN (…))} 를 프로젝트마다
+     * {@code OR} 로 잇는다 — 인덱스 {@code (project_id, parent_task_id, parent_depth)} 의 (프로젝트, 부모) 점 범위들이 된다(부모 ID 수만큼,
+     * 프로젝트 × 부모의 곱이 아니다). 자리 이름은 이 메서드가 만든 번호뿐이다(값은 바인딩).
+     */
+    @Override
+    public Map<UUID, Integer> activeSubtaskCountsAcrossProjects(
+            Map<UUID, ? extends Collection<UUID>> parentTaskIdsByProject) {
+        Map<UUID, Integer> counts = new HashMap<>();
+        StringJoiner ranges = new StringJoiner(" OR ", "(", ")");
+        Map<String, Object> params = new LinkedHashMap<>();
+        int index = 0;
+        for (Map.Entry<UUID, ? extends Collection<UUID>> project : parentTaskIdsByProject.entrySet()) {
+            if (project.getValue().isEmpty()) {
+                continue;
+            }
+            ranges.add("(project_id = :project" + index + " AND parent_task_id IN (:parents" + index + "))");
+            params.put("project" + index, project.getKey());
+            params.put("parents" + index, List.copyOf(project.getValue()));
+            index++;
+        }
+        if (index == 0) {
+            return counts;
+        }
+        jdbc.sql("""
+                SELECT parent_task_id, COUNT(*) AS subtask_count
+                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)
+                 WHERE\s""" + ranges + """
+
+                   AND parent_depth = 0 AND archived_at IS NULL
+                 GROUP BY parent_task_id
+                """)
+                .params(params)
+                .query((ResultSet rs) -> {
+                    counts.put(JdbcValues.getUuid(rs, "parent_task_id"), rs.getInt("subtask_count"));
+                });
+        return counts;
+    }
+
+    /** {@link #COUNT_COLUMNS} 의 한 행 → 카테고리별·지연·임박 수({@link #counts} 와 같은 열). */
+    private static TaskCountsRow countsRow(ResultSet rs) throws SQLException {
+        return new TaskCountsRow(rs.getInt("not_started"), rs.getInt("in_progress"), rs.getInt("done"),
+                rs.getInt("cancelled"), rs.getInt("overdue"), rs.getInt("due_soon"));
     }
 
     /** 리스트 정렬 — {@code " ORDER BY "} + {@link #sortKeys}. */

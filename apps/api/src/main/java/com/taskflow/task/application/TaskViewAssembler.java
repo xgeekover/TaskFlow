@@ -182,6 +182,28 @@ class TaskViewAssembler {
                 edges, timelineMilestones(query.projectId(), today), warnings, tasksTruncated || edgesTruncated);
     }
 
+    /**
+     * 여러 프로젝트에 걸친 Task 요약 — 대시보드({@link TaskDashboardQueries} — D-081)의 내 업무·지연 목록. 리스트·보드·타임라인과
+     * <b>같은 투영</b>({@link #summary})이고 표시 재료도 묶음마다 한 번씩이다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번 — 여러
+     * 프로젝트가 섞여도 된다), 보관되지 않은 하위 Task 수(프로젝트를 가로지르는 집계 한 문장 — 최상위 Task 만 묻는다, D-017). 사용자 정의
+     * 필드 값은 없다(계약 {@code TaskSummary}).
+     *
+     * @param today 요청자 시간대의 오늘({@link TaskCounting#today}) — 같은 응답의 다른 판정과 같은 값
+     */
+    List<TaskSummaryView> summaries(LocalDate today, List<TaskSummaryRow> rows) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, List<UUID>> parentsByProject = new LinkedHashMap<>();
+        rows.stream().filter(row -> row.parentTaskId() == null).forEach(row -> parentsByProject
+                .computeIfAbsent(row.projectId(), projectId -> new ArrayList<>()).add(row.id()));
+        Map<UUID, Integer> subtaskCounts = parentsByProject.isEmpty() ? Map.of()
+                : queries.activeSubtaskCountsAcrossProjects(parentsByProject);
+        Lookups lookups = new Lookups(today, milestonesOf(rows.stream().map(TaskSummaryRow::id).toList()),
+                subtaskCounts);
+        return rows.stream().map(row -> summary(row, lookups)).toList();
+    }
+
     private TaskSummaryView summary(TaskSummaryRow row, Lookups lookups) {
         TaskRef parent = row.parentTaskId() == null ? null
                 : new TaskRef(row.parentTaskId(), row.parentTitle(), row.parentStatusCategory(),

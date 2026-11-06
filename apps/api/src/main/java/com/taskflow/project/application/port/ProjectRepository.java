@@ -44,6 +44,12 @@ public interface ProjectRepository {
      */
     Set<UUID> accessibleIds(UUID userId);
 
+    /**
+     * 접근 가능한 프로젝트(보관 포함)의 범위 재료 — {@link #accessibleIds} 와 <b>같은 조건</b>(같은 SQL 조각)에 소속 워크스페이스·보관 시각을
+     * 함께 읽는다(P7-T01 — 대시보드의 범위 파라미터·보관 제외, D-081).
+     */
+    List<ScopeRow> accessibleScope(UUID userId);
+
     /** 표현 재료 — 접근할 수 없으면 비어 있다. */
     Optional<ProjectRow> findRow(UUID projectId, UUID viewerId);
 
@@ -56,6 +62,10 @@ public interface ProjectRepository {
     /** 접근 판정 재료. */
     record AccessRow(UUID projectId, UUID workspaceId, WorkspaceType workspaceType, String name, UUID ownerId,
             Instant archivedAt, WorkspaceRole workspaceRole, ProjectRole explicitRole) {
+    }
+
+    /** {@link #accessibleScope} 한 행 — {@code archivedAt} 은 보관되지 않았으면 null. */
+    record ScopeRow(UUID projectId, UUID workspaceId, Instant archivedAt) {
     }
 
     /** 계약 {@code Project} 표현 재료 — 요청자의 워크스페이스 역할·명시적 역할로 {@code myRole} 을 정한다. */

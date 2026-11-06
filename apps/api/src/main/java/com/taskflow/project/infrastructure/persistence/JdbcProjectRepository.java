@@ -204,6 +204,16 @@ public class JdbcProjectRepository implements ProjectRepository {
                 .list());
     }
 
+    /** {@link #accessibleIds} 와 같은 FROM·WHERE({@code VIEWER_FROM}·{@code ACCESSIBLE}) — 열만 더 읽는다(P7-T01). */
+    @Override
+    public List<ScopeRow> accessibleScope(UUID userId) {
+        return jdbc.sql("SELECT p.id, p.workspace_id, p.archived_at " + VIEWER_FROM + " WHERE " + ACCESSIBLE)
+                .param("viewerId", userId)
+                .query((rs, rowNum) -> new ScopeRow(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "workspace_id"),
+                        JdbcValues.getInstant(rs, "archived_at")))
+                .list();
+    }
+
     @Override
     public Optional<ProjectRow> findRow(UUID projectId, UUID viewerId) {
         return jdbc.sql(ROW_SELECT + " WHERE p.id = :projectId AND " + ACCESSIBLE)
