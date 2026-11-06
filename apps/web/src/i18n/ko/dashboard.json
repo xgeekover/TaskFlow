@@ -66,6 +66,7 @@
     "total_other": "총 {{count}}개"
   },
   "project": {
+    "countsTitle": "업무 현황",
     "byStatusTitle": "상태별 업무",
     "statusCount_other": "{{count}}개",
     "byAssigneeTitle": "담당자별 업무",

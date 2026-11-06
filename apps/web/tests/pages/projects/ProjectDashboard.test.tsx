@@ -269,6 +269,9 @@ describe('project overview: the project dashboard in English', () => {
     const table = within(region).getByRole('table', { name: 'Task counts by assignee' });
     expect(within(table).getAllByRole('row').at(-1)).toHaveTextContent('Unassigned');
     expect(within(region).getByRole('heading', { name: 'Tasks by assignee' })).toBeInTheDocument();
+    expect(within(region).getByRole('heading', { name: 'Progress and counts' })).toBeInTheDocument();
+    // Headings keep distinct names: "Tasks" is the task section's alone.
+    expect(screen.getAllByRole('heading', { name: 'Tasks' })).toHaveLength(1);
     expect(region).toHaveTextContent('Total 9');
   });
 });

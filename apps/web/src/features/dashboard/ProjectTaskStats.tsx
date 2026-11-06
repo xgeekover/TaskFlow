@@ -23,7 +23,7 @@ const COUNT_FIELDS = ['total', 'notStarted', 'inProgress', 'done', 'cancelled', 
  * dashboards; a 404 means access was lost meanwhile, so the project itself is asked again (and shown as inaccessible).
  */
 export function ProjectTaskStats({ projectId }: { projectId: string }) {
-  const { t } = useTranslation('project');
+  const { t } = useTranslation('dashboard');
   const queryClient = useQueryClient();
   const dashboard = useQuery(projectDashboardQuery(projectId));
   const lostAccess = dashboard.error instanceof ApiError && dashboard.error.status === 404;
@@ -44,8 +44,9 @@ export function ProjectTaskStats({ projectId }: { projectId: string }) {
   return (
     <>
       <Stack gap={4}>
+        {/* Not "project:counts.title": in English it is "Tasks", the name of the task section below. */}
         <Title order={3} size="h5">
-          {t('counts.title')}
+          {t('project.countsTitle')}
         </Title>
         <ProjectProgress progress={taskCounts.progress} />
         <CountList counts={taskCounts} />

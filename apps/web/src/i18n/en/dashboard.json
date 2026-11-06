@@ -73,6 +73,7 @@
     "total_other": "{{count}} in total"
   },
   "project": {
+    "countsTitle": "Progress and counts",
     "byStatusTitle": "Tasks by status",
     "statusCount_one": "{{count}} task",
     "statusCount_other": "{{count}} tasks",

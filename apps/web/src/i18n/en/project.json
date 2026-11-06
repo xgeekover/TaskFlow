@@ -33,7 +33,6 @@
     "noneHint": "There are no tasks to measure progress with (cancelled tasks don't count)."
   },
   "counts": {
-    "title": "Tasks",
     "total": "Total",
     "notStarted": "Not started",
     "inProgress": "In progress",
