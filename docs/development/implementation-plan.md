@@ -90,7 +90,7 @@
 - **Phase 4** — BE: workflow(상태 CRUD·전환 규칙·보관 대체), customfield(정의·옵션·값 저장·검증·보관). FE: 필드 설정 화면, Task 폼의 동적 필드 편집.
 - **Phase 5** — BE: 리스트 필터/정렬, board, status 변경, timeline, schedule, dependencies(순환 차단), milestones. FE: 리스트·칸반(dnd)·간트·마일스톤. E2E 1~9.
 - **Phase 6** — BE: comments(대댓글), attachments(업로드·미리보기·다운로드·권한), activities, notifications(이벤트·스케줄). FE: 댓글·첨부·알림. E2E 10.
-- **Phase 7** — BE: dashboard(overview·my-tasks·overdue·project). FE: 통합 대시보드·내 업무. E2E 11.
+- **Phase 7** — BE: dashboard(overview·my-tasks·overdue·project). FE: 통합 대시보드·내 업무. E2E 11. → 카드 §5F(D-081)
 - **Phase 8** — 전체 회귀·보안 검토·성능 점검·ko/en 전체 화면 검증·컨테이너 이미지·compose 풀스택·CI·설치/운영/백업 문서·릴리스 체크리스트. E2E 12·13.
 
 ## 5A. Phase 2 작업 카드 (인증·워크스페이스) — 2026-10-25 상세화
@@ -288,6 +288,80 @@
 
 - 순서·병렬: 1차 **P6-T01(worktree) ∥ P6-T03(메인 트리) ∥ P6-T04(worktree)** → P6-T01 병합 뒤 P6-T02(자리가 나면) → 백엔드 셋 병합 뒤 P6-T06 ∥ 프런트까지 병합 뒤 P6-T05 → 결함 수정(원 작업자 또는 새 작업자 + 수정 목록) → P6-T07. **동시 작업자 최대 3**(D-073). 세션이 끊기면 `git worktree list`·스크래치 `p6-*`·Queen 메모 `queen/p6/agents.md`.
 - Phase 6 게이트(원본 §11): **리소스 권한에 따른 파일 접근 제한**(TS-10 — 비구성원·제거된 구성원 404, VIEWER 허용, 형식보다 권한 먼저, 헤더) · **업로드 검증**(U-01~U-19, 크기 경계 실제 HTTP, 깨진 multipart 400) · **댓글 및 파일 연결 무결성**(TS-11, `(comment_id, task_id)` 복합 FK·앱 판정, 댓글 삭제 → 첨부 소프트 삭제, 개수 상한) · **알림 중복 생성 방지**(dedupe UNIQUE·동시 경쟁·스케줄 재실행 1건·원 변경 롤백 시 없음) (+ E2E-10·12 확장 연속 2회·preview, 보안 CRITICAL/HIGH 0, 계약 84/88(→ 보안 검토로 `listCommentReplies` 를 더해 **85/89** — D-080), N+1, `perfTest` 회귀 없음). **✅ 통과 2026-11-06** — 결과는 `current-status.md` "Phase 6 게이트" 표.
+
+## 5F. Phase 7 작업 카드 (통합 대시보드) — 2026-11-06 상세화
+
+대상 오퍼레이션 4개(계약 `x-taskflow-phase: 7` — 모두 dashboard): `getDashboardOverview`, `listMyTasks`, `listOverdueTasks`, `getProjectDashboard` → 계약 누적 **89/89**. 계약 정의는 끝나 있어 계약 변경은 예상하지 않는다(공백이 나오면 보고 → Queen 승인 → 계약 → 백엔드 → 프런트). 스키마 변경도 예상하지 않는다 — V5 에 대시보드용 인덱스(`ix_tasks__assignee_id_archived_at_status_category_due_date`·`ix_tasks__archived_at_status_category_due_date`·`ix_tasks__project_id_archived_at_due_date`)가 이미 있다. EXPLAIN 이 새 인덱스를 요구하면 Queen 승인 후 V10 카드로.
+권한·필터·정렬의 정본은 계약 오퍼레이션 설명과 README §3·§4, 테스트 목록은 `testing-strategy.md` §13.8·TS-07·TS-12·TS-14·M-39·M-40·V-14·§12(성능)·§5.4 E2E-11·E2E-02 확장. **경계·범위 파라미터·한 시점 규칙·성능 시드는 D-081.**
+Phase 6 에서 넘겨받은 것의 배치: P6-S-02 마감 작업 비용 → P7-T01 2단계 · ADR-012 §8 #4(대시보드와 알림이 같은 `dueSoonDays`) → P7-T01 · 보드 기본 정렬·제목 검색 성능(스키마 명세 Q13·Q3b)과 D-072 의 순환 판정 문턱 재확인 → P7-T03 · 실제 브라우저 대량 렌더 → P7-T04(기록) · 짝 없는 서로게이트의 쿼리·multipart 경로 → P7-T05.
+
+| ID | 목표 | 담당 | 선행 | 작업 위치 |
+|---|---|---|---|---|
+| P7-T01 | 백엔드 dashboard 4 오퍼레이션 + task 공개 API `TaskDashboardQueries`(1단계) → P6-S-02 마감 작업 후보 조회(2단계) | backend-engineer | Phase 6 게이트 | git worktree |
+| P7-T02 | 프런트: SCR-04 통합 대시보드·SCR-05 내 업무·SCR-08 개요 탭의 프로젝트 대시보드 | frontend-engineer | Phase 6 게이트 | git worktree |
+| P7-T03 | 대표 규모 시드(`database/seed/` — NFR-121)·성능 측정(1단계 기존 오퍼레이션 → 2단계 대시보드·마감 작업) | database-engineer | Phase 6 게이트(2단계는 P7-T01 1단계 병합) | git worktree |
+| P7-T04 | E2E-11 + E2E-02 확장 + 누적 회귀 + preview 1회 + 실제 브라우저 대량 렌더 기록 | qa-engineer | P7-T01·T02 병합 | git worktree |
+| P7-T05 | 보안 검토 | security-reviewer | P7-T01 1단계 병합 | git worktree |
+| P7-T06 | 통합 검증·게이트·문서·커밋 | Queen | 전부 | — |
+
+**P7-T01 — 백엔드 dashboard + P6-S-02** (backend-engineer, git worktree)
+- 목표(1단계): 새 모듈 `com.taskflow.dashboard`(application·presentation.rest — 자기 테이블·포트 없음, overview §3.1 "읽기만")의 4 오퍼레이션.
+  - `getDashboardOverview`: `today`·`dueSoonDays`·`workspaceId`(좁혔으면 그 값, 아니면 null)·`projectCount`(대상 = 접근 가능·보관되지 않은 프로젝트)·`myTasks`(담당 = 나)·`allTasks`(대상 프로젝트 전체)의 `TaskCounts`.
+  - `listMyTasks`: 담당 = 나, 범위 `workspaceId`·`projectId`, 필터 `statusCategory`(반복 OR)·`dueBefore`·`dueAfter`·`dueSoon`, `MyTaskSort`(기본 `dueDate,asc`(null 마지막) → `priority,desc` → `id`), 페이지 → `TaskSummaryPage`.
+  - `listOverdueTasks`: `dueDate < 오늘(요청자 시간대)` 이고 DONE·CANCELLED 가 아닌 Task, `assigneeId` 필터(일치 없음 = 빈 결과), `OverdueSort`(기본 `dueDate,asc` → `id`).
+  - `getProjectDashboard`: 읽을 수 있으면 200(VIEWER 포함, 보관 프로젝트도 — 계약), `taskCounts`, `byStatus`(활성 상태 전부 `position → id`, 0건 포함), `byAssignee`(1건 이상인 담당자, 표시 이름 → 사용자 `id`, 담당자 없음은 있으면 마지막 — 각각 `TaskCounts`).
+  - 공통: 보관되지 않은 프로젝트의 보관되지 않은 Task 만 센다. 접근 범위는 `ProjectAccessService.accessibleProjectIds` 가 준 ID 로 SQL 에서 먼저 건다(overview R2 — 역할 규칙을 다시 쓰지 않는다). 범위 파라미터 규칙·"한 시점" 규칙은 D-081.
+  - 판정식·투영은 task 가 맡는다: task 의 새 공개 API `task.application.TaskDashboardQueries`(새 파일 — D-064·D-073 의 선례)가 `TaskCounting`(오늘·임박 창·집계 판정식 `COUNT_COLUMNS`)과 Task 요약 조립(`TaskSummary` — N+1 없음)을 그대로 쓴다. dashboard 는 범위와 조합만 한다.
+  - 계약 4개의 `x-taskflow-status` → 89/89.
+- 목표(2단계 — 1단계 커밋 뒤 같은 worktree): **P6-S-02** — `dueCandidates` 를 security-review P6-3 의 권고대로 바꾼다. (상태 카테고리, 날짜) 쌍마다 `id > ? ORDER BY id LIMIT 500` 으로 읽으면 보조 인덱스 순서를 그대로 써 filesort 없이 전체 O(N)이다(지금은 청크마다 창 전체를 다시 정렬 — O(N²/500)). 만드는 알림 집합은 바뀌지 않는다. 문장 모양이 바뀌면 `FORCE INDEX` 고정(D-071)을 다시 확인한다.
+- 수정 가능: `dashboard/**`(main·test) · task 의 새 파일 `TaskDashboardQueries` 와 그에 필요한 `TaskQueryRepository`·`JdbcTaskQueryRepository` 의 **추가** 메서드(기존 판정식·기존 메서드의 동작은 바꾸지 않는다 — 바꿔야 하면 보고) · (2단계) `JdbcTaskQueryRepository#dueCandidates`·`TaskNotificationQueries`·`notification/application/DueReminderService.java` 와 그 테스트 · 새 `support/api/DashboardApi.java` · 계약 4개 `x-taskflow-status`
+- 수정 금지: 마이그레이션 · project·workspace·workflow·identity·milestone main 코드(공개 API 가 모자라면 보고 — 추가는 승인 뒤) · `security/**` · `performance/**`(P7-T03) · `apps/web/**` · 상태 표시 외의 계약 변경
+- 입력: 계약 4 오퍼레이션과 `DashboardOverview`·`ProjectDashboard`·`StatusTaskCount`·`AssigneeTaskCounts`·`TaskCounts`·`TaskSummaryPage`, 파라미터 `MyTaskSort`·`OverdueSort`·`DueSoonQuery`·`WorkspaceIdQuery`·`ProjectIdQuery` · README §3(범위 파라미터 404, 쿼리 UUID 형식 오류 400)·§4 · FR-241~244·261~264, A-07·A-23·A-24 · D-007·D-013·D-014·D-015·D-018·D-026a·D-064·D-065·D-071·D-081 · ADR-011 §3.3(집계의 한 시점), ADR-012 §3.6·§8 #4, architecture-overview §3.1 dashboard 행·R1·R2 · testing-strategy TS-07·TS-12·TS-14·§13.8·E-19 · security-review P6-3(P6-S-02)
+- 산출물:
+  - 4 오퍼레이션과 `TaskDashboardQueries`.
+  - `dashboard.DashboardAggregationIntegrationTest` — 집계 정확성 오라클(기대값은 시드 정의에서 테스트가 직접 계산, 같은 SQL 재사용 금지): `TaskCounts` 8필드·`progress` null·상태별·담당자별, 일관성(Σ `byStatus` = Σ `byAssignee` = `total`), 시간대 경계(`today`·`today + dueSoonDays`·그 다음 날, UTC−12·UTC+14 사용자), 보관 Task·보관 프로젝트·비접근 프로젝트 제외(기본 부정 — 전수는 P7-T05).
+  - API 테스트: 필터·정렬·페이지·범위 404·형식 400. N+1(E-19): 목록 둘은 20행·100행의 문장 수가 같고, overview·프로젝트 대시보드는 프로젝트·상태·담당자 수와 무관한 고정 문장 수.
+  - ADR-012 §8 #4: `taskflow.task.due-soon-days` 를 바꾸면 overview 의 `dueSoonDays`·집계와 마감 작업이 함께 따른다.
+  - 2단계: 결과 동일성(기존 `DueReminderServiceIntegrationTest`·dedupe 테스트 녹색 + 청크 경계·같은 날짜 다수·여러 쌍 새 테스트)과 EXPLAIN 기록.
+- 테스트: `cd apps/api && ./gradlew clean build`(worktree)
+- 완료: 전체 녹색, 위 산출물, 가드 깨뜨려 보기(접근 필터 빼기·보관 제외 빼기·CANCELLED 를 완료로 세기·오늘을 UTC 로 → 모두 빨강), 계약 89/89, ArchUnit 통과(dashboard → 허용 목록만)
+- 통합: worktree 로컬 커밋(단계마다) → Queen 재실행·검토 → main cherry-pick. 1단계 병합이 P7-T03 2단계·P7-T05 의 선행이다.
+
+**P7-T02 — 프런트 대시보드·내 업무** (frontend-engineer, git worktree — 계약이 끝나 있어 FakeApi 로 백엔드와 병렬)
+- 목표:
+  - **SCR-04 통합 대시보드**(`/` — 지금은 자리 표시): 내 담당 카테고리별 수(`myTasks` — 완료와 취소를 따로, D-015), 프로젝트별 진행률 카드(`listProjects` 의 `taskCounts.progress` — 기존 `ProjectProgress` 재사용, 화면이 다시 계산하지 않는다), 개인 Todo 빠른 추가(기존 컴포넌트·기본 프로젝트 판정 재사용, 성공하면 요약 갱신), (P1) 내 담당 지연·임박 수, (P1) 지연 업무 목록(`listOverdueTasks` — 프로젝트·제목·담당자·마감일·지연 일수, 마감일 오름차순 = 지연 일수 내림차순, "내 담당만" = `assigneeId` 내 ID, URL 유지), (P1) 마감 임박 목록(`listMyTasks?dueSoon=true`, 마감일 오름차순), 빈 상태(담당 0 → "배정된 업무가 없습니다" + 빠른 추가, 프로젝트 0 → 만들기 안내)·로딩·오류.
+  - **SCR-05 내 업무**(`/my-tasks`): 표(제목·프로젝트·상태·우선순위·마감일 + 지연/임박 텍스트 라벨·아이콘 — FR-262 기존 표시 재사용), 기본 `statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS` 와 완료·취소 포함 전환, 마감일 정렬·페이지(URL), 행 → SCR-14, 빠른 추가(개인 기본 프로젝트).
+  - **SCR-08 프로젝트 상세 개요 탭**: `getProjectDashboard` 의 카테고리별 수·진행률·상태별(0건 포함)·담당자별(담당자 없음 마지막).
+  - **갱신**: 대시보드·내 업무 쿼리는 120초 폴링 + 포커스 재조회(ADR-006 §3.3 — 숨은 탭에서 멈추는 방식은 알림 배지와 같게), Task 변경 뒤 대시보드 키 무효화(ADR-006 "변경 후 무효화", 쿼리 키 규칙 D-064).
+  - **지연 일수·날짜**는 서버 `today`(overview 응답) 기준 — 브라우저 날짜로 계산하지 않는다(D-081).
+- 수정 가능: `apps/web/src/**`·`apps/web/tests/**` — 새 `features/dashboard/**`, `pages/dashboard/**`·`pages/my-tasks/**`, 프로젝트 개요 탭 파일, 대시보드 키 무효화에 필요한 기존 변경 훅, i18n 새 네임스페이스 `dashboard` + `resources.ts`(공용 JSON 은 꼭 필요한 키만), `tests/support` 새 fake 파일
+- 수정 금지: `apps/web/e2e/**` · `package.json`·lock(새 패키지 금지 — 차트 라이브러리 포함, 수치·막대는 Mantine 기본 컴포넌트로) · 계약 · `apps/api/**`
+- 입력: 계약 4 오퍼레이션 + `listProjects`·`createTask` 와 응답 스키마 · FR-241~244·261~264, SCR-04·05·08, A-07·A-23·A-24 · ADR-006 §3.3(주기 표·무효화) · D-007·D-015·D-064·D-075(URL 상태)·D-081 · testing-strategy §13.8 프런트·§5.4 E2E-11·E2E-02 확장
+- 테스트: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료: 4명령 통과 · RTL(카테고리 수 = 응답 값 그대로·완료/취소 분리, 진행률 반올림·null "—"·화면 재계산 없음(TS-07), 지연 일수 = 서버 `today` 기준(가짜 시계를 다른 날로 둬도 같음), "내 담당만"의 URL·요청 파라미터, 내 업무 기본 필터·정렬·페이지 URL, 빈·로딩·오류, 120초 폴링 + 숨은 탭 멈춤 + 포커스(가짜 타이머), 빠른 추가·Task 변경 뒤 무효화) · 가드 깨뜨려 보기 · E2E 접근 이름 목록(스크래치 `p7-t02/e2e-access-names.md`)
+- 통합: worktree → Queen 재실행·검토 → main
+
+**P7-T03 — 대표 규모 시드·성능** (database-engineer, git worktree)
+- 목표(1단계 — P7-T01·T02 와 병렬):
+  - NFR-121 대표 규모 시드 `database/seed/` — 결정적(고정 시드), 모든 제약·복합 FK 통과, testing-strategy §12 의 규모·분포·측정 사용자 배치(측정 사용자는 약 12 프로젝트·5,000 Task 에 접근, 약 15,000 Task 는 소음, 활성 2,000·2,500 프로젝트 각 1, 댓글 40,000·첨부 메타 5,000·필드 값 100,000·알림 50,000).
+  - `perfTest` 가 같은 컨테이너의 새 데이터베이스에 마이그레이션 → 시드를 적재한다(소요 시간 기록). 사람이 쓰는 실행법은 `database/seed/README.md` — 비어 있는 별도 DB 에만, 개발 DB `taskflow` 에는 자동으로 넣지 않는다. 계정 비밀번호는 시험 전용 값.
+  - 측정(§12 방식 — 실제 HTTP·예열 뒤 순차 200회·p50/p95/최대·응답 내용 검증): `listTasks`(size 20·100, 필터+정렬, 제목 검색 Q3b)·`getTask`·`listProjects`·`listNotifications`, 활성 2,500 프로젝트의 `getBoard`·`getTimeline`(NFR-123 — `truncated`·열 `taskCount` 실제 수)·`listTasks`, 보드 기본 정렬 Q13, 순환 판정 문턱 32 재확인(D-072 — 권고만), 마감 작업 1회 실행 시간·문장 수(P6-S-02 수정 전 기준선), EXPLAIN 기록(`tasks` 전체 훑기 `type=ALL` 여부).
+- 목표(2단계 — P7-T01 1단계 병합 뒤 rebase): 대시보드 4 오퍼레이션 NFR-122(2,500 프로젝트의 `getProjectDashboard` 포함), P6-S-02 수정 뒤 마감 작업 재측정(P7-T01 2단계 병합 뒤), 대시보드 SQL EXPLAIN. 기준 미달은 결함으로 기록하고 원인·수정안을 낸다(인덱스는 Queen 승인 → V10 카드).
+- 수정 가능: `database/seed/**` · `apps/api/src/test/java/com/taskflow/performance/**` · `apps/api/build.gradle` 의 `perfTest` 설정(시드 경로 입력 등 꼭 필요할 때만 — 보고) · testing-strategy §12 의 "Phase 7 실행 결과" 소절 · schema-specification §3 의 Q3b·Q13 실측·EXPLAIN 기록
+- 수정 금지: main 코드 전부(결함은 보고 — 고치는 것은 P7-T01 또는 수정 카드) · 마이그레이션(제안만) · `security/**` · `apps/web/**` · 계약
+- 입력: NFR-121~124·A-34 · testing-strategy §12 전부 · D-048 A-04·D-069·D-071·D-072·D-081 · schema-specification §3 Q3b·Q12·Q13·§9 U-06 · security-review P6-3(P6-S-02) · 기존 `performance` 패키지(P5-T07)
+- 테스트: `cd apps/api && ./gradlew clean build`(성능 테스트는 기본 빌드에 안 들어간다 — 테스트 수 확인) · `./gradlew perfTest`
+- 완료: 빌드 녹색 · `perfTest` 통과 · §12 기준표 전 항목 p95 기록(미달은 결함) · 시드 결정성(두 번 적재 → 같은 행 수·같은 검사합)·적재 시간 · 보고서(`build/reports/performance/*.md`)
+- 통합: worktree → Queen 검토 → main. 판정 수치는 게이트에서 Queen 이 다시 잰 값이다(D-081).
+
+**P7-T04 — E2E** (qa-engineer, git worktree — P7-T01·T02 병합 뒤): E2E-11(testing-strategy §5.4 그대로 — 서버 `today` 기준 시드, 지연 1·임박 1, DONE·CANCELLED·보관·비접근 제외, 텍스트 라벨 + 아이콘, 진행률 = 시드로 계산한 값, 비접근 프로젝트 이름·Task 제목이 화면에 없음, 화면 수치 = API 수치, ko), E2E-02 Phase 7 확장(마감일 서버 `today + 3` 인 Todo 가 "내 업무"·마감 임박에 보인다), axe(SCR-04·05·08 개요 탭), 누적 회귀(지금 29개 + 새 것), preview 1회, **실제 브라우저 대량 렌더 기록**(게이트 아님 — Chromium 에서 2,000 카드 보드·2,000 막대 간트·미리보기가 꽉 찬 댓글 페이지, 기본 `npm run e2e` 에 넣지 않는 별도 명령 — `package.json` scripts 한 줄 추가 승인), testing-strategy 의 Phase 7 결과·`[미검증·P7]` 정리. 완료 = 작업자 전체 1회 통과·flaky 0·teardown 증거·단언 완화 0·axe serious/critical 0, 렌더 기록(연속 2회·preview 는 게이트에서 Queen).
+
+**P7-T05 — 보안 검토** (security-reviewer, git worktree — P7-T01 1단계 병합 뒤): TS-14 전부(`security.DashboardAccessSecurityTest` — U 는 P1 구성원, P2 같은 워크스페이스 비구성원·P3 다른 워크스페이스·P4 U 가 구성원인 보관 프로젝트에 지연·임박 Task. 4 오퍼레이션 + `listProjects.taskCounts` 에 P2·P3·P4 의 수·제목·ID 가 나오지 않는다), M-39·M-40 매트릭스(역할 열 전부 — 워크스페이스 ADMIN 의 암묵 MANAGER 포함), V-14(범위 파라미터 — 다른 워크스페이스·무작위 UUID → 존재하지 않는 것과 같은 404 본문, 형식 오류 400), 구성원 제거·VIEWER 강등 직후의 집계, `assigneeId` 필터로 비접근 Task 를 셀 수 없음, 범위를 좁히거나 넓혀 숫자 차이로 비접근 데이터를 추론할 수 없음, 응답 시간 오라클(P3-S-02 와 같은 기준), 성능 공격면(큰 접근 목록·`size` 상한·정렬 허용 목록), Phase 6 인계(짝 없는 서로게이트의 쿼리 문자열·multipart 파일명·파트 경로), 의존성 점검(OSV 재조회·`npm audit`). 완료 = CRITICAL/HIGH 0(또는 수정), `security-review.md` Phase 7 절, 새 테스트마다 가드 깨뜨려 보기.
+
+**P7-T06 — 통합 검증·게이트** (Queen): 아래 게이트를 Queen 재실행으로 판정 → `current-status.md` 게이트 표, README·CLAUDE.md, ADR-006·ADR-012 체크리스트, 로컬 커밋.
+
+- 순서·병렬: 1차 **P7-T01 ∥ P7-T02 ∥ P7-T03 1단계**(모두 worktree) → P7-T01 1단계 병합 뒤 **P7-T05 ∥ P7-T03 2단계** → P7-T01·T02 병합 뒤 P7-T04 → 결함 수정(원 작업자 또는 새 작업자 + 수정 목록) → P7-T06. **동시 작업자 최대 3**(D-081). E2E 는 한 번에 한 작업자만(포트·`taskflow_e2e` 하나). 세션이 끊기면 `git worktree list`·스크래치 `p7-*`·Queen 메모 `queen/p7/agents.md`.
+- Phase 7 게이트(원본 §11): **권한이 있는 데이터만 집계**(TS-14·M-39·M-40·V-14, 보관 Task·보관 프로젝트·비접근 프로젝트 제외) · **완료/취소 구분**(`TaskCounts` 분리, 진행률 = DONE ÷ (전체 − CANCELLED)·분모 0 이면 null, 화면은 반올림만) · **집계 정확성**(오라클 테스트·Σ 일관성·시간대 경계·E2E-11 화면 = API) · **대표 규모 성능**(NFR-122 p95 < 500 ms 전 항목, NFR-123 2,000·2,500 < 1,000 ms, 시드 재현 — 기록된 확인) (+ 백엔드 `clean build`·FE 4종·E2E 연속 2회·preview, 보안 CRITICAL/HIGH 0, 계약 89/89, N+1, `perfTest` 회귀 없음).
 
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.

@@ -286,6 +286,16 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-081 · Phase 7(통합 대시보드) 계획 결정 — 경계·범위 파라미터·한 시점·성능 시드 · Accepted · 2026-11-06
+카드는 `implementation-plan.md` §5F(P7-T01~T06). 대상 4 오퍼레이션은 계약에 이미 정의돼 있어 계약·스키마 변경은 예상하지 않는다(V5 에 대시보드용 인덱스가 있다 — EXPLAIN 이 다른 인덱스를 요구하면 Queen 승인 후 V10).
+- **경계**: dashboard 모듈은 접근 범위와 조합만 맡고, Task 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries` 가 맡는다(D-064 의 milestone·D-073 의 attachment 선례). 지연·임박의 "오늘"(요청자 시간대)·임박 창(`dueSoonDays`)·집계 판정식(`COUNT_COLUMNS`)은 이미 task 의 한 곳(`TaskCounting` — D-064·D-065 가 두 벌을 정리)에 있다. 그래서 dashboard 는 `tasks` 를 직접 읽는 SQL 을 쓰지 않는다 — overview R1 의 예시("dashboard 가 여러 테이블 집계")는 허용이지 요구가 아니다. dashboard 는 자기 테이블·포트가 없다(overview §3.1).
+- **범위 파라미터**(README §3): `workspaceId`·`projectId` 는 각각 접근 가능해야 한다 — 아니면 404(존재하지 않는 것과 같은 본문), 형식 오류는 400 `VALIDATION_FAILED`(`INVALID_FORMAT`). 둘 다 주면 교집합이다. 접근은 되지만 보관된 프로젝트를 `projectId` 로 주면 **200·빈 결과**다 — 보관 프로젝트는 집계에서 빠지고(FR-029·FR-244), 404 는 "없음·접근 불가"에만 쓴다. `getProjectDashboard` 는 계약대로 보관 프로젝트도 200. 다른 필터 ID(`assigneeId`)는 일치가 없으면 빈 결과.
+- **한 시점**: 한 응답의 숫자는 서로 맞아야 한다 — Σ `byStatus.count` = Σ `byAssignee.taskCounts.total` = `taskCounts.total`, overview 의 `myTasks` 각 수 ≤ `allTasks` 의 같은 수. 한 문장으로 못 하면 그 조회만 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)`(ADR-011 §3.3 — 읽기 전용이라 1020 이 나지 않는다).
+- **임박 창 하나**: overview·`TaskSummary`·`TaskCounts`·마감 알림은 같은 `TaskSettings.dueSoonDays`(`taskflow.task.due-soon-days`)를 쓴다 — P7-T01 이 테스트로 묶어 ADR-012 §8 #4 를 닫는다.
+- **프런트**: 지연 일수·임박 표시는 서버 `today`(overview 응답) 기준 — 브라우저 날짜로 계산하지 않는다(D-007). 진행률은 서버 값을 반올림만 한다(TS-07). 새 패키지 없음(차트 라이브러리 포함). 갱신은 ADR-006 §3.3 표대로 120초 폴링 + 포커스.
+- **성능**: 대표 규모 시드는 `database/seed/`(NFR-121 — 형식은 database-engineer 가 정하고 `perfTest` 가 같은 컨테이너의 새 DB 에 적재한다). 기존 `PerformanceSeed`(시나리오별 작은 시드)는 그대로 둔다. 작업자 측정은 다른 빌드와 겹쳐 잠정이고, 판정 수치는 게이트에서 Queen 이 다시 잰 값이다. P6-S-02 는 P7-T01 2단계가 고친다 — 같은 파일(`JdbcTaskQueryRepository`)을 한 작업자만 고치게. 실제 브라우저 대량 렌더는 P7-T04 가 기록만 한다(게이트 아님 — 느리면 수정 라운드 또는 Phase 8).
+- **진행 규칙**: 동시 작업자 최대 3(D-064 와 같은 이유), 전부 git worktree(메인 트리는 Queen 검증용). E2E 는 한 번에 한 작업자만(포트·`taskflow_e2e` 하나 — D-058).
+
 ## D-080 · Phase 6 보안 검토 2단계(P6-T06 — 댓글·댓글 첨부) 결과 결정 · Accepted · 2026-11-02
 CRITICAL/HIGH 0, 권한 우회·데이터 노출 0. MEDIUM 1·LOW 2(`security-review.md` P6-9). 새 보안 테스트 3 클래스 22개(댓글 매트릭스 7행 × 13열·접근 회수·알림 수신자 조작·삭제 표면·CSRF 우회 4방식·실제 Tomcat 413/400/415 ↔ 404), 가드 깨뜨려 보기 23회.
 - **P6-S-04(MEDIUM) — 댓글 목록 한 응답에 크기 상한이 없다**(최상위 ≤100 × 대댓글 ≤500 × 본문 ≤10,000자 — 실측: 스레드 1개 14.5 MB·할당 86 MB, 12개 174 MB·할당 1 GB, `size=100` 이면 약 1.6 GB. 가입자 누구나 개인 워크스페이스에서, 공유 프로젝트에서는 VIEWER 도 만들 수 있다). 결정 = **응답 상한**(P5-S-04·D-069 원칙 — 데이터 상한이 아니다): `listComments` 는 스레드마다 대댓글의 **앞쪽 일부**(작성순, 서버 설정 `taskflow.collaboration.reply-preview-size` 기본 5)만 `replies` 로 싣고 `CommentThread.replyCount`(전체 수 — 삭제 자리 표시 포함, ≤500)를 더한다. 나머지는 **새 오퍼레이션 `listCommentReplies`**(`GET /comments/{commentId}/replies` — 페이지, `createdAt` 오름차순 → `id` 고정, 권한은 `listComments` 와 같음 — 읽을 수 없으면 404(무작위 ID 와 같은 본문), 대댓글 ID 면 빈 페이지, 삭제된 최상위 댓글의 대댓글도 돌려줌). 최악 응답 ≈ 최상위 100 × (1 + 5) × 약 33 KB ≈ 20 MB(바이트 상한·레이트 리밋은 Phase 8). **계약 변경(Queen 승인)**: 오퍼레이션 88 → 89(계약 README §15.1 41번째 추가), `CommentPage` 스키마, `CommentThread.replyCount`(필수). 프런트: 스레드에 "답글 N개 더 보기"(새 오퍼레이션), 잘린 스레드에 답글을 달면 그 스레드를 펼친다. 대댓글 5개 이하인 보통 스레드는 화면이 그대로다.
@@ -705,6 +715,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-06 | D-081(Phase 7 계획 — dashboard 는 범위·조합만·판정식은 task 공개 API `TaskDashboardQueries`, 범위 파라미터(교집합·보관 프로젝트 200 빈 결과), 한 응답의 한 시점, 임박 창 하나(ADR-012 §8 #4), 지연 일수는 서버 `today`, 대표 규모 시드 `database/seed/`, P6-S-02 는 P7-T01 2단계, 동시 작업자 3) | Queen |
 | 2026-11-02 | D-080(P6-T06 보안 2단계 — 댓글 목록 응답 상한·`listCommentReplies`(88 → 89)·DEBUG 거부 값 로거 고정·짝 없는 서로게이트 400, 관찰 판정) | Queen |
 | 2026-11-02 | D-079(P6-FIX-B1 — 커밋 뒤 첨부 파일 삭제·E7 범위·Connector/J 3.5.11·allowLocalInfile=false·체크리스트 공백 6건·AR-16) | Queen |
 | 2026-11-02 | D-078(P6-T06 보안 1단계 — 지운 첨부 파일은 커밋 뒤 삭제(D-025 정정), Connector/J 3.5.11·allowLocalInfile=false, 마감 작업 비용은 Phase 7, 관찰 기록) | Queen |
