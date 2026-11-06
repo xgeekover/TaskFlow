@@ -3,6 +3,7 @@ package com.taskflow.shared.presentation.rest;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.FieldErrorCode;
 import com.taskflow.shared.presentation.web.OutOfRangeValueException;
+import com.taskflow.shared.presentation.web.UnpairedSurrogateException;
 import jakarta.validation.ConstraintViolation;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -55,7 +56,8 @@ import tools.jackson.databind.exc.ValueInstantiationException;
  *   <li>쿼리 파라미터의 누락·형식·제약 위반 → 400 VALIDATION_FAILED, {@code field} = HTTP 파라미터 이름.</li>
  *   <li>본문: 계약에 없는 속성 → UNKNOWN_FIELD, 타입·형식 불일치 → INVALID_FORMAT(enum 은 JSON 문자열이 허용 목록 밖일 때만
  *       INVALID_VALUE — 숫자 서수 등 다른 JSON 유형은 INVALID_FORMAT), 형식은 맞지만 범위 밖({@link OutOfRangeValueException} —
- *       날짜) → OUT_OF_RANGE, 제약 위반은 {@link FieldErrorCodes} 표. 강제 변환은 전역에서 꺼져 있어 계약과 다른 JSON 유형은 모두
+ *       날짜) → OUT_OF_RANGE, 문자열의 짝 없는 서로게이트({@link UnpairedSurrogateException} — D-080) → INVALID_FORMAT, 제약 위반은
+ *       {@link FieldErrorCodes} 표. 강제 변환은 전역에서 꺼져 있어 계약과 다른 JSON 유형은 모두
  *       여기서 INVALID_FORMAT 이 된다(D-063 — {@code shared.presentation.web.JsonInputConfiguration}). 본문 자체를 해석할 수
  *       없으면(깨진 JSON, 빈 본문, 뒤에 붙은 토큰, 최상위 타입 불일치) 400 MALFORMED_REQUEST.</li>
  * </ul>
@@ -133,6 +135,8 @@ final class RequestErrors {
                 case InvalidTypeIdException e -> FieldErrorCode.INVALID_VALUE;
                 // 형식은 맞지만 범위 밖(날짜 1000-01-01 ~ 9999-12-31 — D-063 P4-S-02)
                 case OutOfRangeValueException e -> FieldErrorCode.OUT_OF_RANGE;
+                // 문자열에 짝 없는 서로게이트(D-080 P6-S-06) — 대상 타입과 무관하게 형식 오류(enum 대상이어도 허용 목록 밖이 아니다)
+                case UnpairedSurrogateException e -> FieldErrorCode.INVALID_FORMAT;
                 // 강제 변환을 끈 Jackson 이 다른 JSON 유형을 거부한 것(D-063 P4-S-01)도 여기 — InvalidFormatException 포함
                 case MismatchedInputException e -> typeMismatch(e);
                 case ValueInstantiationException e -> FieldErrorCode.INVALID_VALUE;

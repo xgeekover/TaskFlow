@@ -11,6 +11,7 @@ import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.Client;
 import com.taskflow.support.api.CommentApi;
+import com.taskflow.support.api.CustomFieldApi;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
@@ -279,38 +280,88 @@ class Phase6CommentInputSecurityTest extends IntegrationTest {
     // ── P6-S-06: 짝 없는 서로게이트 ───────────────────────────────────────────────────────────
 
     /**
-     * <b>P6-S-06 (LOW) 재현 — 현재 동작(결함)을 고정한 녹색. 고치면(400 {@code INVALID_FORMAT} 또는 제거) 이 단언을 뒤집는다.</b> JSON 문자열의
-     * 짝 없는 서로게이트 이스케이프({@code \ud800})는 Jackson 이 그대로 받아 검증(길이·공백)을 통과하고, 저장할 때 드라이버의 UTF-8 인코딩이
-     * {@code ?} 로 바꾼다 — 검증한 값 ≠ 저장한 값, 아무 오류 없이(AC-203 "원문 그대로" 위반). 댓글만이 아니라 모든 텍스트 입력이 같다(Task
-     * 제목·프로젝트 이름 — 파일명만 D-076 이 지운다). 비밀번호도 BCrypt 입력이 같은 인코딩이라 {@code \ud800} 과 {@code ?} 와 다른 짝 없는
-     * 서로게이트가 모두 같은 비밀번호다(보안 영향은 없음 — 키보드로 만들 수 없는 값).
+     * <b>P6-S-06 (LOW) 회귀 — D-080, P6-FIX-B2 가 재현을 뒤집었다(옛 이름 {@code p6s06UnpairedSurrogatesAreSilentlyReplacedInEveryTextField}).</b>
+     * 고치기 전에는 JSON 문자열의 짝 없는 서로게이트 이스케이프({@code \ud800})를 Jackson 이 그대로 받아 검증(길이·공백)을 통과시키고, 저장할 때
+     * 드라이버의 UTF-8 인코딩이 {@code ?} 로 바꿨다(검증한 값 ≠ 저장한 값 — 댓글·Task 제목·프로젝트 이름 등, 비밀번호는 {@code \ud800}·
+     * {@code ?}·{@code \udfff} 가 같은 값). 이제 본문의 어떤 문자열이든(상위만·하위만·끝에 남은 상위·뒤집힌 짝) 400 {@code VALIDATION_FAILED}
+     * ({@code INVALID_FORMAT}, 위치 = 그 속성 경로)이고 아무것도 만들거나 바꾸지 않는다 — 댓글 작성·수정, Task 제목·설명, 프로젝트·워크스페이스
+     * 이름, 표시 이름, 가입·로그인 비밀번호(로그인은 자격 판정 전에 400 — 401 이 아니다), 사용자 정의 필드 TEXT 값(트리로 받는 값 — 위치는
+     * 그 항목의 {@code value}), enum 값(허용 목록 밖과 구별해 형식 오류). 대조군: 짝이 맞는 서로게이트(이모지)는 그대로 받아 그대로 저장한다
+     * (DB 의 UTF-8 4바이트).
      */
     @Test
     @Tag("P6-S-06")
-    void p6s06UnpairedSurrogatesAreSilentlyReplacedInEveryTextField() {
+    void p6s06UnpairedSurrogatesAreRejectedInEveryTextField() {
         String task = TaskApi.createTask(world.member, world.project, "서로게이트");
-        ApiResponse comment = world.member.browser().perform(HttpMethod.POST, commentsPath(task),
-                "{\"body\":\"a\\ud800b\"}");
-        assertThat(comment.status()).as("거부하지 않는다").isEqualTo(201);
-        assertThat(comment.<String>json("$.body")).as("응답은 바뀐 값").isEqualTo("a?b");
-        assertThat(jdbc.sql("SELECT HEX(body) FROM task_comments WHERE id = :c").param("c", UUID.fromString(
-                comment.json("$.id"))).query(String.class).single()).as("DB 도 ?(3F)").isEqualTo("613F62");
-        ApiResponse title = world.member.browser().perform(HttpMethod.POST, TaskApi.tasksPath(world.project),
-                "{\"title\":\"제목\\udfff끝\"}");
-        assertThat(title.status()).isEqualTo(201);
-        assertThat(title.<String>json("$.title")).isEqualTo("제목?끝");
-        ApiResponse project = world.manager.browser().perform(HttpMethod.POST, "/api/v1/projects",
-                "{\"workspaceId\":\"" + world.w1 + "\",\"name\":\"서로게이트 \\ud800 " + UUID.randomUUID() + "\"}");
-        assertThat(project.status()).isEqualTo(201);
-        assertThat(project.<String>json("$.name")).startsWith("서로게이트 ? ");
+        String comment = CommentApi.createComment(world.member, task, "원래 본문");
+        String field = CustomFieldApi.createField(world.manager, world.project, "note_" + UUID.randomUUID().toString()
+                .substring(0, 8).replace('-', '_'), "TEXT");
+        Client member = world.member.browser();
+        Map<String, Object> before = state(task, comment);
+        long tasksBefore = rows("SELECT COUNT(*) FROM tasks");
+        long projectsBefore = rows("SELECT COUNT(*) FROM projects");
+        long usersBefore = rows("SELECT COUNT(*) FROM users");
 
+        Map<String, Rejected> rejected = new LinkedHashMap<>();
+        rejected.put("댓글 작성 — 상위만", new Rejected(member, HttpMethod.POST, commentsPath(task),
+                "{\"body\":\"a\\ud800b\"}", "body"));
+        rejected.put("댓글 작성 — 끝에 남은 상위", new Rejected(member, HttpMethod.POST, commentsPath(task),
+                "{\"body\":\"끝\\ud83d\"}", "body"));
+        rejected.put("댓글 수정 — 하위만", new Rejected(member, HttpMethod.PATCH, commentPath(comment),
+                "{\"version\":0,\"body\":\"\\udfff\"}", "body"));
+        rejected.put("댓글 수정 — 뒤집힌 짝", new Rejected(member, HttpMethod.PATCH, commentPath(comment),
+                "{\"version\":0,\"body\":\"\\ude00\\ud83d\"}", "body"));
+        rejected.put("Task 제목", new Rejected(member, HttpMethod.POST, TaskApi.tasksPath(world.project),
+                "{\"title\":\"제목\\udfff끝\"}", "title"));
+        rejected.put("Task 설명", new Rejected(member, HttpMethod.POST, TaskApi.tasksPath(world.project),
+                "{\"title\":\"멀쩡한 제목\",\"description\":\"설명\\udbff\"}", "description"));
+        rejected.put("Task enum(우선순위)", new Rejected(member, HttpMethod.POST, TaskApi.tasksPath(world.project),
+                "{\"title\":\"멀쩡한 제목\",\"priority\":\"HIGH\\ud800\"}", "priority"));
+        rejected.put("사용자 정의 필드 TEXT 값(트리)", new Rejected(member, HttpMethod.POST, TaskApi.tasksPath(world.project),
+                "{\"title\":\"멀쩡한 제목\",\"customFieldValues\":[{\"fieldId\":\"" + field
+                        + "\",\"fieldType\":\"TEXT\",\"value\":\"값\\ud800\"}]}", "customFieldValues[0].value"));
+        rejected.put("프로젝트 이름", new Rejected(world.manager.browser(), HttpMethod.POST, "/api/v1/projects",
+                "{\"workspaceId\":\"" + world.w1 + "\",\"name\":\"서로게이트 \\ud800 " + UUID.randomUUID() + "\"}", "name"));
+        rejected.put("워크스페이스 이름", new Rejected(world.manager.browser(), HttpMethod.POST, "/api/v1/workspaces",
+                "{\"name\":\"서로게이트 \\udc00 워크스페이스\"}", "name"));
+        rejected.put("표시 이름", new Rejected(world.viewer.browser(), HttpMethod.PATCH, "/api/v1/auth/me",
+                "{\"version\":0,\"displayName\":\"이름\\ud800\"}", "displayName"));
         String email = TestApi.uniqueEmail("p6cin-surrogate");
-        assertThat(api.anonymous().perform(HttpMethod.POST, "/api/v1/auth/register", "{\"email\":\"" + email
-                + "\",\"password\":\"Passw0rd\\ud800x\",\"displayName\":\"s\"}").status()).isEqualTo(201);
+        rejected.put("가입 비밀번호", new Rejected(api.anonymous(), HttpMethod.POST, "/api/v1/auth/register",
+                "{\"email\":\"" + email + "\",\"password\":\"Passw0rd\\ud800x\",\"displayName\":\"s\"}", "password"));
+        rejected.put("로그인 비밀번호", new Rejected(api.anonymous(), HttpMethod.POST, "/api/v1/auth/login",
+                "{\"email\":\"" + world.viewer.email() + "\",\"password\":\"Passw0rd\\udfffx\"}", "password"));
+
+        SoftAssertions softly = new SoftAssertions();
+        rejected.forEach((label, attempt) -> {
+            ApiResponse response = attempt.client().perform(attempt.method(), attempt.path(), attempt.json());
+            softly.assertThat(response.status()).as("%s — %s", label, response.body()).isEqualTo(400);
+            softly.assertThat(response.code()).as(label).isEqualTo("VALIDATION_FAILED");
+            softly.assertThat(fieldErrors(response)).as(label).containsExactly(attempt.field() + ":INVALID_FORMAT");
+        });
+        softly.assertAll();
+        assertThat(state(task, comment)).as("거부된 요청은 댓글을 만들거나 바꾸지 않는다").isEqualTo(before);
+        assertThat(rows("SELECT COUNT(*) FROM tasks")).as("Task 없음").isEqualTo(tasksBefore);
+        assertThat(rows("SELECT COUNT(*) FROM projects")).as("프로젝트 없음").isEqualTo(projectsBefore);
+        assertThat(rows("SELECT COUNT(*) FROM users")).as("가입 없음").isEqualTo(usersBefore);
         assertThat(api.anonymous().post("/api/v1/auth/login", Map.of("email", email, "password", "Passw0rd?x"))
-                .status()).as("? 로도 로그인된다").isEqualTo(200);
-        assertThat(api.anonymous().perform(HttpMethod.POST, "/api/v1/auth/login", "{\"email\":\"" + email
-                + "\",\"password\":\"Passw0rd\\udfffx\"}").status()).as("다른 짝 없는 서로게이트로도").isEqualTo(200);
+                .status()).as("? 로 바꿔 만든 계정도 없다").isEqualTo(401);
+
+        // 대조군 — 짝이 맞는 서로게이트(보조 평면 문자)는 그대로
+        ApiResponse emoji = member.perform(HttpMethod.POST, commentsPath(task), "{\"body\":\"a\\ud83d\\ude00b 😀\"}");
+        assertThat(emoji.status()).as(emoji.body()).isEqualTo(201);
+        assertThat(emoji.<String>json("$.body")).isEqualTo("a😀b 😀");
+        assertThat(jdbc.sql("SELECT HEX(body) FROM task_comments WHERE id = :c").param("c", UUID.fromString(
+                emoji.json("$.id"))).query(String.class).single()).as("DB 는 UTF-8 4바이트 그대로")
+                .isEqualTo("61F09F988062" + "20F09F9880");
+    }
+
+    /** 거부될 요청 하나 — 보낼 JSON 원문(이스케이프 그대로 — 테스트 쪽 문자열 인코딩이 서로게이트를 바꾸지 않게)과 기대 위치. */
+    private record Rejected(Client client, HttpMethod method, String path, String json, String field) {
+    }
+
+    private long rows(String sql) {
+        return jdbc.sql(sql).query(Long.class).single();
     }
 
     // ── P6-S-05: DEBUG 웹 로그의 거부 값 ──────────────────────────────────────────────────────────

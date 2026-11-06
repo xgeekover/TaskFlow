@@ -27,6 +27,19 @@ class TextAndEmailTest {
         assertThat(Texts.strip("😀 ")).isEqualTo("😀");
     }
 
+    /** D-080 P6-S-06 — 짝 없는 서로게이트(상위만·하위만·끝에 남은 상위·뒤집힌 짝·상위가 둘)는 찾고, 짝이 맞는 보조 평면 문자는 정상. */
+    @Test
+    void unpairedSurrogatesAreFoundAndPairedOnesAreNot() {
+        for (String fine : new String[] {null, "", "plain 한글", "😀", "a😀b𝄞", "😀𝄞"}) {
+            assertThat(Texts.hasUnpairedSurrogate(fine)).as("%s", fine).isFalse();
+        }
+        for (String broken : new String[] {"\ud800", "\udfff", "a\ud83d", "\ude00\ud83d", "\ud83d😀",
+                "😀\udc00", "a\ud800b"}) {
+            assertThat(Texts.hasUnpairedSurrogate(broken)).as("%s", broken.chars().mapToObj(Integer::toHexString)
+                    .toList()).isTrue();
+        }
+    }
+
     @Test
     void emailNormalizationTrimsAndLowercasesWithTheRootLocale() {
         assertThat(EmailAddresses.normalize("  User@Example.COM 　")).isEqualTo("user@example.com");

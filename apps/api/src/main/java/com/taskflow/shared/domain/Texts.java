@@ -52,4 +52,23 @@ public final class Texts {
         String stripped = strip(text);
         return stripped == null || stripped.isEmpty() ? null : stripped;
     }
+
+    /**
+     * 짝 없는 서로게이트(U+D800~U+DFFF 가 짝 없이 홀로)가 있는가 — 유니코드 문자가 아니라 UTF-8 로 인코딩할 수 없어, 저장하면 드라이버가
+     * {@code ?} 로 바꾼다(D-080 P6-S-06). 짝이 맞는 상위 + 하위 서로게이트(보조 평면 문자 — 이모지 등)는 정상이다. null 이면 false.
+     */
+    public static boolean hasUnpairedSurrogate(CharSequence text) {
+        if (text == null) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char unit = text.charAt(i);
+            if (Character.isHighSurrogate(unit) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++; // 짝 — 보조 평면 문자 하나
+            } else if (Character.isSurrogate(unit)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

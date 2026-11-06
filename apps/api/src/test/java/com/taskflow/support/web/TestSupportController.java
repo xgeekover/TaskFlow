@@ -92,8 +92,20 @@ public class TestSupportController {
             BigDecimal amount, List<Long> numbers, List<String> words, @Valid NestedRequest nested) {
     }
 
+    /**
+     * 짝 없는 서로게이트 거부(D-080 P6-S-06)를 업무 요청에 없는 모양(맵의 키·값, 배열, JSON 트리)으로 확인하는 DTO — 받은 값을 그대로
+     * 돌려준다.
+     */
+    public record TextsRequest(Map<String, String> labels, String[] tags, tools.jackson.databind.JsonNode tree) {
+    }
+
     @PostMapping("/validation")
     CreateRequest validate(@Valid @RequestBody CreateRequest request) {
+        return request;
+    }
+
+    @PostMapping("/texts")
+    TextsRequest texts(@RequestBody TextsRequest request) {
         return request;
     }
 

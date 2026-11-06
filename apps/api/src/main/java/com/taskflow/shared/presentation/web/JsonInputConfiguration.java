@@ -2,17 +2,33 @@ package com.taskflow.shared.presentation.web;
 
 import com.taskflow.shared.domain.DateTimeTexts;
 import com.taskflow.shared.domain.FieldErrorCode;
+import com.taskflow.shared.domain.Texts;
 import java.time.LocalDate;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Map;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
+import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DeserializationConfig;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.JacksonModule;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.KeyDeserializer;
+import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.deser.ContextualKeyDeserializer;
+import tools.jackson.databind.deser.ValueDeserializerModifier;
+import tools.jackson.databind.deser.jackson.JsonNodeDeserializer;
+import tools.jackson.databind.deser.std.DelegatingDeserializer;
 import tools.jackson.databind.deser.std.StdScalarDeserializer;
+import tools.jackson.databind.jsontype.TypeDeserializer;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.type.LogicalType;
 
@@ -44,6 +60,15 @@ import tools.jackson.databind.type.LogicalType;
  *       형식 위반은 {@code INVALID_FORMAT}, 범위 밖은 {@code OUT_OF_RANGE}({@link OutOfRangeValueException}).</li>
  * </ul>
  * 사용자 정의 필드 값({@code customFieldValues[].value})은 원래 JSON 트리로 받아 유형별로 검사하므로 이 설정과 무관하게 엄격하다.
+ *
+ * <p><b>짝 없는 서로게이트</b>(D-080 P6-S-06): 본문의 <b>모든 문자열</b>에서 짝 없는 서로게이트(U+D800~U+DFFF 단독 — JSON 이스케이프
+ * {@code \ud800} 같은 것)를 400 {@code VALIDATION_FAILED}({@code INVALID_FORMAT}, 위치 = Jackson 경로)로 거부한다 — 받아 두면 검증(길이·
+ * 공백)은 통과하고 저장할 때 드라이버가 {@code ?} 로 바꿔 조용히 다른 값이 됐다(댓글·제목·이름·비밀번호 — 비밀번호는 {@code \ud800}·
+ * {@code ?}·{@code \udfff} 가 같은 값). 이 모듈 하나가 덮는다({@link #unpairedSurrogateJacksonModule}): 문자열 값(POJO·record 의 필드, 목록·
+ * 배열의 요소, setter), enum 값(허용 목록 밖과 구별해 형식 오류로), 맵 키(모든 키 타입), JSON 트리로 받는 값(사용자 정의 필드 값 — 깊이와
+ * 무관하게 문자열 값과 객체 키). UUID·날짜처럼 형식이 정해진 문자열은 그 형식 검사가 이미 {@code INVALID_FORMAT} 으로 거부한다. 짝이 맞는
+ * 서로게이트(이모지 등 보조 평면 문자)는 그대로 받는다. 같은 JsonMapper 로 읽는 저장된 JSON(사용자 정의 필드 설정)은 앱이 쓴 값이라
+ * 짝 없는 서로게이트가 있을 수 없다(DB 가 담지 못한다).
  */
 @Configuration(proxyBeanMethods = false)
 public class JsonInputConfiguration {
@@ -63,6 +88,182 @@ public class JsonInputConfiguration {
     @Bean
     public JacksonModule strictDateJacksonModule() {
         return new SimpleModule("taskflow-strict-date").addDeserializer(LocalDate.class, new StrictLocalDateDeserializer());
+    }
+
+    /**
+     * 짝 없는 서로게이트 거부(D-080 P6-S-06) — 문자열·enum 값과 맵 키는 Jackson 이 고른 역직렬화기를 감싸 입력 문자열을 먼저 보고(그 뒤의
+     * 동작 — 강제 변환 거부·{@code Nulls.FAIL} 등 — 은 그대로), JSON 트리는 다 읽은 뒤 문자열 값·객체 키를 훑는다. Boot 가
+     * {@code JacksonModule} 빈을 자동 구성된 JsonMapper 에 등록한다.
+     */
+    @Bean
+    public JacksonModule unpairedSurrogateJacksonModule() {
+        @SuppressWarnings("unchecked") // DelegatingDeserializer 는 Object 로 선언돼 있다 — 실제로는 원래 트리 역직렬화기의 JsonNode 를 돌려준다
+        ValueDeserializer<JsonNode> tree = (ValueDeserializer<JsonNode>) (ValueDeserializer<?>)
+                new SurrogateCheckedTreeDeserializer(JsonNodeDeserializer.getDeserializer(JsonNode.class));
+        return new SimpleModule("taskflow-unpaired-surrogates")
+                .setDeserializerModifier(new UnpairedSurrogateRejection())
+                .addDeserializer(JsonNode.class, tree);
+    }
+
+    /** 문자열을 받는 역직렬화기(String·enum)와 모든 키 역직렬화기를 감싼다. */
+    static final class UnpairedSurrogateRejection extends ValueDeserializerModifier {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config, BeanDescription.Supplier beanDesc,
+                ValueDeserializer<?> deserializer) {
+            return beanDesc.getBeanClass() == String.class
+                    ? new SurrogateCheckedTextDeserializer(deserializer, String.class) : deserializer;
+        }
+
+        @Override
+        public ValueDeserializer<?> modifyEnumDeserializer(DeserializationConfig config, JavaType type,
+                BeanDescription.Supplier beanDesc, ValueDeserializer<?> deserializer) {
+            return new SurrogateCheckedTextDeserializer(deserializer, type.getRawClass());
+        }
+
+        @Override
+        public KeyDeserializer modifyKeyDeserializer(DeserializationConfig config, JavaType type,
+                KeyDeserializer deserializer) {
+            return new SurrogateCheckedKeyDeserializer(deserializer, type.getRawClass());
+        }
+    }
+
+    /**
+     * 현재 토큰이 JSON 문자열이면 그 값에 짝 없는 서로게이트가 없는지 먼저 보고 원래 역직렬화기에 넘긴다. 원래 역직렬화기의 문맥화
+     * ({@code createContextual})·null·빈 값 처리는 {@link DelegatingDeserializer} 가 그대로 위임한다. 원래 것이 아니라서
+     * ({@code @JacksonStdImpl} 아님) 문자열 목록·배열도 요소마다 이 역직렬화기를 거친다.
+     */
+    static final class SurrogateCheckedTextDeserializer extends DelegatingDeserializer {
+
+        private final Class<?> target;
+
+        SurrogateCheckedTextDeserializer(ValueDeserializer<?> delegatee, Class<?> target) {
+            super(delegatee);
+            this.target = target;
+        }
+
+        @Override
+        protected ValueDeserializer<?> newDelegatingInstance(ValueDeserializer<?> newDelegatee) {
+            return new SurrogateCheckedTextDeserializer(newDelegatee, target);
+        }
+
+        @Override
+        public Object deserialize(JsonParser parser, DeserializationContext context) {
+            rejectUnpairedSurrogates(parser);
+            return super.deserialize(parser, context);
+        }
+
+        @Override
+        public Object deserialize(JsonParser parser, DeserializationContext context, Object intoValue) {
+            rejectUnpairedSurrogates(parser);
+            return super.deserialize(parser, context, intoValue);
+        }
+
+        @Override
+        public Object deserializeWithType(JsonParser parser, DeserializationContext context,
+                TypeDeserializer typeDeserializer) {
+            rejectUnpairedSurrogates(parser);
+            return super.deserializeWithType(parser, context, typeDeserializer);
+        }
+
+        private void rejectUnpairedSurrogates(JsonParser parser) {
+            if (parser.hasToken(JsonToken.VALUE_STRING) && Texts.hasUnpairedSurrogate(parser.getString())) {
+                throw new UnpairedSurrogateException(parser, target);
+            }
+        }
+    }
+
+    /** 맵 키(모든 키 타입)의 원문을 먼저 본다. 원래 키 역직렬화기의 문맥화도 위임한다. */
+    static final class SurrogateCheckedKeyDeserializer extends KeyDeserializer implements ContextualKeyDeserializer {
+
+        private final KeyDeserializer delegate;
+        private final Class<?> target;
+
+        SurrogateCheckedKeyDeserializer(KeyDeserializer delegate, Class<?> target) {
+            this.delegate = delegate;
+            this.target = target;
+        }
+
+        @Override
+        public void resolve(DeserializationContext context) {
+            delegate.resolve(context);
+        }
+
+        @Override
+        public KeyDeserializer createContextual(DeserializationContext context, BeanProperty property) {
+            if (delegate instanceof ContextualKeyDeserializer contextual) {
+                KeyDeserializer contextualized = contextual.createContextual(context, property);
+                return contextualized == delegate ? this : new SurrogateCheckedKeyDeserializer(contextualized, target);
+            }
+            return this;
+        }
+
+        @Override
+        public Object deserializeKey(String key, DeserializationContext context) {
+            if (Texts.hasUnpairedSurrogate(key)) {
+                throw new UnpairedSurrogateException(context.getParser(), target);
+            }
+            return delegate.deserializeKey(key, context);
+        }
+    }
+
+    /**
+     * JSON 트리(사용자 정의 필드 값 등 — {@code JsonNode} 로 받는 값)는 원래 트리 역직렬화기로 다 읽은 뒤 문자열 값과 객체 키를 깊이와
+     * 무관하게(되부름 없이) 훑는다. 위치는 그 트리를 받는 속성의 경로다(트리 안의 위치는 경로에 넣지 않는다 — 거부된 키를 응답에 싣지
+     * 않는다).
+     */
+    static final class SurrogateCheckedTreeDeserializer extends DelegatingDeserializer {
+
+        SurrogateCheckedTreeDeserializer(ValueDeserializer<?> delegatee) {
+            super(delegatee);
+        }
+
+        @Override
+        protected ValueDeserializer<?> newDelegatingInstance(ValueDeserializer<?> newDelegatee) {
+            return new SurrogateCheckedTreeDeserializer(newDelegatee);
+        }
+
+        @Override
+        public Object deserialize(JsonParser parser, DeserializationContext context) {
+            return checked(parser, super.deserialize(parser, context));
+        }
+
+        @Override
+        public Object deserialize(JsonParser parser, DeserializationContext context, Object intoValue) {
+            return checked(parser, super.deserialize(parser, context, intoValue));
+        }
+
+        @Override
+        public Object deserializeWithType(JsonParser parser, DeserializationContext context,
+                TypeDeserializer typeDeserializer) {
+            return checked(parser, super.deserializeWithType(parser, context, typeDeserializer));
+        }
+
+        private static Object checked(JsonParser parser, Object tree) {
+            Deque<JsonNode> pending = new ArrayDeque<>();
+            if (tree instanceof JsonNode root) {
+                pending.push(root);
+            }
+            while (!pending.isEmpty()) {
+                JsonNode node = pending.pop();
+                if (node.isString() && Texts.hasUnpairedSurrogate(node.stringValue())) {
+                    throw new UnpairedSurrogateException(parser, JsonNode.class);
+                }
+                if (node.isObject()) {
+                    for (Map.Entry<String, JsonNode> property : node.properties()) {
+                        if (Texts.hasUnpairedSurrogate(property.getKey())) {
+                            throw new UnpairedSurrogateException(parser, JsonNode.class);
+                        }
+                        pending.push(property.getValue());
+                    }
+                } else if (node.isArray()) {
+                    node.forEach(pending::push);
+                }
+            }
+            return tree;
+        }
     }
 
     /** JSON 문자열 {@code YYYY-MM-DD} → {@code LocalDate} ({@link DateTimeTexts#date}). JSON null 은 여기 오기 전에 null 이 된다. */
