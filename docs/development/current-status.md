@@ -1,6 +1,6 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-06 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). **Phase 7(대시보드) 카드화 완료**(`implementation-plan.md` §5F, D-081) — 1차 배정(P7-T01 ∥ P7-T02 ∥ P7-T03 1단계)은 사용자 확인 뒤.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). **Phase 7(대시보드) 진행 중**(`implementation-plan.md` §5F, D-081) — 1차 배정 P7-T01 1단계 ∥ P7-T02 ∥ P7-T03 1단계(모두 git worktree, 2026-11-07).
 
 ## 재개 지침 (먼저 읽기)
 1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-081) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
@@ -46,7 +46,7 @@
 - **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
-- **Phase 7 (대시보드)** — 🔧 카드화 완료(2026-11-06 — `implementation-plan.md` §5F, 결정 D-081). 1차 배정은 사용자 확인 뒤. 아래 "다음 작업"·"Phase 7 진행 기록" 절
+- **Phase 7 (대시보드)** — 🔧 진행 중(카드 2026-11-06 — `implementation-plan.md` §5F, 결정 D-081 · 1차 배정 2026-11-07). 아래 "다음 작업"·"Phase 7 진행 기록" 절
 
 ### Phase 6 게이트 (P6-T07 — 원본 §11 Phase 6 + 카드 §5E) — ✅ 통과 (Queen, 2026-11-06)
 | 기준 | 결과 (Queen 재실행 — 코드 main `576f264`) |
@@ -151,13 +151,14 @@
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
 ## 다음 작업 (Phase 7 — 대시보드)
-1. **1차 배정**(사용자 확인 뒤 — 카드 `implementation-plan.md` §5F): **P7-T01** 백엔드 dashboard 4 오퍼레이션 + `TaskDashboardQueries`(→ 2단계 P6-S-02) ∥ **P7-T02** 프런트 SCR-04·05·08 ∥ **P7-T03 1단계** 대표 규모 시드·기존 오퍼레이션 측정 — 모두 git worktree. 이어서 P7-T01 1단계 병합 뒤 P7-T05 보안 ∥ P7-T03 2단계, P7-T01·T02 병합 뒤 P7-T04 E2E, 마지막 P7-T06 게이트.
+1. 🔧 **1차 진행 중**(2026-11-07 배정 — 카드 `implementation-plan.md` §5F): **P7-T01** 백엔드 dashboard 4 오퍼레이션 + `TaskDashboardQueries`(→ 2단계 P6-S-02) ∥ **P7-T02** 프런트 SCR-04·05·08 ∥ **P7-T03 1단계** 대표 규모 시드·기존 오퍼레이션 측정 — 모두 git worktree. 이어서 P7-T01 1단계 병합 뒤 P7-T05 보안 ∥ P7-T03 2단계, P7-T01·T02 병합 뒤 P7-T04 E2E, 마지막 P7-T06 게이트.
 2. Phase 6 에서 넘겨받은 것은 카드에 배치했다(§5F 머리말): P6-S-02 → P7-T01 2단계, ADR-012 §8 #4 → P7-T01, 보드 기본 정렬·제목 검색(Q13·Q3b)·순환 판정 문턱(D-072) → P7-T03, 실제 브라우저 대량 렌더 → P7-T04(기록), 서로게이트의 쿼리·multipart 경로 → P7-T05.
 3. Phase 8 로 넘긴 것(D-078·D-080): 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한, 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2).
 4. 정리: worktree `agent-af2896a1927177644`(P6-FIX-B1 — 커밋은 모두 main 에 있음)는 하네스가 잠가 둬서 남아 있다 — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
+2. 🔧 **1차 배정**(2026-11-07, main `cb8e7d1`): **P7-T01 1단계**(backend — 1단계 커밋까지 보고 후 대기, 2단계 P6-S-02 는 병합 뒤 같은 worktree) · **P7-T02**(frontend — FakeApi) · **P7-T03 1단계**(database-engineer — 시드·기존 오퍼레이션 측정, 2단계는 P7-T01 1단계 병합 뒤). 모두 격리 worktree·로컬 커밋. P7-T01 에 project·workspace·workflow·identity·milestone 의 **읽기 전용 메서드 추가만** 사전 승인(기존 동작 불변, 보고 필수). 진행 메모 = 스크래치 `p7-t0{1,2,3}/progress.md`, Queen 메모 `queen/p7/agents.md`. 세션이 끊기면: `git worktree list` 의 `agent-*` 브랜치 커밋 = 작업자 진행분.
 
 ## Phase 6 진행 기록 (완료 — 카드: `implementation-plan.md` §5E)
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
