@@ -286,6 +286,16 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-082 · Phase 7 프런트 대시보드(P7-T02) 중 확정한 것 · Accepted · 2026-11-07
+- **쿼리 키는 보여 주는 데이터의 뿌리 아래**(D-064): 업무 집계·목록(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`)은 `['tasks','dashboard',…]`(`taskKeys.all` 아래), SCR-04 의 프로젝트 카드(`listProjects` — `workspaceId` 없이)는 `projectKeys.lists()` 아래. 그래서 기존 Task 변경 훅(`refreshTaskViews`)의 무효화를 그대로 탄다 — 대시보드 전용 무효화 목록을 두지 않는다(ADR-006 §3.3 "변경 후 무효화").
+- **폴링**: 대시보드 쿼리 전부 120초 — SCR-08 개요 탭의 프로젝트 대시보드도 포함한다(ADR-006 §3.3 "대시보드·내 업무 — 각 집계 120초"). 숨은 탭에서 멈추고 다시 보이면 즉시 조회(`refetchIntervalInBackground: false`·`refetchOnWindowFocus: 'always'` — 알림 배지와 같은 방식). TanStack Query 는 `refetchInterval` 을 구독자마다 따로 세우므로 한 쿼리를 폴링하는 구독자는 하나만 둔다 — overview 는 페이지가 한 번 구독하고 섹션에는 값을 내려 준다.
+- **지연 일수** = overview 응답의 `today` − `dueDate`(날짜만 — UTC 달력의 일 수). 브라우저 시계·시간대는 쓰지 않는다(D-007·D-081). overview 를 아직 못 받았으면 "—". 지연·임박 여부는 `TaskSummary.overdue`·`dueSoon` 그대로 쓴다.
+- **SCR-08 개요 탭의 수치는 `getProjectDashboard` 한 응답에서**: 진행률·카테고리 수도 프로젝트의 `taskCounts` 대신 그 응답에서 가져와 상태별·담당자별과 늘 맞는다(D-081 한 시점). 상태별 막대는 개수 ÷ 전체로 그린 장식이라 보조기기에서 숨기고, 숫자는 서버 값 그대로. 진행률 표시는 `ProgressValue` 한 곳(반올림만·null "—" — TS-07).
+- **URL 상태**(D-075): SCR-04 `overdueMine=true`("내 담당만" = `assigneeId=<내 ID>`)·`overduePage`·`dueSoonPage`·`projectPage`. SCR-05 `includeClosed=true`(없으면 `statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS`, 있으면 범주 필터 없음)·`sort`·`page` — 전환하면 `page` 를 지운다.
+- **시간대를 바꾸면** `taskKeys.all`·`projectKeys.all` 을 무효화한다("오늘"이 바뀐다 — D-007). 카드 범위 밖이지만 같은 원칙이라 받아들임(Queen).
+- **접근 이름**: Mantine `Switch` 의 `description` 은 `<label>` 안에 들어가 접근 이름의 일부가 된다 → 설명은 따로 두고 `aria-describedby` 로 잇는다. 영어 개요 탭의 새 h3 는 "Progress and counts"(아래 업무 섹션 h2 "Tasks" 와 겹치지 않게). 빈 상태: 담당 0 → "배정된 업무가 없습니다" + 빠른 추가, 프로젝트 0 → "아직 프로젝트가 없습니다" + 프로젝트 목록 링크(만들기 대화상자를 바로 띄우지 않는다).
+- **남긴 위험**: 실제 서버 연동·axe 는 E2E(P7-T04)에서 처음 확인한다 — FakeApi 가 가정한 것: `listMyTasks` 기본 정렬, 허용 목록 밖 정렬 400 의 `fieldErrors[].field = "sort"`, `assigneeId` 반복 OR, `byAssignee` 의 담당자 없음 마지막, `listProjects` 를 `workspaceId` 없이 부르면 모든 워크스페이스의 접근 가능·보관되지 않은 프로젝트. 자정을 사이에 두고 overview 와 지연 목록이 따로 조회되면 지연 일수가 하루 어긋날 수 있다(다음 폴링에서 맞춰짐 — 수용). `PagePlaceholder`·공용 `placeholder.*` 키가 쓰이지 않게 됐다(남김 — Phase 8 정리). testing-strategy TS-07 의 예정 파일 `tests/lib/progress.test.ts` 는 만들지 않고 기존 `format.test` + 이번 RTL(0.375 → 38%, 1/3 → 33%, 2/3 → 67%, null → "—", 화면 재계산과 다른 값)로 대신한다.
+
 ## D-081 · Phase 7(통합 대시보드) 계획 결정 — 경계·범위 파라미터·한 시점·성능 시드 · Accepted · 2026-11-06
 카드는 `implementation-plan.md` §5F(P7-T01~T06). 대상 4 오퍼레이션은 계약에 이미 정의돼 있어 계약·스키마 변경은 예상하지 않는다(V5 에 대시보드용 인덱스가 있다 — EXPLAIN 이 다른 인덱스를 요구하면 Queen 승인 후 V10).
 - **경계**: dashboard 모듈은 접근 범위와 조합만 맡고, Task 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries` 가 맡는다(D-064 의 milestone·D-073 의 attachment 선례). 지연·임박의 "오늘"(요청자 시간대)·임박 창(`dueSoonDays`)·집계 판정식(`COUNT_COLUMNS`)은 이미 task 의 한 곳(`TaskCounting` — D-064·D-065 가 두 벌을 정리)에 있다. 그래서 dashboard 는 `tasks` 를 직접 읽는 SQL 을 쓰지 않는다 — overview R1 의 예시("dashboard 가 여러 테이블 집계")는 허용이지 요구가 아니다. dashboard 는 자기 테이블·포트가 없다(overview §3.1).
@@ -715,6 +725,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-082(P7-T02 프런트 대시보드 확정 — 쿼리 키는 `taskKeys.all`·`projectKeys.lists()` 아래, 개요 탭 프로젝트 대시보드도 120초 폴링·구독자 하나, 지연 일수 = 서버 `today` − 마감일, 개요 탭 수치는 `getProjectDashboard` 한 응답, URL 상태, 시간대 변경 시 무효화, Switch 설명은 `aria-describedby`) | Queen |
 | 2026-11-06 | D-081(Phase 7 계획 — dashboard 는 범위·조합만·판정식은 task 공개 API `TaskDashboardQueries`, 범위 파라미터(교집합·보관 프로젝트 200 빈 결과), 한 응답의 한 시점, 임박 창 하나(ADR-012 §8 #4), 지연 일수는 서버 `today`, 대표 규모 시드 `database/seed/`, P6-S-02 는 P7-T01 2단계, 동시 작업자 3) | Queen |
 | 2026-11-02 | D-080(P6-T06 보안 2단계 — 댓글 목록 응답 상한·`listCommentReplies`(88 → 89)·DEBUG 거부 값 로거 고정·짝 없는 서로게이트 400, 관찰 판정) | Queen |
 | 2026-11-02 | D-079(P6-FIX-B1 — 커밋 뒤 첨부 파일 삭제·E7 범위·Connector/J 3.5.11·allowLocalInfile=false·체크리스트 공백 6건·AR-16) | Queen |
