@@ -6,6 +6,7 @@ import enAuth from './en/auth.json';
 import enComment from './en/comment.json';
 import enCommon from './en/common.json';
 import enCustomField from './en/customField.json';
+import enDashboard from './en/dashboard.json';
 import enDependency from './en/dependency.json';
 import enErrors from './en/errors.json';
 import enMilestone from './en/milestone.json';
@@ -27,6 +28,7 @@ import koAuth from './ko/auth.json';
 import koComment from './ko/comment.json';
 import koCommon from './ko/common.json';
 import koCustomField from './ko/customField.json';
+import koDashboard from './ko/dashboard.json';
 import koDependency from './ko/dependency.json';
 import koErrors from './ko/errors.json';
 import koMilestone from './ko/milestone.json';
@@ -67,6 +69,7 @@ const ko = {
   attachment: koAttachment,
   activity: koActivity,
   notification: koNotification,
+  dashboard: koDashboard,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -92,6 +95,7 @@ const en = {
   attachment: enAttachment,
   activity: enActivity,
   notification: enNotification,
+  dashboard: enDashboard,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;

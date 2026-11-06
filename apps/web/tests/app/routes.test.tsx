@@ -7,6 +7,7 @@ import koPages from '@/i18n/ko/pages.json';
 
 import { type FakeApi, installFakeApi, json } from '../support/fake-api';
 import { installNoCollaboration } from '../support/fake-collaboration';
+import { installEmptyDashboard, installProjectDashboard, projectDashboard } from '../support/fake-dashboard';
 import { installNoDependencies } from '../support/fake-dependencies';
 import { installNotifications } from '../support/fake-notifications';
 import { installTasks } from '../support/fake-tasks';
@@ -81,16 +82,16 @@ describe('routing', () => {
     expect(document.title).toBe(`${title} · TaskFlow`);
   });
 
-  // Signed-in screens still waiting for their phase show a placeholder (no fake data).
+  // Built in Phase 7: the integrated dashboard (SCR-04) and my tasks (SCR-05) — no placeholder is left.
   it.each([
-    ['/', koPages.dashboard.title, 7],
-    ['/my-tasks', koPages.myTasks.title, 7],
-  ])('registers %s for signed-in users', async (path, title, phase) => {
-    installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+    ['/', koPages.dashboard.title],
+    ['/my-tasks', koPages.myTasks.title],
+  ])('registers %s for signed-in users', async (path, title) => {
+    installEmptyDashboard(installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] }));
     renderRoute(path);
 
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
-    expect(screen.getByText(`준비 중 (Phase ${phase})`)).toBeInTheDocument();
+    expect(screen.queryByText(/준비 중/)).not.toBeInTheDocument();
     expect(document.title).toBe(`${title} · TaskFlow`);
   });
 
@@ -131,6 +132,7 @@ describe('routing', () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
     api.on('GET', '/projects/:projectId', json(project()));
     api.on('GET', '/projects/:projectId/tasks', json(taskPage([])));
+    installProjectDashboard(api, projectDashboard(project()));
     renderRoute(PROJECT);
 
     expect(await screen.findByRole('heading', { level: 1, name: project().name })).toBeInTheDocument();

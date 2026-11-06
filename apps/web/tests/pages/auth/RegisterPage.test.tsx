@@ -6,6 +6,7 @@ import { LAST_WORKSPACE_STORAGE_KEY } from '@/features/workspaces/current-worksp
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installEmptyDashboard } from '../../support/fake-dashboard';
 import { USER } from '../../support/fixtures';
 import { passwordInput, textbox } from '../../support/forms';
 import { renderRoute } from '../../test-utils';
@@ -104,6 +105,7 @@ describe('registration screen (SCR-02)', () => {
     api.on('POST', '/auth/register', (call) =>
       json({ ...USER, email: EMAIL, displayName: '새 사용자', locale: (call.body as { locale: 'ko' | 'en' }).locale }, 201),
     );
+    installEmptyDashboard(api);
 
     await user.selectOptions(screen.getByRole('combobox', { name: '계정 언어' }), 'en');
     // Switching the account language switched the screen too.

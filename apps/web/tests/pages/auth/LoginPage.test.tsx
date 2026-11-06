@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
+import { installEmptyDashboard } from '../../support/fake-dashboard';
 import { USER } from '../../support/fixtures';
 import { passwordInput, textbox } from '../../support/forms';
 import { renderRoute } from '../../test-utils';
@@ -86,6 +87,7 @@ describe('sign-in screen (SCR-01)', () => {
   it('signs in with the trimmed email and lands on the dashboard', async () => {
     const { api, router, user } = await openLogin();
     api.on('POST', '/auth/login', json(USER));
+    installEmptyDashboard(api);
 
     await user.type(textbox('이메일'), `  ${USER.email} `);
     await user.type(passwordInput('비밀번호'), ' secret with spaces ');

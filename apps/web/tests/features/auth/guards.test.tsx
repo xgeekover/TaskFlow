@@ -6,6 +6,7 @@ import { CSRF_HEADER_NAME } from '@/api/csrf';
 import { changeLanguage, getCurrentLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, noContent, problem } from '../../support/fake-api';
+import { installEmptyDashboard } from '../../support/fake-dashboard';
 import { installTasks } from '../../support/fake-tasks';
 import { meAsProjectMember, project, USER } from '../../support/fixtures';
 import { passwordInput, textbox } from '../../support/forms';
@@ -53,6 +54,7 @@ describe('authentication guards (FR-309, FR-310)', () => {
     async (returnTo) => {
       const api = installFakeApi({ user: null });
       api.on('POST', '/auth/login', json(USER));
+      installEmptyDashboard(api);
       const { router } = renderRoute(`/login?returnTo=${encodeURIComponent(returnTo)}`);
       await screen.findByRole('heading', { level: 1, name: '로그인' });
 
@@ -64,7 +66,7 @@ describe('authentication guards (FR-309, FR-310)', () => {
   );
 
   it('sends a signed-in user away from sign-in to returnTo, and from registration to the dashboard', async () => {
-    installFakeApi();
+    installEmptyDashboard(installFakeApi());
     const first = renderRoute('/login?returnTo=%2Fsettings');
     expect(await screen.findByRole('heading', { level: 1, name: '계정 및 언어 설정' })).toBeInTheDocument();
     expect(first.router.state.location.pathname).toBe('/settings');
@@ -140,6 +142,7 @@ describe('authentication guards (FR-309, FR-310)', () => {
   it('applies the account language after sign-in, over the one chosen before (D-043)', async () => {
     const api = installFakeApi({ user: null });
     api.on('POST', '/auth/login', json({ ...USER, locale: 'en' }));
+    installEmptyDashboard(api);
     renderRoute('/login');
     await screen.findByRole('heading', { level: 1, name: '로그인' });
 

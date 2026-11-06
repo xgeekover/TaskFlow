@@ -1,0 +1,84 @@
+{
+  "intro": "Your tasks and the state of your projects across every project you can access, personal and team.",
+  "today": "Today: {{date}}",
+  "todayHint": "Overdue and due soon are judged by today in your account's time zone.",
+  "refreshFailed": "The latest data could not be loaded, so the last data received is shown.",
+  "pageEmpty": "There are no tasks on this page.",
+  "firstPage": "Go to the first page",
+  "columns": {
+    "project": "Project",
+    "overdueDays": "Days overdue"
+  },
+  "summary": {
+    "title": "My assigned tasks",
+    "description": "Tasks assigned to you in the projects you can access (archived tasks and the tasks of archived projects are left out).",
+    "countsLabel": "My assigned tasks by count",
+    "emptyTitle": "No tasks are assigned to you",
+    "emptyDescription": "Anything you write in 'My to-dos' becomes a task assigned to you.",
+    "dueSoonHint_one": "Due soon means due within {{count}} day from today.",
+    "dueSoonHint_other": "Due soon means due within {{count}} days from today.",
+    "openMyTasks": "See all my tasks"
+  },
+  "overdue": {
+    "title": "Overdue tasks",
+    "description": "Tasks past their due date that are neither done nor cancelled, the longest overdue first.",
+    "mineOnly": "Mine only",
+    "tableCaption": "Overdue tasks",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "empty": "No tasks are overdue.",
+    "emptyMine": "None of your tasks is overdue.",
+    "pagination": "Overdue task pages",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total"
+  },
+  "dueSoon": {
+    "title": "Due soon",
+    "description_one": "Your tasks due within {{count}} day from today, the earliest due date first.",
+    "description_other": "Your tasks due within {{count}} days from today, the earliest due date first.",
+    "descriptionPending": "Your tasks that are due soon, the earliest due date first.",
+    "tableCaption": "Tasks due soon",
+    "empty": "None of your tasks is due soon.",
+    "pagination": "Due soon task pages",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total"
+  },
+  "projects": {
+    "title": "Project progress",
+    "description": "The projects you can access that are not archived. Progress is done ÷ (all − cancelled); cancelled tasks don't count.",
+    "workspace": "Workspace: {{name}}",
+    "emptyTitle": "There are no projects yet",
+    "emptyDescription": "Create one with 'New project' in the project list to start managing work.",
+    "openProjects": "Open the project list",
+    "pagination": "Project progress pages",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total"
+  },
+  "myTasks": {
+    "intro": "The tasks assigned to you in every project you can access, personal and team. Archived tasks and the tasks of archived projects are left out.",
+    "listTitle": "Assigned tasks",
+    "includeClosed": "Include done and cancelled",
+    "includeClosedHint": "When off, only tasks not started or in progress are shown.",
+    "sort": "Sort",
+    "sortHint": "Tasks due the same day are ordered by priority, highest first. Tasks without a due date come last.",
+    "sortOptions": {
+      "dueDateAsc": "Due date, earliest first",
+      "dueDateDesc": "Due date, latest first",
+      "custom": "Order given in the address"
+    },
+    "tableCaption": "My tasks",
+    "emptyTitle": "No tasks are assigned to you",
+    "emptyOpenDescription": "Turn on 'Include done and cancelled' to see the tasks that are done or cancelled.",
+    "pagination": "My task pages",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total"
+  },
+  "project": {
+    "byStatusTitle": "Tasks by status",
+    "statusCount_one": "{{count}} task",
+    "statusCount_other": "{{count}} tasks",
+    "byAssigneeTitle": "Tasks by assignee",
+    "byAssigneeCaption": "Task counts by assignee",
+    "noTasks": "There are no tasks yet."
+  }
+}

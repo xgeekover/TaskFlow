@@ -7,6 +7,7 @@ import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, noContent, problem } from '../../support/fake-api';
 import { installNoCollaboration } from '../../support/fake-collaboration';
+import { installProjectDashboard, projectDashboard } from '../../support/fake-dashboard';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   meAsMember,
@@ -74,8 +75,13 @@ async function openProject({ shown = project(), members = MEMBERS, tasks = [], p
     const q = call.query.get('q') ?? '';
     return json(memberPage(everyone.filter((item) => item.displayName.includes(q) || item.email.includes(q))));
   });
+  // The overview's task numbers come from the project dashboard (Phase 7), made from the project's own counts.
+  installProjectDashboard(api, projectDashboard(shown));
   const view = renderRoute(path ?? `/projects/${shown.id}`);
   await screen.findByRole('heading', { level: 1, name: shown.name });
+  if (screen.getByRole('tab', { selected: true }).textContent === (account.locale === 'en' ? 'Overview' : '개요')) {
+    await screen.findByRole('list', { name: account.locale === 'en' ? 'Tasks by status' : '상태별 업무' });
+  }
   return { api, ...view, user: userEvent.setup() };
 }
 

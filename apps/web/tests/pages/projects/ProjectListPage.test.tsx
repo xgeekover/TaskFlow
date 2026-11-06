@@ -6,6 +6,7 @@ import type { components } from '@/api/generated/schema';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { type ApiCall, installFakeApi, json, problem } from '../../support/fake-api';
+import { installProjectDashboard, projectDashboard } from '../../support/fake-dashboard';
 import {
   meAsProjectMember,
   PERSONAL_WORKSPACE,
@@ -129,6 +130,8 @@ describe('project list (SCR-07)', () => {
     api.on('GET', '/projects/:projectId/tasks', json(taskPage([])));
     api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
     api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses() }));
+    // The new project opens on its overview, which shows its project dashboard (Phase 7).
+    installProjectDashboard(api, projectDashboard(created));
 
     await user.click(screen.getByRole('button', { name: '새 프로젝트' }));
     const dialog = await screen.findByRole('dialog', { name: '새 프로젝트' });

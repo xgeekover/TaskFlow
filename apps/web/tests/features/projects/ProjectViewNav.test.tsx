@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json } from '../../support/fake-api';
+import { installProjectDashboard, projectDashboard } from '../../support/fake-dashboard';
 import { installTimeline } from '../../support/fake-timeline';
 import { PERSONAL_WORKSPACE, project, PROJECT_ID, taskPage, teamWorkspace, USER } from '../../support/fixtures';
 import { renderRoute } from '../../test-utils';
@@ -31,6 +32,8 @@ function setup(user = USER) {
   api.on('GET', '/projects/:projectId/members', json({ items: [] }));
   api.on('GET', '/projects/:projectId/milestones', json({ items: [] }));
   installTimeline(api);
+  // The project screen's overview shows the project dashboard (Phase 7).
+  installProjectDashboard(api, projectDashboard(project()));
   return api;
 }
 

@@ -8,6 +8,7 @@ import { changeLanguage } from '@/i18n/i18n';
 import { installCustomFields } from '../../support/fake-custom-fields';
 import { installFakeApi, json, problem } from '../../support/fake-api';
 import { installNoCollaboration } from '../../support/fake-collaboration';
+import { installProjectDashboard, projectDashboard } from '../../support/fake-dashboard';
 import { installNoDependencies } from '../../support/fake-dependencies';
 import {
   customField,
@@ -79,6 +80,8 @@ async function openProject({ shown = project(), fields = formFields() }: Setup =
   api.on('GET', '/projects/:projectId/tasks', json(taskPage([])));
   api.on('GET', '/projects/:projectId/workflow-statuses', json({ items: workflowStatuses(shown.id) }));
   api.on('GET', '/projects/:projectId/workflow-transitions', json(transitionConfig({ projectId: shown.id })));
+  // The overview shows the project dashboard (Phase 7).
+  installProjectDashboard(api, projectDashboard(shown));
   const view = renderRoute(`/projects/${shown.id}`);
   await screen.findByRole('heading', { level: 1, name: shown.name });
   return { api, server, ...view, user: userEvent.setup() };

@@ -6,6 +6,7 @@ import { LAST_WORKSPACE_STORAGE_KEY, switchWorkspacePath } from '@/features/work
 import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json } from '../../support/fake-api';
+import { installEmptyDashboard } from '../../support/fake-dashboard';
 import {
   meAsMember,
   memberPage,
@@ -20,6 +21,8 @@ const TEAM = teamWorkspace();
 
 function setup() {
   const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, TEAM] });
+  // The dashboard (`/`) asks for its summary and lists too (Phase 7) — nothing to show here.
+  installEmptyDashboard(api);
   api.on('GET', '/workspaces/:workspaceId', (_, { workspaceId }) =>
     json(workspaceId === TEAM.id ? TEAM : PERSONAL_WORKSPACE),
   );
