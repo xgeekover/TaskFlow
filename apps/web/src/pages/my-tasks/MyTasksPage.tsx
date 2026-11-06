@@ -1,6 +1,6 @@
 import { Group, Paper, Select, Stack, Switch, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
@@ -46,6 +46,7 @@ export function MyTasksPage() {
   const { t: tPages } = useTranslation('pages');
   usePageTitle(tPages('myTasks.title'));
   const me = useSignedInUser();
+  const closedHintId = useId();
   const [searchParams, setSearchParams] = useSearchParams();
   const state = useMemo(() => readMyTasksSearch(searchParams), [searchParams]);
   const tasks = useQuery({ ...myTasksQuery(state.params), enabled: state.invalid.length === 0 });
@@ -75,12 +76,18 @@ export function MyTasksPage() {
 
       <Section id={RESULTS_ID} title={t('myTasks.listTitle')}>
         <Group gap="lg" align="flex-end" wrap="wrap">
-          <Switch
-            label={t('myTasks.includeClosed')}
-            description={t('myTasks.includeClosedHint')}
-            checked={state.includeClosed}
-            onChange={(event) => update(withIncludeClosed(searchParams, event.currentTarget.checked))}
-          />
+          {/* Not the switch's own `description`: Mantine puts it inside the <label>, which would make it part of the name. */}
+          <Stack gap={4}>
+            <Switch
+              label={t('myTasks.includeClosed')}
+              aria-describedby={closedHintId}
+              checked={state.includeClosed}
+              onChange={(event) => update(withIncludeClosed(searchParams, event.currentTarget.checked))}
+            />
+            <Text size="xs" id={closedHintId}>
+              {t('myTasks.includeClosedHint')}
+            </Text>
+          </Stack>
           <Select
             label={t('myTasks.sort')}
             description={t('myTasks.sortHint')}
