@@ -23,6 +23,7 @@ import {
   type Attachment,
   attachmentBytesPath,
   type Comment,
+  createComment,
   createProject,
   createTask,
   createTeamWorkspace,
@@ -537,6 +538,57 @@ test.describe('E2E-10 comments and attachments', () => {
           expect(stored).not.toContain(body);
         }
         expect(dialogs, 'no dialog opened in any browser (AC-203)').toEqual([]);
+      });
+    },
+  );
+
+  test(
+    'E2E-10 a long thread shows its first five replies and the rest on request, by keyboard (response cap — D-080)',
+    { tag: ['@E2E-10', '@AC-202'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const owner = newAccount('10', testInfo, '긴 스레드');
+      await register(page.request, owner, { locale: lang, timeZone });
+      const workspace = await createTeamWorkspace(page.request, `E2E-10 long thread ${owner.suffix}`);
+      const project = await createProject(page.request, { workspaceId: workspace.id, name: `긴 스레드 ${owner.suffix}` });
+      const task = await createTask(page.request, project.id, { title: `답글이 많은 안건 ${owner.suffix}` });
+      const parent = await createComment(page.request, task.id, `의견을 모읍니다 ${owner.suffix}`);
+      const replies: Comment[] = [];
+      for (let n = 1; n <= 7; n += 1) {
+        replies.push(await createComment(page.request, task.id, `${n}번째 의견 ${owner.suffix}`, parent.id));
+      }
+      const repliesList = commentsOf(page, t).getByRole('list', {
+        name: t('comment:list.repliesLabel', { author: owner.displayName }),
+        exact: true,
+      });
+      const moreButton = commentsOf(page, t).getByRole('button', {
+        name: t('comment:list.moreReplies', { count: 2 }),
+        exact: true,
+      });
+
+      await test.step('the page carries the first five replies and the full count — the server\'s response cap', async () => {
+        const [thread] = (await taskComments(page.request, task.id)).items;
+        expect(thread?.replies.map((reply) => reply.id)).toEqual(replies.slice(0, 5).map((reply) => reply.id));
+        expect(thread?.replyCount).toBe(7);
+      });
+
+      await test.step('five replies and "2 more" are shown; Enter loads the rest in order and focuses the sixth', async () => {
+        await page.goto(`/tasks/${task.id}`);
+        await expect(repliesList.getByRole('article')).toHaveCount(5);
+        await expect(moreButton).toBeVisible();
+        await checkScreen(page, 'a long comment thread (first replies)');
+        await moreButton.focus();
+        const loaded = await apiResponseTo(page, 'GET', `/api/v1/comments/${parent.id}/replies`, () =>
+          page.keyboard.press('Enter'),
+        );
+        expect(loaded.status()).toBe(200);
+        await expect(repliesList.getByRole('article')).toHaveCount(7);
+        for (const [index, reply] of replies.entries()) {
+          await expect(repliesList.getByRole('article').nth(index)).toContainText(reply.body ?? '');
+        }
+        await expect(moreButton).toHaveCount(0);
+        await expect(repliesList.getByRole('article').nth(5)).toBeFocused();
+        await checkScreen(page, 'a long comment thread (every reply)');
       });
     },
   );
