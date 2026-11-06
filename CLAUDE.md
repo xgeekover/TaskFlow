@@ -37,14 +37,14 @@
 | 목적 | 명령 | 상태 |
 |---|---|---|
 | DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
-| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 1474 테스트(Phase 5) |
-| 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 8개(Phase 5) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 1904 테스트(Phase 6) |
+| 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 8개(Phase 6) |
 | 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
 | 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
 | 프런트 개발 서버 | `cd apps/web && npm run dev` (5173, `/api` → 8090) | 검증됨 |
-| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 659 테스트(Phase 5) |
-| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 25개(ko 18 + `@en` 7), axe serious/critical 0 |
-| E2E (빌드 산출물) | `cd apps/web && npm run e2e:preview` — 빌드 → API(8091·`taskflow_e2e`) → `vite preview`(별도 포트, `/api` → 8091) → 전체 E2E → 종료 | 검증됨 — 25개(Phase 5) |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 791 테스트(Phase 6) |
+| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 29개(ko 22 + `@en` 7), axe serious/critical 0 |
+| E2E (빌드 산출물) | `cd apps/web && npm run e2e:preview` — 빌드 → API(8091·`taskflow_e2e`) → `vite preview`(별도 포트, `/api` → 8091) → 전체 E2E → 종료 | 검증됨 — 29개(Phase 6) |
 
 - 전역 `gradle` 을 쓰지 않는다 — 항상 `./gradlew` (래퍼 버전 고정).
 - 로컬 JDK 는 17 이다. Java 21 은 Gradle toolchain 이 내려받는다 — `JAVA_HOME` 을 바꾸지 않는다.

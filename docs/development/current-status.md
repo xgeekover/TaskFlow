@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-01 — **Phase 0·1·2·3·4·5 게이트 통과**, Phase 6(협업) 카드화 완료(`implementation-plan.md` §5E·D-073). 다음은 1차 작업 P6-T01 ∥ P6-T03 ∥ P6-T04.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-06 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). 다음은 Phase 7(대시보드) 카드화 — 사용자 확인 뒤 `taskflow-plan`.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-073) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-080) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -45,7 +45,22 @@
     - (재개 기록) 11:35 KST 부터 `/Volumes/myDisk` EPERM(Warp 의 이동식 볼륨 권한 상실 — 메모리 `warp-removable-volume-tcc`) → 세션 두 번 끊김. 이 절이 그 사이 상태를 대신한다.
 - **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
-- **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — 🔧 카드화 완료 (2026-11-01, `implementation-plan.md` §5E, 결정 D-073). 진행은 아래 "다음 작업" 절
+- **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
+- **Phase 7 (대시보드)** — 다음: 카드화 전(사용자 확인 뒤 `taskflow-plan`). 아래 "다음 작업" 절
+
+### Phase 6 게이트 (P6-T07 — 원본 §11 Phase 6 + 카드 §5E) — ✅ 통과 (Queen, 2026-11-06)
+| 기준 | 결과 (Queen 재실행 — 코드 main `576f264`) |
+|---|---|
+| 리소스 권한에 따른 파일 접근 제한 (TS-10) | `Phase6AttachmentAccessSecurityTest` 매트릭스(첨부 6 오퍼레이션 × 행위자 — 비구성원·제거·워크스페이스를 나간 사람·다른 워크스페이스 404 = 무작위 UUID 본문, VIEWER 읽기 허용·Task 업로드 403, 댓글 첨부는 작성자만 — M-26~M-33), `AttachmentAccessIntegrationTest`·`AttachmentPathlessIdorIntegrationTest`, 미리보기 헤더(`inline`·`nosniff`·`sandbox; default-src 'none'`·`private, no-store` — 실제 HTTP), 판정 뒤 삭제와 경쟁한 다운로드 404, **E2E-12** 첨부 주소 직접 열기 404·401(ko·en) |
+| 업로드 검증 (U-01~U-19) | 자체 시그니처 판별·형식 이중 검사·파일명 정규화(Cc·Cf·Cs 제거, 255자 확장자 보존)·위장 형식(위조 `image/png` 파트 포함) 415(`AttachmentUploadIntegrationTest`), 20MB 경계·413 problem·깨진 multipart 400·한글 긴 파일명·CSRF/인증이 본문 오류보다 먼저(실제 Tomcat — `AttachmentUploadLimitHttpIntegrationTest`), 공격 입력(`Phase6UploadAttackSecurityTest`·`Phase6UploadHttpSecurityTest`), 지운 첨부의 파일은 커밋 뒤 삭제(P6-S-01 — E2E teardown 살아 있는 행 6 = 파일 6) |
+| 댓글 및 파일 연결 무결성 (TS-11) | 복합 FK `(comment_id, task_id)` + 앱 판정, 댓글 삭제 → 첨부 소프트 삭제 + 커밋 뒤 파일 삭제(`CommentAttachmentCascadeIntegrationTest`, MANAGER 경로의 디스크 — `Phase6CommentAccessSecurityTest`), 개수 상한(Task 100 — 댓글 첨부 포함·댓글 10·대댓글 500, 동시 업로드 경쟁 포함, 409 가 422 보다 먼저), 댓글 쓰기 ↔ 첨부 쓰기 경쟁 9종 교착 0 |
+| 알림 중복 생성 방지 | dedupe `UNIQUE(recipient_id, dedupe_key)` + `ON DUPLICATE KEY UPDATE id = id`(`INSERT IGNORE` 없음), 같은 사건 두 번·동시 처리 → 1건, 스케줄 재실행 → 0건·마감일 변경 → 1건, 원 변경 롤백 → 알림 없음·리스너 실패 → 원 변경 롤백(`NotificationAssignment/Comment*IntegrationTest`·`DueReminderServiceIntegrationTest`), 미읽음 `COUNT(*)`, `@Scheduled` 위치 ArchUnit **AR-16a·b** |
+| 주요 사용자 동선 E2E | `npm run e2e` **연속 2회 29/29**(ko 22 + en 7, unexpected·flaky·skipped 0, 재시도 없음 — 각 1.5m), **preview 29/29**(`npm run e2e:preview` — 50.9s), teardown "45 accounts in taskflow_e2e, 0 in taskflow"·"6 live rows … 6 files"·마감 알림 실행 0, axe serious/critical 0. 새 흐름: **E2E-10**(댓글·답글·수정·마크업 텍스트·PNG 미리보기·한글 PDF 다운로드 바이트 일치·차단 형식 안내·열람자 자기 댓글 첨부·삭제 자리표시·**긴 스레드 "답글 더 보기"** — 미리보기 10 으로 띄우면 빨강), E2E-12 확장, SCR-16 알림 흐름. 누적 회귀 E2E-00~09·12 그대로 녹색 |
+| (카드) 보안 | P6-T06 1·2단계 — CRITICAL/HIGH 0, 권한 우회·데이터 노출 0, MEDIUM 3(S-01 디스크·S-03 DB 드라이버·S-04 댓글 목록 응답)·LOW 3(S-02 마감 작업 비용·S-05 DEBUG 거부 값·S-06 서로게이트) → **S-02(Phase 7 성능 시나리오) 외 전부 수정**(P6-FIX-B1·B2·F2 — D-078·D-079·D-080), 새 보안 테스트 8 클래스, `security-review.md` P6-9.9·P6-9.10 |
+| (카드) 성능 NFR-123 | `./gradlew perfTest` 8 통과 — 활성 2,000 `getBoard` p95 **32.2 ms**·`getTimeline` p95 **48.2 ms**(Phase 5: 28.3·47.8 — 회귀 없음, 측정 때 load 4.7~5.0 — 60초 대기 뒤), 2만 Task 보드 p95 60.1 ms, 밀집 그래프 타임라인 109 ms |
+| (카드) N+1 | 댓글 목록 7문장(20·100행 같음 — 첨부 묶음 조회)·`listCommentReplies` 6문장 고정, 목록·미리보기·대댓글 문장 `FORCE INDEX`(D-080 — 작은 팀·낡은 통계 실측), 알림 목록 |
+| 전체 | 백엔드 `./gradlew clean build` **1904 통과**(192 스위트, 실패·건너뜀 0 — ArchUnit 21·계약 드리프트·응답 스키마 검증·마이그레이션 포함), 프런트 lint 0 · typecheck 0 · **test 791**(63 파일) · build, 계약 **85/89 implemented**(Phase 6 = 16 — `listCommentReplies` 는 보안 검토로 추가, D-080), 새 마이그레이션 없음(V1~V9), MariaDB Connector/J **3.5.11**(D-079) |
+| 미검증(기록) | 실제 화면 낭독기·Firefox·WebKit, 운영 힙에서의 OOM(댓글 목록 최악 ≈ 20 MB), 쿼리·multipart 텍스트의 서로게이트, 답글 500건 렌더 성능, 실제 SMTP, CI 의 GitHub 실행, 이미지 치수 상한(D-073 — 넣지 않음) |
 
 ### Phase 5 게이트 (P5-T08 — 원본 §11 Phase 5 + 카드 §5D) — ✅ 통과 (Queen, 2026-11-01)
 | 기준 | 결과 (Queen 재실행 — main `23b1c4f`) |
@@ -135,7 +150,13 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 6 — 협업: 댓글·첨부(P0), 활동 이력·알림(P1))
+## 다음 작업 (Phase 7 — 대시보드)
+1. **Phase 7 카드화**(`taskflow-plan` — 사용자 확인 뒤): BE dashboard(overview·my-tasks·overdue·project — 계약 4 오퍼레이션 `planned`), FE 통합 대시보드·내 업무, E2E-11.
+2. 넘겨받을 것: P6-S-02(마감 알림 작업이 500건 청크마다 후보 창 전체를 다시 정렬 — Phase 7 성능 시나리오, 권고: (상태 분류, 날짜) 쌍마다 `id` 순으로 한 번), ADR-012 §8 #4(대시보드가 알림과 같은 `dueSoonDays` 를 따르는지), 보드 기본 정렬·제목 검색 성능(스키마 명세 Q13·Q3b), 큰 보드·간트·긴 댓글 스레드의 실제 브라우저 렌더, 서로게이트의 쿼리·multipart 경로(미검증).
+3. Phase 8 로 넘긴 것(D-078·D-080): 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한, 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2).
+4. 정리: worktree `agent-af2896a1927177644`(P6-FIX-B1 — 커밋은 모두 main 에 있음)는 하네스가 잠가 둬서 남아 있다 — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
+
+## Phase 6 진행 기록 (완료 — 카드: `implementation-plan.md` §5E)
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
    - 순서: 1차 **P6-T01(worktree) ∥ P6-T03(메인 트리) ∥ P6-T04(worktree)** → P6-T01 병합 뒤 P6-T02 → 백엔드 병합 뒤 P6-T06 ∥ 전체 병합 뒤 P6-T05 → 수정 → P6-T07. 동시 작업자 최대 3.
    - 진행 기록:
@@ -202,6 +223,7 @@
 | 일시 | 명령 | 결과 |
 |---|---|---|
 | 2026-10-25 | `cd apps/api && ./gradlew build` | exit 0 — 269 테스트 통과(마이그레이션 69) |
+| 2026-11-06 | Phase 6 게이트: `cd apps/api && ./gradlew clean build` · `./gradlew perfTest` · `cd apps/web && npm run lint/typecheck/test/build` · `npm run e2e` ×2 · `npm run e2e:preview` | 모두 exit 0 — 백엔드 1904(192 스위트)·perf 8·프런트 791(63 파일)·E2E 29/29 ×2·preview 29/29(위 "Phase 6 게이트" 표) |
 | 2026-10-25 | `cd apps/web && npm ci && npm run lint && npm run typecheck && npm run test && npm run build && npm run e2e` | 모두 exit 0 — 테스트 58, e2e 1 |
 | 2026-10-25 | `./gradlew bootRun` + `npm run dev` + curl | health UP, 프록시 401/403 problem 확인 |
 | 2026-10-25 | `docker run rhysd/actionlint:1.7.12 -no-color` | 오류 0 |
@@ -225,7 +247,11 @@
 | 큰 보드·간트의 실제 브라우저 렌더 | jsdom 기준 2,000 카드 보드 3.1 s(카드마다 Mantine Menu) — 실제 브라우저 측정은 Phase 7/8 성능 점검, 느리면 메뉴 지연 생성 |
 | 의존성 순환 판정 문턱(32) | 깊이 33 부터 프로젝트 간선 전체 읽기(약 113 ms) — 64 로 올리면 밀집 그래프 54~69 ms(권고, 선택). 측정한 모든 경우 HTTP p95 121 ms 이하라 유지(D-072) |
 | 개발 DB 의 e2e 잔재 계정 130건 | 2026-10-25(D-058 이전 Phase 2) 생성분 — 개발 데이터라 그대로(사용자가 원하면 정리) |
-| 사용량 한도 | 이 세션에서 작업자들이 한도로 두 번 중단됨 — 재개(SendMessage)로 이어감. 동시 작업자 수를 줄이면 중단 시 재로딩 비용이 준다 |
+| 사용량 한도 | Phase 5·6 동안 5시간 한도로 여러 번, 주간 한도로 한 번(2026-11-02 → 11-06) 작업자가 멈췄다 — 짧게 남은 작업자는 SendMessage 재개, 대화가 큰 작업자는 새 작업자 + 인계, 마무리만 남은 작업자는 Queen 이 이어받아 테스트·가드·커밋(P6-S-06) |
+| 첨부 고아 파일 | 커밋 직후 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료 때 남는다 — 정리는 P2(D-076·D-079) |
+| 첨부 용량·쓰기 레이트 리밋 | 개수 상한(Task 100·댓글 10)만 있고 용량·속도 상한 없음, 댓글 스팸 → 담당자 알림 폭주 — Phase 8(D-078·D-080) |
+| 댓글 목록 최악 응답 ≈ 20 MB | 대댓글 미리보기 5건으로 묶었지만 바이트 상한은 없다(최상위 100 × 6 × 약 33 KB) — Phase 8 응답 압축·상한과 함께(D-080) |
+| 운영 DB 연결 TLS·운영 로깅 정책 | Phase 8(devops — D-078·D-080) |
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit
