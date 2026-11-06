@@ -1,4 +1,4 @@
-import { Stack, Text, Title } from '@mantine/core';
+import { Group, Stack, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,9 +50,12 @@ export function DashboardPage() {
         <Title order={1}>{tPages('dashboard.title')}</Title>
         <Text>{t('intro')}</Text>
         {today ? (
-          <Text size="sm">
-            {t('today', { date: date(today) })} · {t('todayHint')}
-          </Text>
+          <Group gap="xs" wrap="wrap">
+            <Text size="sm" fw={700}>
+              {t('today', { date: date(today) })}
+            </Text>
+            <Text size="sm">{t('todayHint')}</Text>
+          </Group>
         ) : null}
       </Stack>
 

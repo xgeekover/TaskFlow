@@ -12,7 +12,6 @@
   "summary": {
     "title": "My assigned tasks",
     "description": "Tasks assigned to you in the projects you can access (archived tasks and the tasks of archived projects are left out).",
-    "countsLabel": "My assigned tasks by count",
     "emptyTitle": "No tasks are assigned to you",
     "emptyDescription": "Anything you write in 'My to-dos' becomes a task assigned to you.",
     "dueSoonHint_one": "Due soon means due within {{count}} day from today.",

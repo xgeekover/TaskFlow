@@ -7,7 +7,8 @@
  * task — its status, schedule, milestone link or dependencies included — the writer invalidates `taskKeys.all`
  * (`refreshTaskViews` in `./api` does it, together with the project's task counts), and the views never disagree
  * afterwards. New task projections (the timeline, dependency lists, a milestone's linked tasks) take the keys below;
- * task data is never kept under another feature's root.
+ * task data is never kept under another feature's root. The dashboards' task counts and lists (`features/dashboard/keys.ts`,
+ * P7-T02) are built on this root too, so every task write refreshes them as well.
  */
 import type { components } from '@/api/generated/schema';
 

@@ -12,7 +12,6 @@
   "summary": {
     "title": "내 담당 업무",
     "description": "접근할 수 있는 프로젝트에서 내가 담당한 업무입니다(보관된 업무와 보관된 프로젝트의 업무는 빠집니다).",
-    "countsLabel": "내 담당 업무 수",
     "emptyTitle": "배정된 업무가 없습니다",
     "emptyDescription": "'내 할 일'에 적으면 바로 내가 담당한 업무가 됩니다.",
     "dueSoonHint_other": "마감 임박은 오늘부터 {{count}}일 안에 마감되는 업무입니다.",
