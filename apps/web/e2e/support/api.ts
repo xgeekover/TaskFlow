@@ -43,6 +43,11 @@ export type Notification = components['schemas']['Notification'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 export type TaskActivity = components['schemas']['TaskActivity'];
 export type TaskActivityPage = components['schemas']['TaskActivityPage'];
+export type TaskCounts = components['schemas']['TaskCounts'];
+export type TaskSummary = components['schemas']['TaskSummary'];
+export type TaskSummaryPage = components['schemas']['TaskSummaryPage'];
+export type DashboardOverview = components['schemas']['DashboardOverview'];
+export type ProjectDashboard = components['schemas']['ProjectDashboard'];
 
 const API = '/api/v1';
 
@@ -485,5 +490,47 @@ export async function unreadNotificationCount(request: APIRequestContext): Promi
 /** A task's history, newest first (contract `listTaskActivities`). */
 export async function taskActivities(request: APIRequestContext, taskId: string): Promise<TaskActivity[]> {
   return (await apiGet<TaskActivityPage>(request, `/tasks/${taskId}/activities?size=100`)).items;
+}
+
+// ── Phase 7: dashboards ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Archives a project with the version it has now (contract `archiveProject` — read-only from then on, and left out of
+ * the default lists and every dashboard count, D-018).
+ */
+export async function archiveProject(request: APIRequestContext, projectId: string): Promise<Project> {
+  const { version } = await getProject(request, projectId);
+  return apiPost<Project>(request, `/projects/${projectId}/archive`, { version }, 200);
+}
+
+/**
+ * My summary across every workspace (contract `getDashboardOverview`). Its `today` is the signed-in user's today in
+ * their time zone (D-007) — the day every overdue / due-soon judgement of the dashboards is made against (D-081).
+ */
+export async function dashboardOverview(request: APIRequestContext): Promise<DashboardOverview> {
+  return apiGet<DashboardOverview>(request, '/dashboard/overview');
+}
+
+/** One page of the tasks assigned to me (contract `listMyTasks`); `query` as the screen sends it, e.g. `dueSoon=true`. */
+export async function myTasks(request: APIRequestContext, query = ''): Promise<TaskSummaryPage> {
+  return apiGet<TaskSummaryPage>(request, `/dashboard/my-tasks${query ? `?${query}` : ''}`);
+}
+
+/** One page of the overdue tasks of every project I can access (contract `listOverdueTasks`), e.g. `assigneeId=…`. */
+export async function overdueTasks(request: APIRequestContext, query = ''): Promise<TaskSummaryPage> {
+  return apiGet<TaskSummaryPage>(request, `/dashboard/overdue${query ? `?${query}` : ''}`);
+}
+
+/** A project's counts by category, by status and by assignee from one answer (contract `getProjectDashboard`). */
+export async function projectDashboard(request: APIRequestContext, projectId: string): Promise<ProjectDashboard> {
+  return apiGet<ProjectDashboard>(request, `/dashboard/projects/${projectId}`);
+}
+
+/**
+ * The projects of every workspace I can access, archived ones left out (contract `listProjects` without
+ * `workspaceId` — what the dashboard's project cards show, each with its `taskCounts`).
+ */
+export async function accessibleProjects(request: APIRequestContext): Promise<Project[]> {
+  return (await apiGet<components['schemas']['ProjectPage']>(request, '/projects?size=100')).items;
 }
 

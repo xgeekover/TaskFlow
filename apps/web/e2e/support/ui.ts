@@ -132,6 +132,23 @@ export async function shownDate(page: Page, isoDate: string, lang: Language): Pr
   );
 }
 
+/**
+ * `YYYY-MM-DD` plus whole days on the UTC calendar — no local time involved, so the result depends only on the date
+ * given (e.g. the server's `today`, D-081), never on the machine's clock or zone.
+ */
+export function addDays(isoDate: string, days: number): string {
+  const [year = 0, month = 1, day = 1] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/** A 0–1 ratio as the app shows it (src/lib/format.ts `formatPercent` — rounded to a whole percent, A-08). */
+export async function shownPercent(page: Page, ratio: number, lang: Language): Promise<string> {
+  return page.evaluate(
+    ({ value, locale }) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(value),
+    { value: ratio, locale: intlLocale(lang) },
+  );
+}
+
 /** An API instant as the app shows it in the account's time zone (`formatDateTime`, D-007). */
 export async function shownDateTime(page: Page, instant: string, timeZone: string, lang: Language): Promise<string> {
   return page.evaluate(
