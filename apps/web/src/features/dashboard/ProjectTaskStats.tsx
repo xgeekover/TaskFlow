@@ -44,7 +44,7 @@ export function ProjectTaskStats({ projectId }: { projectId: string }) {
   return (
     <>
       <Stack gap={4}>
-        {/* Not "project:counts.title": in English it is "Tasks", the name of the task section below. */}
+        {/* A name of its own: the task section below is "Tasks" in English, and two headings must not share one. */}
         <Title order={3} size="h5">
           {t('project.countsTitle')}
         </Title>

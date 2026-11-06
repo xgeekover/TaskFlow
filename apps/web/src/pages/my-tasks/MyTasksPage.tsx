@@ -50,8 +50,10 @@ export function MyTasksPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const state = useMemo(() => readMyTasksSearch(searchParams), [searchParams]);
   const tasks = useQuery({ ...myTasksQuery(state.params), enabled: state.invalid.length === 0 });
-  // A 400 the address check did not foresee: the order is the only thing an address can get wrong here.
-  const invalid = state.invalid.length > 0 ? state.invalid : isApiError(tasks.error, 'VALIDATION_FAILED') ? ['sort' as const] : [];
+  // A 400 the address check did not foresee: the order is the only thing an address can get wrong here (the page is
+  // read leniently, the size is fixed).
+  const serverRefused = isApiError(tasks.error, 'VALIDATION_FAILED');
+  const invalid = state.invalid.length > 0 ? state.invalid : serverRefused ? (['sort'] as const) : [];
   const update = (next: URLSearchParams) => setSearchParams(next, { replace: true });
   const [first] = state.sortKeys;
   const sorted: SortedColumn | null =
