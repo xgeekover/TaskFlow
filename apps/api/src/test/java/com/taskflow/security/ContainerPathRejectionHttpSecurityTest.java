@@ -4,6 +4,7 @@ import static com.taskflow.support.api.ProjectWorld.createProject;
 import static com.taskflow.support.api.ProjectWorld.createWorkspace;
 
 import com.jayway.jsonpath.JsonPath;
+import com.taskflow.shared.infrastructure.config.RejectedPathErrorPageValve;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Samples;
@@ -26,6 +27,10 @@ import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.apache.catalina.Pipeline;
+import org.apache.catalina.Valve;
+import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ErrorReportValve;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -37,6 +42,8 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -52,7 +59,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * 고정했다). 이제 {@code shared.infrastructure.config.RejectedPathErrorPageValve} 가 그 요청을 앱 컨텍스트에 붙여 컨테이너가 <b>앱의 오류
  * 페이지로만</b> 보내고(이미 오류인 요청은 앱 파이프라인·핸들러에 넘기지 않는다 — {@code StandardHostValve}), 방화벽이 거부한 {@code //} 와
  * 같은 ERROR 디스패치({@code ProblemErrorController})가 400 {@code MALFORMED_REQUEST} problem 을 쓴다 — 본문·헤더가 방화벽 거부와 같다.
- * 밸브는 그 전에 요청의 쿠키를 지워 거부된 요청이 세션 저장소에 닿지 않게 한다.
+ * 밸브는 그 전에 요청의 쿠키를 지워 거부된 요청이 세션 저장소에 닿지 않게 한다. 요청 줄이 온전한 헤더 단계의 컨테이너 400(헤더 8 KB 초과,
+ * {@code Host} 없음)도 같은 밸브가 같은 problem 으로 바꾼다({@link #headerLevelRejectionsWithAnIntactRequestLineGetTheSameProblem}).
  *
  * <p>경로를 읽을 수조차 없는 요청 — 요청 줄 문법 오류(리터럴 {@code \}·{@code {}·비 ASCII 바이트 — {@code Http11Processor} 가 요청 줄을 다
  * 읽기 전에 거부)와 퍼센트 이스케이프의 문법 오류({@code %}·{@code %ZZ}·{@code %2})는 이 변경에 들지 않는다 — 컨테이너의 400 그대로
@@ -82,6 +90,9 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    WebServerApplicationContext webServerContext;
 
     private RegisteredUser member;
     private String attachment;
@@ -216,7 +227,8 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
      * 바이트 그대로 — {@code Http11Processor} 가 요청 줄을 다 읽기 전에 거부해 메서드·경로가 없을 수 있다)와 퍼센트 이스케이프의 문법 오류
      * ({@code %}·{@code %ZZ}·{@code %2} — {@code instance} 가 {@code uri-reference} 가 될 수 없고, 앱으로 보내면 Spring MVC 의 RFD 검사가
      * 원래 경로를 디코딩하다 실패해 500 이 된다). 컨테이너의 400 그대로이고(500 아님) 서버 정보·스택이 응답에 없으며 WARN·ERROR 로그가 없다.
-     * 이 부류도 problem 으로 바꾸려면 따로 판단한다(P8-T07 보고).
+     * 메서드 토큰 오류·8 KB 를 넘는 요청 줄도 400 그대로, 400 이 아닌 컨테이너 거부({@code CONNECT} 501)도 그대로다. 이 부류도 problem 으로
+     * 바꾸려면 따로 판단한다(P8-T07 보고).
      */
     @Test
     void requestsWhosePathCannotBeReadStayTheContainersOwn400(CapturedOutput output) {
@@ -232,8 +244,54 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
                 softly.assertThat(answer.all("Set-Cookie")).as("%s — 쿠키 없음", target).isEmpty();
             }
         }
+        Answer badMethod = rawRequest("메서드 토큰 오류", "G{T " + ME + " HTTP/1.0\r\n" + hostHeader() + "\r\n", null);
+        softly.assertThat(badMethod.status()).as("%s", badMethod).isEqualTo(400);
+        Answer longLine = rawRequest("요청 줄 8 KB 초과",
+                "GET " + ME + "?" + "a=1&".repeat(2_800) + " HTTP/1.0\r\n" + hostHeader() + "\r\n", null);
+        softly.assertThat(longLine.status()).as("%s", longLine).isEqualTo(400);
+        Answer connect = rawRequest("CONNECT", "CONNECT localhost:443 HTTP/1.0\r\n" + hostHeader() + "\r\n", null);
+        softly.assertThat(connect.status()).as("400 이 아닌 컨테이너 거부는 그대로 — %s", connect).isEqualTo(501);
         softly.assertThat(output.getAll().substring(start).lines()
                 .filter(line -> line.contains(" WARN ") || line.contains(" ERROR "))).as("WARN·ERROR 없음").isEmpty();
+        softly.assertAll();
+    }
+
+    /**
+     * 같은 밸브가 덮는 이웃 — 요청 줄은 온전하지만 컨테이너가 헤더 단계에서 400 으로 거부한 요청(헤더가 상한 8 KB 를 넘음, HTTP/1.1 인데
+     * {@code Host} 없음)도 방화벽 거부와 같은 400 {@code MALFORMED_REQUEST} problem 이다({@code instance} = 요청 경로). 세션 쿠키를 실어도
+     * 세션 저장소에 닿지 않는다.
+     */
+    @Test
+    void headerLevelRejectionsWithAnIntactRequestLineGetTheSameProblem() {
+        Answer firewall = raw("GET", FIREWALL_REJECTED, null, null);
+        long lastAccessBefore = lastAccessTime();
+        Answer tooLarge = rawRequest("헤더 8 KB 초과", "GET " + ME + " HTTP/1.0\r\n" + hostHeader() + "Cookie: "
+                + sessionCookies() + "\r\nX-Padding: " + "a".repeat(9_000) + "\r\n\r\n", null);
+        Answer noHost = rawRequest("HTTP/1.1 Host 없음", "GET " + ME + " HTTP/1.1\r\nCookie: " + sessionCookies()
+                + "\r\nConnection: close\r\n\r\n", null);
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(firewall.code()).as("기준 — 방화벽 // %s", firewall).isEqualTo("MALFORMED_REQUEST");
+        assertFirewallShapedProblem(softly, "헤더 8 KB 초과", tooLarge, ME, firewall);
+        assertFirewallShapedProblem(softly, "HTTP/1.1 Host 없음", noHost, ME, firewall);
+        softly.assertThat(lastAccessTime()).as("세션 저장소에 닿지 않는다").isEqualTo(lastAccessBefore);
+        softly.assertAll();
+    }
+
+    /**
+     * 밸브의 자리: 앱 컨텍스트의 호스트 파이프라인에 하나 있고, 호스트 파이프라인은 여전히 비동기를 지원한다(밸브 하나라도 지원하지 않으면
+     * Tomcat 이 그 호스트의 모든 요청을 비동기 불가로 표시한다). 그 밖의 컨테이너 오류를 쓰는 Spring Boot 의 {@code ErrorReportValve} 는
+     * 그대로 있다.
+     */
+    @Test
+    void theValveSitsOnceOnTheApplicationsHostAndKeepsItAsyncCapable() {
+        Tomcat tomcat = ((TomcatWebServer) webServerContext.getWebServer()).getTomcat();
+        Pipeline pipeline = tomcat.getHost().getPipeline();
+        List<Valve> valves = List.of(pipeline.getValves());
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(valves).as("호스트 파이프라인 %s", valves)
+                .filteredOn(RejectedPathErrorPageValve.class::isInstance).hasSize(1);
+        softly.assertThat(valves).as("Boot 의 ErrorReportValve 는 그대로").anyMatch(ErrorReportValve.class::isInstance);
+        softly.assertThat(pipeline.isAsyncSupported()).as("호스트 파이프라인의 비동기 지원").isTrue();
         softly.assertAll();
     }
 
@@ -310,26 +368,35 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
      * 역슬래시를 보내지 못한다. HTTP/1.0 이라 본문은 연결이 닫힐 때까지다.
      */
     private Answer raw(String method, String target, String cookies, byte[] body) {
+        StringBuilder head = new StringBuilder(method).append(' ').append(target).append(" HTTP/1.0\r\n")
+                .append(hostHeader());
+        if (cookies != null) {
+            head.append("Cookie: ").append(cookies).append("\r\n");
+        }
+        if (body != null) {
+            head.append("Content-Length: ").append(body.length).append("\r\n");
+        }
+        head.append("\r\n");
+        return rawRequest("원시 " + method + " " + target, head.toString(), body);
+    }
+
+    private String hostHeader() {
+        return "Host: localhost:" + port + "\r\n";
+    }
+
+    /** 요청 머리 전체(요청 줄·헤더·빈 줄)를 바이트 그대로(UTF-8) 보낸다 — 응답은 연결이 닫힐 때까지 읽는다. */
+    private Answer rawRequest(String label, String head, byte[] body) {
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setSoTimeout(30_000);
-            StringBuilder head = new StringBuilder(method).append(' ').append(target).append(" HTTP/1.0\r\n")
-                    .append("Host: localhost:").append(port).append("\r\n");
-            if (cookies != null) {
-                head.append("Cookie: ").append(cookies).append("\r\n");
-            }
-            if (body != null) {
-                head.append("Content-Length: ").append(body.length).append("\r\n");
-            }
-            head.append("\r\n");
             OutputStream out = socket.getOutputStream();
-            out.write(head.toString().getBytes(StandardCharsets.UTF_8));
+            out.write(head.getBytes(StandardCharsets.UTF_8));
             if (body != null) {
                 out.write(body);
             }
             out.flush();
-            return Answer.parse("원시 " + method + " " + target, socket.getInputStream().readAllBytes());
+            return Answer.parse(label, socket.getInputStream().readAllBytes());
         } catch (IOException e) {
-            throw new UncheckedIOException(method + " " + target, e);
+            throw new UncheckedIOException(label, e);
         }
     }
 
@@ -368,8 +435,26 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
                             .add(lines[i].substring(colon + 1).trim());
                 }
             }
+            String body = split < 0 ? "" : text.substring(split + 4);
+            boolean chunked = headers.getOrDefault("Transfer-Encoding", List.of()).stream()
+                    .anyMatch(value -> value.equalsIgnoreCase("chunked"));
             return new Answer(request, Integer.parseInt(lines[0].split(" ")[1]), headers,
-                    split < 0 ? "" : text.substring(split + 4));
+                    chunked ? dechunk(body) : body);
+        }
+
+        /** HTTP/1.1 청크 본문을 잇는다(확장·트레일러 없음 — 이 서버의 응답). 길이는 바이트 수지만 problem 본문은 ASCII 다. */
+        private static String dechunk(String chunked) {
+            StringBuilder body = new StringBuilder();
+            int at = 0;
+            while (true) {
+                int lineEnd = chunked.indexOf("\r\n", at);
+                int size = Integer.parseInt(chunked.substring(at, lineEnd).trim(), 16);
+                if (size == 0) {
+                    return body.toString();
+                }
+                body.append(chunked, lineEnd + 2, lineEnd + 2 + size);
+                at = lineEnd + 2 + size + 2;
+            }
         }
 
         List<String> all(String name) {
