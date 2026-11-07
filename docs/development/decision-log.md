@@ -286,6 +286,13 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-090 · Phase 7 게이트(P7-T06) 통과와 성능 2단계(P7-T03) 확정 · Accepted · 2026-11-07
+- **게이트 통과**(Queen 재실행 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음): 백엔드 clean build 2,138(210 스위트)·프런트 857(70 파일)·lint·typecheck·build·E2E 30/30 연속 2회·preview 30/30·perfTest 19. NFR-122 대시보드 15 변형 p95 ≤ 13.1 ms, NFR-123 2,000 보드 33.1·타임라인 53.0 ms, 계약 89/89, 보안 CRITICAL/HIGH/MEDIUM 0(LOW P7-S-04 만 Phase 8). 판정 근거는 `current-status.md` "Phase 7 게이트" 표.
+- **성능 2단계 확정**(P7-T03 — `DashboardOracle`·`AccessAxisFixture`): 대시보드 응답은 앱과 다른 모양의 SQL(합집합)로 센 기대값과 대조하고, 실행 계획 가드(대시보드 SELECT 의 `tasks` 전체 훑기·모든 테넌트 범위 0, 고정 인덱스 16곳 사용)를 perfTest 의 실패 조건으로 둔다. `compare()` 는 고정한 문장은 "힌트를 뺀 고정 전"과, 고정하지 않은 문장은 후보와 비교한다.
+- **접근 프로젝트 수 축(기록)**: W01 OWNER 가 1,000·5,000·10,000 개 프로젝트에 접근하면 내 업무 p95 약 20 → 100 → 240 ms(지연 목록 약 20 → 60 → 120 ms) — 비용은 실행(≤ 10 ms)이 아니라 큰 `IN` 목록(1만 개에 약 400 KB)의 해석·최적화다. **같은 워크스페이스의 일반 구성원도 느려진다**(접근 판정 조각 `ACCESSIBLE` 이 자기 워크스페이스의 프로젝트를 전부 읽는다) — P7-S-04 와 함께 Phase 8(범위를 SQL 조인으로·합집합 판정·프로젝트 생성 레이트 리밋·워크스페이스당 상한 — 제품 결정 필요).
+- **LOW 기록**: `getProjectDashboard` 가 `workflow.list` 안에서 상태별 수를 한 번 더 센다(활성 2,500 에서 약 1 ms — 대시보드는 그 값을 쓰지 않음) → Phase 8 정리. 마감 작업은 수정 뒤 79.5 ms·34문장(1단계 64.6 ms·9문장 — 고정 26문장의 대가, D-087).
+- **Phase 7 운영 메모**: 2026-11-07 18:15 무렵 Terminal.app 에서 다른 Claude 세션이 시작된 직후 Warp 아래 프로세스의 `/Volumes/myDisk` 접근이 막혔다(커널 `System Policy deny` — 전체 디스크 접근은 유효했고 볼륨만 거부, tccd 질의 없음). Warp 를 다시 실행해 풀렸다 — 우회 없음(메모리 `warp-removable-volume-tcc`).
+
 ## D-089 · Phase 7 보안 수정(P7-FIX-B1) 중 확정한 것 · Accepted · 2026-11-07
 - **쿼리 해석 필터**: `shared.presentation.web.QueryDecodingFilter` — TraceId 다음, Spring Session·보안 체인보다 앞. 원래 쿼리를 Tomcat 11.0.27 과 같은 규칙(`QueryStrings` — 실제 Tomcat 과 입력 2만 건 판정 차이 0)으로 판정하고, 폼·multipart 가 아닌 요청은 `getParameterMap()` 으로 컨테이너 해석도 강제한다(파라미터 수 상한 등의 안전망 — 폼·multipart 에서 부르면 인증 전에 본문을 읽어 413 이 401·403 보다 먼저 나오므로 부르지 않는다). 실패 → 400 `MALFORMED_REQUEST`(보안 체인과 같은 보안 헤더, 쿠키 없음), 로그는 값·쿼리·스택 없는 INFO 한 줄. 전역 처리기도 Tomcat `InvalidParameterException`(클래스 이름 판별)을 같은 400 으로 바꾼다(POST 폼 본문의 안전망). 새로 덮은 변종: 이름 없는 값 `?=1`, 파라미터 1,001개(Boot 기본 상한 1,000).
 - **`FormContentFilter` 끔**(`spring.mvc.formcontent.filter.enabled: false` — Queen 승인): PUT·PATCH·DELETE 폼 본문의 깨진 `%` 하나가 보안 체인 앞에서 500 + ERROR 였다. JSON 전용 API(계약의 요청 본문 = JSON·multipart 뿐, 프런트·E2E 도 폼 본문 없음) — 끄면 평소 판정(401·403·415·404).
@@ -779,6 +786,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-090(Phase 7 게이트 통과 — 2138·857·E2E 30 ×2·preview·perf 19, NFR-122 p95 ≤ 13.1 ms·NFR-123 33·53 ms, 계약 89/89, 성능 2단계 오라클·계획 가드·접근 프로젝트 수 축 → Phase 8) | Queen |
 | 2026-11-07 | D-089(P7-FIX-B1 확정 — 보안 체인 앞 쿼리 해석 필터(Tomcat 규칙·`?=1`·1,001개 포함)·`FormContentFilter` 끔·쿼리 정수/날짜/UUID 엄격화(필수 빈 값은 `REQUIRED` 유지)·계약 설명 보강) | Queen |
 | 2026-11-07 | D-088(AC-267 구현 확정 — 지연·임박 수만 링크, 0건도 링크, 접근 이름 = 라벨 + 숫자 + 목적지, 초점은 이 탭의 라우터 이동일 때만, 공식 E2E 단계 없음(AC 유형 API+UI)) | Queen |
 | 2026-11-07 | D-087(P7-T01 2단계 — 마감 후보 쌍 키셋·조인 고정·진행 가드(40k 3.1 → 1.2 s, 고정 26문장 수용), 판정식 한 곳, 집계·마일스톤 연결·지연 목록 계획 고정, V10 보류) | Queen |

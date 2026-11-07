@@ -107,7 +107,7 @@
 | E-16 | Spring Session JDBC 의 기본 테이블 이름은 대문자 `SPRING_SESSION` 이고 D-008 은 소문자 snake_case 다. 리눅스 MariaDB 는 테이블 이름 대소문자를 구분하므로, "로그인 → 다음 요청에서 세션 조회" 통합 테스트로 Flyway DDL 과 세션 설정의 이름 일치를 증명한다 (D-012) | |
 | E-17 | **실패 주입은 테스트 전용 DB 트리거로**: 여러 행을 바꾸는 동작 (가입 시 개인 워크스페이스 생성, 구성원 제거 연쇄, 상태 보관 대체, 보관 연쇄, 원 변경 + 활동 이력 + 알림) 의 "중간 실패 시 전부 원복" (NFR-024, NFR-162) 은, 테스트가 **그 테스트의 고유 ID 에만 반응하는** 트리거 (`SIGNAL SQLSTATE '45000'`) 를 만들어 마지막 단계를 실패시킨 뒤 응답이 500 `INTERNAL_ERROR` 이고 앞 단계가 되돌려졌는지 본다. 트리거 메시지에 카나리 문자열을 넣어 응답에 SQL·메시지가 새지 않는지 (V-09) 도 같이 본다. 운영 코드에 테스트용 훅을 넣지 않는다. 트리거 생성 권한은 Phase 1 에서 실측하고, 테스트 끝에 트리거를 지운다 | 실패 경로를 운영 코드 변경 없이 결정적으로 만든다. 고유 ID 조건이라 다른 테스트에 영향이 없다 |
 | E-18 | DB 가 내려갔을 때 readiness `DOWN` (NFR-181) 은, 싱글턴 컨테이너를 멈추면 다른 테스트가 깨지므로 **전용 컨테이너를 쓰는 별도 클래스** 또는 헬스 인디케이터 단위 테스트로 검증한다 | 공유 컨테이너를 건드리지 않는다 |
-| E-19 | **SQL 실행 수 측정** (NFR-124 "N+1 없음"): 테스트 전용 `DataSource` 래퍼 (실행 문장 수를 세는 프록시 — 새 의존성 없이 만들거나, 라이브러리를 쓰면 D-002 에 추가) 로 결과 20행·100행 요청의 SQL 수가 같은지 본다 | 기계와 무관한 결정적 검사라 일반 게이트에 넣을 수 있다 |
+| E-19 | **SQL 실행 수 측정** (NFR-124 "N+1 없음"): 테스트 전용 `DataSource` 래퍼 (실행 문장 수를 세는 프록시 — 새 의존성 없이 만들거나, 라이브러리를 쓰면 D-002 에 추가) 로 결과 20행·100행 요청의 SQL 수가 같은지 본다 (Phase 7 대시보드 — `dashboard.DashboardSqlStatementCountIntegrationTest`: `listMyTasks`·`listOverdueTasks` 20행/100행 6/6 — 100행 페이지는 프로젝트 12개에 걸침, `getProjectDashboard` 상태·담당자 수와 무관 6, `getDashboardOverview` 4 — D-083) | 기계와 무관한 결정적 검사라 일반 게이트에 넣을 수 있다 |
 
 ### 3.2 시간 고정 (`Clock`)
 
@@ -380,6 +380,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 #### TS-07 — 완료와 취소 구분
 - 오퍼레이션: `createTask`·`changeTaskStatus`·`updateTask`·`archiveWorkflowStatus` (대체 이동), `getDashboardOverview`·`getProjectDashboard`·`listProjects` (`taskCounts`)
 - 예정: `task.domain.TaskCompletionTest`, `project.ProjectTaskCountsIntegrationTest` (P3 — `listProjects` 의 `taskCounts`), `dashboard.DashboardAggregationIntegrationTest`, `apps/web/tests/lib/progress.test.ts` (표시 포맷만), `apps/web/tests/components/StatusBadge.test.tsx`
+- 구현됨 (Phase 7): `dashboard.DashboardAggregationIntegrationTest` (P7-T01 — 오라클: `TaskCounts` 8필드·`progress` null·상태별·담당자별, D-083). 진행률 **표시**는 `progress.test.ts` 대신 기존 `format.test` + `tests/pages/dashboard/DashboardPage.test.tsx`·`tests/pages/projects/ProjectDashboard.test.tsx` (반올림·null "—"·화면 재계산 없음 — D-082)
 - 핵심 단언
   - DONE 카테고리로 들어가면 `completedAt` 설정 (DONE 상태로 **생성**해도 설정), 나오면 `null`, CANCELLED → `null`. 상태 보관 대체 이동에서도 같은 규칙.
   - `TaskCounts`: `total = notStarted + inProgress + done + cancelled`, `done` 과 `cancelled` 를 따로 센다, `overdue`·`dueSoon` 은 DONE·CANCELLED 제외 (계약 `TaskCounts`).
@@ -438,7 +439,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 
 #### TS-12 — 보관된 Task 처리 정책
 - 오퍼레이션: `archiveTask`·`restoreTask` + 아래 표의 쓰기 오퍼레이션
-- 예정: `task.domain.TaskArchivePolicyTest`, `task.ArchivedTaskWritePolicyIntegrationTest`, `project.ArchivedProjectWritePolicyIntegrationTest`, `task.TaskArchiveCascadeIntegrationTest`, `task.TaskViewConsistencyIntegrationTest` (P5), `dashboard.DashboardAggregationIntegrationTest` (P7)
+- 예정: `task.domain.TaskArchivePolicyTest`, `task.ArchivedTaskWritePolicyIntegrationTest`, `project.ArchivedProjectWritePolicyIntegrationTest`, `task.TaskArchiveCascadeIntegrationTest`, `task.TaskViewConsistencyIntegrationTest` (P5), `dashboard.DashboardAggregationIntegrationTest` (P7 — **구현됨**: 보관 Task·보관 프로젝트를 대시보드 집계·목록에서 뺀다, P7-T01)
 - 핵심 단언
   - **보관 Task 쓰기 표는 계약에서 생성한다**: 응답 409 설명에 `TASK_ARCHIVED` 가 나열된 오퍼레이션 (P0-T08 시점 14개: `updateTask`, `replaceTaskParticipants`, `changeTaskStatus`, `changeTaskSchedule`, `addTaskDependency`, `removeTaskDependency`, `linkMilestoneTasks`, `unlinkMilestoneTask`, `createComment`, `updateComment`, `deleteComment`, `uploadTaskAttachment`, `uploadCommentAttachment`, `deleteAttachment`) 각각에 보관된 Task 를 대상으로 요청 → 409 `TASK_ARCHIVED`. 계약에 오퍼레이션이 추가되면 표가 자동으로 늘고, 구현이 그 코드를 돌려주지 않으면 실패한다. Task 범위의 비GET 오퍼레이션인데 `TASK_ARCHIVED` 를 나열하지 않은 것 (`archiveTask`·`restoreTask`·`createTask` 제외) 이 생기면 테스트가 경고 목록으로 출력한다 (계약 검토 대상).
   - **보관 프로젝트 쓰기 표도 계약에서 생성한다**: 응답 409 설명에 `PROJECT_ARCHIVED` 가 나열된 오퍼레이션 (P0-T08 시점 37개) → 보관된 프로젝트 아래에서 409 `PROJECT_ARCHIVED`. `restoreProject` 는 허용, `archiveProject` 는 멱등 200. 같은 요청이 두 보관 상태에 다 걸리면 바깥부터 — `PROJECT_ARCHIVED` 가 `TASK_ARCHIVED` 보다 먼저 (README §2.2).
@@ -471,7 +472,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 
 #### TS-14 — 대시보드의 접근 불가 데이터 비노출
 - 오퍼레이션: `getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`·`listProjects` (`taskCounts`)·`listNotifications`·`getUnreadNotificationCount`
-- 예정: `security.DashboardAccessSecurityTest`, `dashboard.DashboardAggregationIntegrationTest`, E2E-11. 알림 부분은 구현됨 (Phase 6): `notification.NotificationApiIntegrationTest` (N-05 — 접근을 잃은 프로젝트의 알림이 목록·미읽음 수에서 빠지고 행은 남음; 예정 이름 `notification.NotificationVisibilityIntegrationTest` 대신)
+- **구현됨 (Phase 7)**: `security.DashboardAccessSecurityTest` (P7-T05 — `#ts14…` 3개·`#revokedAccessDisappearsFromTheVeryNextDashboardRequest`·M-39·M-40 매트릭스·V-14), `dashboard.DashboardAggregationIntegrationTest` (P7-T01 — 기본 부정), E2E-11 (`e2e-11-overdue-dashboard.spec.ts` — P7-T04, 비접근·보관 프로젝트 이름·제목이 문서 어디에도 없음). 알림 부분은 구현됨 (Phase 6): `notification.NotificationApiIntegrationTest` (N-05 — 접근을 잃은 프로젝트의 알림이 목록·미읽음 수에서 빠지고 행은 남음; 예정 이름 `notification.NotificationVisibilityIntegrationTest` 대신)
 - 핵심 단언
   - 시드: 사용자 U 는 P1 구성원. P2 (같은 워크스페이스, 비구성원)·P3 (다른 워크스페이스)·P4 (U 가 구성원인 보관 프로젝트) 에 지연·임박 Task.
   - `overview`·`my-tasks`·`overdue` 의 모든 항목 `projectId ∈ {P1}`, `myTasks`·`allTasks` 집계와 `totalElements` 가 P1 기준 오라클 값과 정확히 일치 (보관 Task·보관 프로젝트 제외).
@@ -824,12 +825,14 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 | V-11 | 존재 은닉 | §6.1 규칙 4 |
 | V-12 | 민감정보 | 가입·로그인·재설정·비밀번호 변경·업로드 흐름 동안 캡처한 로그 (`OutputCaptureExtension`) 와 저장된 감사 로그·활동 이력에 비밀번호·토큰·세션 ID·쿠키·재설정 링크·파일 내용 없음 (NFR-010, NFR-163) |
 | V-13 | Actuator | `health`·`info` 외 엔드포인트 404, 익명 health 응답에 내부 정보 (DB URL 등) 없음 (NFR-181) |
-| V-14 | 다른 워크스페이스 ID 를 필터로 넘긴 목록 (`listProjects`·`getDashboardOverview` 의 `workspaceId`) | 404 `RESOURCE_NOT_FOUND` — 존재하지 않는 ID 를 넘긴 경우와 같은 응답 |
+| V-14 | 다른 워크스페이스 ID 를 필터로 넘긴 목록 (`listProjects`·`getDashboardOverview` 의 `workspaceId`) | 404 `RESOURCE_NOT_FOUND` — 존재하지 않는 ID 를 넘긴 경우와 같은 응답. Phase 7 (구현됨 — `DashboardAccessSecurityTest`): 대시보드 3 목록의 `workspaceId`·`projectId` 도 — 다른 워크스페이스·무작위·읽을 수 없는 프로젝트·다른 종류의 ID 13종 → 같은 404 본문, 대문자 UUID 허용, 반복·형식 오류 400, **보관됐지만 읽을 수 있는 프로젝트 → 200 빈 결과** (D-081), 빈 값·공백 → 400 `INVALID_FORMAT` (D-086 — 전에는 범위가 넓어졌다, P7-S-02) |
 | V-15 | 로그인 후 돌아갈 경로 `returnTo` | `https://evil.example`, `//evil.example`, `javascript:` → 대시보드로 (같은 오리진 상대 경로만, FR-310, NFR-016, A-28) — RTL + E2E-12 |
 | V-16 | CORS | 다른 오리진 `Origin` 헤더 요청에 CORS 허용 헤더 없음 (NFR-017) |
 | V-17 | 시간대 설정 (`updateCurrentUser`) | IANA 지역 ID 가 아닌 값·고정 오프셋 (`+09:00`) → 400 `VALIDATION_FAILED` (`INVALID_FORMAT`) |
 | V-18 | 경로는 있으나 지원하지 않는 메서드 | 405 `METHOD_NOT_ALLOWED` + `Allow` 헤더 — 예: `DELETE /teams/{teamId}` (팀 삭제 오퍼레이션 없음 — D-044, AC-016), 대상 불변 |
-| V-19 | 검사 순서 (README §2.2 + D-049 실측: CSRF 403 → 인증 401 → **경로 변수 형식 404 → 쿼리 400 → 본문 400**/413/415 → 리소스 접근 404 → 역할 403 → 409·422) | 한 요청에 두 문제를 겹쳐 앞 단계 코드가 나오는지 대표 사례로 확인: 토큰 없음 + 세션 없음 → 403 `CSRF_INVALID` · 세션 없음 + UUID 가 아닌 경로 → 401 (인증이 경로 형식보다 먼저 — 있음: `RequestValidationTest`) · UUID 가 아닌 경로 + 잘못된 본문 → **404** (경로 형식이 본문보다 먼저 — D-049, Spring 이 파라미터를 선언 순서로 해석) · 비구성원 (UUID 경로) 의 잘못된 본문 → 400 (본문 형식이 리소스 접근 404 보다 먼저) · 비구성원의 비래스터 preview → 404 (422 아님, TS-10) · VIEWER 의 보관 Task 수정 → 403 (409 아님) · 보관 프로젝트 안 보관 Task 쓰기 → 409 `PROJECT_ARCHIVED` (TS-12) |
+| V-19 | 검사 순서 (README §2.2 + D-049 실측: CSRF 403 → 인증 401 → **경로 변수 형식 404 → 쿼리 400 → 본문 400**/413/415 → 리소스 접근 404 → 역할 403 → 409·422) | 한 요청에 두 문제를 겹쳐 앞 단계 코드가 나오는지 대표 사례로 확인: 토큰 없음 + 세션 없음 → 403 `CSRF_INVALID` · 세션 없음 + UUID 가 아닌 경로 → 401 (인증이 경로 형식보다 먼저 — 있음: `RequestValidationTest`) · UUID 가 아닌 경로 + 잘못된 본문 → **404** (경로 형식이 본문보다 먼저 — D-049, Spring 이 파라미터를 선언 순서로 해석) · 비구성원 (UUID 경로) 의 잘못된 본문 → 400 (본문 형식이 리소스 접근 404 보다 먼저) · 비구성원의 비래스터 preview → 404 (422 아님, TS-10) · VIEWER 의 보관 Task 수정 → 403 (409 아님) · 보관 프로젝트 안 보관 Task 쓰기 → 409 `PROJECT_ARCHIVED` (TS-12). **예외**: 해석할 수 없는 쿼리 문자열은 이 모든 단계보다 먼저 400 이다 (V-20) |
+| V-20 | 해석할 수 없는 쿼리 문자열 — 잘못된 퍼센트 인코딩·UTF-8 (`%FF`·`%ED%A0%80`·`%C0%AF`·`%ZZ`·끝이 잘린 `%E`), 이름 없는 값 `?=1`, 파라미터 1,001개 이상 | 400 `MALFORMED_REQUEST` — CSRF·인증·경로 판정보다 **먼저**(보안 체인 앞 필터 — 비로그인·CSRF 없는 쓰기·없는 경로도 400, 쿠키 없음, 보안 헤더는 체인과 같음), 로그에는 값·쿼리·스택 없는 INFO 한 줄 (`%0A` 로 줄 위조 불가). PUT·PATCH·DELETE 폼 본문의 깨진 `%` 는 500 이 아니라 평소 판정 (401·403·415 — `FormContentFilter` 끔). D-086·D-089, `MalformedQueryHttpSecurityTest`·`Phase7QueryDecodingHttpSecurityTest`·`FormContentHttpSecurityTest`·`shared.presentation.web.QueryDecodingFilterOrderTest` |
+| V-21 | 쿼리 스칼라 표기 (D-071 의 쿼리 불리언 규칙을 넓힘) | 빈 값·공백 UUID·날짜 → 400 `INVALID_FORMAT` (필수 파라미터의 빈 값은 기존대로 `REQUIRED`), 날짜는 본문 날짜와 같은 STRICT (오프셋·시각 꼬리·5자리 연도 `+10000-01-01` → `INVALID_FORMAT`, 0000~0999 년 → `OUT_OF_RANGE`), 정수는 10진 숫자만 (`0x64`·`#64`·`+20`·`" 5 "`·전각 숫자 → `INVALID_FORMAT`, 범위 검사는 그대로), 두 번 주면 첫 값, 쿼리 검사가 리소스 접근보다 먼저. D-086·D-089, `QueryScalarStrictnessSecurityTest`·`Phase7DashboardInputSecurityTest`·`shared.presentation.web.QueryScalarBindingAdviceTest` |
 
 ### 6.9 구현 위치와 Phase
 
@@ -841,7 +844,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 | M-16 (전환 규칙) ~ M-19 | 구현됨 (테스트 소스로 행·셀 확인): `WorkflowStatusAccessSecurityTest` — M-16 (`getWorkflowTransitions`)·M-17 (`createWorkflowStatus`·`updateWorkflowStatus`·`archiveWorkflowStatus`·`replaceWorkflowTransitions`) 매트릭스 `everyWorkflowOperationAnswersEveryActorAsTheMatrixSays` (+ WS-ADMIN·WS-OWNER 열), `CustomFieldAccessSecurityTest` — M-18 (`listCustomFields`)·M-19 (정의·옵션 관리 7개) 매트릭스 `everyCustomFieldOperationAnswersEveryActorAsTheMatrixSays` | 4 |
 | M-11 (상태·일정 변경), M-13 ~ M-14, M-34 ~ M-38 | 구현됨 (P5-T06 — 예정했던 `TaskAccessSecurityTest` 확장·`MilestoneAccessSecurityTest`·`ViewAccessSecurityTest` 를 **한 매트릭스로 합침**, D-069): `Phase5AccessMatrixSecurityTest` (Phase 5 14 오퍼레이션 × §6.1 행위자 + 참여자 VIEWER + 암묵 MANAGER 2종, 대조군·부작용 없음·404 = 무작위 UUID). 같은 Phase 의 반증 묶음: `Phase5PathlessIdorSecurityTest` (경로에 프로젝트가 없는 Task·의존성·마일스톤 엔드포인트의 대상 상태 전부·다른 프로젝트/워크스페이스 참조·`milestoneId` 필터·거부 본문에 다른 엔터티 없음), `Phase5InputSecurityTest` (CSRF 새 쓰기 10종 × 위조 5가지·대량 할당·스칼라 강제 변환·D-063 날짜 범위·쿼리 남용·불리언 쿼리 `true`/`false` 만 — D-071), `Phase5AtomicityRaceSecurityTest` (E-17 쓰기 원자성·경쟁 직렬화·의존성 삭제 ↔ 보관·소속 확인 뒤 잠금 — D-069·D-071), `Phase5ResourceBoundsSecurityTest` (보드·타임라인 응답 상한 — 타임라인 간선 5,000 포함, D-069·D-071) | 5 |
 | M-15, M-20 ~ M-33, N, U | 구현됨 (Phase 6) — 예정했던 `security.*SecurityTest` 이름 대신 **모듈 패키지** (D-076·D-077, 테스트 소스로 행 확인): M-20 ~ M-25 `collaboration.CommentAccessIntegrationTest` (매트릭스 + 경로에 프로젝트 없는 `/comments/{id}` IDOR), M-26 ~ M-29·M-32·M-33 `attachment.AttachmentAccessIntegrationTest` + `attachment.AttachmentPathlessIdorIntegrationTest`, M-30·M-31 `collaboration.CommentAttachmentIntegrationTest`, M-15 `task.TaskActivityListIntegrationTest`, N-01 ~ N-05 `notification.NotificationApiIntegrationTest` (수신자 규칙은 `notification.NotificationAssignmentIntegrationTest`·`NotificationCommentIntegrationTest`·`collaboration.CommentNotificationIntegrationTest`), U-01 ~ U-07·U-10·U-17·U-18 `attachment.AttachmentUploadIntegrationTest`, U-08·U-09·U-10 (깨진 multipart)·U-12 `attachment.AttachmentUploadLimitHttpIntegrationTest` (실제 HTTP), U-15 `attachment.AttachmentAtomicityIntegrationTest`, U-19 `attachment.AttachmentLimitIntegrationTest`. 반증 검토 (P6-T06, security-reviewer) 가 `com.taskflow.security` 에 더하는 클래스는 그 작업의 보고·`security-review.md` Phase 6 절에 보안 검토(P6-T06)의 반증 묶음(`security` 패키지): 1단계 `Phase6AttachmentAccessSecurityTest`(첨부 6 오퍼레이션 매트릭스 — M-26 ~ M-33)·`Phase6UploadAttackSecurityTest`·`Phase6UploadHttpSecurityTest`(실제 Tomcat)·`Phase6NotificationSecurityTest`·`Phase6ActivitySecurityTest`, 2단계 `Phase6CommentAccessSecurityTest`(댓글 5 + `listCommentReplies` × 13열 — M-20 ~ M-25·M-30·M-31)·`Phase6CommentInputSecurityTest`(CSRF 4방식·대량 할당·본문 경계·P6-S-05·P6-S-06)·`Phase6CommentHttpSecurityTest`(실제 Tomcat — 413/400/415 ↔ 404, P6-S-04). | 6 |
-| M-39 ~ M-40 | `DashboardAccessSecurityTest` | 7 |
+| M-39 ~ M-40 | 구현됨 (P7-T05): `DashboardAccessSecurityTest#everyDashboardOperationAnswersEveryActorAsTheMatrixSays` (4행 × 9열 — 참여자 VIEWER·워크스페이스 OWNER/ADMIN 의 암묵 MANAGER 포함, 전후 차분·404 = 무작위·대조군). M-40 의 "포함" = 범위에 든다 (`projectId` 로 좁혀도 200, overview·지연 목록에 반영) — 내 업무 항목은 **담당**일 때만 (참여 ≠ 담당, VIEWER·암묵 MANAGER 는 담당자가 될 수 없다), "제외" = 모든 수의 차분 0·`projectId` 404 = 무작위·`assigneeId` 로도 셀 수 없음. 입력 `Phase7DashboardInputSecurityTest`, 쿼리 해석·스칼라 `Phase7QueryDecodingHttpSecurityTest`·`MalformedQueryHttpSecurityTest`·`FormContentHttpSecurityTest`·`QueryScalarStrictnessSecurityTest` (P7-FIX-B1 — V-20·V-21) | 7 |
 | C | 구현됨: `contract.ContractSecurityCrossCheckTest` (P-18 — 모든 비GET 오퍼레이션의 토큰 없음 403 = C-01, P1-T06)·`identity.infrastructure.security.SecurityChainTest` (C-02·C-06·D-012a 기본형). 예정: `CsrfProtectionSecurityTest` (C-03 ~ C-05·C-07 — 실제 로그인 세션이 생기는 Phase 2) | 1 ~ 2 |
 | S | `SessionLifecycleSecurityTest`, `PasswordPolicySecurityTest` | 2 |
 | R | `RateLimitSecurityTest` + 단위 `identity.application.LoginRateLimiterTest` (이름은 구현에 맞춤) | 2 |
@@ -1335,10 +1338,10 @@ cd apps/api && ./gradlew perfTest                                      # P6-T07 
 원본 통과 기준: 권한이 있는 데이터만 집계 · 완료와 취소 구분 · 집계 결과의 정확성 · 대표 데이터 규모에서 조회 성능 확인.
 
 ```bash
-cd apps/web && npm run e2e                                             # 실행함 (P7-T04, 2026-11-07) — 30 테스트 (ko 23 + en 7) 통과, 아래 표
-cd apps/web && npm run e2e:preview                                     # 실행함 (P7-T04, `9e9b431` — 최종 `c1c98fe` 의 E2E-11 키보드 단계 추가 전) — 빌드 산출물로 30 통과 (연속 2회·preview 게이트 판정은 P7-T06 Queen)
+cd apps/web && npm run e2e                                             # 검증됨 (P7-T06 게이트, Queen 2026-11-07) — 연속 2회 30/30 (ko 23 + en 7), 아래 "게이트" 표
+cd apps/web && npm run e2e:preview                                     # 검증됨 (P7-T06 게이트) — 빌드 산출물로 30/30
 cd apps/web && npm run e2e:render                                      # 실행함 (P7-T04) — 실제 브라우저 대량 렌더 **기록** (게이트 아님 — §13.8.1)
-cd apps/api && ./gradlew perfTest                                      # P7-T03 이 실행·기록 (§12 "Phase 7 실행 결과", Queen 기록 `879505d`: main `9506fe2` perfTest 16 녹색) — 대시보드 4 오퍼레이션 NFR-122 는 P7-T03 2단계. P7-T04 는 perfTest 를 실행하지 않았다. CI 게이트 아님
+cd apps/api && ./gradlew perfTest                                      # 검증됨 (P7-T06 게이트) — 19 통과, NFR-122 대시보드 15 변형 p95 ≤ 13.1 ms·NFR-123 2,000 보드 33.1·타임라인 53.0 ms (§12 "Phase 7 실행 결과" 1·2단계 — 작업자 수치). CI 게이트 아님
 ```
 
 - TS-14, TS-07 (완결), TS-12 (완결 — 대시보드 제외).
@@ -1357,7 +1360,15 @@ cd apps/api && ./gradlew perfTest                                      # P7-T03 
   | 렌더 기록 (11:36) | `npm run e2e:render` | 1 passed, 52.3 s — 수치는 §13.8.1 | `2 accounts in taskflow_e2e, 0 in taskflow` · `100 live rows … 100 files` · reminder 0 · `store removed (100 files)` · `the bulk seed is removed: database taskflow_e2e recreated empty` |
   | **최종** (11:39, `c1c98fe` — 전체 #1 뒤 E2E-11 에 키보드 경로 추가) | `npm run e2e` (+ JSON) | 30: expected 30 (ko 23 + en 7) · **unexpected 0 · flaky 0 · skipped 0**, 143.9 s, 재시도 0. axe 112검사 serious/critical 0. 부하 6.28 → **26.28** (가장 긴 E2E-05 56.0 s — 기본 제한 60 s 에 가깝다, §13.8 미해결) | `48 accounts in taskflow_e2e, 0 in taskflow` · `6 live rows … 6 files (0 in .staging)` · reminder 0 · `store removed (6 files)` |
 
-  - **연속 2회는 이 작업에서 돌리지 않았다** (게이트에서 Queen — 카드). 단언 완화 0, 지운 단언 0, 기존 spec 수정은 E2E-02 뒤에 Phase 7 단계를 붙인 것뿐 (제목 끝에 "; a to-do due on today + 3 …" 를 더함 — Phase 5 확장 때와 같은 방식).
+  - **게이트 (P7-T06 — Queen, 2026-11-07 18:31~18:50, main `3cffcb9` — P7-FIX-F1·B1 포함, 다른 작업자 없음)**:
+
+  | 실행 | 명령 | 결과 | teardown 증거 |
+  |---|---|---|---|
+  | #1 (18:35) | `npm run e2e` | 30 passed (1.6m) — unexpected·flaky·skipped 0, 재시도 0, E2E-05 42.0 s. 부하 12.7 → 16.7 | `48 accounts in taskflow_e2e, 0 in taskflow` · `6 live rows … 6 files (0 in .staging)` · reminder 0 · `store removed (6 files)` |
+  | #2 (18:37) | `npm run e2e` | 30 passed (1.5m) — 같은 조건, E2E-05 39.1 s. 부하 16.7 → 19.9 | 같음 |
+  | preview (18:38) | `npm run e2e:preview` | 30 passed (55.5 s), E2E-05 26.1 s | 같음 |
+
+  - **연속 2회는 P7-T04 작업에서 돌리지 않았다** (게이트에서 Queen — 위 표). 단언 완화 0, 지운 단언 0, 기존 spec 수정은 E2E-02 뒤에 Phase 7 단계를 붙인 것뿐 (제목 끝에 "; a to-do due on today + 3 …" 를 더함 — Phase 5 확장 때와 같은 방식).
   - 가드 깨뜨려 보기 7곳 — 모두 빨강 → 원복 (worktree — 이 작업만 쓰는 사본, 제품 파일은 건드리지 않고 **테스트의 기대값·도우미**를 일부러 틀리게; GB-1 ~ GB-6 은 `git checkout` 뒤 `shasum -c` 2파일 OK, GB-7 은 커밋 전 편집이라 줄을 되돌린 뒤 `git diff` 가 키보드 변경만인지 확인, `GUARD-BREAK` 표시 0):
 
   | 일시 | 가드 (파일 — 무엇을 지키는가) | 부순 방법 | 실패한 테스트 | 실패 지점이 기대와 일치? | 원복 확인 |
@@ -1372,7 +1383,7 @@ cd apps/api && ./gradlew perfTest                                      # P7-T03 
 
   - **찾은 것 (제품 — 고치지 않고 보고)**:
     - **F-1 (결함 후보 · 성능 · 기록)** — 2,000 카드 보드: 빌드 산출물에서도 보드 응답 뒤 1.28 s 를 브라우저가 쓰고 그중 한 긴 작업이 0.92 s (그동안 입력 불가), 카드 상태 메뉴 열기 255 ms (Event Timing 216 ms — INP 기준 "개선 필요" 200~500 ms), 스크롤 p95 33 ms (≈ 47 fps). Chromium 의 스크립트 시간 1,053 ms ≫ 레이아웃 143 ms·스타일 169 ms 라 React 렌더 비용이 지배한다 — D-068 의 추정 원인 (카드마다 Mantine `Menu`) 과 맞지만 이 기록만으로 원인을 확정하지는 않는다. 같은 실행에서 간트 (2,000 막대 — 가상화)·댓글 페이지는 응답 뒤 44 ms·226 ms, 스크롤 60 fps. M4 10코어·부하 ~11 기준이라 느린 기기에서는 몇 배일 수 있다. 소유: frontend (P5-T03 의 보드). 권고 후보: 메뉴를 처음 열 때 만들기 (D-068 남긴 위험) → 같은 명령으로 다시 재서 비교.
-    - **F-2 (요구사항 ↔ 구현 공백)** — AC-267 의 "화면(SCR-04)의 수를 누르면 해당 목록으로 이동": 내 담당 타일은 `dt`/`dd` 숫자일 뿐 링크·버튼이 아니다 (영역의 "내 업무 모두 보기" 링크 하나뿐). E2E-11 (AC-265) 의 실패는 아니고 P7-T02 카드 문구에도 없다 — 받아들일지 (AC 정정) 구현할지 Queen 판단.
+    - **F-2 (요구사항 ↔ 구현 공백) — 해소** (P7-FIX-F1 `2ed3a8c` — 지연·임박 수가 해당 목록 링크, D-085·D-088) — AC-267 의 "화면(SCR-04)의 수를 누르면 해당 목록으로 이동": 내 담당 타일은 `dt`/`dd` 숫자일 뿐 링크·버튼이 아니다 (영역의 "내 업무 모두 보기" 링크 하나뿐). E2E-11 (AC-265) 의 실패는 아니고 P7-T02 카드 문구에도 없다 — 받아들일지 (AC 정정) 구현할지 Queen 판단.
   - **위험 (기록)**: 기계 부하가 높을 때 가장 긴 흐름이 기본 제한 60 s 에 다가간다 — E2E-05 45.4 s (기준선) · 47.8 s (전체 #1) · 28.1 s (preview) · **56.0 s** (최종, 부하 26). E2E-11 은 `test.setTimeout(150_000)` 으로 32.1 · 14.5 · 40.0 s. 게이트의 연속 실행에서 E2E-05 가 시간 초과로 실패하면 재시도로 감추지 말고 부하·시각과 함께 결함으로 기록한다 (E2E-05 의 제한을 늘릴지는 Queen 판단 — 이 작업에서는 바꾸지 않았다).
   - 미검증 (이 작업): SCR-04 의 "프로젝트 0" 빈 상태 (가입이 기본 프로젝트를 만들어 E2E 로는 닿지 않는다 — RTL), 폴링 120초·숨은 탭 멈춤 (RTL 가짜 타이머 — P7-T02), 대시보드의 오류·로딩 상태 (RTL), Firefox·WebKit (Phase 8), "완료·취소 포함" 스위치의 키보드 경로.
 

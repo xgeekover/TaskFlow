@@ -1,9 +1,9 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). **Phase 7(대시보드) 진행 중**(`implementation-plan.md` §5F, D-081) — 1차 배정 P7-T01 1단계 ∥ P7-T02 ∥ P7-T03 1단계(모두 git worktree, 2026-11-07).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). 다음은 **Phase 8(안정화·배포 준비) 카드화** — 사용자 확인 뒤.
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-089) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-090) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -46,7 +46,22 @@
 - **Phase 4 (워크플로·사용자 정의 필드)** — ✅ 통과 (2026-11-01, 아래 "Phase 4 게이트" 표 — 카드: `implementation-plan.md` §5C). 진행 기록은 아래 "Phase 4 진행 기록" 절(P4-T01 ~ P4-T06·P4-FIX-B1)
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
-- **Phase 7 (대시보드)** — 🔧 진행 중(카드 2026-11-06 — `implementation-plan.md` §5F, 결정 D-081 · 1차 배정 2026-11-07). 아래 "다음 작업"·"Phase 7 진행 기록" 절
+- **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
+- **Phase 8 (안정화·배포 준비)** — ⏳ 카드화 전(사용자 확인 뒤 — 아래 "다음 작업")
+
+### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
+| 기준 | 결과 (Queen 재실행 — 코드 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음) |
+|---|---|
+| 권한이 있는 데이터만 집계 (TS-14·M-39·M-40·V-14) | `security.DashboardAccessSecurityTest` 42 — P2(같은 워크스페이스 비구성원)·P3(다른 워크스페이스)·보관 P4·보관 Task 가 overview·내 업무·지연·`listProjects.taskCounts` 어디에도 없음(오라클·카나리·비접근 데이터를 바꿔도 응답 바이트 동일·범위 좁히기/넓히기·`assigneeId` 로 셀 수 없음), M-39·M-40 4행 × 9열, V-14 13종 = 무작위 404, 권한 회수가 다음 요청부터(캐시 없음), 응답 시간 오라클 구별 불가. dashboard 모듈은 SQL 없이 project 범위(`ProjectScopeQueries`) + task 판정식(`TaskDashboardQueries`)만(D-081·D-083). **E2E-11**: 비접근·보관 프로젝트 이름·제목이 문서 어디에도 없음 |
+| 완료/취소 구분 | `TaskCounts` 8필드(완료·취소 분리, 진행률 = DONE ÷ (전체 − CANCELLED)·분모 0 이면 null — D-015), 판정식 한 곳(`OVERDUE_CONDITION`·`DUE_SOON_CONDITION` → `COUNT_COLUMNS` — D-087), 화면은 반올림만(`ProgressValue` — D-082, RTL·E2E-11 40 %·44 %·0 %·"—") |
+| 집계 정확성 | `dashboard.DashboardAggregationIntegrationTest`(오라클 — 테스트가 직접 계산, 시간대 경계 `today`·`today + dueSoonDays`·그 다음 날, UTC−12·UTC+14), Σ `byStatus` = Σ `byAssignee` = `total`(한 스냅샷 — `REPEATABLE_READ`, `DashboardSnapshotIntegrationTest`), 임박 창 하나(ADR-012 §8 #4 — `DashboardDueSoonWindowIntegrationTest`), 대표 규모 `DashboardOracle`(perfTest — 15 변형 응답 = DB 기대값·첫 페이지 항목·순서), **E2E-11 화면 = API = 시드**, AC-267 링크(지연 수 → 내 담당만 목록 — D-088) |
+| 대표 규모 성능 (NFR-121~123) | `./gradlew perfTest` **19 통과**(10분, load 3.4~6.3). 시드 `database/seed/`(Task 2만 — 결정적, 34표 검사합 일치 — D-084). **NFR-122** 대시보드 15 변형 p95 **≤ 13.1 ms**(overview 8.3·내 업무 5.1~13.1·지연 7.5~10.6·프로젝트 대시보드 2,500 9.6 / 400 8.0 / 2,000 11.0), 기존 오퍼레이션 p95 ≤ 18.6 ms. **NFR-123** 2,000 보드 33.1·타임라인 53.0 ms(대표 시드 2,000 31.6·46.5, 2,500 35.1·51.4). 실행 계획 가드: 대시보드 SELECT 에 `tasks` 전체 훑기·모든 테넌트 범위 0, 고정 인덱스 16곳 사용(D-087). 마감 작업 후보 1,241 → 79.5 ms·34문장(P6-S-02 조치 — 40k 3.1 → 1.2 s) |
+| 주요 사용자 동선 E2E | `npm run e2e` **연속 2회 30/30**(ko 23 + en 7, unexpected·flaky·skipped 0, 재시도 없음 — 1.6m·1.5m, E2E-05 42.0·39.1 s), **preview 30/30**(55.5 s), teardown "48 accounts in taskflow_e2e, 0 in taskflow"·"6 live rows … 6 files"·마감 알림 실행 0, axe serious/critical 0(112검사). 새 흐름: **E2E-11**(지연 업무 대시보드 — 서버 `today` 기준 시드·자정 가드·내 담당만·SCR-05·SCR-08), **E2E-02 Phase 7 확장**(`today + 3` 할 일이 내 업무·마감 임박에) |
+| (카드) 보안 | P7-T05 — CRITICAL/HIGH 0, 권한 우회·노출 0. MEDIUM 1(P7-S-01 쿼리 디코딩 500·로그 위조)·LOW 4 → **P7-S-04 외 전부 수정**(P7-FIX-B1 — 보안 체인 앞 쿼리 해석 필터·`FormContentFilter` 끔·쿼리 스칼라 엄격화, D-086·D-089), `security-review.md` Phase 7 절·P7-9. OSV 0·`npm audit --omit=dev` 0 |
+| (카드) N+1 | `DashboardSqlStatementCountIntegrationTest` — 목록 20행/100행 6/6(100행은 프로젝트 12개), 프로젝트 대시보드 6(상태·담당자 수 무관), overview 4 |
+| 전체 | 백엔드 `./gradlew clean build` **2138 통과**(210 스위트, 실패·건너뜀 0 — ArchUnit·계약 드리프트·응답 스키마 검증·마이그레이션 포함), 프런트 lint 0 · typecheck 0 · **test 857**(70 파일) · build, 계약 **89/89 implemented**(Phase 7 = 4), 새 마이그레이션 없음(V1~V9 — V10 덮는 인덱스는 보류, D-087) |
+| 미검증(기록) | 접근 프로젝트 1만 개 규모의 운영 동시 부하(P7-S-04 — 작업자 기록 my-tasks p95 ~240 ms), 2,000 카드 보드의 실제 브라우저 렌더(F-1 — 응답 뒤 1.28 s, Phase 8), Firefox·WebKit, 실제 화면 낭독기, 운영 로그 형식에서의 줄 위조 |
+
 
 ### Phase 6 게이트 (P6-T07 — 원본 §11 Phase 6 + 카드 §5E) — ✅ 통과 (Queen, 2026-11-06)
 | 기준 | 결과 (Queen 재실행 — 코드 main `576f264`) |
@@ -150,11 +165,12 @@
 | P1-T06 | 백엔드 계약 동기화(ErrorCode 54·FieldErrorCode 매핑·알 수 없는 필드 400·UUID 엄격·READ COMMITTED·1020→409·Asia/Seoul 테스트 JVM·ArchUnit AR-01~15) |
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
-## 다음 작업 (Phase 7 — 대시보드)
-1. 🔧 **진행 중**(1차 2026-11-07 배정 — P7-T02·P7-T01 1단계 병합됨, 2차 P7-T04 ∥ P7-T05 배정 — 카드 `implementation-plan.md` §5F): **P7-T01** 백엔드 dashboard 4 오퍼레이션 + `TaskDashboardQueries`(→ 2단계 P6-S-02) ∥ **P7-T02** 프런트 SCR-04·05·08 ∥ **P7-T03 1단계** 대표 규모 시드·기존 오퍼레이션 측정 — 모두 git worktree. 이어서 P7-T01 1단계 병합 뒤 P7-T05 보안 ∥ P7-T03 2단계, P7-T01·T02 병합 뒤 P7-T04 E2E, 마지막 P7-T06 게이트.
-2. Phase 6 에서 넘겨받은 것은 카드에 배치했다(§5F 머리말): P6-S-02 → P7-T01 2단계, ADR-012 §8 #4 → P7-T01, 보드 기본 정렬·제목 검색(Q13·Q3b)·순환 판정 문턱(D-072) → P7-T03, 실제 브라우저 대량 렌더 → P7-T04(기록), 서로게이트의 쿼리·multipart 경로 → P7-T05.
-3. Phase 8 로 넘긴 것(D-078·D-080): 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한, 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2) · Phase 7 에서 더한 것: 대시보드 접근 프로젝트 수 비용(P7-S-04 — 5만 개 p50 1 s·43만 개 500, 프로젝트 생성 레이트 리밋·워크스페이스당 상한 결정 — D-086), 로그 CR/LF 이스케이프(P7-S-01 후속), 보드 2,000 카드 실제 브라우저 렌더(F-1 — 응답 뒤 1.28 s·긴 작업 0.92 s, 가설 카드마다 Mantine `Menu` — D-085), 리스트 기본 정렬이 D-051 인덱스를 쓰지 않음(Q12 — D-084), 쓰이지 않게 된 `PagePlaceholder`·공용 `placeholder.*` 키 정리(D-082).
-4. 정리: worktree `agent-af2896a1927177644`(P6-FIX-B1 — 커밋은 모두 main 에 있음)는 하네스가 잠가 둬서 남아 있다 — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
+## 다음 작업 (Phase 8 — 안정화·배포 준비)
+1. **Phase 8 카드화**(사용자 확인 뒤 — `taskflow-plan` 스킬, `implementation-plan.md` §5G 신설). 원본 §11 Phase 8 + 아래 인계 목록.
+2. Phase 8 로 넘긴 것:
+   - (Phase 6 — D-078·D-080) 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한(댓글 목록 최악 ≈ 20 MB, 보드 1.88 MB·타임라인 2.21 MB), 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2).
+   - (Phase 7 — D-085~D-090) **대시보드 접근 프로젝트 수 비용**(P7-S-04 — 범위를 SQL 로 옮기기 또는 프로젝트 생성 레이트 리밋·워크스페이스당 상한 — 제품 결정 필요, 같은 워크스페이스 일반 구성원도 느려지는 `ACCESSIBLE` 조각), **로그 CR/LF 이스케이프**(P7-S-01 후속), **보드 2,000 카드 실제 브라우저 렌더**(F-1 — 카드 메뉴 지연 생성 후 `npm run e2e:render` 로 비교), 리스트 기본 정렬 계획(Q12), V10 덮는 인덱스 재검토(쓰기 비용과 함께 — D-087), 마감 작업 고정 26문장 축소(카테고리별 `(due_date, id)` 키셋), `getProjectDashboard` 의 상태별 수 이중 계산(약 1 ms — D-090), 쓰이지 않게 된 `PagePlaceholder`·`placeholder.*` 정리(D-082), 프런트 `isIsoDate` 의 0000~0999 년 앞단 거르기(D-089), 경로 세그먼트 인코딩 오류의 problem 형식(D-089), Firefox·WebKit E2E.
+3. 정리: 하네스가 잠가 둔 worktree `agent-af2896a1927177644`(P6-FIX-B1)·`agent-ac9a2b25076d19687`(P7-T03 2단계 — 커밋은 모두 main 에 있음) — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -173,6 +189,8 @@
 14. ✅ **P7-T01 2단계 추가 — 지연 목록 계획 고정**(main cherry-pick `3f74674`): `listOverdueTasks` COUNT·SELECT → 접근 범위 인덱스(모든 테넌트 지연 996행 → 범위 1,650행, "내 담당만" 은 32 → 1,650행·약 3 ms — 수용, D-087). **Queen 재실행 main clean build 1988·202 녹색**(보안 테스트 포함). T01 2단계 worktree·브랜치 정리.
 15. 🔧 **재개**(2026-11-07 17:10 — 5시간 한도로 둘 다 정지했었다): **P7-FIX-B1** 은 이어가기(미커밋 필터·처리기·테스트가 worktree 에 있음 — 녹색이 되면 바로 커밋 지시). 작업자가 찾은 같은 종류의 문제(PATCH·PUT·DELETE 폼 본문의 잘못된 퍼센트 인코딩 → Boot `FormContentFilter` 에서 500·ERROR, 비로그인 도달)를 범위에 넣음 — `spring.mvc.formcontent.filter.enabled: false`(JSON 전용 API) + 회귀 테스트(Queen 승인). **P7-T03 2단계** 는 읽기만 하고 멈춰 worktree 가 정리됨 → 같은 지시로 새 작업자(기준 `fbd22c5`). 실행 중(2): P7-FIX-B1 · P7-T03 2단계. 게이트 문서 일부 선반영(`fbd22c5` — architecture-overview·ADR-006/011/012·security-review P6-S-02), vault 적립 5건.
 16. ✅ **P7-FIX-B1**(worktree 5 커밋 → main cherry-pick `7c3b3d4..8fd0a4a` + Queen 계약 설명·README §19): P7-S-01(쿼리 해석 필터 — 400 `MALFORMED_REQUEST`, 값 없는 INFO 한 줄)·`FormContentFilter` 끔·P7-S-02·03·05(쿼리 스칼라 엄격화). 새 테스트 150, 재현 5 뒤집힘. **Queen 재실행 main clean build 2,138·210 녹색**, FE typecheck·lint 0, Queen 가드(필터 무력화) → 4 빨강. D-089, security-review P7-9(조치 결과 — MEDIUM 0, LOW 미조치 P7-S-04 → Phase 8). worktree·브랜치 정리. 남은 작업: P7-T03 2단계(실행 중) → P7-T06 게이트.
+17. ✅ **P7-T03 2단계**(worktree 2 커밋 → main cherry-pick `195b348..3cffcb9` — 2026-11-07 18:17 `/Volumes/myDisk` EPERM 으로 한 번 끊겼다가 Warp 재실행 뒤 재개): 대시보드 NFR-122 15 변형·`DashboardOracle`·실행 계획 가드·마감 작업 재측정·접근 프로젝트 수 축(기록). D-090.
+18. ✅ **P7-T06 게이트**(Queen, 18:31~18:50): 위 "Phase 7 게이트" 표 — 전 항목 통과. 문서: testing-strategy §13.8 게이트 표·V-20·V-21·클래스 이름, README·CLAUDE.md 수, implementation-plan §5F, 이 문서.
 
 ## Phase 6 진행 기록 (완료 — 카드: `implementation-plan.md` §5E)
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
@@ -241,6 +259,7 @@
 | 일시 | 명령 | 결과 |
 |---|---|---|
 | 2026-10-25 | `cd apps/api && ./gradlew build` | exit 0 — 269 테스트 통과(마이그레이션 69) |
+| 2026-11-07 | Phase 7 게이트: `cd apps/api && ./gradlew clean build` · `./gradlew perfTest` · `cd apps/web && npm run lint/typecheck/test/build` · `npm run e2e` ×2 · `npm run e2e:preview` | 모두 exit 0 — 백엔드 2138(210 스위트)·perf 19·프런트 857(70 파일)·E2E 30/30 ×2·preview 30/30(위 "Phase 7 게이트" 표) |
 | 2026-11-06 | Phase 6 게이트: `cd apps/api && ./gradlew clean build` · `./gradlew perfTest` · `cd apps/web && npm run lint/typecheck/test/build` · `npm run e2e` ×2 · `npm run e2e:preview` | 모두 exit 0 — 백엔드 1904(192 스위트)·perf 8·프런트 791(63 파일)·E2E 29/29 ×2·preview 29/29(위 "Phase 6 게이트" 표) |
 | 2026-10-25 | `cd apps/web && npm ci && npm run lint && npm run typecheck && npm run test && npm run build && npm run e2e` | 모두 exit 0 — 테스트 58, e2e 1 |
 | 2026-10-25 | `./gradlew bootRun` + `npm run dev` + curl | health UP, 프록시 401/403 problem 확인 |
@@ -256,20 +275,21 @@
 | 루트 `.env.example` 없음 | 템플릿 정본은 `deploy/env/taskflow.env.example`(D-056). 루트에도 원하면 사용자가 `cp deploy/env/taskflow.env.example .env.example` |
 | Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만, 실제 적용·테스트 정상(D-038) |
 | Java 의존성 취약점 점검이 CI 에 없음 | 무료·무계정 도구 부재. 원격 생성 후 Dependabot 또는 Gradle 잠금 + OSV-Scanner 제안 |
-| 보드 기본 정렬(우선순위 랭크)·제목 검색 성능 | 활성 Task 수 상한 없음(2,000 은 응답 상한) — Phase 7 성능 시나리오(스키마 명세 §3 Q13·Q3b, U-06) |
+| 보드 기본 정렬(우선순위 랭크)·제목 검색 성능 | ✅ 대표 규모 실측(P7-T03 — Q13 2,500 보드 p95 35 ms·Q3b 제목 검색 p95 ≤ 13 ms, D-084). 리스트 기본 정렬이 D-051 인덱스를 쓰지 않음(Q12)은 Phase 8 후보 |
 | 세션 쿠키 심기(계정 혼동) | Phase 8 보안 강화(D-012a) |
 | 깨진 multipart → 500 | Phase 6 에서 400 `MALFORMED_REQUEST`(D-049), multipart 413 vs 경로 404 순서 고정(D-052) |
 | ZIP 내부 실행 파일·운영 악성 파일 검사 | 확장자 거부 목록·이중 검사(D-050), 운영 스캐너는 ADR-008 운영 과제 |
 | 간트 UI 렌더링 방식·칸반 드래그 라이브러리 | ✅ 해소 — 자체 구현, 추가 패키지 없음(D-067, ADR-009 §3.6 Accepted) |
 | 응답 압축 없음 | 보드 1.88 MB·타임라인 2.21 MB(활성 2,000)가 비압축 전송 — Phase 8(devops·backend) |
-| 큰 보드·간트의 실제 브라우저 렌더 | jsdom 기준 2,000 카드 보드 3.1 s(카드마다 Mantine Menu) — 실제 브라우저 측정은 Phase 7/8 성능 점검, 느리면 메뉴 지연 생성 |
-| 의존성 순환 판정 문턱(32) | 깊이 33 부터 프로젝트 간선 전체 읽기(약 113 ms) — 64 로 올리면 밀집 그래프 54~69 ms(권고, 선택). 측정한 모든 경우 HTTP p95 121 ms 이하라 유지(D-072) |
+| 큰 보드·간트의 실제 브라우저 렌더 | 실제 Chromium 측정(P7-T04 — `npm run e2e:render`): 2,000 카드 보드 응답 뒤 1.28 s·긴 작업 0.92 s·메뉴 열기 216~255 ms(F-1), 간트 2,000 막대 44 ms — 보드는 Phase 8(카드마다 Mantine `Menu` → 처음 열 때 만들기, D-085) |
+| 의존성 순환 판정 문턱(32) | 유지 확정 — 대표 그래프 최대 7단계·32 초과 0·순환 거부 p95 5~6 ms(P7-T03, D-084) |
 | 개발 DB 의 e2e 잔재 계정 130건 | 2026-10-25(D-058 이전 Phase 2) 생성분 — 개발 데이터라 그대로(사용자가 원하면 정리) |
 | 사용량 한도 | Phase 5·6 동안 5시간 한도로 여러 번, 주간 한도로 한 번(2026-11-02 → 11-06) 작업자가 멈췄다 — 짧게 남은 작업자는 SendMessage 재개, 대화가 큰 작업자는 새 작업자 + 인계, 마무리만 남은 작업자는 Queen 이 이어받아 테스트·가드·커밋(P6-S-06) |
 | 첨부 고아 파일 | 커밋 직후 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료 때 남는다 — 정리는 P2(D-076·D-079) |
 | 첨부 용량·쓰기 레이트 리밋 | 개수 상한(Task 100·댓글 10)만 있고 용량·속도 상한 없음, 댓글 스팸 → 담당자 알림 폭주 — Phase 8(D-078·D-080) |
 | 댓글 목록 최악 응답 ≈ 20 MB | 대댓글 미리보기 5건으로 묶었지만 바이트 상한은 없다(최상위 100 × 6 × 약 33 KB) — Phase 8 응답 압축·상한과 함께(D-080) |
-| 운영 DB 연결 TLS·운영 로깅 정책 | Phase 8(devops — D-078·D-080) |
+| 운영 DB 연결 TLS·운영 로깅 정책 | Phase 8(devops — D-078·D-080), 로그 CR/LF 이스케이프(P7-S-01 후속 — D-086) |
+| 대시보드 접근 프로젝트 수 비용 | P7-S-04(LOW) — 범위를 앱에서 `IN` 목록으로 만들어 접근 프로젝트 수에 선형(1만 개 my-tasks p95 ~240 ms, 43만 개 `max_allowed_packet` 초과 500), 같은 워크스페이스 일반 구성원도 `ACCESSIBLE` 조각 때문에 느려짐 — Phase 8(범위를 SQL 로·프로젝트 생성 레이트 리밋·워크스페이스당 상한, D-086·D-090) |
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit
