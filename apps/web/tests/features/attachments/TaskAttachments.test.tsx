@@ -71,6 +71,45 @@ function sized(name: string, size: number, type = 'application/zip'): File {
 
 const MB = 1024 * 1024;
 
+/**
+ * Looks like a PDF, is a ZIP: Hangul fillers (U+3164 — letters drawn as blank space) push the real extension to the
+ * end. Only the whole name and the type the server detected from the bytes keep it from passing for a PDF
+ * (security-review P6-3 observation 5).
+ */
+const SPOOF_NAME = `a.pdf${'\u3164'.repeat(3)}.zip`;
+
+/** The elements from the name up to its row or list item that would cut it off (CSS, Mantine `truncate`/`lineClamp`). */
+function clipping(name: HTMLElement, container: HTMLElement): string[] {
+  const found: string[] = [];
+  for (let element: HTMLElement | null = name; element; element = element.parentElement) {
+    const style = getComputedStyle(element);
+    if (
+      style.textOverflow === 'ellipsis' ||
+      style.overflow === 'hidden' ||
+      style.overflowX === 'hidden' ||
+      style.whiteSpace === 'nowrap' ||
+      element.hasAttribute('data-truncate') ||
+      element.hasAttribute('data-line-clamp')
+    ) {
+      found.push(element.tagName.toLowerCase());
+    }
+    if (element === container) {
+      break;
+    }
+  }
+  return found;
+}
+
+/** The download link shows every character of the name, the real extension last — wrapped if need be, never clipped. */
+function expectWholeName(container: HTMLElement): HTMLElement {
+  const link = within(container).getByRole('link', { name: SPOOF_NAME });
+  expect(link.textContent).toBe(SPOOF_NAME);
+  expect(link.textContent).not.toContain('…');
+  expect(link).toHaveAttribute('download', SPOOF_NAME);
+  expect(clipping(within(link).getByText(SPOOF_NAME), container)).toEqual([]);
+  return link;
+}
+
 describe('task attachments (SCR-15, FR-221~229)', () => {
   beforeEach(async () => {
     await changeLanguage('ko');
@@ -359,5 +398,52 @@ describe('task attachments (SCR-15, FR-221~229)', () => {
     const own = await screen.findByRole('article', { name: /^홍길동 님의 댓글/ });
     expect(within(own).queryByRole('button', { name: '이 댓글에 파일 첨부' })).not.toBeInTheDocument();
     expect(own).toHaveTextContent('댓글 하나의 첨부는 최대 10개입니다.');
+  });
+});
+
+describe('file names next to the detected type (security-review P6-3 observation 5)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  it('shows the whole name in the task\'s table, with the server-detected type in the same row', async () => {
+    const zip = attachment({ fileName: SPOOF_NAME, contentType: 'application/zip', previewable: false });
+    await openTask({ attachments: [zip] });
+
+    const table = await within(section()).findByRole('table');
+    const columns = within(table)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent);
+    const [row, ...others] = within(table).getAllByRole('row').slice(1);
+    if (!row) throw new Error('no row');
+    expect(others).toHaveLength(0);
+    const name = within(row).getByRole('rowheader');
+    expectWholeName(name);
+    const type = [name, ...within(row).getAllByRole('cell')][columns.indexOf('형식')];
+    expect(type?.textContent).toBe('ZIP 압축 파일');
+    expect(type).toBeVisible();
+    expect(within(row).queryByText(/PDF/)).not.toBeInTheDocument();
+  });
+
+  it('shows the whole name under a comment, with the server-detected type right after it', async () => {
+    const note = comment({ author: ME, body: '자료 첨부' });
+    const zip = attachment({
+      fileName: SPOOF_NAME,
+      contentType: 'application/zip',
+      previewable: false,
+      commentId: note.id,
+    });
+    await openTask({ comments: [note], attachments: [zip] });
+
+    const panel = screen.getByRole('tabpanel', { name: '댓글' });
+    const files = await within(panel).findByRole('list', { name: '이 댓글의 첨부 파일' });
+    const [item, ...others] = within(files).getAllByRole('listitem');
+    if (!item) throw new Error('no file');
+    expect(others).toHaveLength(0);
+    const link = expectWholeName(item);
+    const facts = within(item).getByText('150 KB · ZIP 압축 파일');
+    expect(facts).toBeVisible();
+    expect(link.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(item).queryByText(/PDF/)).not.toBeInTheDocument();
   });
 });
