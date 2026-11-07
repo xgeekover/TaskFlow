@@ -13,10 +13,6 @@
     "accountSettings": "Account & language settings",
     "signOut": "Sign out"
   },
-  "placeholder": {
-    "status": "Coming soon (Phase {{phase}})",
-    "description": "This screen is not implemented yet. It is planned for Phase {{phase}}."
-  },
   "actions": {
     "save": "Save",
     "cancel": "Cancel",
