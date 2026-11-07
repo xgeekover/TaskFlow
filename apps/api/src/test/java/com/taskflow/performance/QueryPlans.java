@@ -30,6 +30,15 @@ final class QueryPlans {
 
     private static final Pattern TASK_ALIAS = Pattern.compile(
             "(?i)\\b(?:FROM|JOIN)\\s+tasks(?:\\s+FORCE\\s+INDEX\\s*\\([^)]*\\))?(?:\\s+(?:AS\\s+)?(?!ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b)(\\w+))?");
+    private static final Pattern FORCED_TASK_INDEX = Pattern.compile(
+            "(?i)\\b(?:FROM|JOIN)\\s+tasks(?:\\s+(?:AS\\s+)?(?!FORCE\\b|USE\\b|IGNORE\\b|ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b"
+                    + "|STRAIGHT_JOIN\\b)(\\w+))?\\s+FORCE\\s+INDEX\\s*\\(\\s*(\\w+)\\s*\\)");
+
+    /**
+     * {@code tasks} 를 테넌트 범위 없이 읽는 인덱스 — 앞 열이 프로젝트·담당자가 아니라 범위가 곧 <b>모든 테넌트</b>의 같은 상태·날짜다(마감
+     * 작업의 후보 인덱스 — 그 작업에는 맞고, 사람이 보는 목록·집계가 이것으로 읽으면 비용이 서비스 전체에 비례한다, D-087).
+     */
+    static final String GLOBAL_TASK_INDEX = "ix_tasks__archived_at_status_category_due_date";
 
     private final String database;
 
@@ -116,6 +125,39 @@ final class QueryPlans {
         return sql.substring(0, matcher.end()) + " " + hint + sql.substring(matcher.end());
     }
 
+    /**
+     * 앱이 이미 넣은 {@code hint} 를 뺀 변형 — "고정 전" 계획(옵티마이저가 통계로 고른 것)을 같은 값으로 다시 보기 위해(D-087 의 고정이
+     * 실제로 무엇을 막는지). 힌트가 없으면 앱 SQL 이 바뀐 것이다.
+     */
+    static String withoutHint(String sql, String hint) {
+        Matcher matcher = Pattern.compile("\\s+" + Pattern.quote(hint)).matcher(sql);
+        if (!matcher.find()) {
+            throw new IllegalStateException("힌트 '" + hint + "' 가 없다 — 앱의 SQL 이 바뀌었다: " + abbreviate(sql, 300));
+        }
+        return sql.substring(0, matcher.start()) + sql.substring(matcher.end());
+    }
+
+    /** 앱이 넣은 {@code hint} 를 {@code replacement} 로 바꾼 변형(다른 인덱스 후보를 같은 문장으로 비교). */
+    static String replaceHint(String sql, String hint, String replacement) {
+        if (!sql.contains(hint)) {
+            throw new IllegalStateException("힌트 '" + hint + "' 가 없다 — 앱의 SQL 이 바뀌었다: " + abbreviate(sql, 300));
+        }
+        return sql.replace(hint, replacement);
+    }
+
+    /**
+     * SQL 의 {@code tasks} 인덱스 고정 — 별칭(없으면 {@code tasks}) → 고정한 인덱스 이름. MariaDB 문법은 {@code tasks t FORCE INDEX (…)}
+     * (별칭 다음 힌트)다.
+     */
+    static Map<String, String> forcedTaskIndexes(String sql) {
+        Map<String, String> forced = new LinkedHashMap<>();
+        Matcher matcher = FORCED_TASK_INDEX.matcher(sql);
+        while (matcher.find()) {
+            forced.put(matcher.group(1) == null ? "tasks" : matcher.group(1), matcher.group(2));
+        }
+        return forced;
+    }
+
     private static String value(ResultSet rs, Map<String, Integer> columns, String name) throws SQLException {
         Integer index = columns.get(name);
         if (index == null) {
@@ -182,6 +224,28 @@ final class QueryPlans {
         List<PlanRow> largeFullScans() {
             return rows.stream().filter(row -> ("ALL".equals(row.type()) || "index".equals(row.type()))
                     && number(row.rows()) > 1_000).toList();
+        }
+
+        /** {@code tasks} 를 전역 인덱스({@link #GLOBAL_TASK_INDEX})로 읽는 줄 — 모든 테넌트의 범위. */
+        List<PlanRow> globalTaskRanges() {
+            return rows.stream().filter(row -> taskAliases.contains(row.table()) && GLOBAL_TASK_INDEX.equals(row.key()))
+                    .toList();
+        }
+
+        /** 고정한 인덱스마다 "별칭 고정 → 실제 key" — 계획의 그 별칭 줄이 고정한 인덱스를 쓰면 ✓. */
+        List<String> forcedTaskIndexUse() {
+            List<String> uses = new ArrayList<>();
+            forcedTaskIndexes(sql).forEach((alias, index) -> {
+                List<String> keys = rows.stream().filter(row -> row.table().equals(alias)).map(PlanRow::key).toList();
+                boolean used = !keys.isEmpty() && keys.stream().allMatch(index::equals);
+                uses.add(alias + " " + index + (used ? " ✓" : " ✗ 실제 " + (keys.isEmpty() ? "(줄 없음)" : keys)));
+            });
+            return uses;
+        }
+
+        /** 고정한 인덱스를 계획이 쓰지 않은 것(D-087 의 고정이 무너졌다). */
+        List<String> forcedTaskIndexMismatches() {
+            return forcedTaskIndexUse().stream().filter(use -> use.contains("✗")).toList();
         }
 
         boolean filesort() {
