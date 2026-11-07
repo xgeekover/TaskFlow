@@ -174,7 +174,9 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
      * 판정 순서(D-086 — "쿼리 해석 실패가 인증·CSRF 판정보다 먼저"): 쿠키 없는 요청의 해석할 수 없는 쿼리는 공개 경로(health·info·CSRF 토큰·
      * 로그인·가입·로그아웃·재설정 요청), 보호된 경로(401 앞), CSRF 가 필요한 쓰기(403 앞), 없는 API 경로·{@code /api} 밖 경로(핸들러 선택·
      * {@code denyAll} 앞), 남의 업로드(multipart 본문 해석 앞)에서 모두 같은 400 이고 <b>쿠키를 하나도 심지 않는다</b>(세션·CSRF 토큰을 만들기
-     * 전 — 보안 체인을 지나지 않았다). 대조: 해석할 수 있는 쿼리면 각 단계가 평소대로 200·401·403 이고 보안 체인이 CSRF 쿠키를 심는다.
+     * 전 — 보안 체인을 지나지 않았다). 인코딩은 올바르지만 컨테이너의 파라미터 수 상한을 넘는 쿼리도 같다(필터가 컨테이너 해석을 강제한다 —
+     * 핸들러 단계의 같은 400 에 맡기면 401·403 이 먼저가 된다). 대조: 해석할 수 있는 쿼리면 각 단계가 평소대로 200·401·403 이고 보안 체인이
+     * CSRF 쿠키를 심는다.
      */
     @Test
     void undecodableQueriesAreRejectedBeforeTheSessionCsrfAuthenticationAndHandlerSelection() {
@@ -196,6 +198,10 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
         rejected.put("남의 업로드(multipart)", raw("POST", AttachmentApi.taskAttachmentsPath(task) + "?x=%FF",
                 Map.of("Content-Type", "multipart/form-data; boundary=" + RealHttpBrowser.BOUNDARY),
                 RealHttpBrowser.concat(filePartHead("p7mq.txt"), utf8("p7mq"), closing())));
+        // 파라미터 수 상한(1,000) 초과 — 인코딩은 올바르지만 컨테이너가 해석하지 못한다: 필터가 컨테이너 해석을 강제하므로 401·403 보다 먼저
+        String overLimit = "a&".repeat(1000) + "a";
+        rejected.put("파라미터 1,001개(보호된 GET)", raw("GET", MY_TASKS + "?" + overLimit, Map.of(), null));
+        rejected.put("파라미터 1,001개(CSRF 없는 로그인)", raw("POST", "/api/v1/auth/login?" + overLimit, json, login));
         SoftAssertions softly = new SoftAssertions();
         rejected.forEach((label, response) -> {
             softly.assertThat(response.status()).as(label).isEqualTo(400);
@@ -218,6 +224,8 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
                 .startsWith(Client.CSRF_COOKIE + "=");
         softly.assertThat(raw("GET", "/api/v1/no-such-thing?x=1", Map.of(), null).status()).as("대조 — 없는 API 경로")
                 .isEqualTo(401);
+        softly.assertThat(raw("GET", MY_TASKS + "?" + "a&".repeat(999) + "a", Map.of(), null).status())
+                .as("대조 — 파라미터 1,000개(상한 안)면 보호된 GET 은 401").isEqualTo(401);
         softly.assertAll();
     }
 
