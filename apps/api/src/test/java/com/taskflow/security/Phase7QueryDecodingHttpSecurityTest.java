@@ -19,7 +19,6 @@ import com.taskflow.support.api.TestApi.RegisteredUser;
 import com.taskflow.support.web.TestSupportController;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,10 +45,12 @@ import org.springframework.test.web.servlet.MockMvc;
  * 컨테이너에서만 한다(테스트 전략 E-10). 컨텍스트는 다른 실제 HTTP 보안 테스트와 같은 구성(RANDOM_PORT + test-support 프로필)이라
  * 공유되고, 로그인은 MockMvc 세션을 옮겨 쓴다({@link RealHttpBrowser} — 127.0.0.1 레이트 리밋을 쓰지 않는다).
  *
- * <p><b>P7-S-01 재현은 현재 동작을 단언한 녹색</b>이다(고치는 작업자가 뒤집는다): 잘못된 UTF-8 퍼센트 인코딩(짝 없는 서로게이트의 CESU 꼴
- * {@code %ED%A0%80} 포함)이 쿼리 어디에든(값·이름) 있으면 Tomcat 11 이 파라미터를 처음 읽을 때 {@code InvalidParameterException} 을 던지고
- * 앱이 그것을 처리하지 못해 <b>500</b> 이 되며, ERROR 로그에 스택과 함께 <b>손상된 값</b>이 남는다(값의 CR/LF 로 로그 줄을 위조할 수 있다).
- * 비로그인도 닿는다({@code /actuator/health}, CSRF 토큰을 받은 로그인·가입).
+ * <p><b>P7-S-01 은 고쳐졌다</b>(D-086, P7-FIX-B1 — 처음의 재현 두 개를 회귀로 뒤집었다): 잘못된 UTF-8 퍼센트 인코딩(짝 없는 서로게이트의
+ * CESU 꼴 {@code %ED%A0%80} 포함)이 쿼리 어디에든(값·이름) 있으면 Tomcat 11 이 파라미터를 처음 읽을 때 {@code InvalidParameterException} 을
+ * 던져 <b>500</b> 이 됐고 ERROR 로그에 스택과 <b>손상된 값</b>이 남았다(값의 CR/LF 로 로그 줄 위조, 비로그인 도달). 이제 보안 체인 앞의 필터
+ * ({@code shared.presentation.web.QueryDecodingFilter})가 쿼리 해석을 강제해 어느 경로든 인증·CSRF 판정보다 먼저 400
+ * {@code MALFORMED_REQUEST} 이고, 로그는 값 없는 INFO 한 줄이다. 넓은 회귀(인코딩 종류·위치·경로·컨테이너 규칙)는
+ * {@code MalformedQueryHttpSecurityTest}.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(TestSupportController.PROFILE)
@@ -59,6 +60,8 @@ class Phase7QueryDecodingHttpSecurityTest extends IntegrationTest {
 
     private static final String PROJECTS = "/api/v1/projects";
     private static final String UNHANDLED = "Unhandled exception on ";
+    /** 거부의 로그 한 줄(GlobalExceptionHandler — INFO, 값 없음). */
+    private static final String REJECTED = "Rejected a request whose parameters cannot be decoded: ";
 
     @LocalServerPort
     int port;
@@ -92,14 +95,16 @@ class Phase7QueryDecodingHttpSecurityTest extends IntegrationTest {
     // ── P7-S-01 — 쿼리 디코딩 실패 ─────────────────────────────────────────────────────────
 
     /**
-     * <b>P7-S-01 재현(현재 동작 — 고치면 400 으로 뒤집는다)</b>: 로그인한 사용자의 대시보드·목록 요청에서 쿼리 값·이름의 잘못된 UTF-8
-     * ({@code %ED%A0%80} — 짝 없는 서로게이트 U+D800 의 CESU 꼴, {@code %ED%B0%80}, {@code %FF}, {@code %C0%AF}(초과 길이), {@code %E2%82}
-     * (끊김), {@code %D8%00})은 500 {@code INTERNAL_ERROR} 이고, 요청마다 ERROR 로그 "Unhandled exception on …" 한 건 + Tomcat
-     * {@code InvalidParameterException} 스택(값 포함)이 남는다. 응답 본문은 고정 문장뿐이다(내부 정보 없음). 쓰기 요청은 아무것도 만들지
-     * 않는다(인자 해석에서 실패). 대조: 올바른 UTF-8(이모지)은 평소처럼 400·200.
+     * <b>P7-S-01 회귀 — 고친 동작(D-086, P7-FIX-B1)</b>: 처음에는 "로그인한 사용자의 쿼리 값·이름에 잘못된 UTF-8 이 있으면 500
+     * {@code INTERNAL_ERROR} + 요청마다 ERROR 로그와 Tomcat {@code InvalidParameterException} 스택(값 포함)"을 고정한 재현이었다(옛 이름
+     * {@code p7s01MalformedPercentEncodingAnywhereInTheQueryAnswers500AndLogsTheValue}). 이제 같은 요청 — {@code %ED%A0%80}(짝 없는
+     * 서로게이트 U+D800 의 CESU 꼴)·{@code %ED%B0%80}·{@code %FF}·{@code %C0%AF}(초과 길이)·{@code %E2%82}(끊김)·{@code %D8%00}, 값·이름
+     * 어디든, 대시보드·목록·프로젝트 대시보드 — 이 모두 400 {@code MALFORMED_REQUEST} problem 이다: 고정 문장, {@code fieldErrors} 없음,
+     * {@code instance} = 쿼리를 뺀 경로, {@code traceId} = 응답 헤더. ERROR·스택·Tomcat 예외·값이 로그에 없고 요청마다 값 없는 INFO 한 줄이다.
+     * 쓰기 요청은 400 이고 아무것도 만들지 않는다. 대조: 올바른 UTF-8(이모지)은 평소처럼 400 {@code VALIDATION_FAILED}·200.
      */
     @Test
-    void p7s01MalformedPercentEncodingAnywhereInTheQueryAnswers500AndLogsTheValue(CapturedOutput output) {
+    void p7s01MalformedPercentEncodingAnywhereInTheQueryIs400WithoutAnErrorLogOrTheValue(CapturedOutput output) {
         RealHttpBrowser browser = RealHttpBrowser.sameSessionAs(port, member.browser());
         SoftAssertions softly = new SoftAssertions();
         List<String> targets = List.of(MY_TASKS + "?sort=%ED%A0%80", MY_TASKS + "?statusCategory=%ED%B0%80",
@@ -107,67 +112,86 @@ class Phase7QueryDecodingHttpSecurityTest extends IntegrationTest {
                 OVERVIEW + "?%ED%A0%80=1", PROJECTS + "?q=a%D8%00b", TaskApi.tasksPath(project) + "?q=%ED%A0%80",
                 projectDashboardPath(project) + "?x=%FF");
         int unhandledBefore = count(output, UNHANDLED);
+        int rejectedBefore = count(output, REJECTED);
         for (String target : targets) {
             RealHttpBrowser.Response response = browser.get(target);
-            softly.assertThat(response.status()).as("%s — 지금은 500", target).isEqualTo(500);
-            softly.assertThat(response.code()).as(target).isEqualTo("INTERNAL_ERROR");
+            softly.assertThat(response.status()).as(target).isEqualTo(400);
+            softly.assertThat(response.code()).as(target).isEqualTo("MALFORMED_REQUEST");
             assertFixedProblem(softly, target, response);
+            if (response.isProblem()) {
+                softly.assertThat(response.<List<Object>>json("$.fieldErrors")).as(target).isEmpty();
+                softly.assertThat(response.<String>json("$.instance")).as("%s — 쿼리를 뺀 경로", target)
+                        .isEqualTo(target.substring(0, target.indexOf('?')));
+                softly.assertThat(response.<String>json("$.traceId")).as(target).isEqualTo(response.first("X-Trace-Id"));
+            }
         }
-        softly.assertThat(count(output, UNHANDLED) - unhandledBefore).as("요청마다 ERROR 한 건").isEqualTo(targets.size());
-        softly.assertThat(output.getAll()).as("Tomcat 의 디코딩 실패가 그대로 로그에(값 포함)")
-                .contains("InvalidParameterException: Character decoding failed. Parameter [sort] with value");
+        softly.assertThat(count(output, UNHANDLED) - unhandledBefore).as("ERROR 없음").isZero();
+        softly.assertThat(count(output, REJECTED) - rejectedBefore).as("요청마다 값 없는 INFO 한 줄")
+                .isEqualTo(targets.size());
+        softly.assertThat(output.getAll()).as("Tomcat 의 디코딩 실패·값이 로그에 없다")
+                .doesNotContain("InvalidParameterException").doesNotContain("Character decoding failed");
 
         long workspacesBefore = workspaces(member.id());
         RealHttpBrowser.Response write = browser.send("POST", "/api/v1/workspaces?x=%FF",
                 Map.of("Content-Type", "application/json"),
                 "{\"name\":\"p7dec 만들어지면 안 됨\"}".getBytes(StandardCharsets.UTF_8), true);
-        softly.assertThat(write.status()).as("쓰기 + 디코딩 실패 — 지금은 500").isEqualTo(500);
+        softly.assertThat(write.status()).as("쓰기 + 디코딩 실패").isEqualTo(400);
+        softly.assertThat(write.code()).isEqualTo("MALFORMED_REQUEST");
         softly.assertThat(workspaces(member.id())).as("쓰기는 일어나지 않는다").isEqualTo(workspacesBefore);
 
-        softly.assertThat(browser.get(MY_TASKS + "?sort=%F0%9F%98%80").status()).as("대조 — 올바른 UTF-8 은 400")
-                .isEqualTo(400);
+        RealHttpBrowser.Response emojiSort = browser.get(MY_TASKS + "?sort=%F0%9F%98%80");
+        softly.assertThat(emojiSort.status()).as("대조 — 올바른 UTF-8 은 앱의 400").isEqualTo(400);
+        softly.assertThat(emojiSort.code()).isEqualTo("VALIDATION_FAILED");
         softly.assertThat(browser.get(OVERVIEW + "?%F0%9F%98%80=1").status()).as("대조 — 모르는 이름은 무시").isEqualTo(200);
         softly.assertAll();
     }
 
     /**
-     * <b>P7-S-01 재현 — 비로그인 도달과 로그 위조(현재 동작)</b>: 공개 경로 {@code GET /actuator/health} 와, 누구나 받는 CSRF 토큰을 붙인
-     * {@code POST /api/v1/auth/login}·{@code /auth/register} 에 {@code ?x=%FF} 를 붙이면 500 + ERROR 로그(스택 포함 — 요청 하나에 로그 수십
-     * 줄)다. 값에 {@code %0A} 를 넣으면 공격자가 고른 글자가 <b>새 로그 줄의 처음부터</b> 찍힌다(CWE-117 — 위조한 줄이 진짜 로그처럼 보인다).
-     * 처리기({@code GlobalExceptionHandler.handleUnexpected})는 "쿼리 문자열에는 토큰이 실릴 수 있어 경로만 남긴다"고 의도했지만 예외
-     * 메시지가 값을 싣는다. 대조: 보호된 GET 은 인증(401)이, CSRF 토큰 없는 POST 는 CSRF(403)가 먼저라 파라미터를 읽지 않는다.
+     * <b>P7-S-01 회귀 — 비로그인 도달·로그 위조(고친 동작 — D-086, P7-FIX-B1)</b>: 처음에는 "공개 {@code GET /actuator/health} 와 CSRF 토큰을
+     * 붙인 {@code POST /api/v1/auth/login} 의 {@code ?x=%FF} 가 500 + ERROR(스택)이고, 값의 {@code %0A} 뒤 글자가 새 로그 줄의 처음부터
+     * 찍힌다(CWE-117)"를 고정한 재현이었다(옛 이름 {@code p7s01AnonymousRequestsReachTheSame500AndCanForgeLogLines}). 이제 쿼리 해석이
+     * 인증·CSRF 판정보다 먼저라 비로그인 health·로그인(CSRF 토큰 유무 무관)·보호된 GET 이 모두 같은 400 {@code MALFORMED_REQUEST} 다 —
+     * 옛 대조군의 401(보호된 GET)·403(CSRF 토큰 없는 POST)도 이제 400 이 먼저다(존재·권한 정보 없음). 로그에는 고정 문장 한 줄뿐이라
+     * 위조한 글자가 출력 어디에도 없다. 대조: 해석할 수 있는 쿼리면 평소대로 200·401·403.
      */
     @Test
-    void p7s01AnonymousRequestsReachTheSame500AndCanForgeLogLines(CapturedOutput output) {
+    void p7s01AnonymousRequestsGet400BeforeAuthenticationAndCsrfAndCannotForgeLogLines(CapturedOutput output) {
         RealHttpBrowser anonymous = RealHttpBrowser.anonymous(port);
         SoftAssertions softly = new SoftAssertions();
         int unhandledBefore = count(output, UNHANDLED);
         RealHttpBrowser.Response health = anonymous.get("/actuator/health?x=%FF");
-        softly.assertThat(health.status()).as("익명 health — 지금은 500").isEqualTo(500);
+        softly.assertThat(health.status()).as("익명 health").isEqualTo(400);
+        softly.assertThat(health.code()).isEqualTo("MALFORMED_REQUEST");
         assertFixedProblem(softly, "health", health);
         byte[] login = "{\"email\":\"p7dec-nobody@example.com\",\"password\":\"Passw0rd!nobody\"}"
                 .getBytes(StandardCharsets.UTF_8);
         RealHttpBrowser.Response loginResponse = anonymous.send("POST", "/api/v1/auth/login?x=%FF",
                 Map.of("Content-Type", "application/json"), login, true);
-        softly.assertThat(loginResponse.status()).as("익명 로그인(CSRF 토큰 있음) — 지금은 500").isEqualTo(500);
-        softly.assertThat(count(output, UNHANDLED) - unhandledBefore).as("익명 요청도 ERROR 를 남긴다").isEqualTo(2);
+        softly.assertThat(loginResponse.status()).as("익명 로그인(CSRF 토큰 있음)").isEqualTo(400);
+        softly.assertThat(loginResponse.code()).isEqualTo("MALFORMED_REQUEST");
 
-        softly.assertThat(anonymous.get(OVERVIEW + "?workspaceId=%FF").status()).as("대조 — 보호된 GET 은 401 이 먼저")
-                .isEqualTo(401);
-        softly.assertThat(anonymous.send("POST", "/api/v1/auth/login?x=%FF", Map.of("Content-Type", "application/json"),
-                login, false).status()).as("대조 — CSRF 토큰 없는 POST 는 403 이 먼저").isEqualTo(403);
+        RealHttpBrowser.Response protectedGet = anonymous.get(OVERVIEW + "?workspaceId=%FF");
+        softly.assertThat(protectedGet.status()).as("보호된 GET — 인증(401)보다 먼저").isEqualTo(400);
+        softly.assertThat(protectedGet.code()).isEqualTo("MALFORMED_REQUEST");
+        RealHttpBrowser.Response noCsrf = anonymous.send("POST", "/api/v1/auth/login?x=%FF",
+                Map.of("Content-Type", "application/json"), login, false);
+        softly.assertThat(noCsrf.status()).as("CSRF 토큰 없는 POST — CSRF(403)보다 먼저").isEqualTo(400);
+        softly.assertThat(noCsrf.code()).isEqualTo("MALFORMED_REQUEST");
 
         String forged = "P7S01-FORGED " + UUID.randomUUID().toString().substring(0, 8);
-        anonymous.get("/actuator/health?x=%FF%0A2026-01-01T00:00:00.000%2B09:00%20%20INFO%201%20---%20%5Btaskflow-api%5D%20"
-                + forged.replace(" ", "%20"));
-        List<String> forgedLines = new ArrayList<>();
-        for (String line : output.getAll().split("\n")) {
-            if (line.contains(forged)) {
-                forgedLines.add(line);
-            }
-        }
-        softly.assertThat(forgedLines).as("위조한 글자가 새 로그 줄의 처음부터 — 지금 동작").isNotEmpty()
-                .allMatch(line -> line.startsWith("2026-01-01T00:00:00.000+09:00  INFO 1 --- [taskflow-api] " + forged));
+        RealHttpBrowser.Response forging = anonymous.get("/actuator/health?x=%FF%0A2026-01-01T00:00:00.000%2B09:00%20%20INFO"
+                + "%201%20---%20%5Btaskflow-api%5D%20" + forged.replace(" ", "%20"));
+        softly.assertThat(forging.status()).isEqualTo(400);
+        softly.assertThat(output.getAll()).as("위조한 글자가 로그 어디에도 없다").doesNotContain(forged)
+                .doesNotContain("P7S01-FORGED");
+        softly.assertThat(count(output, UNHANDLED) - unhandledBefore).as("익명 요청도 ERROR 를 남기지 않는다").isZero();
+
+        softly.assertThat(anonymous.get("/actuator/health?x=1").status()).as("대조 — 해석할 수 있으면 health 200")
+                .isEqualTo(200);
+        softly.assertThat(anonymous.get(OVERVIEW + "?workspaceId=" + UUID.randomUUID()).status())
+                .as("대조 — 보호된 GET 은 401").isEqualTo(401);
+        softly.assertThat(anonymous.send("POST", "/api/v1/auth/login?x=1", Map.of("Content-Type", "application/json"),
+                login, false).status()).as("대조 — CSRF 토큰 없는 POST 는 403").isEqualTo(403);
         softly.assertAll();
     }
 

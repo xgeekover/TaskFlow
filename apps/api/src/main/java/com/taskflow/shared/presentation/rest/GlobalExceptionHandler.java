@@ -3,6 +3,8 @@ package com.taskflow.shared.presentation.rest;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.RateLimitExceededException;
+import com.taskflow.shared.presentation.web.MalformedQueryException;
+import com.taskflow.shared.presentation.web.QueryDecodingFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.slf4j.Logger;
@@ -32,6 +34,9 @@ import org.springframework.web.util.WebUtils;
  *   <li>동시 수정 경쟁이 DB 오류로 올라온 것(MariaDB 1020 → {@link OptimisticLockingFailureException}): 409
  *       VERSION_CONFLICT (D-042 방어).</li>
  *   <li>깨진 multipart({@link MultipartException}): 400 MALFORMED_REQUEST, 크기 초과는 413 PAYLOAD_TOO_LARGE (D-049·D-073).</li>
+ *   <li>해석할 수 없는 쿼리({@link MalformedQueryException} — 보안 체인 앞의 {@link QueryDecodingFilter} 가 넘긴다)와 그 밖에서 늦게 난
+ *       컨테이너의 파라미터 해석 실패(Tomcat {@code InvalidParameterException}): 400 MALFORMED_REQUEST, 로그는 값 없는 INFO 한 줄
+ *       (D-086 P7-S-01).</li>
  *   <li>그 밖의 예외: 500 INTERNAL_ERROR. 예외 메시지·스택·SQL 은 응답에 넣지 않고 서버 로그에만 남긴다(traceId 포함).</li>
  * </ul>
  * {@code detail} 은 코드별 고정 문장이거나 {@link DomainException} 이 클라이언트용으로 준 문장뿐이다.
@@ -40,6 +45,9 @@ import org.springframework.web.util.WebUtils;
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    static final String TOMCAT_INVALID_PARAMETER = "org.apache.tomcat.util.http.InvalidParameterException";
+    private static final int MAX_CAUSE_DEPTH = 8;
 
     @ExceptionHandler(DomainException.class)
     ResponseEntity<Object> handleDomainException(DomainException ex, HttpServletRequest request) {
@@ -102,12 +110,51 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return Problems.response(ErrorCode.MALFORMED_REQUEST, request);
     }
 
+    /**
+     * 쿼리 문자열을 해석할 수 없음 → 400 MALFORMED_REQUEST (D-086 P7-S-01). 보안 체인 앞의 {@link QueryDecodingFilter} 가 판정해 넘긴다 —
+     * 인증·CSRF 판정보다 먼저다.
+     */
+    @ExceptionHandler(MalformedQueryException.class)
+    ResponseEntity<Object> handleMalformedQuery(MalformedQueryException ex, HttpServletRequest request) {
+        return undecodableParameters(request);
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> handleUnexpected(Exception ex, HttpServletRequest request) {
+        if (isContainerParameterFailure(ex)) {
+            // 필터가 강제하지 않는 경로(폼·multipart 요청의 본문 파라미터·파라미터 수 상한)에서 늦게 난 컨테이너 해석 실패 — 500 이 아니다.
+            return undecodableParameters(request);
+        }
         // 쿼리 문자열에는 토큰이 실릴 수 있어 경로만 남긴다.
         log.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), ex);
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, ex);
         return Problems.response(ErrorCode.INTERNAL_ERROR, request);
+    }
+
+    /**
+     * 파라미터를 해석할 수 없는 요청의 400 MALFORMED_REQUEST. 로그는 고정 문장 한 줄(INFO) — 이름·값·예외 메시지·스택을 남기지 않는다:
+     * 요청자가 보낸 글자라 CR/LF 로 로그 줄을 위조할 수 있고, 컨테이너 예외의 메시지는 손상된 값을 싣는다(P7-S-01). 메서드·경로(쿼리
+     * 제외)는 컨테이너가 이미 검사한 글자다(요청 줄의 제어 문자·ASCII 밖 바이트는 앱 전에 거부된다).
+     */
+    private static ResponseEntity<Object> undecodableParameters(HttpServletRequest request) {
+        log.info("Rejected a request whose parameters cannot be decoded: {} {}", request.getMethod(),
+                request.getRequestURI());
+        return Problems.response(ErrorCode.MALFORMED_REQUEST, request);
+    }
+
+    /**
+     * Tomcat 의 파라미터 해석 실패({@code org.apache.tomcat.util.http.InvalidParameterException} — {@code IllegalStateException} 의 하위
+     * 형식)인가. 클래스 이름으로 본다 — Tomcat 에 컴파일 의존하지 않는다. 원인 사슬을 몇 단계까지 본다(감싼 예외).
+     */
+    static boolean isContainerParameterFailure(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (TOMCAT_INVALID_PARAMETER.equals(current.getClass().getName())) {
+                return true;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return false;
     }
 
     @Override
