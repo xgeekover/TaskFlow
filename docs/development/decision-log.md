@@ -286,6 +286,14 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-087 · Phase 7 백엔드 2단계(P7-T01) 중 확정한 것 — 마감 작업 키셋·계획 고정·V10 보류 · Accepted · 2026-11-07
+- **P6-S-02 조치**: 마감 작업 후보는 (상태 카테고리, 마감일) 쌍마다 `status_category = ? AND due_date = ? AND id > ? ORDER BY id LIMIT 500` 키셋으로 읽는다(2 카테고리 × 창 13일 = 26쌍 — 보조 인덱스 순서 그대로, 정렬 없음). 쌍 순회와 청크 채우기는 task(`TaskNotificationQueries` 의 `DueCursor`·`DueCandidateChunk` — notification 은 `StatusCategory` 를 모른다, AR-07), `DueReminderService` 는 자리를 넘기고 자리가 나아가지 않으면 예외로 멈춘다(진행 가드). 조인은 `STRAIGHT_JOIN` + `p`·`u` `FORCE INDEX (PRIMARY)` — 작은 `users` 표에서 BNL 로 뒤집혀 키셋 순서가 깨지던 것(청크당 41 ms → 0.4 ms). 만드는 알림 집합은 같다(기존 테스트 + `DueReminderChunkingIntegrationTest` 6·`TaskNotificationDueChunksTest` 4). Queen 재실행 main `678b22a` clean build 1988·202 묶음 녹색, Queen 가드(`id > ?` 빼기) → 7 빨강.
+- **비용**: 후보 40,000 의 첫 실행 3,065 → 1,236 ms(O(N²/500) → O(N)). 대신 읽기 문장이 쌍 수만큼 고정으로 든다(빈 창 26문장, 대표 규모 9 → 34문장·1회 83 → 178 ms — 왕복 25회, 서버 읽기 시간 합은 같다). 15분 주기 작업이라 수용(교차점 N ≈ 10k). 카테고리별 `(due_date, id)` 키셋(문장 ≈ 청크 + 2)은 Phase 8 후보. 실행 도중 Task 가 다른 쌍으로 옮겨 가면 이번 실행에서 빠지거나 두 마감일 모두 알림이 생길 수 있다 — 실행 사이에 마감일을 바꾼 것과 같은 결과라 수용.
+- **판정식 한 곳**: `OPEN_CATEGORY`·`OVERDUE_CONDITION`·`DUE_SOON_CONDITION` 조각으로 `COUNT_COLUMNS` 와 대시보드 목록 조건을 조립한다(D-083 의 두 벌 해소 — 조각은 `AND` 로만 잇는다).
+- **계획 고정**(D-069·D-071 — 통계에 기대지 않는다, 대표 규모 실측): `countsByProject`·`countsByAssignee` → `FORCE INDEX (ix_tasks__project_id_archived_at_due_date)`(전체 훑기 20,000행 → 접근 범위 4,390행 — DEF-20261107-01), `countsByTask` → `PRIMARY`(통계에 따라 오가던 것), `milestonesOfTasks` → `PRIMARY`(모든 테넌트 5,692행 → 566행 — DEF-20261107-02). 고정하지 않음: `countsByStatusAndAssignee`(`project_id` 등호 — 어느 계획도 그 프로젝트만 읽는다), `listMyTasks` 페이지(필터 조합마다 맞는 인덱스가 달라 — 전체 훑기 없음).
+- **지연 목록도 고정**(Queen): `listOverdueTasks` 의 COUNT 를 옵티마이저가 `ix_tasks__archived_at_status_category_due_date` 로 읽어 **모든 테넌트의** 열린 지연 Task(996행)를 훑는다 → COUNT·SELECT 를 접근 범위 인덱스로 고정해 비용을 보는 사람의 범위에 묶는다(DEF-01 과 같은 원칙 — 같은 작업자의 추가 커밋).
+- **V10 보류**: 덮는 인덱스 `(project_id, archived_at, status_category, due_date)` 가 가장 빠르다(지연 COUNT 0.07 ms·지연 SELECT 0.86 ms·`listProjects` 집계 2.0 ms). 그러나 쓰기가 가장 잦은 `tasks` 에 보조 인덱스를 하나 더 얹는다. 기존 인덱스 고정으로 비용이 접근 범위에 묶이고 NFR-122 여유가 크므로(대표 규모 p95 수십 ms) 만들지 않는다 — Phase 8 성능 정리에서 쓰기 비용과 함께 다시 본다.
+
 ## D-086 · Phase 7 보안 검토(P7-T05) 결과 결정 — 쿼리 디코딩 400·쿼리 스칼라 엄격화·접근 프로젝트 수는 Phase 8 · Accepted · 2026-11-07
 검토 결과(`security-review.md` Phase 7 절): CRITICAL·HIGH 0, 권한 우회·데이터 노출 0(TS-14·M-39·M-40·V-14·추론·응답 시간 오라클 결함 없음). Queen 재실행 main `e0f7ce4` clean build 1978·200 묶음 녹색, Queen 가드(보관 프로젝트 제외 빼기) → `DashboardAccessSecurityTest` 5 빨강.
 - **P7-S-01(MEDIUM) — 게이트 전에 고친다(P7-FIX-B1)**: 쿼리의 이름·값에 잘못된 UTF-8 퍼센트 인코딩이 있으면 Tomcat 11 `InvalidParameterException` 이 처리되지 않아 모든 경로가 500·ERROR 로그(스택·손상된 값 — `%0A` 로 줄 위조)였고 비로그인도 닿았다. 결정: 보안 체인 **앞**의 필터에서 400 `MALFORMED_REQUEST`(D-049 의 코드, problem 형식)로 돌려주고, 로그에는 값·스택 없이 한 줄만. 쿼리 해석 실패가 인증·CSRF 판정보다 먼저다(존재·권한 정보 없음). 로그 전반의 CR/LF 이스케이프는 Phase 8 운영 로깅 정책(devops)으로.
@@ -757,6 +765,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-087(P7-T01 2단계 — 마감 후보 쌍 키셋·조인 고정·진행 가드(40k 3.1 → 1.2 s, 고정 26문장 수용), 판정식 한 곳, 집계·마일스톤 연결·지연 목록 계획 고정, V10 보류) | Queen |
 | 2026-11-07 | D-086(P7-T05 보안 결과 — CRITICAL/HIGH 0, P7-S-01 쿼리 디코딩 500 → 보안 체인 앞 400 `MALFORMED_REQUEST`·로그 값 없음, P7-S-02·03·05 쿼리 UUID·날짜·정수 엄격화(D-071 원칙 확장, D-063 쿼리 날짜 예외 Superseded), P7-S-04 접근 프로젝트 수 비용은 Phase 8) | Queen |
 | 2026-11-07 | D-085(P7-T04 E2E 결과 — 자정 가드·`e2e:render` 분리, AC-267 은 구현(지연·임박 수 → 해당 목록, P7-FIX-F1), 보드 2,000 카드 렌더 F-1 은 Phase 8, E2E-05 시간 위험은 게이트에서 저부하로) | Queen |
 | 2026-11-07 | D-084(P7-T03 1단계 확정 — 시드는 SQL 생성기(시퀀스 엔진 + CRC32·가드·시험 전용 비밀번호), `@seed_today` + 고정 시계, NFR-121 해석(TEAM 50 + 개인 100), 측정 사용자 배치, DEF-20261107-01·02 → P7-T01 2단계, Q12 는 Phase 8 후보, D-072 문턱 32 유지, Queen 1925·perf 16 녹색) | Queen |
