@@ -198,6 +198,14 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                 .list();
     }
 
+    /**
+     * 프로젝트 묶음 범위({@code t.project_id IN (…)})의 집계가 쓰는 인덱스 — 앞부분 {@code (project_id, archived_at)} 이 곧 "그 프로젝트들의
+     * 보관되지 않은 Task" 범위다. 고정하지 않으면 접근 가능한 행이 표의 큰 몫일 때(대표 규모 24% — 4,878 / 20,000) 옵티마이저가 {@code tasks}
+     * 전체 훑기({@code type=ALL} + 임시 표·정렬)를 골라 비용이 접근 범위가 아니라 <b>모든 테넌트의 Task 수</b>에 비례했다(DEF-20261107-01 —
+     * D-069·D-071 "통계에 기대지 않는다"). 고정하면 읽는 행 = 범위 안 보관되지 않은 Task(대표 규모 4,390).
+     */
+    private static final String PROJECT_SCOPE_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_due_date)";
+
     /** 프로젝트별 — {@link #COUNT_COLUMNS} 를 {@code t.project_id} 로 묶는다(계약 {@code Project.taskCounts}). */
     @Override
     public Map<UUID, TaskCountsRow> countsByProject(Collection<UUID> projectIds, LocalDate today,
@@ -205,13 +213,15 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         if (projectIds.isEmpty()) {
             return new HashMap<>();
         }
-        return counts("t.project_id", "t.project_id IN (:ids)", Map.of("ids", List.copyOf(projectIds)), today,
-                dueSoonUntil);
+        return counts("t.project_id", PROJECT_SCOPE_INDEX, "t.project_id IN (:ids)",
+                Map.of("ids", List.copyOf(projectIds)), today, dueSoonUntil);
     }
 
     /**
      * Task 별 — 같은 {@link #COUNT_COLUMNS} 를 {@code t.id} 로 묶는다(한 행 = Task 하나, 값은 0·1). 묶음(마일스톤의 연결 Task)별 합은
-     * application 이 한다 — 이 SQL 은 {@code milestone_tasks} 를 읽지 않는다(R1, D-064).
+     * application 이 한다 — 이 SQL 은 {@code milestone_tasks} 를 읽지 않는다(R1, D-064). 범위는 ID 묶음이라 기본 키로 고정한다 — 읽는 행 =
+     * 묶음 크기(묶음이 {@code eq_range_index_dive_limit} 200 을 넘으면 계획이 통계로 정해진다 — 대표 규모에서는 통계에 따라
+     * {@code uq_tasks__project_id_id} 와 기본 키 사이를 오갔다, D-071).
      */
     @Override
     public Map<UUID, TaskCountsRow> countsByTask(UUID projectId, Collection<UUID> taskIds, LocalDate today,
@@ -219,19 +229,20 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         if (taskIds.isEmpty()) {
             return new HashMap<>();
         }
-        return counts("t.id", "t.project_id = :projectId AND t.id IN (:ids)",
+        return counts("t.id", "FORCE INDEX (PRIMARY)", "t.project_id = :projectId AND t.id IN (:ids)",
                 Map.of("projectId", projectId, "ids", List.copyOf(taskIds)), today, dueSoonUntil);
     }
 
     /**
-     * 집계 한 문장 — {@code groupKey} 별 {@link #COUNT_COLUMNS}, 세는 행은 {@code scope} 안의 <b>보관되지 않은</b> Task(D-018). 묶음 키·범위는
-     * 이 클래스의 상수 문자열이다(사용자 입력이 SQL 에 들어가지 않는다 — 값은 바인딩).
+     * 집계 한 문장 — {@code groupKey} 별 {@link #COUNT_COLUMNS}, 세는 행은 {@code scope} 안의 <b>보관되지 않은</b> Task(D-018). 범위에 맞는
+     * 인덱스는 호출자가 고정해 넘긴다(통계에 기대지 않는다 — D-069·D-071). 묶음 키·인덱스·범위는 이 클래스의 상수 문자열이다(사용자 입력이 SQL 에
+     * 들어가지 않는다 — 값은 바인딩).
      */
-    private Map<UUID, TaskCountsRow> counts(String groupKey, String scope, Map<String, ?> params, LocalDate today,
-            LocalDate dueSoonUntil) {
+    private Map<UUID, TaskCountsRow> counts(String groupKey, String index, String scope, Map<String, ?> params,
+            LocalDate today, LocalDate dueSoonUntil) {
         Map<UUID, TaskCountsRow> counts = new HashMap<>();
         jdbc.sql("SELECT " + groupKey + " AS group_key, " + COUNT_COLUMNS
-                        + " FROM tasks t WHERE " + scope + " AND t.archived_at IS NULL GROUP BY " + groupKey)
+                        + " FROM tasks t " + index + " WHERE " + scope + " AND t.archived_at IS NULL GROUP BY " + groupKey)
                 .params(params)
                 .param("today", today)
                 .param("dueSoonUntil", dueSoonUntil)
@@ -371,15 +382,18 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     // 행은 그 안의 보관되지 않은 Task 다(D-018). 집계는 COUNT_COLUMNS, 목록의 마감 필터는 OVERDUE_CONDITION·DUE_SOON_CONDITION — 같은
     // 판정식 조각이다(위 "판정식" 절).
 
-    /** 담당자별 — {@link #COUNT_COLUMNS} 를 {@code t.assignee_id} 로 묶는다(담당자 없음 = {@code null} 키, 계약 overview). */
+    /**
+     * 담당자별 — {@link #COUNT_COLUMNS} 를 {@code t.assignee_id} 로 묶는다(담당자 없음 = {@code null} 키, 계약 overview). 범위가
+     * {@link #countsByProject} 와 같아 같은 인덱스로 고정한다(DEF-20261107-01 — overview 도 고정 전에는 {@code tasks} 전체 훑기였다).
+     */
     @Override
     public Map<UUID, TaskCountsRow> countsByAssignee(Collection<UUID> projectIds, LocalDate today,
             LocalDate dueSoonUntil) {
         if (projectIds.isEmpty()) {
             return new HashMap<>();
         }
-        return counts("t.assignee_id", "t.project_id IN (:ids)", Map.of("ids", List.copyOf(projectIds)), today,
-                dueSoonUntil);
+        return counts("t.assignee_id", PROJECT_SCOPE_INDEX, "t.project_id IN (:ids)",
+                Map.of("ids", List.copyOf(projectIds)), today, dueSoonUntil);
     }
 
     /**

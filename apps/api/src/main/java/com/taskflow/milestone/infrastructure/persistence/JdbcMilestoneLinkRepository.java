@@ -117,6 +117,12 @@ public class JdbcMilestoneLinkRepository implements MilestoneLinkRepository {
         return linked;
     }
 
+    /**
+     * 기본 키 {@code (task_id)} 로 고정한다(D-069·D-071 "통계에 기대지 않는다"): 묶음이 {@code eq_range_index_dive_limit}(200)을 넘으면
+     * 옵티마이저가 통계로 비용을 매겨 {@code milestone_tasks} 인덱스 전체({@code type=index} — 모든 테넌트의 연결)를 훑고 정렬했다
+     * (DEF-20261107-02 — 대표 규모 보드·타임라인의 응답 Task 2,000개에서 5,692행). 고정하면 읽는 행 = 묶음의 ID 수이고 {@code task_id}
+     * 순이라 정렬도 없다.
+     */
     @Override
     public Map<UUID, LinkedMilestone> milestonesOfTasks(Collection<UUID> taskIds) {
         Map<UUID, LinkedMilestone> linked = new LinkedHashMap<>();
@@ -125,7 +131,7 @@ public class JdbcMilestoneLinkRepository implements MilestoneLinkRepository {
         }
         jdbc.sql("""
                 SELECT mt.task_id, m.id, m.name
-                  FROM milestone_tasks mt
+                  FROM milestone_tasks mt FORCE INDEX (PRIMARY)
                   JOIN milestones m ON m.project_id = mt.project_id AND m.id = mt.milestone_id
                  WHERE mt.task_id IN (:taskIds)
                  ORDER BY mt.task_id
