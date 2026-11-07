@@ -1,6 +1,8 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
-import { taskListParams } from '@/features/tasks/keys';
+import { projectTasksQuery } from '@/features/tasks/api';
+import { type TaskListParams, taskListParams } from '@/features/tasks/keys';
 import {
   assigneeChoice,
   clearFilters,
@@ -17,6 +19,10 @@ import {
   withoutInvalid,
   withSort,
 } from '@/features/tasks/view-search';
+
+import { installFakeApi } from '../../support/fake-api';
+import { installTasks } from '../../support/fake-tasks';
+import { PROJECT_ID } from '../../support/fixtures';
 
 const A = '0192f5d0-0000-7000-8000-0000000000e1';
 const B = '0192f5d0-0000-7000-8000-0000000000e2';
@@ -154,6 +160,69 @@ describe('task list state in the URL (FR-082~084)', () => {
       'q',
       'sort',
     ]);
+  });
+});
+
+/** The query of the `listTasks` request the list makes for this state (contract `GET /projects/{projectId}/tasks`). */
+async function sentListQuery(params: TaskListParams): Promise<URLSearchParams> {
+  const api = installFakeApi();
+  installTasks(api);
+  await new QueryClient({ defaultOptions: { queries: { retry: false } } }).fetchQuery(
+    projectTasksQuery(PROJECT_ID, params),
+  );
+  const call = api.callsTo('GET', '/projects/:projectId/tasks').at(-1);
+  if (!call) {
+    throw new Error('The list was not asked for');
+  }
+  return call.query;
+}
+
+describe('due date filters in the range the server stores (D-063 · D-086 — years 0000~0999 are OUT_OF_RANGE)', () => {
+  it.each([
+    ['dueBefore=0999-12-31', ['dueBefore']],
+    ['dueAfter=0001-01-01', ['dueAfter']],
+    ['dueAfter=0000-01-01', ['dueAfter']],
+    ['dueAfter=0001-01-01&dueBefore=0999-12-31', ['dueAfter', 'dueBefore']],
+  ])('names a real date before 1000-01-01 like a malformed one and keeps it out of the request: %s', (query, invalid) => {
+    const state = readListSearch(search(query));
+
+    expect([...state.invalid].sort()).toEqual([...invalid].sort());
+    expect(state.params.dueAfter).toBeNull();
+    expect(state.params.dueBefore).toBeNull();
+  });
+
+  it('sends no dueAfter/dueBefore for an address whose dates are out of range', async () => {
+    const state = readListSearch(search('dueAfter=0001-01-01&dueBefore=0999-12-31&priority=HIGH'));
+
+    expect([...state.invalid].sort()).toEqual(['dueAfter', 'dueBefore']);
+    const query = await sentListQuery(state.params);
+    expect(query.has('dueAfter')).toBe(false);
+    expect(query.has('dueBefore')).toBe(false);
+    // The other conditions are read as before.
+    expect(query.getAll('priority')).toEqual(['HIGH']);
+  });
+
+  it.each([
+    ['1000-01-01', '9999-12-31'],
+    ['1000-01-01', '1000-01-01'],
+    ['9999-12-31', '9999-12-31'],
+  ])('accepts the edges of the stored range and sends them unchanged: dueAfter=%s&dueBefore=%s', async (after, before) => {
+    const state = readListSearch(search(`dueAfter=${after}&dueBefore=${before}`));
+
+    expect(state.invalid).toEqual([]);
+    expect(state.params.dueAfter).toBe(after);
+    expect(state.params.dueBefore).toBe(before);
+    const query = await sentListQuery(state.params);
+    expect(query.get('dueAfter')).toBe(after);
+    expect(query.get('dueBefore')).toBe(before);
+  });
+
+  it('restores only the out-of-range date, from the first page', () => {
+    const address = search('dueBefore=0999-12-31&dueAfter=2026-10-01&page=2');
+
+    const next = withoutInvalid(address, readListSearch(address).invalid);
+
+    expect(next.toString()).toBe('dueAfter=2026-10-01');
   });
 });
 

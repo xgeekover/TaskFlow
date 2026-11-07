@@ -9,7 +9,7 @@
  * `archived` stay lenient, as on the other list screens: anything unexpected is page 1 and the active tasks.
  */
 import type { CustomFieldDefinition } from '@/features/custom-fields/api';
-import { isIsoDate } from '@/lib/form-values';
+import { isDateInRange, isIsoDate } from '@/lib/form-values';
 import { LIMITS } from '@/lib/limits';
 import { ARCHIVED_PARAM, PAGE_PARAM, readArchived, readPage, withoutParams, withValues } from '@/lib/search-params';
 import { codePointLength } from '@/lib/text';
@@ -115,12 +115,16 @@ class Reader {
     return value === 'true';
   }
 
+  /**
+   * A real `YYYY-MM-DD` date in the range the server stores (D-063). A date before 1000-01-01 is refused by the server
+   * as `OUT_OF_RANGE` (D-086), so it is named like a malformed one and not sent.
+   */
   date(name: 'dueAfter' | 'dueBefore'): string | null {
     const value = this.single(name);
     if (value === null || value === '') {
       return null;
     }
-    if (!isIsoDate(value)) {
+    if (!isIsoDate(value) || !isDateInRange(value)) {
       this.flag(name);
       return null;
     }
