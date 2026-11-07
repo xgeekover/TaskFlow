@@ -8,6 +8,8 @@ import com.taskflow.notification.domain.NotificationType;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.task.application.TaskNotificationQueries;
 import com.taskflow.task.application.TaskNotificationQueries.DueCandidate;
+import com.taskflow.task.application.TaskNotificationQueries.DueCandidateChunk;
+import com.taskflow.task.application.TaskNotificationQueries.DueCursor;
 import com.taskflow.task.application.TaskSettings;
 import java.time.Clock;
 import java.time.Instant;
@@ -28,7 +30,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <ol>
  *   <li>후보: 보관되지 않은 Task·프로젝트, 끝나지 않은 카테고리, 담당자 있음, 마감일이 UTC 날짜 U 기준 {@code [U − 8, U + dueSoonDays + 1]}
- *       (어떤 시간대의 오늘도 담는 창 — {@link DueReminderPolicy}). task 공개 API 가 Task {@code id} 순 청크로 준다.</li>
+ *       (어떤 시간대의 오늘도 담는 창 — {@link DueReminderPolicy}). task 공개 API 가 최대 {@value #CHUNK_SIZE}건의 청크로 준다 — 창을
+ *       (카테고리, 마감일) 쌍으로 나눠 쌍마다 Task {@code id} 순 키셋으로 채우므로 한 실행의 읽기가 창의 Task 수에 비례한다(P6-S-02). 다음
+ *       청크는 앞 청크가 돌려준 자리({@code DueCursor})부터다.</li>
  *   <li>Task 마다 <b>담당자 시간대의 오늘</b>로 임박·지연(task 가 Task 요약과 같은 규칙으로 판정 — {@code dueSoonDays} 는 대시보드와 같은
  *       설정 {@link TaskSettings}) → {@code TASK_DUE_SOON}, 또는 마감 후 7일 안의 지연이면 {@code TASK_OVERDUE}.</li>
  *   <li>중복 무시 삽입(키 {@code due_soon:<taskId>:<dueDate>}·{@code overdue:<taskId>:<dueDate>}) — <b>청크({@value #CHUNK_SIZE}건)마다
@@ -88,7 +92,10 @@ public class DueReminderService {
         }
     }
 
-    /** {@code now} 기준으로 한 번 돈다(청크 {@value #CHUNK_SIZE}건). 후보 읽기가 실패하면 예외 — 다음 실행에서 다시 시도된다. */
+    /**
+     * {@code now} 기준으로 한 번 돈다(청크 {@value #CHUNK_SIZE}건). 후보 읽기가 실패하거나 읽은 자리가 나아가지 않으면 예외 — 다음 실행에서
+     * 다시 시도된다.
+     */
     public DueReminderRun run(Instant now) {
         return run(now, CHUNK_SIZE);
     }
@@ -106,21 +113,27 @@ public class DueReminderService {
         int candidates = 0;
         int created = 0;
         List<ChunkFailure> failures = new ArrayList<>();
-        UUID after = null;
+        DueCursor after = null;
         while (true) {
-            List<DueCandidate> batch = tasks.dueCandidates(now, from, to, after, chunkSize);
+            DueCandidateChunk chunk = tasks.dueCandidates(now, from, to, after, chunkSize);
+            List<DueCandidate> batch = chunk.candidates();
             if (batch.isEmpty()) {
                 break;
             }
+            if (chunk.next().equals(after)) {
+                // 자리가 나아가지 않으면 같은 청크를 끝없이 다시 읽는다(키셋이 깨졌다) — 이 실행을 멈추고 트리거가 기록한다.
+                throw new IllegalStateException("마감 후보의 읽은 자리가 나아가지 않았다");
+            }
             chunks++;
             candidates += batch.size();
-            after = batch.getLast().taskId();
+            after = chunk.next();
             List<NewNotification> rows = notificationsFor(batch);
             if (!rows.isEmpty()) {
                 try {
                     created += insertChunk(rows);
                 } catch (RuntimeException e) {
-                    failures.add(new ChunkFailure(chunks, batch.getFirst().taskId(), after, e.getClass().getName()));
+                    failures.add(new ChunkFailure(chunks, batch.getFirst().taskId(), batch.getLast().taskId(),
+                            e.getClass().getName()));
                 }
             }
             if (batch.size() < chunkSize) {

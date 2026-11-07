@@ -346,28 +346,30 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 후보 범위 조회는 {@code ix_tasks__archived_at_status_category_due_date}(스키마 명세 — ADR-012 §3.6 의 "범위 조회")로 고정한다 —
-     * {@code ORDER BY t.id LIMIT} 이 붙으면 옵티마이저가 통계에 따라 기본 키 순 전체 훑기를 고를 수 있다(D-069·D-071 "통계에 기대지
-     * 않는다"). 범위 안 행만 {@code id} 로 정렬한다(창은 마감일 12일 남짓).
+     * (카테고리, 마감일) 쌍 하나의 키셋 — 후보 인덱스 {@code ix_tasks__archived_at_status_category_due_date}(ADR-012 §3.6 의 "범위 조회")를
+     * {@code FORCE INDEX} 로 고정한다(D-069·D-071 "통계에 기대지 않는다" — {@code ORDER BY t.id LIMIT} 이 붙으면 옵티마이저가 통계에 따라
+     * 기본 키 순 전체 훑기를 고를 수 있다). 세 열이 모두 등호라 인덱스 안의 순서가 {@code id} 순이고, {@code id > ?} 는 그 점 안의 범위다 —
+     * 정렬 없이 {@code limit} 건에서 멈춘다(P6-S-02: 예전 문장은 창 전체 [U − 8, U + N + 1] 를 범위로 읽어 청크마다 다시 정렬했다).
      */
     @Override
-    public List<DueCandidateRow> dueCandidates(LocalDate dueFrom, LocalDate dueTo, UUID afterTaskId, int limit) {
+    public List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueDate, UUID afterTaskId,
+            int limit) {
         return jdbc.sql("""
                 SELECT t.id, t.project_id, t.assignee_id, t.due_date, t.status_category, u.time_zone
                   FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)
                   JOIN projects p ON p.id = t.project_id
                   JOIN users u ON u.id = t.assignee_id
                  WHERE t.archived_at IS NULL
-                   AND t.status_category IN ('NOT_STARTED', 'IN_PROGRESS')
-                   AND t.due_date BETWEEN :dueFrom AND :dueTo
+                   AND t.status_category = :category
+                   AND t.due_date = :dueDate
                    AND t.assignee_id IS NOT NULL
                    AND p.archived_at IS NULL
                 """ + (afterTaskId == null ? "" : "   AND t.id > :afterId\n") + """
                  ORDER BY t.id
                  LIMIT :limit
                 """)
-                .param("dueFrom", dueFrom)
-                .param("dueTo", dueTo)
+                .param("category", category.name())
+                .param("dueDate", dueDate)
                 .param("afterId", afterTaskId)
                 .param("limit", limit)
                 .query((rs, rowNum) -> new DueCandidateRow(JdbcValues.getUuid(rs, "id"),

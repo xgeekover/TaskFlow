@@ -2,8 +2,9 @@ package com.taskflow.task.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -13,7 +14,10 @@ import com.taskflow.task.application.port.TaskQueryRepository.DueCandidateRow;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +38,8 @@ class TaskNotificationQueriesTest {
         candidates(row("Asia/Seoul", due), row("America/Los_Angeles", due), row("Etc/GMT+12", due),
                 row("Pacific/Kiritimati", due));
 
-        List<DueCandidate> result = queries(3).dueCandidates(NOW, due.minusDays(8), due.plusDays(4), null, 500);
+        List<DueCandidate> result = queries(3).dueCandidates(NOW, due.minusDays(8), due.plusDays(4), null, 500)
+                .candidates();
 
         assertThat(result).extracting(DueCandidate::assigneeToday).containsExactly(LocalDate.of(2026, 10, 26),
                 LocalDate.of(2026, 10, 25), LocalDate.of(2026, 10, 25), LocalDate.of(2026, 10, 26));
@@ -49,9 +54,9 @@ class TaskNotificationQueriesTest {
         candidates(row("Asia/Seoul", today.plusDays(3)), row("Asia/Seoul", today.plusDays(4)),
                 row("Asia/Seoul", today.plusDays(5)));
 
-        assertThat(queries(3).dueCandidates(NOW, today, today.plusDays(5), null, 500))
+        assertThat(queries(3).dueCandidates(NOW, today, today.plusDays(5), null, 500).candidates())
                 .extracting(DueCandidate::dueSoon).as("기본 3일 — 오늘 + 3 까지").containsExactly(true, false, false);
-        assertThat(queries(5).dueCandidates(NOW, today, today.plusDays(5), null, 500))
+        assertThat(queries(5).dueCandidates(NOW, today, today.plusDays(5), null, 500).candidates())
                 .extracting(DueCandidate::dueSoon).as("설정을 5로 바꾸면 알림도 따른다").containsExactly(true, true, true);
     }
 
@@ -59,7 +64,8 @@ class TaskNotificationQueriesTest {
     void unknownTimeZoneFallsBackToTheDefaultAndArgumentsAreChecked() {
         candidates(row("Mars/Base", LocalDate.of(2026, 10, 26)));
 
-        assertThat(queries(3).dueCandidates(NOW, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), null, 1))
+        assertThat(queries(3).dueCandidates(NOW, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), null, 1)
+                .candidates())
                 .extracting(DueCandidate::assigneeToday).as("Asia/Seoul 기본값(D-007)")
                 .containsExactly(LocalDate.of(2026, 10, 26));
         assertThatThrownBy(() -> queries(3).dueCandidates(NOW, LocalDate.of(2026, 10, 2), LocalDate.of(2026, 10, 1),
@@ -72,8 +78,14 @@ class TaskNotificationQueriesTest {
         return new TaskNotificationQueries(repository, new TaskSettings(dueSoonDays));
     }
 
+    /** 행마다 자기 (카테고리, 마감일) 쌍의 첫 읽기에 돌려준다(포트는 쌍 하나씩 읽는다 — 나머지 쌍은 Mockito 기본값인 빈 목록). */
     private void candidates(DueCandidateRow... rows) {
-        when(repository.dueCandidates(any(), any(), any(), anyInt())).thenReturn(List.of(rows));
+        Map<List<Object>, List<DueCandidateRow>> byPair = new LinkedHashMap<>();
+        for (DueCandidateRow row : rows) {
+            byPair.computeIfAbsent(List.of(row.statusCategory(), row.dueDate()), pair -> new ArrayList<>()).add(row);
+        }
+        byPair.forEach((pair, pairRows) -> when(repository.dueCandidates(eq((StatusCategory) pair.get(0)),
+                eq((LocalDate) pair.get(1)), isNull(), anyInt())).thenReturn(List.copyOf(pairRows)));
     }
 
     private static DueCandidateRow row(String zone, LocalDate due) {
