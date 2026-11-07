@@ -286,6 +286,12 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-085 · Phase 7 E2E(P7-T04) 결과 결정 — AC-267 구현·보드 대량 렌더는 Phase 8 · Accepted · 2026-11-07
+- **E2E 설계 확정**: E2E-11 은 서버 `today` 를 한 번 읽어 시드·기대값을 만들고, 비교 직전 API·페이지가 받은 `today` 로 다시 확인한다 — 바뀌었으면 "자정이 지났다" 메시지로 실패(재시도 없음). E2E-02 의 `today + 3` 은 임박 창의 마지막 날이라 실행 중 자정이 지나도 임박이다(가드 불필요). 기존 29개는 실제 대시보드 착지(요청 5개 — 모두 200)에서도 단언을 고치지 않고 통과했다. 실제 브라우저 대량 렌더 기록은 `npm run e2e:render`(`e2e/render/*.render.ts` + 별도 config — 기본 `npm run e2e` 밖, 끝나면 `taskflow_e2e` 재생성).
+- **AC-267 은 정정하지 않고 구현한다**(F-2 → P7-FIX-F1): SCR-04 의 내 담당 **지연 수·마감 임박 수**를 누르면(키보드 포함) 해당 목록으로 간다 — 지연 수 → 지연 목록을 "내 담당만"(`overdueMine=true`)으로, 마감 임박 수 → 마감 임박 목록(`listMyTasks?dueSoon=true`), 초점은 그 목록 영역으로. 목록의 총수는 누른 수와 같다(같은 판정식 — D-083). 카테고리별 수(진행 전·중·완료·취소)는 AC-267 의 대상이 아니다(AC 의 Then 이 지연·임박 수) — 링크로 만들지 않는다.
+- **보드 2,000 카드 렌더(F-1)는 Phase 8 로**: 빌드 산출물에서 응답 뒤 1.28 s·긴 작업 0.92 s·카드 메뉴 열기 216~255 ms·스크롤 p95 33 ms(load 8.8~11.3 — 참고값). 게이트 밖 기록 항목(D-081)이고 Phase 5 화면(드래그·키보드 흐름)을 건드리는 최적화라 Phase 8 성능 정리로 넘긴다 — 가설: 카드마다 만드는 Mantine `Menu`(D-068) → 처음 열 때 만들기. 재현·비교 `npm run e2e:render`. 간트 2,000 막대(응답 뒤 44 ms)·꽉 찬 댓글 페이지(226 ms)는 문제없음.
+- **E2E-05 시간 위험**: load 26 에서 56.0 s(기본 제한 60 s, 평소 28~48 s). 제한은 바꾸지 않고 게이트의 연속 2회를 다른 작업이 없을 때 돌린다 — 그래도 넘으면 원인(부하·화면)부터 본다.
+
 ## D-084 · Phase 7 대표 규모 시드·성능 1단계(P7-T03) 중 확정한 것 · Accepted · 2026-11-07
 - **시드 형식**: 순수 SQL 생성기 `database/seed/representative-seed.sql`(약 70 KB — MariaDB 시퀀스 엔진 `seq_1_to_N` + CRC32 해시, 난수 없음 — 덤프가 아니다) + 검사 `representative-seed-check.sql`(표 34개의 행 수·`CHECKSUM TABLE`). ID 는 UUIDv7 모양(앞 48비트 = 그 행의 시각). 맨 앞의 가드가 `taskflow`·`taskflow_e2e`·마이그레이션 안 된 DB·데이터가 있는 DB 를 CHECK 오류로 거부한다(멱등이 아니다 — 실패하면 DB 를 지우고 다시). 계정 비밀번호는 시험 전용 `seed-test-only-Passw0rd`(BCrypt 강도 12 — 100계정 같은 해시). 감사 로그·첨부 바이너리·마감 알림은 넣지 않는다(각 행은 앱의 생성 경로 하나가 만들었을 모양).
 - **날짜 기준**: 세션 변수 `@seed_today`(없으면 UTC 오늘), 시드의 "지금" = 그날 03:00 UTC. perfTest 는 `@seed_today = 2026-10-25` 로 적재하고 앱 `Clock` 을 2026-10-25T03:00:00Z 에서 흐르게 해 잰다 — 실행 날짜와 무관하게 같은 분포·같은 검사합.
@@ -744,6 +750,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-085(P7-T04 E2E 결과 — 자정 가드·`e2e:render` 분리, AC-267 은 구현(지연·임박 수 → 해당 목록, P7-FIX-F1), 보드 2,000 카드 렌더 F-1 은 Phase 8, E2E-05 시간 위험은 게이트에서 저부하로) | Queen |
 | 2026-11-07 | D-084(P7-T03 1단계 확정 — 시드는 SQL 생성기(시퀀스 엔진 + CRC32·가드·시험 전용 비밀번호), `@seed_today` + 고정 시계, NFR-121 해석(TEAM 50 + 개인 100), 측정 사용자 배치, DEF-20261107-01·02 → P7-T01 2단계, Q12 는 Phase 8 후보, D-072 문턱 32 유지, Queen 1925·perf 16 녹색) | Queen |
 | 2026-11-07 | D-083(P7-T01 1단계 확정 — 범위 재료 `ProjectScopeQueries`(같은 SQL 조각)·범위 파라미터 404 는 정본 판정, `TaskCounting.dueSoonUntil` 가시성·`TaskViewAssembler.summaries` 승인, overview 한 문장·프로젝트 대시보드 REPEATABLE_READ, 표시 이름 콜레이션 정렬, 문장 수 6/6/6/4, 판정식 두 벌은 2단계에서 한 곳으로) | Queen |
 | 2026-11-07 | D-082(P7-T02 프런트 대시보드 확정 — 쿼리 키는 `taskKeys.all`·`projectKeys.lists()` 아래, 개요 탭 프로젝트 대시보드도 120초 폴링·구독자 하나, 지연 일수 = 서버 `today` − 마감일, 개요 탭 수치는 `getProjectDashboard` 한 응답, URL 상태, 시간대 변경 시 무효화, Switch 설명은 `aria-describedby`) | Queen |
