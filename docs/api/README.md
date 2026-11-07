@@ -101,7 +101,7 @@
 
 | 상태 | 쓰는 경우 |
 |---|---|
-| 400 | 요청(본문·경로·쿼리)만으로 판정되는 오류(원칙 ①): 계약 스키마 위반과 요청 본문 안의 형식·조합 오류(`VALIDATION_FAILED`), 해석 불가(`MALFORMED_REQUEST`), 비밀번호·재설정 토큰 입력 오류(`PASSWORD_POLICY_VIOLATION`·`PASSWORD_RESET_TOKEN_INVALID`·`CURRENT_PASSWORD_MISMATCH` — 서버 값과 비교하지만 400 인 승인된 예외 E-2, D-049 · §17.3) |
+| 400 | 요청(본문·경로·쿼리)만으로 판정되는 오류(원칙 ①): 계약 스키마 위반과 요청 본문 안의 형식·조합 오류(`VALIDATION_FAILED`), 해석 불가(`MALFORMED_REQUEST` — 본문, 그리고 **쿼리 문자열** 자체: 잘못된 퍼센트 인코딩·UTF-8, 이름 없는 값 `?=1`, 파라미터 수 상한 초과 — D-086), 비밀번호·재설정 토큰 입력 오류(`PASSWORD_POLICY_VIOLATION`·`PASSWORD_RESET_TOKEN_INVALID`·`CURRENT_PASSWORD_MISMATCH` — 서버 값과 비교하지만 400 인 승인된 예외 E-2, D-049 · §17.3) |
 | 401 | 세션 없음·만료(`AUTHENTICATION_REQUIRED`), 로그인 실패(`INVALID_CREDENTIALS`) |
 | 403 | 읽을 수 있지만 동작 권한 없음(`ACCESS_DENIED`), CSRF 실패(`CSRF_INVALID`) |
 | 404 | 없음 또는 **읽을 권한 없음**(`RESOURCE_NOT_FOUND`) — §3. 이미 삭제된 첨부도 404(§8 삭제 재요청) |
@@ -119,6 +119,13 @@
   - **예외 — multipart 본문의 크기 초과·구조 오류(D-052, P6-T01 실측)**: 서블릿이 핸들러를 고르기 전에 multipart 본문을 해석하므로 413 `PAYLOAD_TOO_LARGE`·
     400 `MALFORMED_REQUEST`(깨진 multipart)는 경로 ID 형식 오류·없는 경로의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다도 먼저). 그 밖의 첨부 본문
     판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
+  - **예외 — 해석할 수 없는 쿼리 문자열(D-086, P7-FIX-B1)**: 보안 체인 앞에서 판정하므로 400 `MALFORMED_REQUEST` 가 **모든 판정보다 먼저**다 — CSRF 403·
+    인증 401·없는 경로·경로 ID 404·multipart 본문 해석보다 앞이고, 어느 경로·메서드·인증 상태든(비로그인 `/actuator/health`·로그인·CSRF 토큰 경로 포함) 같은
+    본문이다(`fieldErrors` 없음 — 존재·권한 정보 없음, 세션·CSRF 쿠키를 만들지 않는다). 기준은 서블릿 컨테이너(Tomcat)의 쿼리 해석과 같다: `&` 로 나눈 조각의
+    첫 `=` 앞이 이름(이름 없는 값 `?=1` 은 해석 불가, 빈 조각 `&&` 는 무시), `+` 는 공백, `%XX` 는 16진 두 자리(`%ZZ`·끝의 `%` 는 해석 불가), 이름·값은 엄격한
+    UTF-8(`%FF`·초과 길이 `%C0%AF`·서로게이트 `%ED%A0%80`·끊긴 `%E2%82` 는 해석 불가), 파라미터 수는 서버 설정 상한(기본 1,000 — 쿼리 + 본문)까지(폼·multipart
+    요청은 본문을 인증 전에 해석하지 않으려고 수 상한만 핸들러 단계에서 같은 400 으로 판정한다). 서버 로그에는 값 없는 한 줄만 남는다. 경로 세그먼트의 잘못된
+    인코딩은 앱 전에 컨테이너가 400 으로 거부한다(problem 형식이 아니다).
 
 ## 3. 404 / 403 정책 (D-010·D-013)
 - 다른 워크스페이스·비구성원 프로젝트와 그 하위 리소스는 존재를 숨기고 **404**. 읽을 수 있지만 그 동작의 역할이 없으면 **403**.
@@ -131,6 +138,21 @@
 ## 4. 페이지네이션·정렬·필터 (D-011)
 - 쿼리 `page`(0부터, 기본 0)·`size`(기본 20, 최대 100 — 넘으면 400)·`sort`(`field` 또는 `field,asc|desc`, 반복 가능, 앞이 우선, 엔드포인트별 허용 목록 —
   허용 밖은 400). 응답 `{items, page, size, totalElements, totalPages}`.
+- **쿼리 스칼라는 계약의 표기 그대로만 받는다(D-071·D-086)** — 모든 오퍼레이션. 위반은 400 `VALIDATION_FAILED`(위치 = 파라미터 이름)이고 리소스 접근(404)보다
+  먼저 판정한다(읽을 수 없는 대상·없는 대상·읽을 수 있는 대상이 같은 400 — 존재 오라클 없음).
+
+  | 종류 | 받는 표기 | 거부(코드) |
+  |---|---|---|
+  | 불리언(`archived`·`includeArchived`·`unassigned`·`dueSoon`·`unreadOnly`) | `true`·`false`(소문자 그대로) | 그 밖의 값(`yes`·`1`·`TRUE` …) — `INVALID_FORMAT`(D-071, §7) |
+  | 정수(`page`·`size`·`version`) | ASCII 10진 숫자 `-?[0-9]+` | 16진수(`0x10`·`#10`)·`+` 부호·공백(`" 20"`·`"1 0"`)·소수·지수·전각 숫자, 형(int32·int64)의 범위 밖 — `INVALID_FORMAT`. 계약 범위(`minimum`·`maximum`) 밖 — `OUT_OF_RANGE` |
+  | 날짜(`dueBefore`·`dueAfter`) | `YYYY-MM-DD`(4자리 연도, 달력에 있는 날), 1000-01-01 ~ 9999-12-31 | 오프셋·시각 꼬리(`2026-10-25Z`·`2026-10-25+09:00`·`T00:00:00`)·부호 있는 확장 연도(`+10000-01-01`)·5자리 연도 — `INVALID_FORMAT`. 0000~0999 년 — `OUT_OF_RANGE`(본문 날짜와 같은 판정 — D-063, §7) |
+  | UUID(`workspaceId`·`projectId`·`teamId`·`milestoneId`) | 8-4-4-4-12 16진(대소문자 무관 — §3) | 그 밖의 값·공백뿐인 값 — `INVALID_FORMAT` |
+
+  - **빈 값**(`?x=`, 이름만 `?x`)은 "보내지 않음"이나 기본값으로 바꿔 읽지 않는다: 선택·기본값 있는 파라미터는 `INVALID_FORMAT`(빈 `workspaceId=` 가 범위를 넓히거나
+    빈 `page=` 가 0 이 되지 않는다), 필수 파라미터(`version`)는 보내지 않은 것과 같은 `REQUIRED`.
+  - **같은 스칼라를 두 번** 주면 불리언·정수·날짜는 첫 값, UUID 는 400 `INVALID_FORMAT`. 반복 목록 파라미터(`statusCategory`·`statusId`·`assigneeId`·`priority`·
+    `status`·`sort`)는 각 파라미터의 규칙(개수 상한·중복·허용 값 — 계약)을 따른다. 모르는 이름은 무시한다.
+  - 쿼리 문자열 자체를 해석할 수 없으면(잘못된 퍼센트 인코딩·UTF-8 등) 이 규칙들보다 먼저 400 `MALFORMED_REQUEST` 다(§2.2).
 - **모든 목록 정렬의 마지막 키는 `id`**(D-045 P-09 → D-048 A-22 로 계약의 일반 규칙): 목록 API(페이지·`{items}`), 보드 열과 열 안,
   타임라인, 그리고 순서를 명시한 응답 안 배열은 정해진 키 뒤에 `id` 를 덧붙여 끊는다 — 같은 요청은 항상 같은 순서·같은 페이지를
   돌려준다(동률 때문에 페이지 사이에서 항목이 겹치거나 빠지지 않는다). `id` 의 방향은 **마지막 정렬 키의 방향**을 따른다
@@ -246,10 +268,10 @@
 - **문자열에 짝 없는 서로게이트(U+D800~U+DFFF 단독 — JSON 의 `\ud800` 같은 이스케이프)는 400 `VALIDATION_FAILED`(`INVALID_FORMAT`)(D-080)** —
   저장하면 드라이버가 `?` 로 바꿔 조용히 다른 값이 되기 때문이다(보안 검토 P6-S-06). 본문의 모든 문자열 값(사용자 정의 필드 값·비밀번호 포함)에
   적용하고, 오류 위치는 그 속성 경로다.
-- **쿼리 불리언도 `true`·`false`(소문자 그대로)만 받는다(D-069)** — 모든 오퍼레이션(`archived`·`includeArchived`·`unassigned` …): `yes`·`on`·`1`·`TRUE` 등 그 밖의 값, 빈 값(`?archived=`), 값 없는 이름(`?archived`)은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, 위치 = 파라미터 이름). 같은 파라미터를 두 번 주면 첫 값을 쓴다.
+- **쿼리 불리언도 `true`·`false`(소문자 그대로)만 받는다(D-069)** — 모든 오퍼레이션(`archived`·`includeArchived`·`unassigned` …): `yes`·`on`·`1`·`TRUE` 등 그 밖의 값, 빈 값(`?archived=`), 값 없는 이름(`?archived`)은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, 위치 = 파라미터 이름). 같은 파라미터를 두 번 주면 첫 값을 쓴다. 정수·날짜·UUID 쿼리도 같은 원칙이다(§4 — D-086).
 - **날짜·시각 범위(D-063)**: 본문의 날짜(`YYYY-MM-DD`)·시각(UTC `Z`) 입력은 **1000-01-01 ~ 9999-12-31**(시각은 `23:59:59.999999Z` 까지)만 받는다 —
   범위 밖 400 `OUT_OF_RANGE`, 윤초(`:60`)·`24:00`·4자리가 아닌 연도·시각이 붙은 날짜 400 `INVALID_FORMAT`(형식 검사가 범위보다 먼저).
-  값을 조용히 바꾸지 않는다. 쿼리 필터(`dueBefore`·`dueAfter`)는 저장하지 않으므로 범위 검사를 하지 않는다.
+  값을 조용히 바꾸지 않는다. 쿼리 날짜(`dueBefore`·`dueAfter`)도 같은 판정이다(D-086 — 범위 검사를 빼 두었더니 연도 10000 이상에서 필터가 뒤집혔다, §4).
 - **불변 필드는 수정 스키마에 없다**: 사용자 정의 필드 `fieldKey`·`fieldType`(D-021), 상태 `category`(D-015a), Task `projectId`. 보내면 400(`UNKNOWN_FIELD`).
 - **생성 때 서버가 정하는 값은 생성 스키마에 없다**: 마일스톤 `status` — 새 마일스톤은 항상 `OPEN` 으로 시작한다(D-048 A-18). 보내면 400(`UNKNOWN_FIELD`),
   완료는 `PATCH /milestones/{milestoneId}` 의 `status`.
