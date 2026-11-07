@@ -3,6 +3,8 @@ package com.taskflow.security;
 import static com.taskflow.support.api.ProjectWorld.createProject;
 import static com.taskflow.support.api.ProjectWorld.createWorkspace;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.jayway.jsonpath.JsonPath;
 import com.taskflow.shared.infrastructure.config.RejectedPathErrorPageValve;
 import com.taskflow.support.IntegrationTest;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
@@ -59,7 +62,9 @@ import org.springframework.test.web.servlet.MockMvc;
  * 고정했다). 이제 {@code shared.infrastructure.config.RejectedPathErrorPageValve} 가 그 요청을 앱 컨텍스트에 붙여 컨테이너가 <b>앱의 오류
  * 페이지로만</b> 보내고(이미 오류인 요청은 앱 파이프라인·핸들러에 넘기지 않는다 — {@code StandardHostValve}), 방화벽이 거부한 {@code //} 와
  * 같은 ERROR 디스패치({@code ProblemErrorController})가 400 {@code MALFORMED_REQUEST} problem 을 쓴다 — 본문·헤더가 방화벽 거부와 같다.
- * 밸브는 그 전에 요청의 쿠키를 지워 거부된 요청이 세션 저장소에 닿지 않게 한다. 요청 줄이 온전한 헤더 단계의 컨테이너 400(헤더 8 KB 초과,
+ * 그 ERROR 디스패치는 REQUEST 디스패치 필터(문자 인코딩·쿼리 판정)를 거치지 않으므로, 밸브는 그 전에 요청의 쿠키·{@code Content-Type} 을
+ * 지우고 문자 인코딩을 UTF-8 로 정한다 — 세션 저장소에 닿지 않고, 본문을 해석하지 않으며, 클라이언트가 준 charset 이름이 응답·로그를 깨뜨리지
+ * 못한다({@link #requestStateTheApplicationNeverNormalisedCannotBreakTheProblem}). 요청 줄이 온전한 헤더 단계의 컨테이너 400(헤더 8 KB 초과,
  * {@code Host} 없음)도 같은 밸브가 같은 problem 으로 바꾼다({@link #headerLevelRejectionsWithAnIntactRequestLineGetTheSameProblem}).
  *
  * <p>경로를 읽을 수조차 없는 요청 — 요청 줄 문법 오류(리터럴 {@code \}·{@code {}·비 ASCII 바이트 — {@code Http11Processor} 가 요청 줄을 다
@@ -81,6 +86,9 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     /** 보안 체인이 붙이는 헤더 — 방화벽 거부와 같아야 한다(MalformedQueryHttpSecurityTest 와 같은 목록). */
     private static final List<String> SECURITY_HEADERS = List.of("Cache-Control", "Pragma", "Expires",
             "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Strict-Transport-Security");
+    /** 전역 예외 처리기의 로거 — multipart 해석 실패를 DEBUG 한 줄로 남긴다. */
+    private static final String EXCEPTION_HANDLER_LOGGER = "com.taskflow.shared.presentation.rest.GlobalExceptionHandler";
+    private static final String MULTIPART_REJECTED = "Malformed multipart request rejected";
 
     @LocalServerPort
     int port;
@@ -95,6 +103,7 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     WebServerApplicationContext webServerContext;
 
     private RegisteredUser member;
+    private String task;
     private String attachment;
 
     @BeforeAll
@@ -103,7 +112,7 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
         member = api.register("p8t07-member");
         String workspace = createWorkspace(member, "p8t07 W");
         String project = createProject(member, workspace, "p8t07 P");
-        String task = TaskApi.createTask(member, project, "p8t07 첨부 대상");
+        task = TaskApi.createTask(member, project, "p8t07 첨부 대상");
         attachment = AttachmentApi.uploadToTask(member, task, "p8t07.png", Samples.png());
     }
 
@@ -220,6 +229,105 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
                 .as("WARN·ERROR 없음").isEmpty();
         softly.assertThat(logged).as("스택 없음").doesNotContain("Exception").doesNotContain("\tat ");
         softly.assertAll();
+    }
+
+    /**
+     * 밸브가 넘긴 요청은 REQUEST 디스패치 필터(문자 인코딩·쿼리 판정)를 한 번도 지나지 않은 ERROR 디스패치다(리뷰 R1·R2·R3). 그래도 요청의
+     * 다른 부분이 거부 응답을 깨뜨리지 못한다 — 컨테이너 경로 거부({@code %2F}·{@code %00})와 헤더 단계 거부(HTTP/1.1 {@code Host} 없음) ×
+     * 잘못된 charset 이름({@code text/plain;charset=*}·따옴표 안 공백이 든 이름)·multipart({@code charset=*}, 본문 있음·없음)·깨진 폼 본문,
+     * 그리고 컨테이너 경로 + 해석할 수 없는 쿼리({@code %ZZ}·서로게이트·이름 없는 값): 모두 방화벽 {@code //} 와 같은 헤더의 400
+     * {@code MALFORMED_REQUEST} problem 이고({@code instance} = 쿼리를 뺀 경로), 이 요청들 동안 WARN·ERROR·스택 줄이 없으며 클라이언트가 준
+     * charset 이름은 로그 어디에도 없다.
+     */
+    @Test
+    void requestStateTheApplicationNeverNormalisedCannotBreakTheProblem(CapturedOutput output) {
+        String charsetMarker = "p8t07cs" + UUID.randomUUID().toString().substring(0, 8);
+        Answer firewall = raw("GET", FIREWALL_REJECTED, null, null);
+        byte[] multipart = ("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p8t07.txt\"\r\n"
+                + "Content-Type: text/plain\r\n\r\np8t07\r\n--x--\r\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] form = "a=%ZZ&b=%ED%A0%80".getBytes(StandardCharsets.US_ASCII);
+        List<BodyShape> shapes = List.of(new BodyShape("text/plain;charset=*", null),
+                new BodyShape("text/plain; charset=\"" + charsetMarker + " x\"", null),
+                new BodyShape("multipart/form-data; boundary=x; charset=*", null),
+                new BodyShape("multipart/form-data; boundary=x; charset=*", multipart),
+                new BodyShape("application/x-www-form-urlencoded; charset=*", form));
+        int start = output.getAll().length();
+        SoftAssertions softly = new SoftAssertions();
+        for (BodyShape shape : shapes) {
+            String headers = "Content-Type: " + shape.contentType() + "\r\n"
+                    + (shape.body() == null ? "" : "Content-Length: " + shape.body().length + "\r\n");
+            assertFirewallShapedProblem(softly, "%2F + " + shape, rawRequest("%2F + " + shape,
+                    "POST /api/v1/auth%2Fme HTTP/1.0\r\n" + hostHeader() + headers + "\r\n", shape.body()),
+                    "/api/v1/auth%2Fme", firewall);
+            assertFirewallShapedProblem(softly, "%00 + 세션 + " + shape, rawRequest("%00 + 세션 + " + shape,
+                    "POST " + ME + "%00 HTTP/1.0\r\n" + hostHeader() + "Cookie: " + sessionCookies() + "\r\n" + headers
+                            + "\r\n", shape.body()), ME + "%00", firewall);
+            assertFirewallShapedProblem(softly, "Host 없음 + " + shape, rawRequest("Host 없음 + " + shape,
+                    "POST " + ME + " HTTP/1.1\r\nConnection: close\r\n" + headers + "\r\n", shape.body()), ME, firewall);
+        }
+        for (String query : List.of("x=%ZZ", "x=%", "x=%ED%A0%80", "=1")) {
+            assertFirewallShapedProblem(softly, "%2F + 쿼리 " + query, raw("GET", "/api/v1/auth%2Fme?" + query, null, null),
+                    "/api/v1/auth%2Fme", firewall);
+        }
+        String logged = output.getAll().substring(start);
+        softly.assertThat(logged.lines().filter(line -> line.contains(" WARN ") || line.contains(" ERROR ")))
+                .as("WARN·ERROR 없음").isEmpty();
+        softly.assertThat(logged).as("스택 없음").doesNotContain("Exception").doesNotContain("\tat ");
+        softly.assertThat(logged).as("클라이언트가 준 charset 이름은 로그에 없다").doesNotContain(charsetMarker);
+        softly.assertAll();
+    }
+
+    /**
+     * 밸브가 넘긴 요청의 본문은 해석되지 않는다(리뷰 R2 — 밸브가 {@code Content-Type} 을 지운다): 깨진 multipart 본문을 업로드 경로에
+     * 보내면 앱이 해석하다 {@code MultipartException} → 400 이고 처리기가 DEBUG 한 줄을 남기지만(대조 — 이 테스트 동안만 그 로거를 DEBUG 로),
+     * 같은 본문을 컨테이너가 거부한 경로({@code %2F}·{@code %00})·헤더 단계 거부로 보내면 같은 400 problem 이면서 그 줄이 없다 — 오류
+     * 디스패치가 multipart 를 해석하려 하지 않는다(래퍼 없는 요청의 multipart 해석은 Tomcat 안에서 NPE 로 끝나 우연히 400 이 됐다). 첨부는
+     * 생기지 않는다.
+     */
+    @Test
+    void aRoutedRequestsBodyIsNeverParsed(CapturedOutput output) {
+        Logger handler = (Logger) LoggerFactory.getLogger(EXCEPTION_HANDLER_LOGGER);
+        Level before = handler.getLevel();
+        handler.setLevel(Level.DEBUG);
+        try {
+            RealHttpBrowser session = RealHttpBrowser.sameSessionAs(port, member.browser());
+            String upload = AttachmentApi.taskAttachmentsPath(task);
+            byte[] broken = RealHttpBrowser.concat(RealHttpBrowser.filePartHead("p8t07.png"), Samples.png()); // 끝 경계 없음
+            long attachmentsBefore = attachments();
+            int start = output.getAll().length();
+            Answer control = Answer.of(session.postMultipart(upload, broken));
+            String controlLog = output.getAll().substring(start);
+
+            int routedStart = output.getAll().length();
+            String multipart = "Content-Type: multipart/form-data; boundary=" + RealHttpBrowser.BOUNDARY + "\r\n";
+            String length = "Content-Length: " + broken.length + "\r\n";
+            String cookie = "Cookie: " + sessionCookies() + "\r\n";
+            List<Answer> routed = List.of(
+                    rawRequest("%2F multipart", "POST " + upload.replace("/attachments", "%2Fattachments") + " HTTP/1.0\r\n"
+                            + hostHeader() + cookie + multipart + length + "\r\n", broken),
+                    rawRequest("%00 multipart", "POST " + upload + "%00 HTTP/1.0\r\n" + hostHeader() + cookie + multipart + length
+                            + "\r\n", broken),
+                    rawRequest("%00 multipart 본문 없음", "POST " + upload + "%00 HTTP/1.0\r\n" + hostHeader() + cookie + multipart
+                            + "\r\n", null),
+                    rawRequest("Host 없음 multipart", "POST " + upload + " HTTP/1.1\r\nConnection: close\r\n" + cookie + multipart
+                            + length + "\r\n", broken));
+            String routedLog = output.getAll().substring(routedStart);
+
+            SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(control.code()).as("대조 — 앱이 해석한 깨진 multipart %s", control).isEqualTo("MALFORMED_REQUEST");
+            softly.assertThat(controlLog).as("대조 — 처리기의 DEBUG 줄이 보인다").contains(MULTIPART_REJECTED);
+            for (Answer answer : routed) {
+                softly.assertThat(answer.status()).as("%s", answer).isEqualTo(400);
+                softly.assertThat(answer.code()).as("%s", answer).isEqualTo("MALFORMED_REQUEST");
+            }
+            softly.assertThat(routedLog).as("밸브가 넘긴 요청의 multipart 는 해석되지 않는다").doesNotContain(MULTIPART_REJECTED);
+            softly.assertThat(routedLog.lines().filter(line -> line.contains(" WARN ") || line.contains(" ERROR ")))
+                    .as("WARN·ERROR 없음").isEmpty();
+            softly.assertThat(attachments()).as("첨부가 생기지 않는다").isEqualTo(attachmentsBefore);
+            softly.assertAll();
+        } finally {
+            handler.setLevel(before);
+        }
     }
 
     /**
@@ -350,6 +458,11 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
         return cookies.toString();
     }
 
+    private long attachments() {
+        return jdbc.sql("SELECT COUNT(*) FROM attachments WHERE task_id = :task").param("task", UUID.fromString(task))
+                .query(Long.class).single();
+    }
+
     private long memberships() {
         return jdbc.sql("SELECT COUNT(*) FROM workspace_members WHERE user_id = :user").param("user", member.id())
                 .query(Long.class).single();
@@ -397,6 +510,15 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
             return Answer.parse(label, socket.getInputStream().readAllBytes());
         } catch (IOException e) {
             throw new UncheckedIOException(label, e);
+        }
+    }
+
+    /** 요청 본문의 모양 — {@code Content-Type} 값과 본문(없으면 null). */
+    private record BodyShape(String contentType, byte[] body) {
+
+        @Override
+        public String toString() {
+            return "Content-Type: " + contentType + (body == null ? " (본문 없음)" : " (본문 " + body.length + "B)");
         }
     }
 

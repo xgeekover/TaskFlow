@@ -3,11 +3,13 @@ package com.taskflow.shared.infrastructure.config;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import org.apache.catalina.Context;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.valves.ValveBase;
+import org.apache.tomcat.util.http.MimeHeaders;
 
 /**
  * 컨테이너가 <b>경로</b>를 앱보다 먼저 거부한 요청을 앱의 오류 페이지로 보낸다 (P8-T07 — security-review P6-3 관찰 3, D-089 가 남긴 것).
@@ -20,9 +22,20 @@ import org.apache.catalina.valves.ValveBase;
  * {@code ProblemErrorController} 가 400 {@code MALFORMED_REQUEST} problem 을 쓴다. 거부 자체는 바뀌지 않는다(상태 400, 핸들러에 닿지 않음).
  * 래퍼(서블릿)는 고르지 않는다.
  *
- * <p>오류 페이지로 보내기 전에 요청의 {@code Cookie} 헤더를 지운다 — 거부된 요청의 자격 증명으로 오류 응답을 만들지 않는다. 그래서 세션
- * 저장소에 닿지 않고(남겨 두면 {@code DispatcherServlet} 의 플래시 맵 조회가 세션을 읽고 마지막 접근 시각을 갱신한다 — 거부된 요청이 세션을
- * 연장한다), 로그인한 호출자와 비로그인 호출자가 같은 답을 받는다.
+ * <p><b>REQUEST 디스패치를 거치지 않은 ERROR 디스패치다</b> — 방화벽 거부와 달리 이 요청은 REQUEST 디스패치 필터를 한 번도 지나지 않았다:
+ * 문자 인코딩 필터(요청 charset 을 UTF-8 로 강제 — ERROR 디스패치에서는 돌지 않는다), {@code QueryDecodingFilter}(쿼리 판정 — REQUEST 에만
+ * 등록), {@code TraceIdFilter} 의 첫 실행(ERROR 디스패치에서 새 traceId 를 만든다). 그래서 오류 페이지로 보내기 전에 앱이 정리했을 요청
+ * 상태를 여기서 정리한다:
+ * <ul>
+ *   <li>{@code Cookie} 헤더를 지운다 — 거부된 요청의 자격 증명으로 오류 응답을 만들지 않는다. 남겨 두면 {@code DispatcherServlet} 의
+ *       플래시 맵 조회가 세션을 읽고 마지막 접근 시각을 갱신한다(거부된 요청이 세션을 연장). 로그인·비로그인 호출자가 같은 답을 받는다.</li>
+ *   <li>{@code Content-Type} 헤더를 지운다 — 오류 응답에는 요청 본문이 필요 없다. 본문(multipart·폼)을 해석하려는 시도가 없어지고,
+ *       클라이언트가 준 charset 이름이 남지 않는다.</li>
+ *   <li>요청 문자 인코딩을 UTF-8 로 정한다(방화벽 경로의 문자 인코딩 필터와 같은 값). 남겨 두면 응답을 쓸 때 Spring MVC 의 RFD 검사가
+ *       클라이언트가 준 charset 이름({@code charset=*})으로 경로를 디코딩하다 {@code IllegalCharsetNameException} 을 던진다(500 + 그 이름이 든
+ *       ERROR 로그).</li>
+ * </ul>
+ * 쿼리는 그대로 둔다 — 오류 디스패치에서 파라미터를 읽는 곳이 없다(테스트가 해석할 수 없는 쿼리도 같은 400 임을 고정한다).
  *
  * <p>다루지 않는 것(컨테이너의 응답 그대로):
  * <ul>
@@ -32,6 +45,13 @@ import org.apache.catalina.valves.ValveBase;
  *       될 수 없고, Spring MVC 의 RFD 검사가 응답을 쓸 때 원래 경로의 마지막 세그먼트를 디코딩하다 실패한다(500 + ERROR 로그).</li>
  *   <li>400 이 아닌 컨테이너 거부(예: {@code CONNECT} 501).</li>
  * </ul>
+ *
+ * <p>루트 컨텍스트에서만 쓴다: {@code MappingData.context} 만 정하므로(컨텍스트 경로·래퍼는 정하지 않는다) 컨텍스트 경로가 있으면 맞지 않고,
+ * 그 밖의 경로를 거부한 응답까지 앱이 쓰게 된다 — 생성자가 루트가 아닌 컨텍스트를 거부한다(기동 실패로 드러난다).
+ *
+ * <p>Tomcat 결합: {@code CoyoteAdapter.postParseRequest}(경로 거부 → {@code sendError(400)} → 경로 recycle → 컨텍스트 없음)와
+ * {@code StandardHostValve.invoke}(오류 보고가 필요한 요청은 앱 파이프라인을 건너뛰고 오류 페이지만)에 기댄다 — 11.0.27 바이트코드로 확인했다.
+ * Tomcat 을 올릴 때(패치 포함) {@code ContainerPathRejectionHttpSecurityTest} 를 먼저 돌려 이 동작을 다시 확인한다.
  *
  * <p>비동기를 지원한다고 알린다 — 호스트 파이프라인의 밸브 하나라도 지원하지 않으면 Tomcat 이 그 호스트의 모든 요청을 비동기 불가로
  * 표시한다.
@@ -43,15 +63,27 @@ public final class RejectedPathErrorPageValve extends ValveBase {
     public RejectedPathErrorPageValve(Context context) {
         super(true);
         this.context = Objects.requireNonNull(context, "context");
+        if (!context.getPath().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "RejectedPathErrorPageValve supports only the root context, not '" + context.getPath() + "'");
+        }
     }
 
     @Override
     public void invoke(Request request, Response response) throws IOException, ServletException {
         if (isRejectedPath(request, response)) {
-            request.getCoyoteRequest().getMimeHeaders().removeHeader("Cookie");
+            normalise(request);
             request.getMappingData().context = context;
         }
         getNext().invoke(request, response);
+    }
+
+    /** REQUEST 디스패치 필터가 했을 정리 — 자격 증명·본문 형식을 지우고 문자 인코딩을 UTF-8 로(클래스 설명). */
+    private static void normalise(Request request) {
+        MimeHeaders headers = request.getCoyoteRequest().getMimeHeaders();
+        headers.removeHeader("Cookie");
+        headers.removeHeader("Content-Type");
+        request.setCharacterEncoding(StandardCharsets.UTF_8);
     }
 
     /**
