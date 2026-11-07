@@ -1,6 +1,6 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). 다음은 **1차 작업 착수 — 사용자 승인 대기**(작업자 미배정).
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). **Phase 8 1차 완료**(2026-11-08 — P8-T07·P8-T11·P8-T14, main `906db1a`, D-095 — Queen 재검증 백엔드 2149·FE 868·E2E 30/30). 다음은 **2차 제안(P8-FIX-B1 ∥ P8-T10 ∥ P8-T04) — 사용자 승인 대기**.
 >
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
@@ -49,7 +49,7 @@
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
 - **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
-- **Phase 8 (안정화·배포 준비)** — 📋 카드화 완료(2026-11-07 — `implementation-plan.md` §5G, D-091). 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T24. ⏸ 실행은 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
+- **Phase 8 (안정화·배포 준비)** — 🔧 진행 중. 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ⏸ 2차는 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
 
 ### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
 | 기준 | 결과 (Queen 재실행 — 코드 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음) |
@@ -170,7 +170,8 @@
 ## 다음 작업 (Phase 8 — 안정화·배포 준비)
 1. ✅ **Phase 8 카드화**(2026-11-07 — `taskflow-plan` 스킬, `implementation-plan.md` §5G, D-091). 원본 §11 Phase 8 + 아래 인계 목록 + security-review 의 Phase 8 미룸 항목을 모두 카드에 배치했다(아래 대응표).
    - ⏸ **사용자 결정 대기**: **P8-D03 / D-094**(작업자 커밋 방식 — 1차 착수 전 필요) · **P8-D01 / D-092**(P7-S-04 — Option 1 범위를 SQL 로 vs Option 2 프로젝트 생성 레이트 리밋 + 워크스페이스당 상한, P8-T03 을 막음) · **P8-D02 / D-093**(쓰기·업로드 레이트 리밋 범위·값, 첨부 용량, 초과 오류, 알림 증폭 — P8-T02 를 막음).
-   - ▶ **1차 제안**: **P8-T07**(경로 인코딩 오류 problem 형식 — backend) ∥ **P8-T11**(프런트 정리 — `PagePlaceholder`·`isIsoDate`·파일명 말줄임) ∥ **P8-T14**(컨테이너 이미지 — devops, 기반 이미지 내려받기 포함). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
+   - ✅ **1차 완료**(2026-11-08 — 사용자 승인 "1차 작업 시작하세요"): P8-T07 ∥ P8-T11 ∥ P8-T14 → main `906db1a`(D-095, 아래 "Phase 8 진행 기록" 2).
+   - ▶ **2차 제안**: **P8-FIX-B1**(로캘 10개 초과 → 모든 엔드포인트 비로그인 500 — 보안 MEDIUM, 기존 결함) ∥ **P8-T10**(보드 2,000 카드 렌더 — `e2e:render` 측정 창) ∥ **P8-T04**(운영 DB TLS). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
    - 첨부 용량 상한·업로드/쓰기 레이트 리밋·댓글 스팸 → 알림 폭주 → **P8-T02**(⏸ D-093) · 응답 압축·바이트 상한 → **P8-T01** · 운영 DB TLS → **P8-T04** · 운영 로깅 정책·CR/LF 이스케이프 → **P8-T05** · 고아 첨부 파일 청소(P2) → **P8-T22**
@@ -185,8 +186,21 @@
 ## Phase 8 진행 기록 (카드: `implementation-plan.md` §5G)
 1. ✅ **Phase 8 카드화**(2026-11-07, Queen = JARVIS Dev Factory 세션 — 작업자 0, worktree 0). 착수 전 점검: 저장소 main·HEAD `5f0b4c8`·작업 트리 깨끗·worktree 는 main 하나·브랜치 main 하나·stash 없음, 팩토리 열린 task 0·슬롯 0·잠금 0. 읽은 정본: CLAUDE.md → decision-log(D-078·D-080·D-083~D-090 외) → implementation-plan §5·§5F → 이 문서("다음 작업"·"미해결 위험·이슈") → 원본 요구사항(vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` — 읽기만, §11 Phase 8·§12 E2E 13·§13·§14·§15) → testing-strategy §5.3·§5.4·§13.8.1·§13.9·§13.10 → security-review Phase 2~7 의 남은 위험·Phase 8 미룸 항목 → `taskflow-plan` 스킬. 계약 `x-taskflow-phase: 8` 0개.
    - 결과: 결정 카드 P8-D01~D03, 실행 카드 P8-T01~T24(11항목 + 진행 메모·커밋·위험·병렬·E2E 독점), 공통 규칙 C-1~C-9, 파일 직렬화 묶음, 순서·병렬 표, Phase 8 게이트. 결정 D-091(Accepted — 계획 구조), D-092·D-093·D-094(Proposed — 사용자 결정 대기).
-   - 카드 ↔ 팩토리 task 대응: (아직 없음 — 배정 때 여기에 `P8-Txx = T-…` 로 적는다)
+   - 카드 ↔ 팩토리 task 대응: P8-T07 = `T-20261107-223603-8b0e` · P8-T11 = `T-20261107-223603-b5b8` · P8-T14 = `T-20261107-223603-39c5` (보고서 `JARVIS-Dev-Factory/runtime/reports/<T>/REPORT.md`)
    - 확인한 사실(카드 근거): 컨테이너 Dockerfile·nginx 설정 없음(D-003 에 웹 8088 만 예약), `docs/development/release-checklist.md`·`e2e-13-english-main-flow.spec.ts` 없음, `PagePlaceholder` import 0, `isIsoDate` = `apps/web/src/lib/form-values.ts`, `ACCESSIBLE`·`VIEWER_FROM` = `project/infrastructure/persistence/JdbcProjectRepository.java`, CSRF 토큰 마스킹 없음(압축 BREACH 검토 대상), Playwright 프로젝트는 `ko`·`en`(`grep: /@en\b/`) 둘뿐.
+
+2. ✅ **1차**(2026-11-07 22:36 배정 → 2026-11-08 08:14 Queen 재검증, 팩토리 동시 작업자 최대 3, worktree `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 커밋 방식 D-094 기본값 B — 작업자 커밋 10개 모두 사람 승인):
+
+   | 카드 | 팩토리 task · 트랙 | 경로 | main |
+   |---|---|---|---|
+   | P8-T11 프런트 정리 | `T-…-b5b8` · simple | developer → `factory.py test` PASS → reviewer APPROVE(low 2) → Queen 통합 → 게이트 8/8(E2E 30/30) | `606ca0c`·`552bf59`·`24f12df` |
+   | P8-T14 컨테이너 이미지 | `T-…-39c5` · standard | planner → developer(AC 18) → tester PASS(독립 재현) → reviewer APPROVE(low 3·info 5) → integrator READY → 게이트 8/8(E2E 30/30) | `aa0dd8b`·`dc49e8d` |
+   | P8-T07 경로 인코딩 problem 형식 | `T-…-8b0e` · simple | developer → 리뷰 REQUEST_CHANGES(R1 high charset → 500) → 재작업 → 리뷰 REQUEST_CHANGES(N1 high 로캘 11개) → 재작업 → 리뷰 APPROVE → 게이트 8/8(백엔드 새 실행 2149·E2E 30/30) | `ec7012c`..`906db1a` |
+
+   - **Queen 재검증**(main `906db1a`): 백엔드 `./gradlew clean build` 2149 통과(212 스위트, 실패·건너뜀 0), FE lint 0·typecheck 0·test 868(70 파일)·build, `CI=1 npm run e2e` 30/30(teardown 0 in taskflow), 두 이미지 빌드·비루트·fail-fast, 가드 3곳 빨강 → 원복(sha1). 결정·판단은 D-095.
+   - 새 카드: **P8-FIX-B1**(로캘 10개 초과 → 비로그인 500, 기존 결함 MEDIUM) · **P8-T25**(nginx 뒤 IP 레이트 리밋 공유 — P8-T15 전). 다른 카드로 넘긴 입력은 D-095.
+   - 정리: worktree 3개 제거(브랜치 `jf/T-20261107-223603-{8b0e,b5b8,39c5}` 은 남김 — 지울지는 사용자), 스크래치의 일회용 자격 증명 삭제, `p8t14-*` 컨테이너·네트워크 0. 이미지 `taskflow-api:p8-t14`·`taskflow-web:p8-t14`·`*:main-dc49e8d` 와 기반 이미지 4개는 남아 있다.
+   - 팩토리 쪽에서 드러난 것(팩토리 교훈 후보 — D-095 끝): SubagentHandback 보고의 캡처 누락, 긴 승인 대기 중 슬롯 만료, 부정 점검 exit 처리, 게이트의 Gradle UP-TO-DATE.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -306,6 +320,8 @@
 | 댓글 목록 최악 응답 ≈ 20 MB | 대댓글 미리보기 5건으로 묶었지만 바이트 상한은 없다(최상위 100 × 6 × 약 33 KB) — Phase 8 응답 압축·상한과 함께(D-080) |
 | 운영 DB 연결 TLS·운영 로깅 정책 | Phase 8(devops — D-078·D-080), 로그 CR/LF 이스케이프(P7-S-01 후속 — D-086) |
 | 대시보드 접근 프로젝트 수 비용 | P7-S-04(LOW) — 범위를 앱에서 `IN` 목록으로 만들어 접근 프로젝트 수에 선형(1만 개 my-tasks p95 ~240 ms, 43만 개 `max_allowed_packet` 초과 500), 같은 워크스페이스 일반 구성원도 `ACCESSIBLE` 조각 때문에 느려짐 — Phase 8(범위를 SQL 로·프로젝트 생성 레이트 리밋·워크스페이스당 상한, D-086·D-090) → **P8-D01(D-092 — 사용자 결정 대기) → P8-T03** |
+| `Accept-Language` 로캘 10개 초과 → 비로그인 500 | **MEDIUM, 기존 결함**(P8-T07 cycle-2 리뷰 N2, 실측): Tomcat `maxLocaleCount`(10) — 공개 `/auth/csrf`·`/auth/me`·방화벽 `//`·없는 경로 모두 500 + ERROR 스택 2건. 컨테이너 경로 거부(P8-T07 밸브)는 이미 덮였다 → **P8-FIX-B1**(2차 제안, D-095) |
+| nginx 뒤 IP 기준 레이트 리밋 공유 | 웹 컨테이너(P8-T14) 뒤에서는 모든 요청의 IP 가 nginx 컨테이너 IP — `login-ip` 등을 모든 사용자가 함께 쓴다 → **P8-T25**(P8-T15 풀스택 E2E 전, D-095) |
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit

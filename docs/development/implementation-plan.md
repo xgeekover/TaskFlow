@@ -379,7 +379,7 @@ Phase 6 에서 넘겨받은 것의 배치: P6-S-02 마감 작업 비용 → P7-T
 - **C-5 통합 방법(공통)**: 팩토리 단계(개발 → 테스트 → 새 리뷰어 → 통합 점검 → `python3 scripts/factory.py gate run <T>`) → Queen 이 `git -C <wt> diff --name-only <base>`(+ untracked)가 카드의 수정 가능 파일 안인지 대조 → 커밋(C-3) → main cherry-pick(사람 승인) → Queen 의 main 재실행(`cd apps/api && ./gradlew clean build`, `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`, 표적 회귀) → 핵심 가드 1~2곳을 일부러 깨뜨려 빨강 확인 → 원복(sha1 대조) → 녹색 → decision-log·current-status 기록 → worktree·브랜치 정리(사람 승인).
 - **C-6 E2E 독점**: E2E 를 쓰는 일은 한 번에 하나 — 카드의 `npm run e2e`·`e2e:preview`·`e2e:render`·풀스택 E2E, 그리고 **팩토리 게이트의 `integration_test`(`CI=1 npm run e2e`)**. 포트 8091·5174, DB `taskflow_e2e`(매 기동 재생성), 고정 jar 사본 경로. 개발 DB `taskflow` 를 쓰는 E2E 는 없다(D-058).
 - **C-7 자원**: 16 GB 기계 — 무거운 Gradle(Testcontainers)·Docker 빌드·perfTest·렌더 측정은 동시 2개 이하로. 측정(perfTest·`e2e:render`)은 다른 무거운 작업이 없는 창에서 하고 load 를 기록한다.
-- **C-8 파일 직렬화 묶음**(D-091 — 같은 묶음은 동시에 배정하지 않는다): `RES/application.yml`(T01·T02·T05·T21·T22) · `RES/application-prod.yml`(T04·T05) · `BE/identity/infrastructure/security/SecurityConfiguration.java`(T06·T21) · `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`·`BE/dashboard/application/DashboardQueryService.java`(T03·T08) · `WEB/playwright.config.ts`·`WEB/e2e/**`(T12·T13) · 계약(T01·T02·T03). `docs/development/testing-strategy.md` 는 절 단위로 나눈다(T09 = §12 "Phase 8 실행 결과" 소절, T12·T13·T23 = §5·§11·§13.9 — 같은 qa 줄로 순차, T15 = §3.4 풀스택 소절).
+- **C-8 파일 직렬화 묶음**(D-091 — 같은 묶음은 동시에 배정하지 않는다; D-095 로 T25 추가): `RES/application.yml`(T01·T02·T05·T21·T22) · `RES/application-prod.yml`(T04·T05·T25) · `deploy/docker/web/nginx.conf`(T25·T15·T20 의 앞단 방어) · `BE/identity/infrastructure/security/SecurityConfiguration.java`(T06·T21) · `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`·`BE/dashboard/application/DashboardQueryService.java`(T03·T08) · `WEB/playwright.config.ts`·`WEB/e2e/**`(T12·T13) · 계약(T01·T02·T03). `docs/development/testing-strategy.md` 는 절 단위로 나눈다(T09 = §12 "Phase 8 실행 결과" 소절, T12·T13·T23 = §5·§11·§13.9 — 같은 qa 줄로 순차, T15 = §3.4 풀스택 소절).
 - **C-9 작업자 보고 형식**: 변경 파일 · 실행 명령 · 테스트 결과(실제 출력 요약 — 수치는 출력 그대로) · 계약/결정과 다르게 한 것 · 미해결 문제 + 팩토리 출력 스키마 JSON 한 블록.
 - 위험도 표기: 낮음 / 중간 / 높음. 병렬: "가능"이면 C-6·C-8 을 지키는 한 다른 카드와 동시에 돈다.
 
@@ -421,6 +421,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T22 | 고아 첨부 파일 청소(P2) | backend-engineer | — | 높음 | C-8 yml | 게이트만 |
 | P8-T23 | 추적성·오류 코드 커버리지·TS 완결 점검 | qa-engineer | — | 낮음 | 가능 | 없음 |
 | P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
+| P8-FIX-B1 | `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500 (1차 리뷰 N2 — 기존 결함) | backend-engineer | — | 중간 | 가능 | 게이트만 |
+| P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -762,15 +764,44 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 통합 방법: main 로컬 커밋(사람 승인) — push 없음
 - 부가: 위험 — · 병렬: 단독 · **E2E 독점**
 
+**P8-FIX-B1 — `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500** (1차 P8-T07 cycle-2 리뷰 N2 — 기존 결함, MEDIUM · D-095)
+- 작업 ID: P8-FIX-B1
+- 목표: Tomcat 11.0.27 은 `Accept-Language` 가 10개를 넘으면(`maxLocaleCount`) 첫 `getLocale()` 에서 `IllegalArgumentException` 을 던진다 — `RequestContextFilter` 가 REQUEST 디스패치에서 부르므로 공개 `GET /api/v1/auth/csrf`·비로그인/로그인 `/auth/me`·방화벽 `//`·없는 경로까지 500 `INTERNAL_ERROR` + ERROR 스택 2건(P7-S-01 부류 — 비로그인 500·로그 증폭). 해결: 모든 요청에서 `RequestContextFilter` 전에 `Accept-Language` 를 지우는 엔진/호스트 수준 처리(ADR-007 50행 — API 는 이 헤더로 응답을 바꾸지 않고 main 코드에 로캘 사용처 0 — Queen 확인), `maxLocaleCount` 올리기는 해결이 아니다. P8-T07 의 `RejectedPathErrorPageValve.normalise()` 와의 관계(중복 제거 또는 유지)를 정리한다. `WebFilterConfiguration.java` 의 "ERROR·ASYNC 디스패치는 같은 쿼리를 이미 통과했다" 주석을 밸브 경로 예외까지 정정한다(P8-T07 리뷰 I3 a).
+- 선행: 없음(P8-T07 병합 완료 `906db1a`)
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/shared/infrastructure/config/` 아래 새 클래스 또는 `RejectedPathErrorPageConfiguration.java` 확장 · `BE/shared/presentation/web/WebFilterConfiguration.java`(주석, 필요하면 등록) · 새 보안 테스트 `BT/security/` 아래
+- 수정 금지 파일: C-1 · `RES/application.yml`(설정이 필요하면 보고 — C-8) · `RejectedPathErrorPageValve` 의 기존 동작 회귀(`ContainerPathRejectionHttpSecurityTest` 그대로 녹색)
+- 입력: ADR-007 · D-089·D-095 · security-review P7-S-01 · `JF/runtime/reports/T-20261107-223603-8b0e/artifacts/review-c2-074242-6ca2.json`(N2 재현)
+- 산출물: 구현 + 실제 HTTP 부정 테스트(공개·비로그인·로그인·방화벽·없는 경로·컨테이너 경로 × 로캘 11개·200개·헤더 여러 개 → 원래 응답 또는 해당 problem, WARN/ERROR·스택 0) + 대조(로캘 3개 정상)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 로캘 초과 요청에서 500 0건 · 가드(처리 빼기 → 빨강) · 정상 요청 불변
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 요청에 걸림) · 병렬 가능(C-8 yml 묶음 밖) · E2E 게이트만
+
+**P8-T25 — 프록시 뒤 클라이언트 IP(`forward-headers`)와 레이트 리밋 키** (1차 P8-T14 planner R1·리뷰 R1 — D-095)
+- 작업 ID: P8-T25
+- 목표: nginx(P8-T14) 뒤에서는 `getRemoteAddr()` 가 nginx 컨테이너 IP 라 IP 기준 레이트 리밋(D-031 — `login-ip`·`register-ip`·`reset-ip`)을 모든 사용자가 함께 쓴다(`RequestOrigins.java` 주석의 "Phase 8 배포 설계"). 운영 프로필에 `server.forward-headers-strategy=native` + Tomcat `RemoteIpValve` 신뢰 대역(compose 네트워크 — 설정값)을 두고, 신뢰 대역 밖에서 온 `X-Forwarded-For`·`Forwarded` 는 무시됨을 테스트로 증명한다(ADR-005 §3.6 R-04 — 위조로 리밋 무력화 금지). nginx 는 `X-Forwarded-For $remote_addr` 덮어쓰기를 유지하고 `Forwarded`·`X-Forwarded-Host`·`X-Forwarded-Port`·`X-Forwarded-Prefix`·`X-Real-IP` 를 빈 값으로 보낸다(P8-T14 리뷰 R1). `framework` 전략은 쓰지 않는다(클라이언트 `Forwarded` 위조 경로).
+- 선행: P8-T14 병합(완료) · P8-T04·P8-T05 와 순차(`application-prod.yml` — C-8) · **P8-T15 풀스택 E2E 전**
+- 담당: backend-engineer (+ devops-engineer — nginx.conf)
+- 수정 가능 파일: `RES/application-prod.yml` · `deploy/docker/web/nginx.conf` · `deploy/env/taskflow.env.example`(신뢰 대역 변수) · `BE/shared/presentation/web/RequestOrigins.java`(주석) · 새 보안 테스트 `BT/security/` 아래
+- 수정 금지 파일: C-1 · `RES/application.yml`(개발 직접 접속 동작 불변) · `docker-compose.yml`(T15)
+- 입력: D-012·D-031·D-047·D-095 · ADR-005 · testing-strategy §6.6(R-04) · P8-T14 planner/리뷰 산출물(`JF/runtime/reports/T-20261107-223603-39c5/artifacts/`)
+- 산출물: 설정 + 테스트(신뢰 프록시 경유 XFF 반영, 직접 접속·신뢰 밖 XFF·`Forwarded` 무시, 리밋 키가 실제 클라이언트별로 분리) + nginx 헤더 정리
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · nginx 설정은 `docker run --rm --entrypoint nginx taskflow-web:<태그> -t` 류로 문법 확인(명령은 작업자 확정)
+- 완료 조건: 녹색 · 위조 테스트 빨강/녹색 가드 · nginx 문법 통과
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(레이트 리밋 우회면) · 병렬: C-8 prod yml 묶음 제외 · E2E 게이트만
+
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
 | 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
 |---|---|---|---|
-| 0 | P8-D03 결정(커밋 방식) | — | 1차 착수 전 필수 |
-| **1차(제안)** | **P8-T07 ∥ P8-T11 ∥ P8-T14** | 각 카드의 팩토리 게이트만(직렬) | 결정 대기 없음·파일 겹침 없음. T14 는 기반 이미지 내려받기 포함 |
-| 2차 | P8-T10 ∥ P8-T04 ∥ P8-T20 1단계 | T10(`e2e:render`) | T10 측정 창에는 다른 무거운 작업을 쉬게 한다(C-7) |
-| 3차 | P8-T05 ∥ P8-T08 ∥ P8-T15 | T15(풀스택) | T05 ← T04, T15 ← T14 |
-| 4차 | P8-T09 1단계(측정 창) ∥ P8-T06 ∥ P8-T23 | — | T09 1단계는 다른 측정·E2E 와 겹치지 않게 |
+| 0 | P8-D03 결정(커밋 방식) | — | 1차는 계획 기본값 B 로 진행(사용자 명시 선택 없음 — D-094 그대로 Proposed) |
+| **1차** ✅ | **P8-T07 ∥ P8-T11 ∥ P8-T14** | 각 카드의 팩토리 게이트(직렬) | 2026-11-08 완료 — main `906db1a`(D-095) |
+| 2차(제안) | **P8-FIX-B1** ∥ P8-T10 ∥ P8-T04 | T10(`e2e:render`) | FIX-B1 = 보안 MEDIUM(로캘 초과 500) 우선. T10 측정 창에는 다른 무거운 작업을 쉬게 한다(C-7) |
+| 3차 | P8-T05 ∥ P8-T08 ∥ P8-T20 1단계 | — | T05 ← T04 |
+| 4차 | **P8-T25** ∥ P8-T09 1단계(측정 창) ∥ P8-T06 | — | T25 ← T05(prod yml 순차) · T09 1단계는 다른 측정·E2E 와 겹치지 않게 |
+| 5차 | P8-T15 ∥ P8-T23 | T15(풀스택) | **T15 ← T14·T25**(nginx 뒤 IP 리밋 공유가 풀스택 E2E 를 깨지 않게) |
 | 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
