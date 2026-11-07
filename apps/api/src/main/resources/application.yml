@@ -74,6 +74,14 @@ spring:
     resources:
       # API 서버는 정적 리소스를 서빙하지 않는다 — 없는 경로는 405 가 아니라 404 problem 이 되게 한다.
       add-mappings: false
+  mvc:
+    formcontent:
+      filter:
+        # PUT·PATCH·DELETE 의 폼 본문(application/x-www-form-urlencoded)을 보안 체인 앞에서 해석하는 Spring FormContentFilter 를 끈다
+        # (P7-FIX-B1 — Queen 승인). JSON 전용 API 라 폼 본문을 받는 오퍼레이션이 없다(계약의 요청 본문 = JSON·multipart 뿐, 프런트·E2E 도).
+        # 켜 두면 깨진 % 이스케이프(%ZZ·%) 하나로 비로그인·CSRF 없이 500 + ERROR 로그(스택·값 조각)가 났다. 끄면 그 요청은 보안 체인(401·403)과
+        # 핸들러(415)가 평소대로 답한다. POST 폼 본문은 Tomcat 이 해석한다(해석 실패는 전역 처리기가 400 MALFORMED_REQUEST — D-086).
+        enabled: false
 
 server:
   port: ${SERVER_PORT:8090}
