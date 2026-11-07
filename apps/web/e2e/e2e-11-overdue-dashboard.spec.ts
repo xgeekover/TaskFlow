@@ -474,8 +474,9 @@ test.describe('E2E-11 overdue dashboard', () => {
         await expect(dataRows(page, overdueTable).getByRole('rowheader')).toHaveText([mineOverdue?.title ?? '']);
         await checkScreen(page, 'dashboard, overdue tasks: mine only');
 
-        // Off again: both tasks (AC-266).
-        await mineOnly.click();
+        // Off again, by keyboard this time (K-6 — focus, then Space): both tasks (AC-266).
+        await mineOnly.focus();
+        await page.keyboard.press('Space');
         await expect(page).toHaveURL('/');
         await expect(mineOnly).not.toBeChecked();
         await expect(dataRows(page, overdueTable).getByRole('rowheader')).toHaveText([
