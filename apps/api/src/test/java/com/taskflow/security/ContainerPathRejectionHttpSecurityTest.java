@@ -278,6 +278,46 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     }
 
     /**
+     * 로캘이 Tomcat 상한({@code maxLocaleCount} 10)을 넘어도 거부 응답이 깨지지 않는다(리뷰 N1 — 밸브가 넘긴 요청에서는 {@code getLocale()}
+     * 이 오류 페이지 안에서 처음 불린다, 밸브가 {@code Accept-Language} 를 지운다): {@code Accept-Language} 11개(한 헤더·두 헤더로 나눔) ×
+     * 컨테이너 경로 거부({@code %2F}, {@code %00} + 세션)·헤더 단계 거부(HTTP/1.1 {@code Host} 없음) — 모두 방화벽 {@code //} 와 같은 헤더의
+     * 400 {@code MALFORMED_REQUEST} problem 이고 WARN·ERROR·스택이 없다. 대조: 로캘 3개는 받아들여진 요청({@code /auth/csrf} 200)에도 거부
+     * 경로에도 영향이 없다.
+     */
+    @Test
+    void tooManyLocalesCannotBreakTheProblem(CapturedOutput output) {
+        Answer firewall = raw("GET", FIREWALL_REJECTED, null, null);
+        List<String> locales = List.of("en", "ko;q=0.9", "fr;q=0.8", "de;q=0.7", "es;q=0.6", "it;q=0.5", "ja;q=0.4",
+                "zh;q=0.3", "pt;q=0.2", "ru;q=0.1", "nl;q=0.05");
+        Map<String, String> languageHeaders = Map.of(
+                "로캘 11개(한 헤더)", "Accept-Language: " + String.join(", ", locales) + "\r\n",
+                "로캘 11개(두 헤더)", "Accept-Language: " + String.join(", ", locales.subList(0, 6)) + "\r\n"
+                        + "Accept-Language: " + String.join(", ", locales.subList(6, 11)) + "\r\n");
+        int start = output.getAll().length();
+        SoftAssertions softly = new SoftAssertions();
+        new TreeMap<>(languageHeaders).forEach((label, language) -> {
+            assertFirewallShapedProblem(softly, "%2F + " + label, rawRequest("%2F + " + label,
+                    "GET /api/v1/auth%2Fme HTTP/1.0\r\n" + hostHeader() + language + "\r\n", null), "/api/v1/auth%2Fme", firewall);
+            assertFirewallShapedProblem(softly, "%00 + 세션 + " + label, rawRequest("%00 + 세션 + " + label,
+                    "GET " + ME + "%00 HTTP/1.0\r\n" + hostHeader() + "Cookie: " + sessionCookies() + "\r\n" + language + "\r\n",
+                    null), ME + "%00", firewall);
+            assertFirewallShapedProblem(softly, "Host 없음 + " + label, rawRequest("Host 없음 + " + label,
+                    "GET " + ME + " HTTP/1.1\r\nConnection: close\r\n" + language + "\r\n", null), ME, firewall);
+        });
+        String three = "Accept-Language: ko-KR, ko;q=0.9, en;q=0.8\r\n";
+        Answer accepted = rawRequest("로캘 3개 /auth/csrf", "GET /api/v1/auth/csrf HTTP/1.0\r\n" + hostHeader() + three + "\r\n",
+                null);
+        softly.assertThat(accepted.status()).as("대조 — 로캘 3개의 받아들여진 요청 %s", accepted).isEqualTo(200);
+        assertFirewallShapedProblem(softly, "대조 — %2F + 로캘 3개", rawRequest("%2F + 로캘 3개",
+                "GET /api/v1/auth%2Fme HTTP/1.0\r\n" + hostHeader() + three + "\r\n", null), "/api/v1/auth%2Fme", firewall);
+        String logged = output.getAll().substring(start);
+        softly.assertThat(logged.lines().filter(line -> line.contains(" WARN ") || line.contains(" ERROR ")))
+                .as("WARN·ERROR 없음").isEmpty();
+        softly.assertThat(logged).as("스택 없음").doesNotContain("Exception").doesNotContain("\tat ");
+        softly.assertAll();
+    }
+
+    /**
      * 밸브가 넘긴 요청의 본문은 해석되지 않는다(리뷰 R2 — 밸브가 {@code Content-Type} 을 지운다): 깨진 multipart 본문을 업로드 경로에
      * 보내면 앱이 해석하다 {@code MultipartException} → 400 이고 처리기가 DEBUG 한 줄을 남기지만(대조 — 이 테스트 동안만 그 로거를 DEBUG 로),
      * 같은 본문을 컨테이너가 거부한 경로({@code %2F}·{@code %00})·헤더 단계 거부로 보내면 같은 400 problem 이면서 그 줄이 없다 — 오류

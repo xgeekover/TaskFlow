@@ -24,7 +24,9 @@ import org.apache.tomcat.util.http.MimeHeaders;
  *
  * <p><b>REQUEST 디스패치를 거치지 않은 ERROR 디스패치다</b> — 방화벽 거부와 달리 이 요청은 REQUEST 디스패치 필터를 한 번도 지나지 않았다:
  * 문자 인코딩 필터(요청 charset 을 UTF-8 로 강제 — ERROR 디스패치에서는 돌지 않는다), {@code QueryDecodingFilter}(쿼리 판정 — REQUEST 에만
- * 등록), {@code TraceIdFilter} 의 첫 실행(ERROR 디스패치에서 새 traceId 를 만든다). 그래서 오류 페이지로 보내기 전에 앱이 정리했을 요청
+ * 등록), {@code TraceIdFilter} 의 첫 실행(ERROR 디스패치에서 새 traceId 를 만든다). 또 Tomcat 이 <b>처음 쓸 때 해석하는</b> 요청 값(쿠키·
+ * {@code Content-Type} 의 charset·로캘·파라미터)은 보통 REQUEST 디스패치에서 처음 해석되지만, 이 경로에서는 오류 페이지 안에서 처음
+ * 해석된다 — 해석이 실패하면 오류 페이지 자체가 실패한다(HTML 400 + ERROR 스택). 그래서 오류 페이지로 보내기 전에 앱이 정리했을 요청
  * 상태를 여기서 정리한다:
  * <ul>
  *   <li>{@code Cookie} 헤더를 지운다 — 거부된 요청의 자격 증명으로 오류 응답을 만들지 않는다. 남겨 두면 {@code DispatcherServlet} 의
@@ -34,6 +36,10 @@ import org.apache.tomcat.util.http.MimeHeaders;
  *   <li>요청 문자 인코딩을 UTF-8 로 정한다(방화벽 경로의 문자 인코딩 필터와 같은 값). 남겨 두면 응답을 쓸 때 Spring MVC 의 RFD 검사가
  *       클라이언트가 준 charset 이름({@code charset=*})으로 경로를 디코딩하다 {@code IllegalCharsetNameException} 을 던진다(500 + 그 이름이 든
  *       ERROR 로그).</li>
+ *   <li>{@code Accept-Language} 헤더를 지운다 — API 는 이 헤더로 응답을 바꾸지 않는다(ADR-007, problem 본문은 로캘과 무관). 남겨 두면
+ *       오류 디스패치의 {@code RequestContextFilter} 가 {@code getLocale()} 을 처음 부르고, Tomcat 11.0.27 은 로캘이 상한
+ *       ({@code maxLocaleCount} 10)을 넘으면 {@code IllegalArgumentException} 을 던진다(오류 페이지 실패 → HTML 400 + ERROR 스택 2건).
+ *       상한을 올리는 것은 해결이 아니다(어떤 상한이든 넘을 수 있다).</li>
  * </ul>
  * 쿼리는 그대로 둔다 — 오류 디스패치에서 파라미터를 읽는 곳이 없다(테스트가 해석할 수 없는 쿼리도 같은 400 임을 고정한다).
  *
@@ -78,11 +84,12 @@ public final class RejectedPathErrorPageValve extends ValveBase {
         getNext().invoke(request, response);
     }
 
-    /** REQUEST 디스패치 필터가 했을 정리 — 자격 증명·본문 형식을 지우고 문자 인코딩을 UTF-8 로(클래스 설명). */
+    /** REQUEST 디스패치 필터가 했을 정리 — 자격 증명·본문 형식·로캘을 지우고 문자 인코딩을 UTF-8 로(클래스 설명). */
     private static void normalise(Request request) {
         MimeHeaders headers = request.getCoyoteRequest().getMimeHeaders();
         headers.removeHeader("Cookie");
         headers.removeHeader("Content-Type");
+        headers.removeHeader("Accept-Language");
         request.setCharacterEncoding(StandardCharsets.UTF_8);
     }
 
