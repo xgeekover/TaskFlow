@@ -286,6 +286,14 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-089 · Phase 7 보안 수정(P7-FIX-B1) 중 확정한 것 · Accepted · 2026-11-07
+- **쿼리 해석 필터**: `shared.presentation.web.QueryDecodingFilter` — TraceId 다음, Spring Session·보안 체인보다 앞. 원래 쿼리를 Tomcat 11.0.27 과 같은 규칙(`QueryStrings` — 실제 Tomcat 과 입력 2만 건 판정 차이 0)으로 판정하고, 폼·multipart 가 아닌 요청은 `getParameterMap()` 으로 컨테이너 해석도 강제한다(파라미터 수 상한 등의 안전망 — 폼·multipart 에서 부르면 인증 전에 본문을 읽어 413 이 401·403 보다 먼저 나오므로 부르지 않는다). 실패 → 400 `MALFORMED_REQUEST`(보안 체인과 같은 보안 헤더, 쿠키 없음), 로그는 값·쿼리·스택 없는 INFO 한 줄. 전역 처리기도 Tomcat `InvalidParameterException`(클래스 이름 판별)을 같은 400 으로 바꾼다(POST 폼 본문의 안전망). 새로 덮은 변종: 이름 없는 값 `?=1`, 파라미터 1,001개(Boot 기본 상한 1,000).
+- **`FormContentFilter` 끔**(`spring.mvc.formcontent.filter.enabled: false` — Queen 승인): PUT·PATCH·DELETE 폼 본문의 깨진 `%` 하나가 보안 체인 앞에서 500 + ERROR 였다. JSON 전용 API(계약의 요청 본문 = JSON·multipart 뿐, 프런트·E2E 도 폼 본문 없음) — 끄면 평소 판정(401·403·415·404).
+- **쿼리 스칼라**: 전역 `@InitBinder`(`QueryScalarBindingAdvice`) 한 곳 — 원래 요청 값으로 판정, 두 번 주면 첫 값(D-071 방식). 정수는 `-?[0-9]+` 만(`size=0x65` 는 이제 `OUT_OF_RANGE` 가 아니라 `INVALID_FORMAT`), 날짜는 `DateTimeTexts` STRICT(편집기가 `@DateTimeFormat` 보다 먼저 적용된다), UUID 빈 값은 "보내지 않음"이 아니다. **빈 값**: 선택·기본값 있는 파라미터 → `INVALID_FORMAT`, **필수** 파라미터 → 기존대로 `REQUIRED`(기존 단언 유지 — 가드로 확인). 비대칭 하나: 필수 UUID 의 공백뿐인 값은 `INVALID_FORMAT`(운영 오퍼레이션에는 필수 UUID 쿼리가 없다).
+- **문서**: README §2.2(쿼리 해석 실패 400·검사 순서의 예외)·§4(쿼리 스칼라 표)·§7(D-086 으로 대체된 문장 교체)·§19(낡은 "깨진 multipart 500" 문장), 계약 공용 쿼리 파라미터 9개 설명 + Queen 이 `ErrorCode` 표의 `MALFORMED_REQUEST` 행·`BadRequest`·`UnexpectedError` 설명(400 을 따로 적지 않은 오퍼레이션도 쿼리 해석 실패는 400) — 설명만, 스키마 변화 없음.
+- **검증**: 재현 5개 뒤집힘(결함 ID 접두어 유지), 새 테스트 150, 작업자 가드 13. Queen 재실행 main clean build 2,138·210 녹색, FE typecheck·lint 0, Queen 가드(필터 무력화) → 4 빨강.
+- **남긴 것**: 로그 전반의 CR/LF 이스케이프·P7-S-04 → Phase 8. 경로 세그먼트의 잘못된 인코딩은 컨테이너 400(problem 형식 아님 — 기존). 판정 규칙은 Tomcat 11.0.27 기준이라 올리면 비교 테스트가 먼저 깨진다. 프런트 `isIsoDate` 가 0000~0999 년을 통과시켜 손으로 고친 주소 `?dueBefore=0999-12-31` 은 이제 서버 400 `OUT_OF_RANGE`(기존 안내 경로로 보인다 — 앞단 거르기는 Phase 8 후보).
+
 ## D-088 · AC-267 구현(P7-FIX-F1) 중 확정한 것 · Accepted · 2026-11-07
 - **링크 두 개만**: SCR-04 내 담당 요약의 지연 수·마감 임박 수가 링크다(`dd` 안 — 보이는 글자는 숫자만, 항상 밑줄 — 색 외 구분). 지연 수 → `overdueMine=true`(스위치와 같은 `replace`, `overduePage` 는 지우고 다른 파라미터는 유지) + 초점을 "지연 업무" 제목으로, 마감 임박 수 → 초점을 "마감 임박 업무" 제목으로(주소·요청 변화 없음). 초점은 라우터가 이 탭에서 따라간 클릭일 때만 옮긴다(`useLinkClickHandler` + `event.defaultPrevented` — Ctrl/⌘ 클릭은 새 탭만). 카테고리 수·전체 수는 링크가 아니다(D-085).
 - **0건도 링크로 둔다**: 목적지의 빈 상태 문구가 0 을 확인해 주고, 폴링으로 수가 1 ↔ 0 으로 바뀌어도 초점을 가진 링크가 사라지지 않는다.
@@ -771,6 +779,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-089(P7-FIX-B1 확정 — 보안 체인 앞 쿼리 해석 필터(Tomcat 규칙·`?=1`·1,001개 포함)·`FormContentFilter` 끔·쿼리 정수/날짜/UUID 엄격화(필수 빈 값은 `REQUIRED` 유지)·계약 설명 보강) | Queen |
 | 2026-11-07 | D-088(AC-267 구현 확정 — 지연·임박 수만 링크, 0건도 링크, 접근 이름 = 라벨 + 숫자 + 목적지, 초점은 이 탭의 라우터 이동일 때만, 공식 E2E 단계 없음(AC 유형 API+UI)) | Queen |
 | 2026-11-07 | D-087(P7-T01 2단계 — 마감 후보 쌍 키셋·조인 고정·진행 가드(40k 3.1 → 1.2 s, 고정 26문장 수용), 판정식 한 곳, 집계·마일스톤 연결·지연 목록 계획 고정, V10 보류) | Queen |
 | 2026-11-07 | D-086(P7-T05 보안 결과 — CRITICAL/HIGH 0, P7-S-01 쿼리 디코딩 500 → 보안 체인 앞 400 `MALFORMED_REQUEST`·로그 값 없음, P7-S-02·03·05 쿼리 UUID·날짜·정수 엄격화(D-071 원칙 확장, D-063 쿼리 날짜 예외 Superseded), P7-S-04 접근 프로젝트 수 비용은 Phase 8) | Queen |

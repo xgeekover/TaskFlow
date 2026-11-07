@@ -949,3 +949,16 @@ worktree 안에서 실행기가 파일의 원래 바이트를 저장한 뒤 최�
 2. P7-S-02·P7-S-03·P7-S-05(LOW): 쿼리 스칼라 엄격화 한 작업 — 빈 UUID·날짜 400, 날짜 `uuuu-MM-dd` + 1000 ~ 9999 범위, 정수 `-?[0-9]+`(D-071 의 전역 `@InitBinder` 편집기 방식). README §4 문구(Queen). 재현 3개를 뒤집는다.
 3. P7-S-04(LOW): 범위를 SQL 로 옮기거나 워크스페이스당 프로젝트 상한 — Queen 판단(모듈 경계·계약). P7-T03 2단계 성능에 "접근 프로젝트 수" 축.
 4. testing-strategy 갱신 목록(보고 — 이 작업은 고치지 않았다): §5.2 TS-14 의 예정 클래스를 실제 이름으로, §6.2 M-39·M-40 의 "포함" 뜻(내 업무 = 범위에 들고 담당일 때만 — 참여 ≠ 담당, 암묵 MANAGER 는 담당자가 될 수 없다), §6.8 V-14 를 `projectId`·대시보드 3 목록·대문자·반복·빈 값(P7-S-02)까지, §6.9 의 M-39 ~ M-40 행을 구현된 3 클래스로, 새 V 행 제안(쿼리의 잘못된 퍼센트 인코딩 400 — P7-S-01, 쿼리 날짜·정수 표기 — P7-S-03·05), §12 에 접근 프로젝트 수 축(P7-S-04).
+
+## P7-9. 조치 결과 (P7-FIX-B1 — 2026-11-07, D-086·D-089)
+
+| ID | 상태 | 고친 곳 | 회귀 테스트 | 메모 |
+|---|---|---|---|---|
+| P7-S-01 | **조치됨** | `shared.presentation.web.QueryDecodingFilter`(보안 체인·세션 앞 — Tomcat 11.0.27 과 같은 판정 `QueryStrings` + 폼·multipart 밖에서 컨테이너 해석 강제), `GlobalExceptionHandler`(Tomcat `InvalidParameterException` 안전망) | 재현 2개 뒤집음(`Phase7QueryDecodingHttpSecurityTest#p7s01…`), `MalformedQueryHttpSecurityTest`·`QueryStringsTest`·`QueryDecodingFilterTest`·`QueryDecodingFilterOrderTest`·`ContainerParameterFailureTest` | 400 `MALFORMED_REQUEST`(인증·CSRF 판정보다 먼저, 쿠키 없음, 보안 헤더 동일), 로그는 값·쿼리·스택 없는 INFO 한 줄. 새로 덮은 변종: `?=1`, 파라미터 1,001개(전에는 500). 같은 종류로 **PUT·PATCH·DELETE 폼 본문의 깨진 `%`**(Boot `FormContentFilter` — 비로그인 500 + ERROR)도 필터를 꺼서 조치(`FormContentHttpSecurityTest`). 로그 전반의 CR/LF 이스케이프는 Phase 8 운영 로깅 |
+| P7-S-02 | **조치됨** | `QueryScalarBindingAdvice`(전역 `@InitBinder`)·`RequestErrors` | 재현 뒤집음(`Phase7DashboardInputSecurityTest#p7s02…`), `QueryScalarStrictnessSecurityTest`·`QueryScalarBindingAdviceTest` | 빈 값·공백 UUID·날짜 → 400 `INVALID_FORMAT`(필수 파라미터의 빈 값은 기존대로 `REQUIRED`) |
+| P7-S-03 | **조치됨** | 같은 곳(`DateTimeTexts` STRICT) | `#p7s03…` 뒤집음 | 오프셋·시각 꼬리·5자리 연도 → `INVALID_FORMAT`, 0000~0999 년 → `OUT_OF_RANGE` — D-063 의 쿼리 날짜 예외는 D-086 으로 Superseded |
+| P7-S-04 | 미조치(Phase 8) | — | — | 접근 프로젝트 수 비용 — 프로젝트 생성 레이트 리밋·워크스페이스당 상한과 함께(D-086). P7-T03 2단계가 "접근 프로젝트 수" 축을 기록 |
+| P7-S-05 | **조치됨** | 같은 곳 | `#p7s05…` 뒤집음 | 정수 `-?[0-9]+` 만 — 16진수·`#`·`+`·공백·전각 숫자 → `INVALID_FORMAT` |
+
+실행: 작업자 clean build 2,128(새 150), 가드 13곳 빨강(필터 등록·컨테이너 해석 강제·판정기·보안 헤더·로그 값·안전망·빈 UUID·편집기·날짜 파서·필수 구별·FormContentFilter·`+` 허용·필터 순서). **Queen 재실행 main clean build 2,138·210 묶음 녹색**, Queen 가드(필터 무력화) → 4 빨강. 이로써 Phase 7 의 CRITICAL·HIGH 0, MEDIUM 0(P7-S-01 조치), LOW 미조치 1(P7-S-04 — Phase 8).
+
