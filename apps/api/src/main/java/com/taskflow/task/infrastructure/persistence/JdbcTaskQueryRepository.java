@@ -346,10 +346,15 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * (카테고리, 마감일) 쌍 하나의 키셋 — 후보 인덱스 {@code ix_tasks__archived_at_status_category_due_date}(ADR-012 §3.6 의 "범위 조회")를
-     * {@code FORCE INDEX} 로 고정한다(D-069·D-071 "통계에 기대지 않는다" — {@code ORDER BY t.id LIMIT} 이 붙으면 옵티마이저가 통계에 따라
-     * 기본 키 순 전체 훑기를 고를 수 있다). 세 열이 모두 등호라 인덱스 안의 순서가 {@code id} 순이고, {@code id > ?} 는 그 점 안의 범위다 —
-     * 정렬 없이 {@code limit} 건에서 멈춘다(P6-S-02: 예전 문장은 창 전체 [U − 8, U + N + 1] 를 범위로 읽어 청크마다 다시 정렬했다).
+     * (카테고리, 마감일) 쌍 하나의 키셋 — 계획 전체를 고정한다(D-069·D-071 "통계에 기대지 않는다"):
+     * <ul>
+     *   <li>{@code tasks} 는 후보 인덱스 {@code ix_tasks__archived_at_status_category_due_date}(ADR-012 §3.6 의 "범위 조회") — 세 열이 모두
+     *       등호라 인덱스 안의 순서가 {@code id} 순이고 {@code id > ?} 는 그 점 안의 범위다. 그래서 {@code ORDER BY t.id LIMIT} 이 정렬 없이
+     *       {@code limit} 건에서 멈춘다(P6-S-02: 예전 문장은 창 전체 [U − 8, U + N + 1] 를 범위로 읽어 청크마다 다시 정렬했다).</li>
+     *   <li>조인은 {@code tasks} 다음 차례로({@code STRAIGHT_JOIN}) 기본 키 한 행씩({@code FORCE INDEX (PRIMARY)} — eq_ref) — 사용자·프로젝트
+     *       표가 작으면 옵티마이저가 그 표를 통째로 읽는 블록 조인(BNL)을 골라 행 순서가 깨지고 쌍 전체를 임시 표에 넣어 정렬했다(실측: 한 쌍
+     *       40,000 건에서 청크마다 남은 쌍 전부 39,500 행 · 41 ms → 고정하면 500 행 · 0.4 ms).</li>
+     * </ul>
      */
     @Override
     public List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueDate, UUID afterTaskId,
@@ -357,8 +362,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         return jdbc.sql("""
                 SELECT t.id, t.project_id, t.assignee_id, t.due_date, t.status_category, u.time_zone
                   FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)
-                  JOIN projects p ON p.id = t.project_id
-                  JOIN users u ON u.id = t.assignee_id
+                  STRAIGHT_JOIN projects p FORCE INDEX (PRIMARY) ON p.id = t.project_id
+                  STRAIGHT_JOIN users u FORCE INDEX (PRIMARY) ON u.id = t.assignee_id
                  WHERE t.archived_at IS NULL
                    AND t.status_category = :category
                    AND t.due_date = :dueDate
