@@ -286,6 +286,13 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-086 · Phase 7 보안 검토(P7-T05) 결과 결정 — 쿼리 디코딩 400·쿼리 스칼라 엄격화·접근 프로젝트 수는 Phase 8 · Accepted · 2026-11-07
+검토 결과(`security-review.md` Phase 7 절): CRITICAL·HIGH 0, 권한 우회·데이터 노출 0(TS-14·M-39·M-40·V-14·추론·응답 시간 오라클 결함 없음). Queen 재실행 main `e0f7ce4` clean build 1978·200 묶음 녹색, Queen 가드(보관 프로젝트 제외 빼기) → `DashboardAccessSecurityTest` 5 빨강.
+- **P7-S-01(MEDIUM) — 게이트 전에 고친다(P7-FIX-B1)**: 쿼리의 이름·값에 잘못된 UTF-8 퍼센트 인코딩이 있으면 Tomcat 11 `InvalidParameterException` 이 처리되지 않아 모든 경로가 500·ERROR 로그(스택·손상된 값 — `%0A` 로 줄 위조)였고 비로그인도 닿았다. 결정: 보안 체인 **앞**의 필터에서 400 `MALFORMED_REQUEST`(D-049 의 코드, problem 형식)로 돌려주고, 로그에는 값·스택 없이 한 줄만. 쿼리 해석 실패가 인증·CSRF 판정보다 먼저다(존재·권한 정보 없음). 로그 전반의 CR/LF 이스케이프는 Phase 8 운영 로깅 정책(devops)으로.
+- **P7-S-02·03·05(LOW) — 쿼리 스칼라 엄격화(P7-FIX-B1)**: D-071 의 쿼리 불리언 원칙(원래 요청 값으로 판정·빈 값 400·쿼리 검사가 리소스 접근보다 먼저)을 UUID·날짜·정수 쿼리에도 적용한다. 빈 값·공백 UUID(`workspaceId=`·`projectId=`·`milestoneId=` 등) → 400 `VALIDATION_FAILED`(`INVALID_FORMAT`)(지금은 "주지 않음"으로 범위가 넓어진다). 쿼리 날짜(`dueBefore`·`dueAfter` 등)는 본문 날짜와 같은 STRICT 판정(`shared.domain.DateTimeTexts` — 4자리 연도·오프셋/시각 꼬리 거부 → `INVALID_FORMAT`, 0000~0999 년 → `OUT_OF_RANGE`). 쿼리 정수(`page`·`size`)는 숫자만(16진수·`#`·공백·부호 → `INVALID_FORMAT`, 범위 검사는 그대로). README §4 문구는 Queen 승인.
+- **D-063 의 한 항목을 대체(Superseded)**: "쿼리 필터 `dueBefore`·`dueAfter` 는 범위 검사 제외 — 범위 밖이어도 결과가 논리적으로 맞다"는 연도 10000 이상에서 필터가 뒤집혀(`dueBefore=+10000-01-01` → 빈 결과) 근거가 틀렸다 → 위 엄격화로 바꾼다.
+- **P7-S-04(LOW, 측정) — Phase 8 로**: 대시보드는 요청마다 접근 가능한 프로젝트 전부를 앱으로 읽어 `IN` 목록을 만들고 수에 상한이 없다(5만 개에서 overdue p50 1.07 s, 43만 개에서 MariaDB `max_allowed_packet` 초과로 500). 같은 워크스페이스 MEMBER 가 프로젝트를 대량으로 만들면 OWNER·ADMIN 의 대시보드가 느려지고, 프로젝트 삭제 API 가 없어 되돌리기도 어렵다. 범위를 SQL 로 옮기는 것은 overview R2(유효 역할 규칙은 project 한 곳)와 부딪히고, 워크스페이스당 프로젝트 상한은 제품 결정이라 Phase 8 의 쓰기 레이트 리밋(프로젝트 생성 포함)·할당량과 함께 정한다. P7-T03 2단계에 "접근 프로젝트 수" 축을 기록으로 더한다.
+
 ## D-085 · Phase 7 E2E(P7-T04) 결과 결정 — AC-267 구현·보드 대량 렌더는 Phase 8 · Accepted · 2026-11-07
 - **E2E 설계 확정**: E2E-11 은 서버 `today` 를 한 번 읽어 시드·기대값을 만들고, 비교 직전 API·페이지가 받은 `today` 로 다시 확인한다 — 바뀌었으면 "자정이 지났다" 메시지로 실패(재시도 없음). E2E-02 의 `today + 3` 은 임박 창의 마지막 날이라 실행 중 자정이 지나도 임박이다(가드 불필요). 기존 29개는 실제 대시보드 착지(요청 5개 — 모두 200)에서도 단언을 고치지 않고 통과했다. 실제 브라우저 대량 렌더 기록은 `npm run e2e:render`(`e2e/render/*.render.ts` + 별도 config — 기본 `npm run e2e` 밖, 끝나면 `taskflow_e2e` 재생성).
 - **AC-267 은 정정하지 않고 구현한다**(F-2 → P7-FIX-F1): SCR-04 의 내 담당 **지연 수·마감 임박 수**를 누르면(키보드 포함) 해당 목록으로 간다 — 지연 수 → 지연 목록을 "내 담당만"(`overdueMine=true`)으로, 마감 임박 수 → 마감 임박 목록(`listMyTasks?dueSoon=true`), 초점은 그 목록 영역으로. 목록의 총수는 누른 수와 같다(같은 판정식 — D-083). 카테고리별 수(진행 전·중·완료·취소)는 AC-267 의 대상이 아니다(AC 의 Then 이 지연·임박 수) — 링크로 만들지 않는다.
@@ -497,7 +504,7 @@ CRITICAL/HIGH 0, MEDIUM 2·LOW 3 CONFIRMED(`security-review.md` Phase 5 절). �
   - 정수 값인 소수 `1.0` 도 거부한다(JSON 토큰 기준) — 유지. JSON Schema 상 integer 로 유효하지만 JS 직렬화는 `1` 로 보내므로 클라이언트 영향이 없다(계약 설명에 명시).
   - 빈 문자열 `""` 은 더 이상 null 로 바뀌지 않아 `INVALID_FORMAT` 이다(G19 의 `Nulls.FAIL` 은 이제 명시적 `null` 경로를 지킨다).
   - 날짜·시각: `shared.domain.DateTimeTexts`(순수 Java) 하나로 원문 문자열을 STRICT ISO 로 판정한다(`Instant.parse` 가 `:60`·`24:00` 을 접던 것 제거). 연도는 4자리만이라 10000 년은 형식 위반, `OUT_OF_RANGE` 는 0000~0999 년. 형식 검사가 범위보다 먼저. 부수 효과로 고친 것: 확장 연도(`+10000-01-01`)·에포크 일 수 날짜가 내던 **500**(MariaDB 1292) → 400, 시각이 붙은 날짜(`2026-10-31T10:00:00`)를 시각만 버리고 저장하던 것 → 400. 프로젝트 날짜·마일스톤(Phase 5) 날짜도 같은 전역 역직렬화기를 쓴다.
-  - **쿼리 필터 `dueBefore`·`dueAfter` 는 범위 검사 제외**: 저장하지 않고, 범위 밖이어도 결과가 논리적으로 맞으며 500 이 없다(실측). D-063 의 "모든 날짜 입력" 은 요청 **본문**의 저장되는 값을 뜻한다.
+  - ~~**쿼리 필터 `dueBefore`·`dueAfter` 는 범위 검사 제외**~~ (**Superseded by D-086** — 연도 10000 이상에서 결과가 뒤집혀 쿼리 날짜도 STRICT·범위 검사): 저장하지 않고, 범위 밖이어도 결과가 논리적으로 맞으며 500 이 없다(실측). D-063 의 "모든 날짜 입력" 은 요청 **본문**의 저장되는 값을 뜻한다.
   - 앞으로 요청 DTO 에 `Instant` 필드가 생기면 `DateTimeTexts.utcDateTime` 기반 엄격 역직렬화기를 반드시 단다(Jackson 기본은 숫자 epoch 를 받고 윤초를 접는다).
   - 프런트 후속(Phase 5 — 날짜 입력이 늘어나는 업무 뷰 때): 날짜 입력 `min="1000-01-01" max="9999-12-31"`, DATETIME 은 계정 시간대 → UTC 변환 뒤 연도로 Zod 검사. 지금은 서버 400 `OUT_OF_RANGE` 가 해당 입력에 일반 문구로 보인다(`isIsoDate` 는 0100~0999 년을 통과시킨다).
 
@@ -750,6 +757,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-086(P7-T05 보안 결과 — CRITICAL/HIGH 0, P7-S-01 쿼리 디코딩 500 → 보안 체인 앞 400 `MALFORMED_REQUEST`·로그 값 없음, P7-S-02·03·05 쿼리 UUID·날짜·정수 엄격화(D-071 원칙 확장, D-063 쿼리 날짜 예외 Superseded), P7-S-04 접근 프로젝트 수 비용은 Phase 8) | Queen |
 | 2026-11-07 | D-085(P7-T04 E2E 결과 — 자정 가드·`e2e:render` 분리, AC-267 은 구현(지연·임박 수 → 해당 목록, P7-FIX-F1), 보드 2,000 카드 렌더 F-1 은 Phase 8, E2E-05 시간 위험은 게이트에서 저부하로) | Queen |
 | 2026-11-07 | D-084(P7-T03 1단계 확정 — 시드는 SQL 생성기(시퀀스 엔진 + CRC32·가드·시험 전용 비밀번호), `@seed_today` + 고정 시계, NFR-121 해석(TEAM 50 + 개인 100), 측정 사용자 배치, DEF-20261107-01·02 → P7-T01 2단계, Q12 는 Phase 8 후보, D-072 문턱 32 유지, Queen 1925·perf 16 녹색) | Queen |
 | 2026-11-07 | D-083(P7-T01 1단계 확정 — 범위 재료 `ProjectScopeQueries`(같은 SQL 조각)·범위 파라미터 404 는 정본 판정, `TaskCounting.dueSoonUntil` 가시성·`TaskViewAssembler.summaries` 승인, overview 한 문장·프로젝트 대시보드 REPEATABLE_READ, 표시 이름 콜레이션 정렬, 문장 수 6/6/6/4, 판정식 두 벌은 2단계에서 한 곳으로) | Queen |

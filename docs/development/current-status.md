@@ -3,7 +3,7 @@
 > 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). **Phase 7(대시보드) 진행 중**(`implementation-plan.md` §5F, D-081) — 1차 배정 P7-T01 1단계 ∥ P7-T02 ∥ P7-T03 1단계(모두 git worktree, 2026-11-07).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-085) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-086) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -153,7 +153,7 @@
 ## 다음 작업 (Phase 7 — 대시보드)
 1. 🔧 **진행 중**(1차 2026-11-07 배정 — P7-T02·P7-T01 1단계 병합됨, 2차 P7-T04 ∥ P7-T05 배정 — 카드 `implementation-plan.md` §5F): **P7-T01** 백엔드 dashboard 4 오퍼레이션 + `TaskDashboardQueries`(→ 2단계 P6-S-02) ∥ **P7-T02** 프런트 SCR-04·05·08 ∥ **P7-T03 1단계** 대표 규모 시드·기존 오퍼레이션 측정 — 모두 git worktree. 이어서 P7-T01 1단계 병합 뒤 P7-T05 보안 ∥ P7-T03 2단계, P7-T01·T02 병합 뒤 P7-T04 E2E, 마지막 P7-T06 게이트.
 2. Phase 6 에서 넘겨받은 것은 카드에 배치했다(§5F 머리말): P6-S-02 → P7-T01 2단계, ADR-012 §8 #4 → P7-T01, 보드 기본 정렬·제목 검색(Q13·Q3b)·순환 판정 문턱(D-072) → P7-T03, 실제 브라우저 대량 렌더 → P7-T04(기록), 서로게이트의 쿼리·multipart 경로 → P7-T05.
-3. Phase 8 로 넘긴 것(D-078·D-080): 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한, 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2) · Phase 7 에서 더한 것: 보드 2,000 카드 실제 브라우저 렌더(F-1 — 응답 뒤 1.28 s·긴 작업 0.92 s, 가설 카드마다 Mantine `Menu` — D-085), 리스트 기본 정렬이 D-051 인덱스를 쓰지 않음(Q12 — D-084), 쓰이지 않게 된 `PagePlaceholder`·공용 `placeholder.*` 키 정리(D-082).
+3. Phase 8 로 넘긴 것(D-078·D-080): 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한, 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2) · Phase 7 에서 더한 것: 대시보드 접근 프로젝트 수 비용(P7-S-04 — 5만 개 p50 1 s·43만 개 500, 프로젝트 생성 레이트 리밋·워크스페이스당 상한 결정 — D-086), 로그 CR/LF 이스케이프(P7-S-01 후속), 보드 2,000 카드 실제 브라우저 렌더(F-1 — 응답 뒤 1.28 s·긴 작업 0.92 s, 가설 카드마다 Mantine `Menu` — D-085), 리스트 기본 정렬이 D-051 인덱스를 쓰지 않음(Q12 — D-084), 쓰이지 않게 된 `PagePlaceholder`·공용 `placeholder.*` 키 정리(D-082).
 4. 정리: worktree `agent-af2896a1927177644`(P6-FIX-B1 — 커밋은 모두 main 에 있음)는 하네스가 잠가 둬서 남아 있다 — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
@@ -166,6 +166,7 @@
 7. ✅ **P7-T03 1단계 Queen 검증**(main `9506fe2`): clean build 1925 테스트·197 묶음 녹색, perfTest 16/16 녹색 → D-084, T03 worktree·브랜치 정리. **재개**(2026-11-07 11:10): 세 작업자 모두 5시간 한도로 멈췄었다 — P7-T04(E2E-11 커밋 `e11be0e` 까지)·P7-T05(탐색 단계 — 미커밋 임시 탐색 클래스만)는 이어가기, P7-T01 2단계는 읽기만 하고 멈춰 worktree 가 자동 정리됨 → 같은 지시로 새 작업자.
 8. ✅ **P7-T04 E2E**(worktree 5 커밋 → main cherry-pick `9b8960d..406d178`): E2E-11 신규·E2E-02 Phase 7 확장·axe Phase 7 12검사 serious/critical 0·누적 30(기존 29 단언 완화 0)·preview 1회·`npm run e2e:render` 기록 1회·가드 7곳. 작업자 전체 1회 30/30(flaky·skipped 0, teardown `48 accounts in taskflow_e2e, 0 in taskflow`). Queen main: lint 0·typecheck 0·`playwright --list` 30. 결정 D-085: AC-267(지연·임박 수 → 해당 목록) 구현 → **P7-FIX-F1**, 보드 2,000 카드 렌더(F-1)는 **Phase 8**, E2E-05 시간 위험은 게이트 저부하 실행. worktree·브랜치 정리. 연속 2회·게이트 preview 는 P7-T06.
 9. 🔧 **P7-FIX-F1**(2026-11-07 배정, main `2373156`): AC-267 — SCR-04 의 내 담당 지연 수·마감 임박 수 → 해당 목록(격리 worktree, E2E-11·E2E-02 확인 허용 — 지금 E2E 작업자는 이것뿐). 실행 중(3): P7-T05 보안 · P7-T01 2단계(새 작업자) · P7-FIX-F1.
+10. ✅ **P7-T05 보안 검토**(worktree 6 커밋 → main cherry-pick `44a998b..e0f7ce4`): 새 보안 테스트 53(`DashboardAccessSecurityTest` 42·`Phase7DashboardInputSecurityTest` 7·`Phase7QueryDecodingHttpSecurityTest` 4 — 재현 6은 현재 동작 녹색), security-review Phase 7 절. CRITICAL·HIGH 0, 권한 우회·노출 0. **Queen 재실행 main `clean build` 1978·200 묶음 녹색**, Queen 가드(보관 프로젝트 제외 빼기) → 5 빨강 → 원복. 결정 D-086: P7-S-01(MEDIUM — 쿼리 디코딩 500·로그 위조) + P7-S-02·03·05(LOW — 쿼리 스칼라 엄격화) → **P7-FIX-B1**, P7-S-04(접근 프로젝트 수 비용) → Phase 8. worktree·브랜치 정리.
 
 ## Phase 6 진행 기록 (완료 — 카드: `implementation-plan.md` §5E)
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
