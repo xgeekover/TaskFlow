@@ -60,7 +60,7 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 - ADR-009 의 순환 검사도 "잠금 후 최신 읽기"를 전제로 한다.
 
 **결정 (D-042, D-049)**: 앱 연결의 격리 수준을 **READ COMMITTED** 로 고정한다 — Hikari 풀 설정(`TRANSACTION_READ_COMMITTED`) **그리고** JDBC URL `transactionIsolation=READ_COMMITTED`(HikariCP 7.0.2 는 풀 설정값이 서버 기본과 같으면 SET 을 생략해, 서버 기본이 바뀌면 새 연결이 REPEATABLE-READ 가 되는 것을 실측 — D-049) + 공용 cnf(설정 상세는 ADR-003 §3.6). 안전망으로 MariaDB 오류 1020 은 `MariaDbSqlExceptionTranslator` → `OptimisticLockingFailureException` → 409 `VERSION_CONFLICT` 로 번역한다 — 이 경로는 어느 행인지 모르므로 **`currentVersion` 은 `null`** 이다(저장소가 재조회해 알 수 있으면 `DomainException.versionConflict(detail, currentVersion)` 을 던진다). [구현] P1-T06 — `application.yml`, `TransactionIsolationTest`, `ProblemResponseTest`.
-**비용**: 한 트랜잭션 안의 두 SELECT 가 서로 다른 시점을 볼 수 있다(반복 불가능 읽기). 한 시점의 일관된 숫자가 필요한 집계(대시보드 카드 여러 개)는 단일 SQL 로 계산하거나 그 조회만 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)` 로 둔다(읽기 전용이라 1020 이 나지 않는다). 이진 로그는 ROW/MIXED 형식이어야 한다.
+**비용**: 한 트랜잭션 안의 두 SELECT 가 서로 다른 시점을 볼 수 있다(반복 불가능 읽기). 한 시점의 일관된 숫자가 필요한 집계(대시보드 카드 여러 개)는 단일 SQL 로 계산하거나 그 조회만 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)` 로 둔다(읽기 전용이라 1020 이 나지 않는다). 첫 실제 사용: 프로젝트 대시보드(`DashboardQueryService.project` — 상태 목록과 집계를 한 스냅샷에서, 결정적 끼워넣기 시험 `DashboardSnapshotIntegrationTest` — D-083). 이진 로그는 ROW/MIXED 형식이어야 한다.
 
 ### 3.4 집합 불변식과 잠금 순서 [Accepted — D-042, A-07 쌍은 D-048]
 
