@@ -59,23 +59,41 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
               LEFT JOIN users au ON au.id = t.assignee_id
             """;
 
+    // ── 판정식 — SQL 글자로 한 벌(D-083: 집계와 목록 필터가 같은 조각을 조립한다) ─────────────────────────────
+    // 조각은 AND 로만 잇는다(바깥 괄호 없음 — OR 로 이으려면 괄호로 감싼다). Task 하나의 overdue·dueSoon 표시(TaskSummary)는 같은 규칙의
+    // Java 식 TaskPolicies.isOpen·isOverdue·isDueSoon 이다.
+
+    /** "끝나지 않음"(D-015 — DONE·CANCELLED 제외): 지연·임박 판정의 대상. 카테고리는 Task 의 상태 카테고리 사본(이름 무관). */
+    private static final String OPEN_CATEGORY = "t.status_category IN ('NOT_STARTED', 'IN_PROGRESS')";
+
     /**
-     * <b>집계 판정식의 한 곳</b>(계약 {@code TaskCounts} — D-015·D-026a·D-064): {@code Project.taskCounts}({@link #countsByProject})와
-     * {@code Milestone.taskCounts}·{@code Timeline.milestones[].taskCounts}({@link #countsByTask} → application 의 묶음별 합)가 이 조각을
-     * 함께 쓴다. 카테고리는 Task 의 상태 카테고리 사본({@code status_category} — 완료 판정은 카테고리만, 이름 무관), 지연 = 끝나지 않음
-     * (NOT_STARTED·IN_PROGRESS) AND {@code due_date < today}, 임박 = 끝나지 않음 AND {@code today ≤ due_date ≤ dueSoonUntil}(경계 포함 —
-     * 둘은 겹치지 않는다). {@code due_date} 가 NULL 이면 식이 NULL 이라 {@code SUM} 이 건너뛴다(묶음 전체가 NULL 이면 {@code SUM} 이
-     * NULL → {@code getInt} 0). 세는 행(보관되지 않은 Task)은 {@link #counts} 가 정한다. Task 하나의 {@code overdue}·{@code dueSoon}
-     * 표시({@code TaskSummary})는 같은 규칙의 Java 식 {@code TaskPolicies.isOverdue}·{@code isDueSoon} 이다.
+     * <b>지연</b> = 끝나지 않음 AND {@code due_date < today}(D-026a). 집계 {@link #COUNT_COLUMNS} 의 {@code overdue} 와 목록 필터
+     * ({@link #dashboardPage} 의 {@link DueState#OVERDUE})가 이 조각 하나를 쓴다. {@code due_date} 가 NULL 이면 식이 NULL(집계는 건너뛰고
+     * 목록에서는 빠진다).
+     */
+    private static final String OVERDUE_CONDITION = OPEN_CATEGORY + " AND t.due_date < :today";
+
+    /**
+     * <b>마감 임박</b> = 끝나지 않음 AND {@code today ≤ due_date ≤ dueSoonUntil}(경계 포함 — 지연과 겹치지 않는다, D-026a). 집계의
+     * {@code due_soon} 과 목록 필터({@link DueState#DUE_SOON})가 이 조각 하나를 쓴다.
+     */
+    private static final String DUE_SOON_CONDITION = OPEN_CATEGORY + " AND t.due_date BETWEEN :today AND :dueSoonUntil";
+
+    /**
+     * <b>집계 판정식의 한 곳</b>(계약 {@code TaskCounts} — D-015·D-026a·D-064·D-083): {@code Project.taskCounts}({@link #countsByProject}),
+     * {@code Milestone.taskCounts}·{@code Timeline.milestones[].taskCounts}({@link #countsByTask} → application 의 묶음별 합), 대시보드의
+     * 담당자별·(상태, 담당자)별이 이 조각을 함께 쓴다. 카테고리 수는 상태 카테고리 사본으로, 지연·임박은 위 조각({@link #OVERDUE_CONDITION}·
+     * {@link #DUE_SOON_CONDITION})을 그대로 {@code SUM} 한다 — 목록 필터와 글자가 같다. 식이 NULL 이면 {@code SUM} 이 건너뛴다(묶음 전체가
+     * NULL 이면 {@code SUM} 이 NULL → {@code getInt} 0). 세는 행(보관되지 않은 Task)은 {@link #counts} 가 정한다.
      */
     private static final String COUNT_COLUMNS = """
             SUM(t.status_category = 'NOT_STARTED') AS not_started,
             SUM(t.status_category = 'IN_PROGRESS') AS in_progress,
             SUM(t.status_category = 'DONE') AS done,
             SUM(t.status_category = 'CANCELLED') AS cancelled,
-            SUM(t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date < :today) AS overdue,
-            SUM(t.status_category IN ('NOT_STARTED', 'IN_PROGRESS')
-                AND t.due_date BETWEEN :today AND :dueSoonUntil) AS due_soon""";
+            """
+            + "SUM(" + OVERDUE_CONDITION + ") AS overdue,\n"
+            + "SUM(" + DUE_SOON_CONDITION + ") AS due_soon";
 
     private final JdbcClient jdbc;
 
@@ -350,18 +368,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
 
     // ── 대시보드(dashboard)가 쓰는 조회 (P7-T01, D-081) ─────────────────────────────────────────
     // 범위는 호출자가 정한 프로젝트 ID 묶음(접근 가능·보관되지 않은 프로젝트 — R2: 역할 규칙을 여기서 다시 쓰지 않는다)이고, 세는 행·목록
-    // 행은 그 안의 보관되지 않은 Task 다(D-018). 집계는 COUNT_COLUMNS(판정식의 한 곳)를 그대로 쓴다.
-
-    /**
-     * 목록 필터 "지연" — {@link #COUNT_COLUMNS} 의 {@code overdue} 와 <b>같은 식</b>(끝나지 않음 AND {@code due_date < today}). 두 곳이
-     * 어긋나지 않는다는 것은 테스트가 묶는다(같은 범위에서 {@code listOverdueTasks.totalElements} = 집계의 {@code overdue}).
-     */
-    private static final String OVERDUE_CONDITION =
-            "t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date < :today";
-
-    /** 목록 필터 "마감 임박" — {@link #COUNT_COLUMNS} 의 {@code due_soon} 과 같은 식(경계 포함 — 지연과 겹치지 않는다). */
-    private static final String DUE_SOON_CONDITION =
-            "t.status_category IN ('NOT_STARTED', 'IN_PROGRESS') AND t.due_date BETWEEN :today AND :dueSoonUntil";
+    // 행은 그 안의 보관되지 않은 Task 다(D-018). 집계는 COUNT_COLUMNS, 목록의 마감 필터는 OVERDUE_CONDITION·DUE_SOON_CONDITION — 같은
+    // 판정식 조각이다(위 "판정식" 절).
 
     /** 담당자별 — {@link #COUNT_COLUMNS} 를 {@code t.assignee_id} 로 묶는다(담당자 없음 = {@code null} 키, 계약 overview). */
     @Override
