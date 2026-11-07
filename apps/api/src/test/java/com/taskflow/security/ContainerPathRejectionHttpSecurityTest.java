@@ -46,15 +46,17 @@ import org.springframework.test.web.servlet.MockMvc;
  * 경로의 디코딩·정규화는 실제 Tomcat 11.0.27 만 하므로 실제 HTTP 로 친다(테스트 전략 E-10 — MockMvc 는 이 단계를 거치지 않는다). 컨텍스트는
  * 다른 실제 HTTP 보안 테스트와 같은 구성이라 공유한다.
  *
- * <p>Tomcat 은 경로의 인코딩된 슬래시({@code %2F}·{@code %2f})·역슬래시({@code %5C}·{@code %5c})·NUL({@code %00})·잘못된 UTF-8·깨진
- * 이스케이프·루트 위로 올라가는 {@code ..} 를 {@code CoyoteAdapter} 에서 400 으로 거부하고, 그 경로를 매퍼에 넘기지 않아 앱 컨텍스트를 고르지
- * 않는다. 그래서 고치기 전에는 호스트의 {@code ErrorReportValve} 가 HTML 400 을 썼다({@code X-Trace-Id} 없음 — 이 클래스의 첫 실행이
- * 그것을 빨강으로 고정했다). 이제 {@code shared.infrastructure.config} 의 밸브가 그 요청을 앱 컨텍스트에 붙여 컨테이너가 <b>앱의 오류 페이지로만</b>
- * 보내고(이미 오류인 요청은 앱 파이프라인·핸들러에 넘기지 않는다 — {@code StandardHostValve}), 방화벽이 거부한 {@code //} 와 같은 ERROR
- * 디스패치({@code ProblemErrorController})가 400 {@code MALFORMED_REQUEST} problem 을 쓴다 — 본문·헤더가 방화벽 거부와 같다.
+ * <p>Tomcat 은 경로의 인코딩된 슬래시({@code %2F}·{@code %2f})·역슬래시({@code %5C}·{@code %5c})·NUL({@code %00})·잘못된 UTF-8·루트 위로
+ * 올라가는 {@code ..} 를 {@code CoyoteAdapter} 에서 400 으로 거부하고, 그 경로를 매퍼에 넘기지 않아 앱 컨텍스트를 고르지 않는다. 그래서
+ * 고치기 전에는 호스트의 {@code ErrorReportValve} 가 HTML 400 을 썼다({@code X-Trace-Id} 없음 — 이 클래스의 첫 실행이 그것을 빨강으로
+ * 고정했다). 이제 {@code shared.infrastructure.config.RejectedPathErrorPageValve} 가 그 요청을 앱 컨텍스트에 붙여 컨테이너가 <b>앱의 오류
+ * 페이지로만</b> 보내고(이미 오류인 요청은 앱 파이프라인·핸들러에 넘기지 않는다 — {@code StandardHostValve}), 방화벽이 거부한 {@code //} 와
+ * 같은 ERROR 디스패치({@code ProblemErrorController})가 400 {@code MALFORMED_REQUEST} problem 을 쓴다 — 본문·헤더가 방화벽 거부와 같다.
+ * 밸브는 그 전에 요청의 쿠키를 지워 거부된 요청이 세션 저장소에 닿지 않게 한다.
  *
- * <p>요청 줄 문법 오류(리터럴 {@code \}·{@code {}·비 ASCII 바이트 — {@code Http11Processor} 가 요청 줄을 다 읽기 전에 거부)는 다른 부류라 이
- * 변경에 들지 않는다 — 컨테이너의 400 그대로({@link #requestLineSyntaxErrorsStayTheContainersOwn400WithoutServerDetails}).
+ * <p>경로를 읽을 수조차 없는 요청 — 요청 줄 문법 오류(리터럴 {@code \}·{@code {}·비 ASCII 바이트 — {@code Http11Processor} 가 요청 줄을 다
+ * 읽기 전에 거부)와 퍼센트 이스케이프의 문법 오류({@code %}·{@code %ZZ}·{@code %2})는 이 변경에 들지 않는다 — 컨테이너의 400 그대로
+ * ({@link #requestsWhosePathCannotBeReadStayTheContainersOwn400}).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(TestSupportController.PROFILE)
@@ -115,10 +117,8 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
         softly.assertThat(Answer.of(session.get(ME)).status()).as("기준 — 세션이 유효하다").isEqualTo(200);
 
         for (Variant variant : containerRejected()) {
-            Answer anonymousAnswer = variant.rawOnly() ? raw("GET", variant.target(), null, null)
-                    : Answer.of(anonymous.get(variant.target()));
-            Answer sessionAnswer = variant.rawOnly() ? raw("GET", variant.target(), sessionCookies(), null)
-                    : Answer.of(session.get(variant.target()));
+            Answer anonymousAnswer = Answer.of(anonymous.get(variant.target()));
+            Answer sessionAnswer = Answer.of(session.get(variant.target()));
             assertFirewallShapedProblem(softly, "비로그인 " + variant, anonymousAnswer, variant.path(), anonymousFirewall);
             assertFirewallShapedProblem(softly, "로그인 " + variant, sessionAnswer, variant.path(), sessionFirewall);
             softly.assertThat(sessionAnswer.bodyWithoutTraceAndInstance())
@@ -191,8 +191,8 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
                 Answer.of(session.get("/api/v1/" + marker + "%5Cx")),
                 Answer.of(session.get("/" + marker + "/%ED%A0%80")),
                 Answer.of(session.get("/api/v1/../../" + marker)),
-                raw("GET", "/api/v1/" + marker + "%ZZ", null, null),
-                raw("GET", "/api/v1/" + marker + "%", sessionCookies(), null));
+                raw("GET", "/api/v1/" + marker + "%2F", null, null),
+                raw("GET", "/api/v1/" + marker + "%00", sessionCookies(), null));
         String logged = output.getAll().substring(start);
         SoftAssertions softly = new SoftAssertions();
         for (Answer answer : answers) {
@@ -212,45 +212,51 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     }
 
     /**
-     * 범위 밖(기록용) — 요청 줄 문법 오류(리터럴 {@code \}·{@code {}·UTF-8 바이트 그대로)는 {@code Http11Processor} 가 요청 줄을 다 읽기
-     * 전에 거부한다(메서드·경로가 다 해석되지 않았을 수 있다). 이 변경은 그 부류를 앱으로 보내지 않는다 — 컨테이너의 400 그대로이고 서버
-     * 정보·스택이 없다. 이 부류도 problem 으로 바꾸려면 따로 판단한다(P8-T07 보고).
+     * 범위 밖(기록용) — 경로를 읽을 수조차 없는 요청은 이 변경이 앱으로 보내지 않는다: 요청 줄 문법 오류(리터럴 {@code \}·{@code {}·UTF-8
+     * 바이트 그대로 — {@code Http11Processor} 가 요청 줄을 다 읽기 전에 거부해 메서드·경로가 없을 수 있다)와 퍼센트 이스케이프의 문법 오류
+     * ({@code %}·{@code %ZZ}·{@code %2} — {@code instance} 가 {@code uri-reference} 가 될 수 없고, 앱으로 보내면 Spring MVC 의 RFD 검사가
+     * 원래 경로를 디코딩하다 실패해 500 이 된다). 컨테이너의 400 그대로이고(500 아님) 서버 정보·스택이 응답에 없으며 WARN·ERROR 로그가 없다.
+     * 이 부류도 problem 으로 바꾸려면 따로 판단한다(P8-T07 보고).
      */
     @Test
-    void requestLineSyntaxErrorsStayTheContainersOwn400WithoutServerDetails() {
+    void requestsWhosePathCannotBeReadStayTheContainersOwn400(CapturedOutput output) {
+        int start = output.getAll().length();
         SoftAssertions softly = new SoftAssertions();
-        for (String target : List.of("/api/v1/auth\\me", ME + "{", "/api/v1/auth/mé")) {
-            Answer answer = raw("GET", target, sessionCookies(), null);
-            softly.assertThat(answer.status()).as("%s", answer).isEqualTo(400);
-            softly.assertThat(answer.body()).as("%s — 서버 정보·스택 없음", target).doesNotContainIgnoringCase("tomcat")
-                    .doesNotContain("Exception").doesNotContain("at org.");
+        for (String target : List.of("/api/v1/auth\\me", ME + "{", "/api/v1/auth/mé", ME + "%", ME + "%ZZ", ME + "%2",
+                "/api/v1/auth%ZZ/me", "/api/v1/attachments/" + attachment + "%G0/download")) {
+            for (String cookies : new String[] {null, sessionCookies()}) {
+                Answer answer = raw("GET", target, cookies, null);
+                softly.assertThat(answer.status()).as("%s", answer).isEqualTo(400);
+                softly.assertThat(answer.body()).as("%s — 서버 정보·스택 없음", target).doesNotContainIgnoringCase("tomcat")
+                        .doesNotContain("Exception").doesNotContain("at org.");
+                softly.assertThat(answer.all("Set-Cookie")).as("%s — 쿠키 없음", target).isEmpty();
+            }
         }
+        softly.assertThat(output.getAll().substring(start).lines()
+                .filter(line -> line.contains(" WARN ") || line.contains(" ERROR "))).as("WARN·ERROR 없음").isEmpty();
         softly.assertAll();
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────────
 
-    /** 컨테이너가 경로 디코딩·정규화에서 거부하는 변종 — {@code rawOnly} 는 JDK {@code URI} 가 받지 않아 원시 소켓으로 보낸다. */
+    /** 컨테이너가 경로의 뜻(슬래시·역슬래시·NUL·UTF-8·루트 위 {@code ..})을 이유로 거부하는 변종 — Tomcat 11.0.27 실측. */
     private List<Variant> containerRejected() {
         String download = "/api/v1/attachments/" + attachment;
         return List.of(
-                new Variant("인코딩된 슬래시 %2F", download + "%2Fdownload", false),
-                new Variant("인코딩된 슬래시 %2f", download + "%2fdownload", false),
-                new Variant("NUL %00 (가운데)", download + "%00/download", false),
-                new Variant("NUL %00 (끝)", ME + "%00", false),
-                new Variant("인코딩된 역슬래시 %5C", "/api/v1/auth%5Cme", false),
-                new Variant("인코딩된 역슬래시 %5c", "/api/v1/auth%5cme", false),
-                new Variant("잘못된 UTF-8 %FF", "/api/v1/dashboard/projects/%FF", false),
-                new Variant("짝 없는 서로게이트 %ED%A0%80", "/api/v1/dashboard/projects/%ED%A0%80", false),
-                new Variant("초과 길이 UTF-8 %C0%AF", "/api/v1/dashboard/projects/%C0%AF", false),
-                new Variant("끊긴 UTF-8 %E2%82", "/api/v1/dashboard/projects/%E2%82", false),
-                new Variant("루트 위로 %2e%2e", "/%2e%2e/api/v1/auth/me", false),
-                new Variant("루트 위로 ../", "/api/v1/../../../x", false),
-                new Variant("쿼리가 붙은 %2F", "/api/v1/auth%2Fme?x=1", false),
-                new Variant("/api 밖 %2F", "/anything%2Fx", false),
-                new Variant("깨진 이스케이프 %", ME + "%", true),
-                new Variant("깨진 이스케이프 %ZZ", ME + "%ZZ", true),
-                new Variant("잘린 이스케이프 %2", ME + "%2", true));
+                new Variant("인코딩된 슬래시 %2F", download + "%2Fdownload"),
+                new Variant("인코딩된 슬래시 %2f", download + "%2fdownload"),
+                new Variant("NUL %00 (가운데)", download + "%00/download"),
+                new Variant("NUL %00 (끝)", ME + "%00"),
+                new Variant("인코딩된 역슬래시 %5C", "/api/v1/auth%5Cme"),
+                new Variant("인코딩된 역슬래시 %5c", "/api/v1/auth%5cme"),
+                new Variant("잘못된 UTF-8 %FF", "/api/v1/dashboard/projects/%FF"),
+                new Variant("짝 없는 서로게이트 %ED%A0%80", "/api/v1/dashboard/projects/%ED%A0%80"),
+                new Variant("초과 길이 UTF-8 %C0%AF", "/api/v1/dashboard/projects/%C0%AF"),
+                new Variant("끊긴 UTF-8 %E2%82", "/api/v1/dashboard/projects/%E2%82"),
+                new Variant("루트 위로 %2e%2e", "/%2e%2e/api/v1/auth/me"),
+                new Variant("루트 위로 ../", "/api/v1/../../../x"),
+                new Variant("쿼리가 붙은 %2F", "/api/v1/auth%2Fme?x=1"),
+                new Variant("/api 밖 %2F", "/anything%2Fx"));
     }
 
     /** 방화벽 거부와 같은 모양의 400 {@code MALFORMED_REQUEST} problem 인가(AC1). */
@@ -328,7 +334,7 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     }
 
     /** 경로 변종 하나 — {@code path} 는 쿼리를 뺀 요청 경로(problem {@code instance} 의 기대값). */
-    private record Variant(String label, String target, boolean rawOnly) {
+    private record Variant(String label, String target) {
 
         String path() {
             int query = target.indexOf('?');
