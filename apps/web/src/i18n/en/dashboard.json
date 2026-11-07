@@ -16,7 +16,11 @@
     "emptyDescription": "Anything you write in 'My to-dos' becomes a task assigned to you.",
     "dueSoonHint_one": "Due soon means due within {{count}} day from today.",
     "dueSoonHint_other": "Due soon means due within {{count}} days from today.",
-    "openMyTasks": "See all my tasks"
+    "openMyTasks": "See all my tasks",
+    "countLinks": {
+      "overdue": "{{label}} {{value}}, show only mine in Overdue tasks",
+      "dueSoon": "{{label}} {{value}}, show the tasks due soon"
+    }
   },
   "overdue": {
     "title": "Overdue tasks",

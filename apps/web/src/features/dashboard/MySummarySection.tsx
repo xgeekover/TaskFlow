@@ -8,14 +8,20 @@ import { Section } from '@/components/Section';
 
 import type { DashboardOverview } from './api';
 import { RefreshFailedNote, SectionSkeleton } from './LoadStates';
-import { TaskCountTiles } from './TaskCountTiles';
+import { type CountLinks, TaskCountTiles } from './TaskCountTiles';
+
+interface MySummarySectionProps {
+  overview: UseQueryResult<DashboardOverview>;
+  /** Where my overdue and due-soon counts lead (AC-267); the other counts are numbers only. */
+  countLinks?: CountLinks;
+}
 
 /**
  * SCR-04 "my assigned tasks" (FR-241, FR-264): the overview's `myTasks` — done and cancelled apart, my overdue and
- * due-soon counts — exactly as the server counted them. With nothing assigned it says so; the personal quick add below
- * is the next step (requirements §7.3 SCR-04).
+ * due-soon counts — exactly as the server counted them; the overdue and due-soon counts open their lists (AC-267).
+ * With nothing assigned it says so; the personal quick add below is the next step (requirements §7.3 SCR-04).
  */
-export function MySummarySection({ overview }: { overview: UseQueryResult<DashboardOverview> }) {
+export function MySummarySection({ overview, countLinks }: MySummarySectionProps) {
   const { t } = useTranslation('dashboard');
   const data = overview.data;
 
@@ -45,7 +51,7 @@ export function MySummarySection({ overview }: { overview: UseQueryResult<Dashbo
         </Stack>
       ) : (
         <>
-          <TaskCountTiles counts={data.myTasks} />
+          <TaskCountTiles counts={data.myTasks} links={countLinks} />
           <Text size="sm">{t('summary.dueSoonHint', { count: data.dueSoonDays })}</Text>
         </>
       )}

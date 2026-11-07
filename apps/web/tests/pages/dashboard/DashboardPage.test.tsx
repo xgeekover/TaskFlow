@@ -124,6 +124,25 @@ function tilesOf(container: HTMLElement): [string, string][] {
     .map((term) => [term.textContent ?? '', term.parentElement?.querySelector('dd')?.textContent ?? '']);
 }
 
+/** The tile's number (the definition next to a term). */
+function definitionOf(term: HTMLElement): HTMLElement {
+  const definition = term.parentElement?.querySelector('dd');
+  if (!definition) {
+    throw new Error(`No definition for "${term.textContent ?? ''}"`);
+  }
+  return definition;
+}
+
+/**
+ * A deterministic stand-in for axe 4.14's `label-content-name-mismatch` (WCAG 2.5.3, DEF-20261102-01): the words of
+ * the visible text appear in the accessible name as whole words, in order — "1" is in "지연 1, …" but not in "지연 1건".
+ */
+function visibleTextIsInName(visible: string, name: string): boolean {
+  const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const [shown, named] = [words(visible), words(name)];
+  return named.some((_, start) => shown.every((word, offset) => named[start + offset] === word));
+}
+
 function rowsOf(table: HTMLElement): HTMLElement[] {
   return within(table).getAllByRole('row').slice(1);
 }
@@ -484,6 +503,209 @@ describe('integrated dashboard (SCR-04, FR-241~244, FR-261~264)', () => {
   });
 });
 
+const OVERDUE_LINK = '지연 1, 지연 업무에서 내 담당만 보기';
+const DUE_SOON_LINK = '마감 임박 2, 마감 임박 업무 보기';
+
+describe('my overdue and due-soon counts lead to their lists (AC-267, D-085)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('my overdue count shows the overdue list as "mine only" — as many as the count — with the focus on it', async () => {
+    const user = userEvent.setup();
+    const { api, router } = await openDashboard();
+    const summary = region('내 담당 업무');
+    const overdue = region('지연 업무');
+    expect(titlesOf(await within(overdue).findByRole('table', { name: '지연 업무 목록' }))).toHaveLength(3);
+
+    const link = await within(summary).findByRole('link', { name: OVERDUE_LINK });
+    // The tile still reads label → number: the number alone is the link's text, inside the definition.
+    expect(link).toHaveTextContent(/^1$/);
+    expect(link.closest('dd')).not.toBeNull();
+    expect(link).toHaveAttribute('href', '/?overdueMine=true');
+    await user.click(link);
+
+    await waitFor(() => expect(router.state.location.search).toBe('?overdueMine=true'));
+    // A list state change, like the switch: the history entry is replaced.
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(screen.getByRole('heading', { level: 2, name: '지연 업무' })).toHaveFocus();
+    await waitFor(() => expect(titlesOf(within(overdue).getByRole('table', { name: '지연 업무 목록' }))).toEqual(['결제 연동']));
+    expect(calls(api, '/dashboard/overdue').at(-1)?.query.getAll('assigneeId')).toEqual([USER.id]);
+    expect(within(overdue).getByRole('switch', { name: '내 담당만' })).toBeChecked();
+    // The list's total is the number pressed: the server judges both the same way (D-083).
+    expect(overdue).toHaveTextContent('총 1개');
+    expect(tilesOf(summary)).toContainEqual(['지연', '1']);
+  });
+
+  it('my due-soon count takes the focus to the due-soon list, which already shows them — as many as the count', async () => {
+    const user = userEvent.setup();
+    const { api, router } = await openDashboard();
+    const summary = region('내 담당 업무');
+    const dueSoon = region('마감 임박 업무');
+    await within(dueSoon).findByRole('table', { name: '마감 임박 업무 목록' });
+    const asked = calls(api, '/dashboard/my-tasks').length;
+
+    const link = within(summary).getByRole('link', { name: DUE_SOON_LINK });
+    expect(link).toHaveTextContent(/^2$/);
+    expect(link).toHaveAttribute('href', '/');
+    await user.click(link);
+
+    expect(screen.getByRole('heading', { level: 2, name: '마감 임박 업무' })).toHaveFocus();
+    expect(router.state.location.search).toBe('');
+    expect(dueSoon).toHaveTextContent('총 2개');
+    expect(titlesOf(within(dueSoon).getByRole('table', { name: '마감 임박 업무 목록' }))).toEqual(['우유 사기', '디자인 리뷰']);
+    // The list was there already (`listMyTasks?dueSoon=true`): nothing is asked again.
+    expect(calls(api, '/dashboard/my-tasks')).toHaveLength(asked);
+    expect(calls(api, '/dashboard/my-tasks').at(-1)?.query.get('dueSoon')).toBe('true');
+  });
+
+  it('reaches the two counts with Tab — the other counts are not in the way — and follows them with Enter', async () => {
+    const user = userEvent.setup();
+    const { router } = await openDashboard();
+    const summary = region('내 담당 업무');
+    await within(summary).findAllByRole('term');
+    const seeAll = within(summary).getByRole('link', { name: '내 업무 모두 보기' });
+
+    act(() => seeAll.focus());
+    await user.tab();
+    expect(within(summary).getByRole('link', { name: OVERDUE_LINK })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.search).toBe('?overdueMine=true'));
+    expect(screen.getByRole('heading', { level: 2, name: '지연 업무' })).toHaveFocus();
+
+    act(() => seeAll.focus());
+    await user.tab();
+    await user.tab();
+    expect(within(summary).getByRole('link', { name: DUE_SOON_LINK })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { level: 2, name: '마감 임박 업무' })).toHaveFocus();
+    // The due-soon count changes nothing in the address: still "mine only".
+    expect(router.state.location.search).toBe('?overdueMine=true');
+  });
+
+  it('makes links of my overdue and due-soon counts only — not of the total or the category counts', async () => {
+    await openDashboard();
+    const summary = region('내 담당 업무');
+
+    const terms = await within(summary).findAllByRole('term');
+    expect(terms.map((term) => [term.textContent, within(definitionOf(term)).queryByRole('link') !== null])).toEqual([
+      ['전체', false],
+      ['시작 전', false],
+      ['진행 중', false],
+      ['완료', false],
+      ['취소', false],
+      ['지연', true],
+      ['마감 임박', true],
+    ]);
+    const links = within(summary).getAllByRole('link');
+    expect(links).toHaveLength(3);
+    expect(links[0]).toHaveAccessibleName('내 업무 모두 보기');
+    expect(links[1]).toHaveAccessibleName(OVERDUE_LINK);
+    expect(links[2]).toHaveAccessibleName(DUE_SOON_LINK);
+    // Told apart from the plain numbers by more than colour: the linked numbers are always underlined (NFR-084).
+    expect(links[1]).toHaveAttribute('data-underline', 'always');
+    expect(links[2]).toHaveAttribute('data-underline', 'always');
+  });
+
+  it('keeps zero counts as links: the list then says that none of mine is there', async () => {
+    const user = userEvent.setup();
+    const { api, router } = await openDashboard({
+      overview: dashboardOverview({ myTasks: { ...MY_COUNTS, overdue: 0, dueSoon: 0 } }),
+      overdue: overdueTasks().filter((one) => one.assigneeId !== USER.id),
+      myTasks: dueSoonTasks().filter((one) => !one.dueSoon),
+    });
+    const summary = region('내 담당 업무');
+    await within(summary).findAllByRole('term');
+    expect(tilesOf(summary).slice(-2)).toEqual([
+      ['지연', '0'],
+      ['마감 임박', '0'],
+    ]);
+
+    await user.click(within(summary).getByRole('link', { name: '지연 0, 지연 업무에서 내 담당만 보기' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?overdueMine=true'));
+    expect(await within(region('지연 업무')).findByText('내가 담당한 업무 중 지연된 업무가 없습니다.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: '지연 업무' })).toHaveFocus();
+    expect(calls(api, '/dashboard/overdue').at(-1)?.query.getAll('assigneeId')).toEqual([USER.id]);
+
+    await user.click(within(summary).getByRole('link', { name: '마감 임박 0, 마감 임박 업무 보기' }));
+    expect(screen.getByRole('heading', { level: 2, name: '마감 임박 업무' })).toHaveFocus();
+    expect(within(region('마감 임박 업무')).getByText('마감이 임박한 업무가 없습니다.')).toBeInTheDocument();
+  });
+
+  it('starts "mine only" from its first page and keeps the other lists\' pages', async () => {
+    const user = userEvent.setup();
+    const { api, router } = await openDashboard({}, '/?overduePage=2&dueSoonPage=2');
+    const summary = region('내 담당 업무');
+    await within(summary).findAllByRole('term');
+
+    const overdue = within(summary).getByRole('link', { name: OVERDUE_LINK });
+    expect(overdue).toHaveAttribute('href', '/?dueSoonPage=2&overdueMine=true');
+    expect(within(summary).getByRole('link', { name: DUE_SOON_LINK })).toHaveAttribute(
+      'href',
+      '/?overduePage=2&dueSoonPage=2',
+    );
+    await user.click(overdue);
+
+    await waitFor(() => expect(router.state.location.search).toBe('?dueSoonPage=2&overdueMine=true'));
+    await waitFor(() => expect(calls(api, '/dashboard/overdue').at(-1)?.query.getAll('assigneeId')).toEqual([USER.id]));
+    expect(calls(api, '/dashboard/overdue').at(-1)?.query.get('page')).toBe('0');
+  });
+
+  it('leaves a modified click to the browser (a new tab shows the list): nothing moves here', async () => {
+    const user = userEvent.setup();
+    const { router } = await openDashboard();
+    const summary = region('내 담당 업무');
+    const link = await within(summary).findByRole('link', { name: OVERDUE_LINK });
+    // jsdom cannot open a tab: the browser's part (following the href) is stopped once the app has seen the click.
+    const stopBrowser = (event: Event) => event.preventDefault();
+    document.addEventListener('click', stopBrowser);
+    try {
+      await user.keyboard('{Control>}');
+      await user.click(link);
+      await user.keyboard('{/Control}');
+    } finally {
+      document.removeEventListener('click', stopBrowser);
+    }
+
+    expect(router.state.location.search).toBe('');
+    expect(link).toHaveFocus();
+    expect(within(region('지연 업무')).getByRole('switch', { name: '내 담당만' })).not.toBeChecked();
+  });
+
+  it('keeps the focus on a count link when a poll changes its number, to zero too', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { server } = await openDashboard();
+    const summary = region('내 담당 업무');
+    const link = await within(summary).findByRole('link', { name: OVERDUE_LINK });
+    act(() => link.focus());
+    server.overview = dashboardOverview({ myTasks: { ...MY_COUNTS, overdue: 0 } });
+
+    await wait(DASHBOARD_POLL_INTERVAL_MS);
+
+    await waitFor(() => expect(link).toHaveAccessibleName('지연 0, 지연 업무에서 내 담당만 보기'));
+    expect(link).toHaveTextContent(/^0$/);
+    expect(link).toHaveFocus();
+  });
+
+  it('puts the shown number in the name as words of its own, in the UI language\'s digits (WCAG 2.5.3)', async () => {
+    await openDashboard({ overview: dashboardOverview({ myTasks: { ...MY_COUNTS, overdue: 1234, dueSoon: 0 } }) });
+    const summary = region('내 담당 업무');
+    await within(summary).findAllByRole('term');
+
+    const overdue = within(summary).getByRole('link', { name: '지연 1,234, 지연 업무에서 내 담당만 보기' });
+    const dueSoon = within(summary).getByRole('link', { name: '마감 임박 0, 마감 임박 업무 보기' });
+    for (const link of [overdue, dueSoon]) {
+      expect(visibleTextIsInName(link.textContent ?? '', link.getAttribute('aria-label') ?? '')).toBe(true);
+    }
+    // The stand-in tells the difference that matters: "1개" is one word, not "1" (DEF-20261102-01).
+    expect(visibleTextIsInName('1', '지연 1개, 지연 업무에서 내 담당만 보기')).toBe(false);
+  });
+});
+
 describe('integrated dashboard in English', () => {
   beforeEach(async () => {
     await changeLanguage('en');
@@ -519,5 +741,29 @@ describe('integrated dashboard in English', () => {
     expect(await within(dueSoon).findByRole('table', { name: 'Tasks due soon' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Project progress' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'My to-dos' })).toBeInTheDocument();
+  });
+
+  it('names my count links with the label and the number, and they lead to their lists (AC-267)', async () => {
+    const user = userEvent.setup();
+    const { api, router } = await openDashboard({}, '/', { ...USER, locale: 'en' });
+    const summary = screen.getByRole('region', { name: 'My assigned tasks' });
+    await within(summary).findAllByRole('term');
+
+    const overdue = within(summary).getByRole('link', { name: 'Overdue 1, show only mine in Overdue tasks' });
+    const dueSoon = within(summary).getByRole('link', { name: 'Due soon 2, show the tasks due soon' });
+    for (const link of [overdue, dueSoon]) {
+      expect(visibleTextIsInName(link.textContent ?? '', link.getAttribute('aria-label') ?? '')).toBe(true);
+    }
+    expect(overdue).toHaveTextContent(/^1$/);
+    expect(dueSoon).toHaveTextContent(/^2$/);
+
+    await user.click(overdue);
+    await waitFor(() => expect(router.state.location.search).toBe('?overdueMine=true'));
+    expect(screen.getByRole('heading', { level: 2, name: 'Overdue tasks' })).toHaveFocus();
+    await waitFor(() => expect(calls(api, '/dashboard/overdue').at(-1)?.query.getAll('assigneeId')).toEqual([USER.id]));
+    expect(await within(screen.getByRole('region', { name: 'Overdue tasks' })).findByText('1 in total')).toBeInTheDocument();
+
+    await user.click(dueSoon);
+    expect(screen.getByRole('heading', { level: 2, name: 'Due soon' })).toHaveFocus();
   });
 });

@@ -8,6 +8,9 @@ import { useSignedInUser } from '@/features/auth/session';
 import { DASHBOARD_LIST_PAGE_SIZE, overdueTasksQuery } from './api';
 import { TaskPageResults } from './TaskPageResults';
 
+/** The region's id; its heading (`${id}-heading`) is where my overdue count sends the focus (AC-267). */
+export const OVERDUE_SECTION_ID = 'overdue-tasks';
+
 interface OverdueSectionProps {
   /** The overview's `today` (my time zone) — what days overdue are counted from (D-081); `null` until it is known. */
   today: string | null;
@@ -32,7 +35,7 @@ export function OverdueSection({ today, mine, page, onMineChange, onPageChange }
   );
 
   return (
-    <Section id="overdue-tasks" title={t('overdue.title')} description={t('overdue.description')}>
+    <Section id={OVERDUE_SECTION_ID} title={t('overdue.title')} description={t('overdue.description')}>
       <Switch
         label={t('overdue.mineOnly')}
         checked={mine}

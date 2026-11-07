@@ -7,6 +7,9 @@ import { Section } from '@/components/Section';
 import { DASHBOARD_LIST_PAGE_SIZE, myTaskListParams, myTasksQuery } from './api';
 import { TaskPageResults } from './TaskPageResults';
 
+/** The region's id; its heading (`${id}-heading`) is where my due-soon count sends the focus (AC-267). */
+export const DUE_SOON_SECTION_ID = 'due-soon-tasks';
+
 interface DueSoonSectionProps {
   /** The overview's `dueSoonDays` (the server's setting); `null` until it is known. */
   dueSoonDays: number | null;
@@ -27,7 +30,7 @@ export function DueSoonSection({ dueSoonDays, page, onPageChange }: DueSoonSecti
 
   return (
     <Section
-      id="due-soon-tasks"
+      id={DUE_SOON_SECTION_ID}
       title={t('dueSoon.title')}
       description={
         dueSoonDays === null ? t('dueSoon.descriptionPending') : t('dueSoon.description', { count: dueSoonDays })
