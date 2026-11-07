@@ -65,10 +65,418 @@ class DashboardAccessSecurityTest extends IntegrationTest {
     JdbcClient jdbc;
 
     private TestApi api;
+    private SecurityWorld world;
+    private LocalDate worldToday;
 
     @BeforeAll
     void createApi() {
         api = new TestApi(mockMvc);
+        world = SecurityWorld.create(api, "p7mx");
+        worldToday = LocalDate.parse(DashboardApi.overview(world.manager).json("$.today"));
+    }
+
+    // ── M-39 · M-40 매트릭스 ────────────────────────────────────────────────────────────
+
+    /** 셀 기대값(§6.1) — 401, 404(존재 은닉), 포함(200 + 대상이 범위에 든다), 제외(200 + 대상이 없다). */
+    private enum Cell {
+        UNAUTHENTICATED, HIDDEN, INCLUDED, EXCLUDED
+    }
+
+    /** 행 = operationId, 셀 = §6.2 M-39·M-40(+ 참여자 VIEWER·암묵 MANAGER 두 종류). */
+    private static final Map<String, String> ROW_CELL_IDS = Map.of("getProjectDashboard", "M-39",
+            "getDashboardOverview", "M-40", "listMyTasks", "M-40", "listOverdueTasks", "M-40");
+
+    private static Map<SecurityWorld.Actor, Cell> columns(Cell outside) {
+        Map<SecurityWorld.Actor, Cell> cells = new LinkedHashMap<>();
+        cells.put(SecurityWorld.Actor.ANON, Cell.UNAUTHENTICATED);
+        cells.put(SecurityWorld.Actor.OTHER, outside);
+        cells.put(SecurityWorld.Actor.NONMEM, outside);
+        for (SecurityWorld.Actor reader : List.of(SecurityWorld.Actor.VIEWER, SecurityWorld.Actor.PARTICIPANT_VIEWER,
+                SecurityWorld.Actor.MEMBER, SecurityWorld.Actor.MANAGER, SecurityWorld.Actor.WS_ADMIN,
+                SecurityWorld.Actor.WS_OWNER)) {
+            cells.put(reader, Cell.INCLUDED);
+        }
+        return cells;
+    }
+
+    private static Map<String, Map<SecurityWorld.Actor, Cell>> matrixRows() {
+        Map<String, Map<SecurityWorld.Actor, Cell>> rows = new LinkedHashMap<>();
+        rows.put("getProjectDashboard", columns(Cell.HIDDEN));
+        rows.put("getDashboardOverview", columns(Cell.EXCLUDED));
+        rows.put("listMyTasks", columns(Cell.EXCLUDED));
+        rows.put("listOverdueTasks", columns(Cell.EXCLUDED));
+        return rows;
+    }
+
+    java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> matrix() {
+        return matrixRows().entrySet().stream().flatMap(row -> row.getValue().entrySet().stream()
+                .map(cell -> org.junit.jupiter.params.provider.Arguments.of(row.getKey() + " ("
+                        + ROW_CELL_IDS.get(row.getKey()) + ") × " + cell.getKey() + " → " + cell.getValue(),
+                        row.getKey(), cell.getKey(), cell.getValue())));
+    }
+
+    /**
+     * M-39·M-40 — 행위자마다 셀마다 새 프로젝트 P(W1, manager 소유, member=MEMBER, viewer=VIEWER)에 지연 1·임박 1 Task 를 만들고(담당 =
+     * 셀의 행위자가 담당자가 될 수 있으면 그 사람, 아니면 member — 참여자 VIEWER 열은 지연 Task 의 참여자), 만들기 <b>전후</b> 행위자의 응답을
+     * 비교한다: 포함 = 범위에 든다(overview 의 Δ allTasks = 2·Δ overdue = 1·Δ dueSoon = 1·Δ projectCount = 1, Δ myTasks = 담당일 때만,
+     * {@code projectId=P} 로 좁혀도 200, 지연 목록 Δ = 1·내 업무 Δ = 담당일 때만 — 참여는 담당이 아니다), 제외 = 모든 Δ 가 0 이고
+     * {@code projectId=P} 는 무작위 UUID 와 같은 404, 담당자 필터로도 P 의 Task 를 세지 못한다. 프로젝트 대시보드는 200(카운트 = 2) 또는
+     * 무작위 UUID 와 같은 404. 비로그인은 범위 파라미터가 있어도 401. 거부 셀마다 대조군(MANAGER 는 같은 P 를 본다), 본문에 내부 정보·
+     * 이메일·카나리 없음.
+     */
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.MethodSource("matrix")
+    @Tag("TS-14")
+    void everyDashboardOperationAnswersEveryActorAsTheMatrixSays(String label, String operationId,
+            SecurityWorld.Actor actor, Cell expected) {
+        Client client = world.client(actor);
+        boolean assignable = actor == SecurityWorld.Actor.MEMBER || actor == SecurityWorld.Actor.MANAGER;
+        RegisteredUser assignee = assignable ? world.user(actor) : world.member;
+        Totals before = actor == SecurityWorld.Actor.ANON ? null : totals(client);
+
+        String project = world.freshProject("secret-mx " + world.uniqueName(operationId), false);
+        String overdueTask = task(world.manager, project, "secret-mx 지연 " + suffix(), "To Do",
+                worldToday.minusDays(3), assignee, null);
+        String soonTask = task(world.manager, project, "secret-mx 임박 " + suffix(), "In Progress",
+                worldToday.plusDays(1), assignee, null);
+        if (actor == SecurityWorld.Actor.PARTICIPANT_VIEWER) {
+            TaskApi.replaceParticipants(world.manager, overdueTask, List.of(world.viewer.id())).expectStatus(200);
+        }
+        String random = UUID.randomUUID().toString();
+        SoftAssertions softly = new SoftAssertions();
+        List<ApiResponse> responses = new ArrayList<>();
+
+        if (expected == Cell.UNAUTHENTICATED) {
+            for (String path : List.of(pathOf(operationId, project), pathOf(operationId, project) + scopeQuery(operationId,
+                    project), pathOf(operationId, project) + "?workspaceId=not-a-uuid")) {
+                ApiResponse response = client.get(path);
+                responses.add(response);
+                softly.assertThat(response.status()).as("%s — %s", label, path).isEqualTo(401);
+                softly.assertThat(response.code()).as("%s — %s", label, path).isEqualTo("AUTHENTICATION_REQUIRED");
+            }
+        } else if (operationId.equals("getProjectDashboard")) {
+            ApiResponse response = client.get(projectDashboardPath(project));
+            responses.add(response);
+            if (expected == Cell.HIDDEN) {
+                softly.assertThat(response.status()).as(label).isEqualTo(404);
+                softly.assertThat(response.problemWithoutTraceAndInstance()).as("%s — 존재 은닉(§6.1 규칙 4)", label)
+                        .isEqualTo(client.get(projectDashboardPath(random)).problemWithoutTraceAndInstance());
+            } else {
+                softly.assertThat(response.status()).as("%s — %s", label, response.body()).isEqualTo(200);
+                if (response.status() == 200) {
+                    softly.assertThat(response.<String>json("$.project.id")).as(label).isEqualTo(project);
+                    softly.assertThat(response.<Integer>json("$.taskCounts.total")).as(label).isEqualTo(2);
+                    softly.assertThat(response.<Integer>json("$.taskCounts.overdue")).as(label).isEqualTo(1);
+                    softly.assertThat(response.<Integer>json("$.taskCounts.dueSoon")).as(label).isEqualTo(1);
+                }
+            }
+        } else {
+            Totals after = totals(client);
+            boolean included = expected == Cell.INCLUDED;
+            int mine = included && assignable ? 2 : 0;
+            switch (operationId) {
+                case "getDashboardOverview" -> {
+                    softly.assertThat(after.allTotal() - before.allTotal()).as("%s — Δ allTasks.total", label)
+                            .isEqualTo(included ? 2 : 0);
+                    softly.assertThat(after.allOverdue() - before.allOverdue()).as("%s — Δ overdue", label)
+                            .isEqualTo(included ? 1 : 0);
+                    softly.assertThat(after.allDueSoon() - before.allDueSoon()).as("%s — Δ dueSoon", label)
+                            .isEqualTo(included ? 1 : 0);
+                    softly.assertThat(after.projectCount() - before.projectCount()).as("%s — Δ projectCount", label)
+                            .isEqualTo(included ? 1 : 0);
+                    softly.assertThat(after.myTotal() - before.myTotal()).as("%s — Δ myTasks.total", label)
+                            .isEqualTo(mine);
+                }
+                case "listMyTasks" -> {
+                    softly.assertThat(after.myTaskElements() - before.myTaskElements()).as("%s — Δ 내 업무", label)
+                            .isEqualTo(mine);
+                    ApiResponse scoped = client.get(MY_TASKS + "?projectId=" + project);
+                    responses.add(scoped);
+                    if (included) {
+                        softly.assertThat(scoped.status()).as("%s — projectId=P 는 범위 안", label).isEqualTo(200);
+                        softly.assertThat(scoped.status() == 200 ? Set.copyOf(DashboardApi.itemIds(scoped)) : Set.of())
+                                .as("%s — 담당일 때만(참여 ≠ 담당)", label)
+                                .isEqualTo(mine == 2 ? Set.of(overdueTask, soonTask) : Set.of());
+                    } else {
+                        assertHiddenLikeRandom(softly, label, client, MY_TASKS + "?projectId=", project);
+                    }
+                }
+                default -> {
+                    softly.assertThat(after.overdueElements() - before.overdueElements()).as("%s — Δ 지연", label)
+                            .isEqualTo(included ? 1 : 0);
+                    ApiResponse byAssignee = client.get(OVERDUE + "?size=100&assigneeId=" + assignee.id());
+                    responses.add(byAssignee);
+                    softly.assertThat(DashboardApi.itemIds(byAssignee).contains(overdueTask))
+                            .as("%s — assigneeId 로 P 의 Task 를 셀 수 있는가", label).isEqualTo(included);
+                    if (included) {
+                        ApiResponse scoped = client.get(OVERDUE + "?projectId=" + project).expectStatus(200);
+                        responses.add(scoped);
+                        softly.assertThat(DashboardApi.itemIds(scoped)).as(label).containsExactly(overdueTask);
+                    } else {
+                        assertHiddenLikeRandom(softly, label, client, OVERDUE + "?projectId=", project);
+                    }
+                }
+            }
+        }
+        if (expected != Cell.INCLUDED) {
+            softly.assertThat(DashboardApi.itemIds(world.manager.browser().get(OVERDUE + "?projectId=" + project)
+                    .expectStatus(200))).as("%s — 대조군: MANAGER 는 P 의 지연 Task 를 본다(§6.1 규칙 2)", label)
+                    .containsExactly(overdueTask);
+        }
+        for (ApiResponse response : responses) {
+            SecurityWorld.assertNoInternals(label, response);
+            SecurityWorld.assertNoEmails(label, response);
+            if (expected != Cell.INCLUDED) {
+                softly.assertThat(response.body()).as("%s — 거부·제외 응답에 P 의 이름·제목 없음", label)
+                        .doesNotContain("secret-mx");
+            }
+        }
+        softly.assertAll();
+    }
+
+    /** 가드: 계약에서 Phase 7 로 구현된 dashboard 오퍼레이션이 모두 행이 있고(4), 각 행의 요청이 그 operationId 에 닿는다. */
+    @Test
+    void theMatrixCoversEveryPhase7DashboardOperation() {
+        Map<String, Map<SecurityWorld.Actor, Cell>> rows = matrixRows();
+        assertThat(rows.keySet()).containsExactlyInAnyOrderElementsOf(
+                SecurityWorld.implementedOperations(7, Set.of("dashboard"))).hasSize(4);
+        String id = UUID.randomUUID().toString();
+        rows.forEach((operationId, cells) -> {
+            assertThat(SecurityWorld.operationIdOf(org.springframework.http.HttpMethod.GET, pathOf(operationId, id)))
+                    .as(operationId).isEqualTo(operationId);
+            assertThat(cells).as(operationId).hasSize(9);
+        });
+    }
+
+    private static String pathOf(String operationId, String projectId) {
+        return switch (operationId) {
+            case "getProjectDashboard" -> projectDashboardPath(projectId);
+            case "getDashboardOverview" -> OVERVIEW;
+            case "listMyTasks" -> MY_TASKS;
+            case "listOverdueTasks" -> OVERDUE;
+            default -> throw new IllegalArgumentException(operationId);
+        };
+    }
+
+    private static String scopeQuery(String operationId, String projectId) {
+        return switch (operationId) {
+            case "listMyTasks", "listOverdueTasks" -> "?projectId=" + projectId;
+            case "getDashboardOverview" -> "?workspaceId=" + projectId;
+            default -> "";
+        };
+    }
+
+    /** 행위자의 범위 전체 수 — overview 의 수·내 업무·지연 목록의 {@code totalElements}. */
+    private record Totals(int projectCount, int allTotal, int allOverdue, int allDueSoon, int myTotal,
+            long myTaskElements, long overdueElements) {
+    }
+
+    private static Totals totals(Client client) {
+        ApiResponse overview = client.get(OVERVIEW).expectStatus(200);
+        return new Totals(overview.json("$.projectCount"), overview.json("$.allTasks.total"),
+                overview.json("$.allTasks.overdue"), overview.json("$.allTasks.dueSoon"), overview.json("$.myTasks.total"),
+                DashboardApi.totalElements(client.get(MY_TASKS).expectStatus(200)),
+                DashboardApi.totalElements(client.get(OVERDUE).expectStatus(200)));
+    }
+
+    private static void assertHiddenLikeRandom(SoftAssertions softly, String label, Client client, String prefix,
+            String hiddenId) {
+        ApiResponse hidden = client.get(prefix + hiddenId);
+        ApiResponse random = client.get(prefix + UUID.randomUUID());
+        softly.assertThat(hidden.status()).as("%s — %s", label, prefix).isEqualTo(404);
+        softly.assertThat(hidden.code()).as("%s — %s", label, prefix).isEqualTo("RESOURCE_NOT_FOUND");
+        softly.assertThat(hidden.problemWithoutTraceAndInstance()).as("%s — %s 존재 은닉(무작위 UUID 와 같은 본문)", label,
+                prefix).isEqualTo(random.problemWithoutTraceAndInstance());
+    }
+
+    // ── 권한 변화 직후 (§6.1 규칙 5 — 캐시 없음) ─────────────────────────────────────────────
+
+    /**
+     * 같은 세션의 <b>다음 요청</b>부터: (a) U 를 P1 에서 제거 → overview·내 업무·지연 목록·{@code listProjects} 에서 P1 이 빠지고
+     * {@code projectId=P1}·P1 대시보드는 무작위 UUID 와 같은 404, P1 의 기존 배정 알림도 목록·미읽음 수에서 빠진다(TS-14 — 행은 남는다)
+     * (b) 동료를 VIEWER 로 강등 → 읽기는 그대로(전체 수·P1 범위·대시보드 200), 담당은 해제돼 내 담당 수만 준다(D-044) (c) 구성원 행 없는
+     * 워크스페이스 ADMIN → MEMBER → 암묵 MANAGER 와 함께 P1·P2 가 빠지고 404 (d) 워크스페이스에서 제거 → {@code workspaceId=W1} 404,
+     * W1 의 모든 프로젝트가 빠진다 (e) 다시 들이면 바로 다시 보인다.
+     */
+    @Test
+    @Tag("TS-14")
+    void revokedAccessDisappearsFromTheVeryNextDashboardRequest() {
+        Ts14 s = ts14("p7ts14d");
+        Client u = s.viewer().browser();
+        SoftAssertions softly = new SoftAssertions();
+
+        // (a) 프로젝트 구성원 제거
+        long p1Notifications = notificationsOf(s.viewer(), s.p1());
+        int unreadBefore = com.taskflow.support.api.NotificationApi.unreadCount(s.viewer());
+        softly.assertThat(p1Notifications).as("전제 — P1 배정 알림이 있다").isPositive();
+        s.lead().browser().delete(PROJECTS + "/" + s.p1() + "/members/" + s.viewer().id()).expectStatus(204);
+        ApiResponse overview = u.get(OVERVIEW).expectStatus(200);
+        softly.assertThat(overview.<Integer>json("$.projectCount")).as("(a) 개인만").isEqualTo(1);
+        softly.assertThat(counts(overview, "$.allTasks")).as("(a) allTasks = 개인 프로젝트뿐")
+                .isEqualTo(s.oracle(t -> t.projectId().equals(s.personal())));
+        softly.assertThat(u.get(MY_TASKS + "?size=100").expectStatus(200).<List<String>>json("$.items[*].projectId"))
+                .as("(a) 내 업무에 P1 없음").containsOnly(s.personal());
+        softly.assertThat(DashboardApi.itemIds(u.get(OVERDUE + "?size=100").expectStatus(200))).as("(a) 지연 목록 비었다")
+                .isEmpty();
+        assertHiddenLikeRandom(softly, "(a) 제거 뒤", u, MY_TASKS + "?projectId=", s.p1());
+        assertHiddenLikeRandom(softly, "(a) 제거 뒤", u, OVERDUE + "?projectId=", s.p1());
+        assertHiddenLikeRandom(softly, "(a) 제거 뒤", u, "/api/v1/dashboard/projects/", s.p1());
+        softly.assertThat(u.get(PROJECTS + "?size=100").expectStatus(200).<List<String>>json("$.items[*].id"))
+                .as("(a) listProjects").doesNotContain(s.p1());
+        softly.assertThat(u.get(OVERVIEW + "?workspaceId=" + s.w1()).expectStatus(200).<Integer>json("$.projectCount"))
+                .as("(a) W1 구성원이라 범위는 200, 접근 가능한 프로젝트 0").isZero();
+        softly.assertThat(notificationsOf(s.viewer(), s.p1())).as("(a) P1 알림이 목록에서 빠진다").isZero();
+        softly.assertThat(com.taskflow.support.api.NotificationApi.unreadCount(s.viewer()))
+                .as("(a) 미읽음 수도 준다").isEqualTo(unreadBefore - (int) p1Notifications);
+        softly.assertThat(jdbc.sql("SELECT COUNT(*) FROM notifications WHERE recipient_id = :u AND project_id = :p")
+                .param("u", s.viewer().id()).param("p", UUID.fromString(s.p1())).query(Long.class).single())
+                .as("(a) 알림 행은 지우지 않는다(D-046)").isEqualTo(p1Notifications);
+
+        // (b) VIEWER 강등 — 읽기 유지, 담당 해제
+        Client colleague = s.colleague().browser();
+        ApiResponse colleagueBefore = colleague.get(OVERVIEW + "?workspaceId=" + s.w1()).expectStatus(200);
+        long version = jdbc.sql("SELECT version FROM project_members WHERE project_id = :p AND user_id = :u")
+                .param("p", UUID.fromString(s.p1())).param("u", s.colleague().id()).query(Long.class).single();
+        s.lead().browser().patch(PROJECTS + "/" + s.p1() + "/members/" + s.colleague().id(),
+                Map.of("role", "VIEWER", "version", version)).expectStatus(200);
+        ApiResponse colleagueAfter = colleague.get(OVERVIEW + "?workspaceId=" + s.w1()).expectStatus(200);
+        softly.assertThat(counts(colleagueAfter, "$.allTasks")).as("(b) 강등 뒤에도 읽는 범위는 그대로")
+                .isEqualTo(counts(colleagueBefore, "$.allTasks"));
+        softly.assertThat(colleagueAfter.<Integer>json("$.myTasks.total")).as("(b) P1 담당은 해제(D-044) — P2 담당만")
+                .isEqualTo(colleagueBefore.<Integer>json("$.myTasks.total") - 3);
+        softly.assertThat(colleague.get(MY_TASKS + "?projectId=" + s.p1()).expectStatus(200).<Integer>json(
+                "$.totalElements")).as("(b) P1 은 범위 안(200), 담당 0").isZero();
+        colleague.get(projectDashboardPath(s.p1())).expectStatus(200);
+
+        // (c) 구성원 행 없는 워크스페이스 ADMIN → MEMBER
+        RegisteredUser exAdmin = api.register("p7ts14d-exadmin");
+        addWorkspaceMember(s.lead(), s.w1(), exAdmin, "ADMIN");
+        Client admin = exAdmin.browser();
+        softly.assertThat(admin.get(OVERVIEW).expectStatus(200).<Integer>json("$.projectCount"))
+                .as("(c) 전제 — 암묵 MANAGER 로 P1·P2·개인(보관 P4 제외)").isEqualTo(3);
+        admin.get(projectDashboardPath(s.p2())).expectStatus(200);
+        long adminVersion = jdbc.sql("SELECT version FROM workspace_members WHERE workspace_id = :w AND user_id = :u")
+                .param("w", UUID.fromString(s.w1())).param("u", exAdmin.id()).query(Long.class).single();
+        s.lead().browser().patch("/api/v1/workspaces/" + s.w1() + "/members/" + exAdmin.id(),
+                Map.of("role", "MEMBER", "version", adminVersion)).expectStatus(200);
+        softly.assertThat(admin.get(OVERVIEW).expectStatus(200).<Integer>json("$.projectCount")).as("(c) 개인만")
+                .isEqualTo(1);
+        softly.assertThat(admin.get(OVERDUE + "?size=100").expectStatus(200).<List<String>>json("$.items[*].projectId"))
+                .as("(c) 지연 목록에 W1 프로젝트 없음").doesNotContain(s.p1(), s.p2());
+        assertHiddenLikeRandom(softly, "(c) 강등 뒤", admin, "/api/v1/dashboard/projects/", s.p2());
+        assertHiddenLikeRandom(softly, "(c) 강등 뒤", admin, OVERDUE + "?projectId=", s.p1());
+
+        // (d) 워크스페이스 구성원 제거 → (e) 다시 들이면 바로 보인다
+        s.lead().browser().delete("/api/v1/workspaces/" + s.w1() + "/members/" + s.colleague().id()).expectStatus(204);
+        assertHiddenLikeRandom(softly, "(d) 워크스페이스 제거 뒤", colleague, OVERVIEW + "?workspaceId=", s.w1());
+        assertHiddenLikeRandom(softly, "(d) 워크스페이스 제거 뒤", colleague, "/api/v1/dashboard/projects/", s.p1());
+        softly.assertThat(colleague.get(OVERVIEW).expectStatus(200).<Integer>json("$.projectCount")).as("(d) 개인만")
+                .isEqualTo(1);
+        addWorkspaceMember(s.lead(), s.w1(), s.colleague(), "MEMBER");
+        addProjectMember(s.lead(), s.p1(), s.colleague(), "MEMBER");
+        softly.assertThat(colleague.get(OVERVIEW + "?workspaceId=" + s.w1()).expectStatus(200)
+                .<Integer>json("$.projectCount")).as("(e) 다시 들이면 다음 요청부터 P1").isEqualTo(1);
+        colleague.get(projectDashboardPath(s.p1())).expectStatus(200);
+        softly.assertAll();
+    }
+
+    private long notificationsOf(RegisteredUser recipient, String projectId) {
+        return com.taskflow.support.api.NotificationApi.notifications(recipient).stream()
+                .filter(item -> item.get("project") instanceof Map<?, ?> project && projectId.equals(project.get("id")))
+                .count();
+    }
+
+    // ── V-14 — 범위 파라미터 ─────────────────────────────────────────────────────────────
+
+    /**
+     * V-14·README §3 — 범위 파라미터({@code workspaceId}·{@code projectId})가 읽을 수 없는 대상이면 <b>무작위 UUID 와 problem 필드 단위로
+     * 같은</b> 404: 다른 워크스페이스·다른 사용자의 개인 워크스페이스·같은 워크스페이스의 비구성원 프로젝트(보관된 것 포함)·다른 워크스페이스
+     * 프로젝트·다른 사람의 개인 프로젝트·다른 종류의 ID(프로젝트 ID 를 {@code workspaceId} 로, 워크스페이스·Task·사용자 ID 를 {@code projectId}
+     * 로). 대조군: 읽을 수 있는 범위는 200, 대문자 UUID 는 소문자와 같은 응답, 보관됐지만 읽을 수 있는 P4 는 200 빈 결과(D-081). 형식 오류
+     * (UUID 가 아님·반복)는 400 {@code INVALID_FORMAT}(위치 = 파라미터)이고 범위의 접근 판정보다 먼저, 비로그인은 형식보다 먼저 401.
+     */
+    @Test
+    @Tag("V-14")
+    void v14RangeParametersOutsideTheViewersAccessAreNotFoundExactlyLikeUnknownIds() {
+        Ts14 s = ts14("p7v14");
+        Client u = s.viewer().browser();
+        String archivedHidden = createProject(s.lead(), s.w1(), "secret-보관 비구성원 " + suffix());
+        s.lead().browser().post(PROJECTS + "/" + archivedHidden + "/archive",
+                Map.of("version", projectVersion(s.lead(), archivedHidden))).expectStatus(200);
+        String outsiderPersonalProject = s.outsider().browser().get(PROJECTS + "?workspaceId="
+                + s.outsider().personalWorkspaceId()).expectStatus(200).<List<String>>json("$.items[*].id").getFirst();
+        String someTask = s.idOf("P1 지연 U");
+        SoftAssertions softly = new SoftAssertions();
+
+        Map<String, List<String>> hidden = new LinkedHashMap<>();
+        hidden.put("workspaceId", List.of(s.w2(), s.outsider().personalWorkspaceId().toString(), s.p1(), someTask,
+                s.viewer().id().toString()));
+        hidden.put("projectId", List.of(s.p2(), archivedHidden, s.p3(), outsiderPersonalProject, s.w1(), someTask,
+                s.viewer().personalWorkspaceId().toString(), s.viewer().id().toString()));
+        Map<String, List<String>> endpoints = Map.of("workspaceId", List.of(OVERVIEW, MY_TASKS, OVERDUE),
+                "projectId", List.of(MY_TASKS, OVERDUE));
+        hidden.forEach((parameter, values) -> {
+            for (String endpoint : endpoints.get(parameter)) {
+                String prefix = endpoint + "?" + parameter + "=";
+                Map<String, Object> reference = u.get(prefix + UUID.randomUUID()).expectProblem(404, "RESOURCE_NOT_FOUND")
+                        .problemWithoutTraceAndInstance();
+                for (String value : values) {
+                    ApiResponse response = u.get(prefix + value);
+                    softly.assertThat(response.status()).as("%s%s", prefix, value).isEqualTo(404);
+                    softly.assertThat(response.problemWithoutTraceAndInstance()).as("%s%s — 무작위 UUID 와 같은 본문", prefix,
+                            value).isEqualTo(reference);
+                    softly.assertThat(response.body()).as("%s%s — 카나리 없음", prefix, value).doesNotContain("secret-");
+                    ApiResponse upper = u.get(prefix + value.toUpperCase(java.util.Locale.ROOT));
+                    softly.assertThat(upper.problemWithoutTraceAndInstance()).as("%s%s 대문자", prefix, value)
+                            .isEqualTo(reference);
+                }
+            }
+        });
+
+        for (String endpoint : List.of(OVERVIEW, MY_TASKS, OVERDUE)) {
+            ApiResponse lower = u.get(endpoint + "?workspaceId=" + s.w1()).expectStatus(200);
+            ApiResponse upper = u.get(endpoint + "?workspaceId=" + s.w1().toUpperCase(java.util.Locale.ROOT))
+                    .expectStatus(200);
+            softly.assertThat(upper.jsonMap()).as("%s 대문자 workspaceId = 소문자", endpoint).isEqualTo(lower.jsonMap());
+        }
+        for (String endpoint : List.of(MY_TASKS, OVERDUE)) {
+            softly.assertThat(DashboardApi.totalElements(u.get(endpoint + "?projectId=" + s.p4()).expectStatus(200)))
+                    .as("%s — 보관됐지만 읽을 수 있는 P4 → 200 빈 결과", endpoint).isZero();
+            softly.assertThat(DashboardApi.totalElements(u.get(endpoint + "?projectId=" + s.p1().toUpperCase(
+                    java.util.Locale.ROOT)).expectStatus(200))).as("%s 대문자 projectId", endpoint)
+                    .isEqualTo(DashboardApi.totalElements(u.get(endpoint + "?projectId=" + s.p1()).expectStatus(200)));
+        }
+
+        String id = UUID.randomUUID().toString();
+        List<String> malformed = List.of("not-a-uuid", id.replace("-", ""), "1-2-3-4-5", "urn:uuid:" + id, id + "0",
+                id.substring(1), "%7B" + id + "%7D", id + "," + id);
+        for (String parameter : List.of("workspaceId", "projectId")) {
+            for (String endpoint : endpoints.get(parameter)) {
+                for (String value : malformed) {
+                    assertFormatError(softly, u.get(endpoint + "?" + parameter + "=" + value), parameter,
+                            endpoint + " " + value);
+                }
+                String readable = parameter.equals("workspaceId") ? s.w1() : s.p1();
+                assertFormatError(softly, u.get(endpoint + "?" + parameter + "=" + readable + "&" + parameter + "="
+                        + readable), parameter, endpoint + " 같은 값 반복");
+                String hiddenValue = parameter.equals("workspaceId") ? s.w2() : s.p2();
+                assertFormatError(softly, u.get(endpoint + "?" + parameter + "=" + hiddenValue + "&" + parameter + "="
+                        + readable), parameter, endpoint + " 숨은 값 + 읽을 수 있는 값");
+                ApiResponse anonymous = api.anonymous().get(endpoint + "?" + parameter + "=not-a-uuid");
+                softly.assertThat(anonymous.status()).as("%s — 비로그인은 형식보다 먼저 401", endpoint).isEqualTo(401);
+            }
+        }
+        ApiResponse order = u.get(MY_TASKS + "?projectId=" + s.p2() + "&sort=bogus");
+        softly.assertThat(order.status()).as("쿼리 형식(400)이 범위 접근(404)보다 먼저").isEqualTo(400);
+        softly.assertThat(SecurityWorld.fieldErrorPaths(order)).containsExactly("sort");
+        softly.assertAll();
+    }
+
+    private static void assertFormatError(SoftAssertions softly, ApiResponse response, String parameter, String label) {
+        softly.assertThat(response.status()).as("%s — %s", label, response.body()).isEqualTo(400);
+        softly.assertThat(response.code()).as(label).isEqualTo("VALIDATION_FAILED");
+        softly.assertThat(SecurityWorld.fieldErrorPaths(response)).as(label).containsExactly(parameter);
+        softly.assertThat(SecurityWorld.fieldErrorCodes(response)).as(label).containsExactly("INVALID_FORMAT");
     }
 
     // ── TS-14 — 비접근·보관 데이터가 어떤 대시보드 응답에도 없다 ─────────────────────────────────────
