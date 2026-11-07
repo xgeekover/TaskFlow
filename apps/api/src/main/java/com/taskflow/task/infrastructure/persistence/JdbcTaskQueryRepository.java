@@ -51,13 +51,15 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
             t.title, t.assignee_id, au.display_name AS assignee_name, t.priority, t.start_date, t.due_date,
             t.completed_at, t.archived_at, t.version, t.created_at, t.updated_at""";
 
-    private static final String SUMMARY_FROM = """
-              FROM tasks t
+    /** 요약의 표시 재료 조인 — {@code FROM tasks t}(인덱스 힌트가 붙을 수 있다 — {@link #dashboardPage}) 바로 뒤에 온다. */
+    private static final String SUMMARY_JOINS = """
               JOIN projects p ON p.id = t.project_id
               JOIN workflow_statuses s ON s.project_id = t.project_id AND s.id = t.status_id
               LEFT JOIN tasks pt ON pt.project_id = t.project_id AND pt.id = t.parent_task_id
               LEFT JOIN users au ON au.id = t.assignee_id
             """;
+
+    private static final String SUMMARY_FROM = "  FROM tasks t\n" + SUMMARY_JOINS;
 
     // ── 판정식 — SQL 글자로 한 벌(D-083: 집계와 목록 필터가 같은 조각을 조립한다) ─────────────────────────────
     // 조각은 AND 로만 잇는다(바깥 괄호 없음 — OR 로 이으려면 괄호로 감싼다). Task 하나의 overdue·dueSoon 표시(TaskSummary)는 같은 규칙의
@@ -202,7 +204,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
      * 프로젝트 묶음 범위({@code t.project_id IN (…)})의 집계가 쓰는 인덱스 — 앞부분 {@code (project_id, archived_at)} 이 곧 "그 프로젝트들의
      * 보관되지 않은 Task" 범위다. 고정하지 않으면 접근 가능한 행이 표의 큰 몫일 때(대표 규모 24% — 4,878 / 20,000) 옵티마이저가 {@code tasks}
      * 전체 훑기({@code type=ALL} + 임시 표·정렬)를 골라 비용이 접근 범위가 아니라 <b>모든 테넌트의 Task 수</b>에 비례했다(DEF-20261107-01 —
-     * D-069·D-071 "통계에 기대지 않는다"). 고정하면 읽는 행 = 범위 안 보관되지 않은 Task(대표 규모 4,390).
+     * D-069·D-071 "통계에 기대지 않는다"). 고정하면 읽는 행 = 범위 안 보관되지 않은 Task(대표 규모 4,390). 대시보드 지연 목록의 두 문장도 같은
+     * 이유로 이것을 쓴다({@link #dashboardPage} — D-087).
      */
     private static final String PROJECT_SCOPE_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_due_date)";
 
@@ -429,8 +432,15 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
 
     /**
      * 대시보드 페이지 — 조건은 프로젝트 묶음 범위 + 보관되지 않음 + 담당자·카테고리·마감 범위·마감 판정({@link #OVERDUE_CONDITION}·
-     * {@link #DUE_SOON_CONDITION}), 정렬은 리스트와 같은 {@link #orderBy}. 표시 재료는 리스트와 같은 한 문장({@link #SUMMARY_FROM}).
+     * {@link #DUE_SOON_CONDITION}), 정렬은 리스트와 같은 {@link #orderBy}. 표시 재료는 리스트와 같은 한 문장({@link #SUMMARY_JOINS}).
      * 조건 문자열은 이 클래스의 상수뿐이고 값은 모두 바인딩한다.
+     *
+     * <p><b>지연 목록</b>({@link DueState#OVERDUE} — {@code listOverdueTasks})은 개수·항목 두 문장 모두 {@link #PROJECT_SCOPE_INDEX} 로 고정한다
+     * (D-087 — DEF-20261107-01 과 같은 원칙, D-069·D-071): 고정하지 않으면 개수 문장이 마감 후보 인덱스
+     * {@code (archived_at, status_category, due_date)} 의 "끝나지 않음 · 오늘 전" 범위, 곧 <b>모든 테넌트의 열린 지연 Task</b>(대표 규모
+     * 996행)를 읽고 접근 범위로 거른다 — 비용이 보는 사람의 범위가 아니라 서비스 전체의 지연 수에 비례한다. 고정하면 읽는 행 = 범위 안 프로젝트의
+     * 보관되지 않은 마감 지난 Task("내 담당만"·프로젝트로 좁힘도 같은 인덱스). 내 업무({@code DUE_SOON}·마감 판정 없음)는 고정하지 않는다 —
+     * 담당자 = 나 라서 담당자 인덱스와 프로젝트 인덱스 중 무엇이 나은지가 필터 조합(프로젝트로 좁힘·범주·임박)에 달렸다.
      */
     @Override
     public PageResult<TaskSummaryRow> dashboardPage(DashboardTaskScope scope, int page, int size, List<TaskSort> sort) {
@@ -457,20 +467,22 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
             where.append(" AND t.due_date >= :dueAfter");
             params.put("dueAfter", scope.dueAfter());
         }
+        String tasksIndex = "";
         if (scope.dueState() == DueState.OVERDUE) {
             where.append(" AND ").append(OVERDUE_CONDITION);
             params.put("today", scope.today());
+            tasksIndex = " " + PROJECT_SCOPE_INDEX;
         } else if (scope.dueState() == DueState.DUE_SOON) {
             where.append(" AND ").append(DUE_SOON_CONDITION);
             params.put("today", scope.today());
             params.put("dueSoonUntil", scope.dueSoonUntil());
         }
-        long total = jdbc.sql("SELECT COUNT(*) FROM tasks t" + where)
+        long total = jdbc.sql("SELECT COUNT(*) FROM tasks t" + tasksIndex + where)
                 .params(params)
                 .query(Long.class)
                 .single();
-        List<TaskSummaryRow> items = jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + where + orderBy(sort)
-                        + " LIMIT :limit OFFSET :offset")
+        List<TaskSummaryRow> items = jdbc.sql("SELECT " + SUMMARY_COLUMNS + "  FROM tasks t" + tasksIndex + "\n"
+                        + SUMMARY_JOINS + where + orderBy(sort) + " LIMIT :limit OFFSET :offset")
                 .params(params)
                 .param("limit", size)
                 .param("offset", PageResult.offset(page, size))
