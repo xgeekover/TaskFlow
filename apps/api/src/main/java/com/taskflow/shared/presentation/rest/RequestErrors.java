@@ -3,6 +3,7 @@ package com.taskflow.shared.presentation.rest;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.FieldErrorCode;
 import com.taskflow.shared.presentation.web.OutOfRangeValueException;
+import com.taskflow.shared.presentation.web.RejectedQueryValueException;
 import com.taskflow.shared.presentation.web.UnpairedSurrogateException;
 import jakarta.validation.ConstraintViolation;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ValueConstants;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -53,7 +55,9 @@ import tools.jackson.databind.exc.ValueInstantiationException;
  * <ul>
  *   <li>경로 변수의 형식·제약 위반(UUID 가 아닌 경로 ID 등) → 404 RESOURCE_NOT_FOUND, {@code fieldErrors} 없음 — 존재
  *       여부와 형식 정보를 드러내지 않는다(D-045).</li>
- *   <li>쿼리 파라미터의 누락·형식·제약 위반 → 400 VALIDATION_FAILED, {@code field} = HTTP 파라미터 이름.</li>
+ *   <li>쿼리 파라미터의 누락·형식·제약 위반 → 400 VALIDATION_FAILED, {@code field} = HTTP 파라미터 이름. 빈 값은 필수(기본값 없음)
+ *       파라미터면 REQUIRED, 선택·기본값 있는 파라미터면 INVALID_FORMAT, 범위 밖 날짜는 OUT_OF_RANGE — 편집기가
+ *       {@link RejectedQueryValueException} 으로 사유를 알린다(D-086).</li>
  *   <li>본문: 계약에 없는 속성 → UNKNOWN_FIELD, 타입·형식 불일치 → INVALID_FORMAT(enum 은 JSON 문자열이 허용 목록 밖일 때만
  *       INVALID_VALUE — 숫자 서수 등 다른 JSON 유형은 INVALID_FORMAT), 형식은 맞지만 범위 밖({@link OutOfRangeValueException} —
  *       날짜) → OUT_OF_RANGE, 문자열의 짝 없는 서로게이트({@link UnpairedSurrogateException} — D-080) → INVALID_FORMAT, 제약 위반은
@@ -105,10 +109,11 @@ final class RequestErrors {
                     Classified.of(e.isMissingAfterConversion() ? ErrorCode.RESOURCE_NOT_FOUND : ErrorCode.INTERNAL_ERROR);
             case MethodArgumentTypeMismatchException e -> isPathVariable(e.getParameter())
                     ? Classified.of(ErrorCode.RESOURCE_NOT_FOUND)
-                    : Classified.validation(List.of(new ApiFieldError(e.getName(),
-                            FieldErrorCodes.forTypeMismatch(targetType(e.getParameter(), e.getRequiredType())), null)));
+                    : Classified.validation(List.of(new ApiFieldError(e.getName(), parameterValueCode(e.getCause(),
+                            isRequiredWithoutDefault(e.getParameter()),
+                            targetType(e.getParameter(), e.getRequiredType())), null)));
             case TypeMismatchException e -> Classified.validation(List.of(new ApiFieldError(e.getPropertyName(),
-                    FieldErrorCodes.forTypeMismatch(e.getRequiredType()), null)));
+                    parameterValueCode(e.getCause(), false, e.getRequiredType()), null)));
             case HttpMessageNotReadableException e -> fromUnreadableBody(e);
             case HttpRequestMethodNotSupportedException e -> Classified.of(ErrorCode.METHOD_NOT_ALLOWED);
             case HttpMediaTypeNotSupportedException e -> Classified.of(ErrorCode.UNSUPPORTED_MEDIA_TYPE);
@@ -266,6 +271,29 @@ final class RequestErrors {
     }
 
     // ── 파라미터 ─────────────────────────────────────────────────────────────────
+
+    /**
+     * 쿼리 값 변환 실패의 코드 (D-086 P7-S-02·03·05). 편집기가 사유를 밝힌 거부({@link RejectedQueryValueException})는 그 사유로 — 빈 값은 필수
+     * (기본값 없음) 파라미터면 보내지 않은 것과 같은 {@code REQUIRED}, 그 밖에는 {@code INVALID_FORMAT}, 범위 밖 날짜는 {@code OUT_OF_RANGE}.
+     * 그 밖의 변환 실패는 형식 오류(enum 대상이면 허용 값 밖 {@code INVALID_VALUE}).
+     */
+    private static FieldErrorCode parameterValueCode(Throwable cause, boolean requiredWithoutDefault, Class<?> target) {
+        if (cause instanceof RejectedQueryValueException rejected) {
+            return switch (rejected.reason()) {
+                case EMPTY -> requiredWithoutDefault ? FieldErrorCode.REQUIRED : FieldErrorCode.INVALID_FORMAT;
+                case OUT_OF_RANGE -> FieldErrorCode.OUT_OF_RANGE;
+            };
+        }
+        return FieldErrorCodes.forTypeMismatch(target);
+    }
+
+    /** {@code @RequestParam} 이 필수이고 기본값이 없는가(예: 댓글 삭제의 {@code version}). */
+    private static boolean isRequiredWithoutDefault(MethodParameter parameter) {
+        if (parameter == null || !(parameter.getParameterAnnotation(RequestParam.class) instanceof RequestParam param)) {
+            return false;
+        }
+        return param.required() && ValueConstants.DEFAULT_NONE.equals(param.defaultValue()) && !parameter.isOptional();
+    }
 
     private static boolean isPathVariable(MethodParameter parameter) {
         return parameter != null && parameter.hasParameterAnnotation(PathVariable.class);

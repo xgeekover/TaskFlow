@@ -43,8 +43,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
  * 캐시 헤더, "있지만 읽을 수 없음"과 "없음"이 같은 SQL 을 실행하는가(응답 시간 오라클의 기준 — P3-S-02), 컨테이너를 건너뛴 짝 없는
  * 서로게이트.
  *
- * <p>결함 재현은 <b>현재 동작을 단언한 녹색</b>이다(이름·Javadoc 에 결함 ID — 고치는 작업자가 뒤집는다): P7-S-02(빈 범위 파라미터가 범위를
- * 넓힌다), P7-S-03(쿼리 날짜가 저장 범위 밖·오프셋을 받고 연도 10000 이상에서 결과가 뒤집힌다).
+ * <p>결함 재현 셋은 <b>고쳐졌다</b>(D-086, P7-FIX-B1 — 회귀로 뒤집었다, 이름의 결함 ID 는 그대로): P7-S-02(빈 범위 파라미터가 범위를
+ * 넓혔다), P7-S-03(쿼리 날짜가 저장 범위 밖·오프셋을 받고 연도 10000 이상에서 결과가 뒤집혔다), P7-S-05(쿼리 정수가 16진수·공백·부호를
+ * 받았다). 모든 오퍼레이션의 쿼리 스칼라 회귀는 {@code QueryScalarStrictnessSecurityTest}.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class Phase7DashboardInputSecurityTest extends IntegrationTest {
@@ -104,43 +105,38 @@ class Phase7DashboardInputSecurityTest extends IntegrationTest {
     // ── P7-S-02 — 빈 범위 파라미터 ─────────────────────────────────────────────────────────
 
     /**
-     * <b>P7-S-02 재현(현재 동작 — 고치면 뒤집는다)</b>: 단일 UUID 쿼리 파라미터의 빈 값·공백({@code workspaceId=}·{@code projectId=}·
-     * {@code "  "})은 400 이 아니라 <b>"주지 않음"</b>으로 읽혀 범위가 넓어진다 — 응답은 범위 없는 요청과 같고 {@code workspaceId} 는 null.
-     * 계약은 {@code format: uuid}(README §3 — 형식 오류 400)이고, 같은 요청의 다른 빈 값({@code assigneeId=}·{@code statusCategory=}·
-     * {@code sort=}·{@code dueSoon=})은 400 이다(D-071 이 불리언에서 정한 원칙). 범위 밖 데이터는 나오지 않는다(요청자가 읽을 수 있는 것만 —
-     * 기밀성 영향 없음). 같은 편집기({@code UuidFormatConfiguration.StrictUuidEditor} — "빈 값은 null")라 {@code listProjects} 의
-     * {@code workspaceId}·{@code teamId} 와 {@code milestoneId} 도 같다. 빈 {@code dueBefore=} 도 "주지 않음"이다.
+     * <b>P7-S-02 회귀 — 고친 동작(D-086, P7-FIX-B1)</b>: 처음에는 "단일 UUID 쿼리 파라미터의 빈 값·공백({@code workspaceId=}·
+     * {@code projectId=}·{@code "  "})이 <b>주지 않음</b>으로 읽혀 범위가 넓어진다(범위 없는 요청과 같은 응답)"를 고정한 재현이었다(옛 이름
+     * {@code p7s02EmptyRangeParametersAreReadAsAbsentAndWidenTheRange} — 편집기가 빈 값을 null 로 바꿨다). 이제 D-071 의 원칙(빈 값 400)이
+     * UUID·날짜에도 적용돼 대시보드 세 목록의 {@code workspaceId}·{@code projectId}, {@code listProjects} 의 {@code workspaceId}·
+     * {@code teamId}, 리스트·보드·타임라인의 {@code milestoneId}, {@code dueBefore=} 가 모두 400 {@code VALIDATION_FAILED}
+     * ({@code INVALID_FORMAT}, 위치 = 파라미터 이름)다 — 같은 요청의 다른 빈 값({@code assigneeId=}·{@code statusCategory=}·{@code sort=}·
+     * {@code dueSoon=})과 같다. 대조: 파라미터를 보내지 않으면 평소대로 범위 없는 200.
      */
     @Test
     @Tag("V-14")
-    void p7s02EmptyRangeParametersAreReadAsAbsentAndWidenTheRange() {
+    void p7s02EmptyAndBlankUuidQueryParametersAre400InsteadOfWideningTheRange() {
         Client client = user.browser();
         SoftAssertions softly = new SoftAssertions();
-        Map<String, Object> unscopedOverview = client.get(OVERVIEW).expectStatus(200).jsonMap();
         for (String blank : List.of("", " ", "   ")) {
-            ApiResponse overview = client.perform(HttpMethod.GET,
-                    MockMvcRequestBuilders.get(OVERVIEW).param("workspaceId", blank));
-            softly.assertThat(overview.status()).as("overview workspaceId='%s' — 지금은 200", blank).isEqualTo(200);
-            softly.assertThat(overview.status() == 200 ? overview.jsonMap() : Map.of())
-                    .as("overview workspaceId='%s' — 범위 없는 요청과 같다(넓어짐)", blank).isEqualTo(unscopedOverview);
+            assertInvalidFormat(softly, client, OVERVIEW, "workspaceId", blank);
             for (String list : List.of(MY_TASKS, OVERDUE)) {
-                Map<String, Object> unscoped = client.get(list).expectStatus(200).jsonMap();
                 for (String parameter : List.of("workspaceId", "projectId")) {
-                    ApiResponse widened = client.perform(HttpMethod.GET,
-                            MockMvcRequestBuilders.get(list).param(parameter, blank));
-                    softly.assertThat(widened.status()).as("%s %s='%s'", list, parameter, blank).isEqualTo(200);
-                    softly.assertThat(widened.status() == 200 ? widened.jsonMap() : Map.of())
-                            .as("%s %s='%s' — 범위 없는 요청과 같다", list, parameter, blank).isEqualTo(unscoped);
+                    assertInvalidFormat(softly, client, list, parameter, blank);
                 }
             }
+            for (String parameter : List.of("workspaceId", "teamId")) {
+                assertInvalidFormat(softly, client, PROJECTS, parameter, blank);
+            }
+            for (String view : List.of(TaskApi.tasksPath(project), "/api/v1/projects/" + project + "/board",
+                    "/api/v1/projects/" + project + "/timeline")) {
+                assertInvalidFormat(softly, client, view, "milestoneId", blank);
+            }
+            assertInvalidFormat(softly, client, MY_TASKS, "dueBefore", blank);
         }
-        Map<String, Object> unscopedProjects = client.get(PROJECTS).expectStatus(200).jsonMap();
-        softly.assertThat(client.get(PROJECTS + "?workspaceId=").expectStatus(200).jsonMap())
-                .as("listProjects workspaceId= — 같은 편집기라 같다").isEqualTo(unscopedProjects);
-        softly.assertThat(client.get(PROJECTS + "?teamId=").expectStatus(200).jsonMap()).as("listProjects teamId=")
-                .isEqualTo(unscopedProjects);
-        softly.assertThat(client.get(MY_TASKS + "?dueBefore=").expectStatus(200).jsonMap()).as("dueBefore= 도 '없음'")
-                .isEqualTo(client.get(MY_TASKS).expectStatus(200).jsonMap());
+        for (String path : List.of(OVERVIEW, MY_TASKS, OVERDUE, PROJECTS)) {
+            softly.assertThat(client.get(path).status()).as("대조 — %s 파라미터 없음 = 범위 없는 200", path).isEqualTo(200);
+        }
 
         Map<String, String> rejectedBlanks = Map.of(OVERDUE + "?assigneeId=", "assigneeId",
                 MY_TASKS + "?statusCategory=", "statusCategory", MY_TASKS + "?sort=", "sort",
@@ -153,62 +149,74 @@ class Phase7DashboardInputSecurityTest extends IntegrationTest {
         softly.assertAll();
     }
 
+    /** {@code path?parameter=value} 가 400 {@code VALIDATION_FAILED} — 위치 = {@code parameter}, {@code INVALID_FORMAT}. */
+    private static void assertInvalidFormat(SoftAssertions softly, Client client, String path, String parameter,
+            String value) {
+        ApiResponse response = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(path).param(parameter, value));
+        softly.assertThat(response.status()).as("%s %s='%s'", path, parameter, value).isEqualTo(400);
+        softly.assertThat(SecurityWorld.fieldErrorPaths(response)).as("%s %s='%s'", path, parameter, value)
+                .containsExactly(parameter);
+        softly.assertThat(SecurityWorld.fieldErrorCodes(response)).as("%s %s='%s'", path, parameter, value)
+                .containsExactly("INVALID_FORMAT");
+    }
+
     // ── P7-S-03 — 쿼리 날짜 ─────────────────────────────────────────────────────────────
 
     /**
-     * <b>P7-S-03 재현(현재 동작 — 고치면 뒤집는다)</b>: 쿼리 날짜 {@code dueBefore}·{@code dueAfter}({@code listMyTasks}·{@code listTasks} —
-     * 계약 {@code format: date})는 Spring {@code ISO.DATE} 로 해석돼 ① 저장할 수 있는 범위(1000-01-01 ~ 9999-12-31 — 본문은 D-063
-     * P4-S-02 로 400 {@code OUT_OF_RANGE}) 밖을 받고 ② 오프셋 꼬리({@code +09:00}·{@code Z}·{@code -12:00})를 받아 버린다. ③ 연도 10000 이상은
-     * DB 비교에서 이른 날짜처럼 읽혀 <b>필터가 뒤집힌다</b>: {@code dueBefore=+10000-01-01} 은 마감일 있는 Task 를 하나도 내지 않고(모두
-     * 내야 한다), {@code dueAfter=+10000-01-01} 은 전부 낸다(없어야 한다). 오류는 없다(200 — 500 아님). 권한 영향 없음 — 요청자 범위 안의
-     * 결과가 틀릴 뿐이다.
+     * <b>P7-S-03 회귀 — 고친 동작(D-086, P7-FIX-B1)</b>: 처음에는 "쿼리 날짜 {@code dueBefore}·{@code dueAfter}({@code listMyTasks}·
+     * {@code listTasks})가 Spring {@code ISO.DATE} 로 해석돼 ① 저장 범위 밖을 받고 ② 오프셋 꼬리를 받아 버리고 ③ 연도 10000 이상에서 필터가
+     * 뒤집힌다({@code dueBefore=+10000-01-01} → 빈 결과, {@code dueAfter=+10000-01-01} → 전부)"를 고정한 재현이었다(옛 이름
+     * {@code p7s03QueryDatesAcceptOutOfRangeYearsAndOffsetsAndYear10000InvertsTheFilter}). 이제 쿼리 날짜도 본문 날짜와 같은 STRICT 판정
+     * ({@code DateTimeTexts}) — 확장 연도({@code +10000-01-01}·{@code +999999999-12-31})·음수 연도·오프셋·시각 꼬리는 400 {@code INVALID_FORMAT},
+     * 0000~0999 년은 400 {@code OUT_OF_RANGE} 이고 필터가 뒤집히는 일이 없다. 대조: 경계 1000-01-01·9999-12-31 과 평범한 날짜는 평소대로 걸러
+     * 준다.
      */
     @Test
-    void p7s03QueryDatesAcceptOutOfRangeYearsAndOffsetsAndYear10000InvertsTheFilter() {
+    void p7s03QueryDatesAreStrictLikeBodyDatesAndYear10000NoLongerInvertsTheFilter() {
         Client client = user.browser();
         Set<String> dated = Set.of(pastTask, soonTask);
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(myTasks(client, "dueBefore", "9999-12-31")).as("대조 — 9999-12-31 이전 = 마감일 있는 전부")
                 .isEqualTo(dated);
         softly.assertThat(myTasks(client, "dueAfter", "1000-01-01")).as("대조 — 1000-01-01 이후 = 전부").isEqualTo(dated);
-        softly.assertThat(myTasks(client, "dueBefore", "+10000-01-01")).as("③ dueBefore=+10000 — 지금은 빈 결과(뒤집힘)")
-                .isEmpty();
-        softly.assertThat(myTasks(client, "dueAfter", "+10000-01-01")).as("③ dueAfter=+10000 — 지금은 전부(뒤집힘)")
-                .isEqualTo(dated);
-        softly.assertThat(myTasks(client, "dueAfter", "+999999999-12-31")).as("③ 최대 연도도 같다").isEqualTo(dated);
-        for (String outOfRange : List.of("0999-12-31", "0000-01-01", "-0001-01-01", "-999999999-01-01")) {
-            softly.assertThat(status(client, MY_TASKS, "dueBefore", outOfRange)).as("① %s 를 받는다(400 아님)", outOfRange)
-                    .isEqualTo(200);
+        String listTasks = TaskApi.tasksPath(project);
+        for (String path : List.of(MY_TASKS, listTasks)) {
+            for (String parameter : List.of("dueBefore", "dueAfter")) {
+                for (String extended : List.of("+10000-01-01", "+999999999-12-31", "10000-01-01", "-0001-01-01",
+                        "-999999999-01-01")) {
+                    assertDateRejected(softly, client, path, parameter, extended, "INVALID_FORMAT");
+                }
+                for (String early : List.of("0999-12-31", "0000-01-01", "0001-01-01")) {
+                    assertDateRejected(softly, client, path, parameter, early, "OUT_OF_RANGE");
+                }
+            }
         }
         String day = today.minusDays(2).toString();
-        Set<String> plain = myTasks(client, "dueBefore", day);
-        softly.assertThat(plain).as("대조").containsExactly(pastTask);
-        for (String suffix : List.of("+09:00", "Z", "-12:00", "+14:00")) {
-            softly.assertThat(myTasks(client, "dueBefore", day + suffix)).as("② 오프셋 %s 를 받고 버린다", suffix)
-                    .isEqualTo(plain);
+        softly.assertThat(myTasks(client, "dueBefore", day)).as("대조").containsExactly(pastTask);
+        for (String path : List.of(MY_TASKS, listTasks)) {
+            for (String suffix : List.of("+09:00", "Z", "-12:00", "+14:00", "T00:00:00", "T00:00:00Z")) {
+                assertDateRejected(softly, client, path, "dueBefore", day + suffix, "INVALID_FORMAT");
+            }
         }
-        String listTasks = TaskApi.tasksPath(project);
-        softly.assertThat(ids(client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(listTasks)
-                .param("dueBefore", "+10000-01-01")))).as("listTasks 도 같다 — dueBefore=+10000 빈 결과").isEmpty();
-        softly.assertThat(ids(client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(listTasks)
-                .param("dueAfter", "+10000-01-01")))).as("listTasks dueAfter=+10000 — 전부").containsAll(dated);
-        softly.assertThat(status(client, listTasks, "dueBefore", day + "Z")).as("listTasks 오프셋").isEqualTo(200);
         for (String malformed : List.of("2026-02-30", "20261107", "2026-W45-6", "+2026-11-07", " " + day, "yesterday")) {
-            ApiResponse rejected = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(MY_TASKS)
-                    .param("dueBefore", malformed));
-            softly.assertThat(rejected.status()).as("대조 — 형식 밖 '%s' 는 400", malformed).isEqualTo(400);
-            softly.assertThat(SecurityWorld.fieldErrorCodes(rejected)).as(malformed).containsExactly("INVALID_FORMAT");
+            assertDateRejected(softly, client, MY_TASKS, "dueBefore", malformed, "INVALID_FORMAT");
         }
         softly.assertAll();
+    }
+
+    private static void assertDateRejected(SoftAssertions softly, Client client, String path, String parameter,
+            String value, String code) {
+        ApiResponse rejected = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(path).param(parameter, value));
+        softly.assertThat(rejected.status()).as("%s %s=%s", path, parameter, value).isEqualTo(400);
+        softly.assertThat(SecurityWorld.fieldErrorPaths(rejected)).as("%s %s=%s", path, parameter, value)
+                .containsExactly(parameter);
+        softly.assertThat(SecurityWorld.fieldErrorCodes(rejected)).as("%s %s=%s", path, parameter, value)
+                .containsExactly(code);
     }
 
     private Set<String> myTasks(Client client, String parameter, String value) {
         return Set.copyOf(ids(client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(MY_TASKS + "?size=100")
                 .param(parameter, value)).expectStatus(200)));
-    }
-
-    private static int status(Client client, String path, String parameter, String value) {
-        return client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(path).param(parameter, value)).status();
     }
 
     private static List<String> ids(ApiResponse page) {
@@ -316,34 +324,41 @@ class Phase7DashboardInputSecurityTest extends IntegrationTest {
     }
 
     /**
-     * <b>P7-S-05 재현(현재 동작 — 고치면 뒤집는다)</b>: 쿼리 정수({@code page}·{@code size} — 계약 {@code type: integer})를 Spring 의
-     * {@code NumberUtils.parseNumber} 가 해석해 16진수({@code 0x64}·{@code #64})·내부 공백({@code "1 0"} → 10)·{@code +} 부호를 받는다 —
-     * D-069 P5-S-03(쿼리 불리언은 계약의 두 철자만)과 같은 부류의 관대함. 범위 검사({@code @Min}·{@code @Max})는 해석한 값에 그대로 걸려
-     * 우회는 없다({@code 0x65} = 101 → 400). 모든 오퍼레이션의 정수 쿼리(삭제의 {@code version} 포함)가 같은 변환을 쓴다(코드로 확인).
+     * <b>P7-S-05 회귀 — 고친 동작(D-086, P7-FIX-B1)</b>: 처음에는 "쿼리 정수({@code page}·{@code size})를 Spring {@code NumberUtils.parseNumber}
+     * 가 해석해 16진수({@code 0x64}·{@code #64})·내부 공백({@code "1 0"} → 10)·{@code +} 부호를 받는다"를 고정한 재현이었다(옛 이름
+     * {@code p7s05QueryIntegersAcceptHexInnerWhitespaceAndAPlusSign}). 이제 쿼리 정수는 {@code -?[0-9]+}(ASCII 숫자)만 — 16진수·공백·{@code +}·
+     * 전각·다른 문자 체계의 숫자·빈 값은 400 {@code INVALID_FORMAT}(위치 = 파라미터 이름)이다. 범위 검사({@code @Min}·{@code @Max})는 그대로
+     * {@code OUT_OF_RANGE}({@code -1}·{@code 101}), 형의 범위를 넘으면 전처럼 {@code INVALID_FORMAT}. 대조: {@code size=100}·{@code page=16} 은
+     * 그 값으로 200.
      */
     @Test
-    void p7s05QueryIntegersAcceptHexInnerWhitespaceAndAPlusSign() {
+    void p7s05QueryIntegersAcceptOnlyAsciiDecimalDigits() {
         Client client = user.browser();
         SoftAssertions softly = new SoftAssertions();
-        Map<String, Integer> sizes = new LinkedHashMap<>();
-        sizes.put("0x64", 100);
-        sizes.put("#64", 100);
-        sizes.put("0X0A", 10);
-        sizes.put("1 0", 10);
-        sizes.put("+20", 20);
-        sizes.put(" 5 ", 5);
-        sizes.forEach((raw, parsed) -> {
-            ApiResponse response = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(MY_TASKS).param("size", raw));
-            softly.assertThat(response.status()).as("size='%s' — 지금은 받는다", raw).isEqualTo(200);
-            softly.assertThat(response.status() == 200 ? response.<Integer>json("$.size") : null)
-                    .as("size='%s' → %d", raw, parsed).isEqualTo(parsed);
-        });
-        ApiResponse hexPage = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(OVERDUE).param("page", "0x10"));
-        softly.assertThat(hexPage.status()).as("page=0x10 — 지금은 받는다").isEqualTo(200);
-        softly.assertThat(hexPage.status() == 200 ? hexPage.<Integer>json("$.page") : null).isEqualTo(16);
-        ApiResponse bounded = client.perform(HttpMethod.GET, MockMvcRequestBuilders.get(MY_TASKS).param("size", "0x65"));
-        softly.assertThat(SecurityWorld.fieldErrorCodes(bounded)).as("범위 검사는 해석한 값에 — 0x65 = 101 → 400")
-                .containsExactly("OUT_OF_RANGE");
+        for (String list : List.of(MY_TASKS, OVERDUE)) {
+            for (String parameter : List.of("size", "page")) {
+                for (String raw : List.of("0x64", "#64", "0X0A", "1 0", "+20", " 5 ", "5 ", "1e1", "1.0", "１０", "٣", "")) {
+                    ApiResponse response = client.perform(HttpMethod.GET,
+                            MockMvcRequestBuilders.get(list).param(parameter, raw));
+                    softly.assertThat(response.status()).as("%s %s='%s'", list, parameter, raw).isEqualTo(400);
+                    softly.assertThat(SecurityWorld.fieldErrorPaths(response)).as("%s %s='%s'", list, parameter, raw)
+                            .containsExactly(parameter);
+                    softly.assertThat(SecurityWorld.fieldErrorCodes(response)).as("%s %s='%s'", list, parameter, raw)
+                            .containsExactly("INVALID_FORMAT");
+                }
+            }
+        }
+        Map<String, String> bounded = new LinkedHashMap<>();
+        bounded.put("size=101", "OUT_OF_RANGE");
+        bounded.put("size=-1", "OUT_OF_RANGE");
+        bounded.put("page=-1", "OUT_OF_RANGE");
+        bounded.put("size=0x65", "INVALID_FORMAT");
+        bounded.put("page=2147483648", "INVALID_FORMAT");
+        bounded.forEach((query, code) -> softly.assertThat(SecurityWorld.fieldErrorCodes(client.get(MY_TASKS + "?" + query)))
+                .as(query).containsExactly(code));
+        ApiResponse plain = client.get(MY_TASKS + "?size=100&page=16").expectStatus(200);
+        softly.assertThat(plain.<Integer>json("$.size")).isEqualTo(100);
+        softly.assertThat(plain.<Integer>json("$.page")).isEqualTo(16);
         softly.assertAll();
     }
 

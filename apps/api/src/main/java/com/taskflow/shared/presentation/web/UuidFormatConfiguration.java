@@ -5,7 +5,6 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.util.StringUtils;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DeserializationContext;
@@ -20,7 +19,9 @@ import tools.jackson.databind.module.SimpleModule;
  *
  * <ul>
  *   <li>경로·쿼리 파라미터: {@link UuidBindingAdvice} 가 모든 컨트롤러의 바인더에 {@link StrictUuidEditor} 를 등록한다 —
- *       형식이 아니면 경로는 404, 쿼리는 400 {@code INVALID_FORMAT}({@code RequestErrors}). 빈 값은 null(= 누락).
+ *       형식이 아니면 경로는 404, 쿼리는 400 {@code INVALID_FORMAT}({@code RequestErrors}). 빈 값({@code ?workspaceId=})도 쿼리는 400 —
+ *       선택 파라미터 {@code INVALID_FORMAT}, 필수 파라미터 {@code REQUIRED}(D-086 P7-S-02). 반복({@code ?x=A&x=B})은 Spring 이 쉼표로 이어
+ *       형식 오류다.
  *       변환 서비스(ConversionService)에 변환기를 더하는 것으로는 부족하다: Spring 은 변환 서비스가 실패하면 기본
  *       {@code UUIDEditor}(느슨한 {@code UUID.fromString})로 다시 시도한다.</li>
  *   <li>요청 본문: Jackson UUID 역직렬화기를 바꾼다 — 형식이 아니면 400 {@code INVALID_FORMAT}.</li>
@@ -43,18 +44,22 @@ public class UuidFormatConfiguration {
         return new SimpleModule("taskflow-strict-uuid").addDeserializer(UUID.class, new StrictUuidDeserializer());
     }
 
-    /** 경로·쿼리 값 → UUID. 빈 값은 null(Spring 기본 UUIDEditor 와 같게 — 필수면 '누락'으로 처리된다). */
+    /**
+     * 경로·쿼리 값 → UUID. 빈 값은 "주지 않음"이 아니다(D-086 P7-S-02 — 전에는 Spring 기본 UUIDEditor 처럼 null 이라 선택 범위 파라미터
+     * {@code ?workspaceId=} 가 범위 없는 요청으로 넓어졌다): {@link RejectedQueryValueException.Reason#EMPTY} — 필수 파라미터면 REQUIRED,
+     * 선택이면 INVALID_FORMAT, 경로 변수면 404. 공백뿐인 값은 형식 오류.
+     */
     static final class StrictUuidEditor extends PropertyEditorSupport {
 
         @Override
         public void setAsText(String text) {
-            if (!StringUtils.hasText(text)) {
-                setValue(null);
-            } else if (isCanonical(text)) {
-                setValue(UUID.fromString(text));
-            } else {
+            if (text == null || text.isEmpty()) {
+                throw new RejectedQueryValueException(RejectedQueryValueException.Reason.EMPTY);
+            }
+            if (!isCanonical(text)) {
                 throw new IllegalArgumentException(NOT_CANONICAL);
             }
+            setValue(UUID.fromString(text));
         }
 
         @Override
