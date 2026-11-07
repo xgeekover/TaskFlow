@@ -170,7 +170,7 @@
 2. Phase 8 로 넘긴 것:
    - (Phase 6 — D-078·D-080) 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한(댓글 목록 최악 ≈ 20 MB, 보드 1.88 MB·타임라인 2.21 MB), 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2).
    - (Phase 7 — D-085~D-090) **대시보드 접근 프로젝트 수 비용**(P7-S-04 — 범위를 SQL 로 옮기기 또는 프로젝트 생성 레이트 리밋·워크스페이스당 상한 — 제품 결정 필요, 같은 워크스페이스 일반 구성원도 느려지는 `ACCESSIBLE` 조각), **로그 CR/LF 이스케이프**(P7-S-01 후속), **보드 2,000 카드 실제 브라우저 렌더**(F-1 — 카드 메뉴 지연 생성 후 `npm run e2e:render` 로 비교), 리스트 기본 정렬 계획(Q12), V10 덮는 인덱스 재검토(쓰기 비용과 함께 — D-087), 마감 작업 고정 26문장 축소(카테고리별 `(due_date, id)` 키셋), `getProjectDashboard` 의 상태별 수 이중 계산(약 1 ms — D-090), 쓰이지 않게 된 `PagePlaceholder`·`placeholder.*` 정리(D-082), 프런트 `isIsoDate` 의 0000~0999 년 앞단 거르기(D-089), 경로 세그먼트 인코딩 오류의 problem 형식(D-089), Firefox·WebKit E2E.
-3. 정리: 하네스가 잠가 둔 worktree `agent-af2896a1927177644`(P6-FIX-B1)·`agent-ac9a2b25076d19687`(P7-T03 2단계 — 커밋은 모두 main 에 있음) — 잠금이 풀리면 `git worktree remove` + 브랜치 삭제.
+3. 정리: ✅ 남아 있던 worktree 두 개(P6-FIX-B1·P7-T03 2단계 — 커밋은 모두 main 에 동등 패치)를 잠금이 풀린 뒤 지웠다(2026-11-07). 지금 worktree 는 main 하나.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
