@@ -575,6 +575,14 @@ class DashboardAccessSecurityTest extends IntegrationTest {
         ApiResponse p4 = u.get(projectDashboardPath(s.p4())).expectStatus(200);
         softly.assertThat(counts(p4, "$.taskCounts")).as("보관 P4 의 대시보드는 200 — 그 프로젝트의 보관되지 않은 Task(계약)")
                 .isEqualTo(s.oracleOf(s.p4()));
+        for (Map.Entry<String, ApiResponse> dashboard : Map.of(s.p1(), p1, s.p4(), p4).entrySet()) {
+            List<String> members = u.get(PROJECTS + "/" + dashboard.getKey() + "/members").expectStatus(200)
+                    .json("$.items[*].userId");
+            List<String> assignees = dashboard.getValue().json("$.byAssignee[*].assignee.id");
+            softly.assertThat(assignees).as("byAssignee 의 사람 ⊆ 그 프로젝트의 구성원(U 가 이미 보는 사람뿐)")
+                    .isNotEmpty().allMatch(members::contains);
+            SecurityWorld.assertNoEmails("byAssignee", dashboard.getValue());
+        }
 
         for (ApiResponse response : mustBeClean) {
             for (String canary : CANARIES) {
