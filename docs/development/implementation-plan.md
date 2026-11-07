@@ -33,6 +33,7 @@
 | `apps/api/src/test/java/com/taskflow/security/**`, `docs/development/security-review.md` | security-reviewer | |
 | `docker-compose.yml`, `.env.example`, `deploy/**`, `.github/**`, `.dockerignore`, `apps/*/Dockerfile` | devops-engineer | |
 | `README.md` | devops-engineer(P1 초안) → Queen 검토 | 실행 명령은 실제 실행한 것만 |
+| `docs/operations/**`(Phase 8 신설), `docs/development/release-checklist.md` | devops-engineer(초안) → Queen 확정 | Phase 8 — D-091, 카드 P8-T17·T18 |
 | `CONTRIBUTING.md`, `.editorconfig`, `.gitignore` | Queen | |
 | `.claude/**` | Queen | 스킬: `taskflow-test`·`taskflow-implement`·`taskflow-security-review`·`taskflow-plan`(Phase 1), `taskflow-release-check`(Phase 8) |
 | `contracts/openapi.yaml` 의 `x-taskflow-status` 값 | 구현 작업자(예외) | **작업 카드에 나열된 오퍼레이션에 한해** 구현·테스트 통과 후 `planned`→`implemented` 변경 허용. 그 밖의 계약 변경은 solution-architect + Queen 승인 |
@@ -91,7 +92,7 @@
 - **Phase 5** — BE: 리스트 필터/정렬, board, status 변경, timeline, schedule, dependencies(순환 차단), milestones. FE: 리스트·칸반(dnd)·간트·마일스톤. E2E 1~9.
 - **Phase 6** — BE: comments(대댓글), attachments(업로드·미리보기·다운로드·권한), activities, notifications(이벤트·스케줄). FE: 댓글·첨부·알림. E2E 10.
 - **Phase 7** — BE: dashboard(overview·my-tasks·overdue·project). FE: 통합 대시보드·내 업무. E2E 11. → 카드 §5F(D-081)
-- **Phase 8** — 전체 회귀·보안 검토·성능 점검·ko/en 전체 화면 검증·컨테이너 이미지·compose 풀스택·CI·설치/운영/백업 문서·릴리스 체크리스트. E2E 12·13.
+- **Phase 8** — 전체 회귀·보안 검토·성능 점검·ko/en 전체 화면 검증·컨테이너 이미지·compose 풀스택·CI·설치/운영/백업 문서·릴리스 체크리스트. E2E 12·13. → 카드 §5G(D-091)
 
 ## 5A. Phase 2 작업 카드 (인증·워크스페이스) — 2026-10-25 상세화
 
@@ -363,6 +364,430 @@ Phase 6 에서 넘겨받은 것의 배치: P6-S-02 마감 작업 비용 → P7-T
 - 순서·병렬: 1차 **P7-T01 ∥ P7-T02 ∥ P7-T03 1단계**(모두 worktree) → P7-T01 1단계 병합 뒤 **P7-T05 ∥ P7-T03 2단계** → P7-T01·T02 병합 뒤 P7-T04 → 결함 수정(원 작업자 또는 새 작업자 + 수정 목록) → P7-T06. **동시 작업자 최대 3**(D-081). E2E 는 한 번에 한 작업자만(포트·`taskflow_e2e` 하나). 세션이 끊기면 `git worktree list`·스크래치 `p7-*`·Queen 메모 `queen/p7/agents.md`.
 - Phase 7 게이트(원본 §11): **권한이 있는 데이터만 집계**(TS-14·M-39·M-40·V-14, 보관 Task·보관 프로젝트·비접근 프로젝트 제외) · **완료/취소 구분**(`TaskCounts` 분리, 진행률 = DONE ÷ (전체 − CANCELLED)·분모 0 이면 null, 화면은 반올림만) · **집계 정확성**(오라클 테스트·Σ 일관성·시간대 경계·E2E-11 화면 = API) · **대표 규모 성능**(NFR-122 p95 < 500 ms 전 항목, NFR-123 2,000·2,500 < 1,000 ms, 시드 재현 — 기록된 확인) (+ 백엔드 `clean build`·FE 4종·E2E 연속 2회·preview, 보안 CRITICAL/HIGH 0, 계약 89/89, N+1, `perfTest` 회귀 없음). **✅ 통과 2026-11-07** — 결과는 `current-status.md` "Phase 7 게이트" 표(D-090).
 - 수정 카드(게이트 전에 끝남): **P7-FIX-F1**(frontend — AC-267: 지연·임박 수 → 해당 목록, D-085·D-088) · **P7-FIX-B1**(backend — P7-S-01 쿼리 해석 400·`FormContentFilter` 끔·P7-S-02·03·05 쿼리 스칼라 엄격화, D-086·D-089). P7-T01 2단계는 P6-S-02 에 더해 판정식 한 곳·실행 계획 고정(DEF-20261107-01·02, 지연 목록 — D-087)을 맡았다. Phase 8 인계는 `current-status.md` "다음 작업".
+
+## 5G. Phase 8 작업 카드 (안정화·배포 준비) — 2026-11-07 상세화
+
+계획 결정 D-091, 결정 대기 D-092·D-093·D-094. 원본 §11 Phase 8(전체 회귀·보안·성능·오류/빈 상태·ko/en 전체 화면·Docker Compose·CI·설치/운영/백업 문서·릴리스 체크리스트, 통과 기준 = 전체 빌드·필수 테스트·중요 보안 결함 없음·신규 DB 설치와 마이그레이션 검증·실제 실행 방법 문서화·미완성 기능과 운영 한계 명시) + `testing-strategy.md` §13.9 + `current-status.md` "다음 작업" 인계 + `security-review.md` Phase 2~7 이 Phase 8 로 미룬 항목. 계약에 `x-taskflow-phase: 8` 오퍼레이션은 없다(89/89 유지가 기준). **Phase 7 기준선(2,138 · perf 19 · FE 857/70 · E2E 30 = ko 23 + en 7 · preview 30)은 과거 기록이다 — 게이트는 Queen 이 다시 잰다.**
+
+경로 약어: `BE/` = `apps/api/src/main/java/com/taskflow/` · `BT/` = `apps/api/src/test/java/com/taskflow/` · `RES/` = `apps/api/src/main/resources/` · `WEB/` = `apps/web/` · `JF/` = `/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory/`. "(새)"는 아직 없는 파일 — 이름은 작업자가 확정해 보고한다.
+
+### 5G.1 공통 규칙 (모든 카드에 적용 — 카드의 해당 항목은 이것을 포함한다)
+- **C-1 수정 금지(공통)**: 커밋된 마이그레이션 V1~V9 · `.env`·`.env.*`(읽기도 금지) · `JAVA_HOME` 변경·전역 `gradle`(항상 `./gradlew`) · `CLAUDE.md`·`docs/development/{decision-log,implementation-plan,current-status,repository-assessment}.md`·`.claude/**`(Queen) · 카드가 허용한 승인 단계 밖의 `contracts/openapi.yaml` · 다른 카드의 수정 가능 파일 · 팩토리 `JF/config/`·`JF/.claude/`·`JF/memory/` · push·원격·배포·외부 계정 생성·유료 서비스 · 원본 요구사항(vault)의 저장소 복사.
+- **C-2 진행 메모**: `JF/runtime/reports/<T>/progress.md`(T = 이 카드의 팩토리 task ID). 덩어리마다 갱신(한 일·남은 일·실행한 명령과 exit code·막힌 것).
+- **C-3 커밋**: "덩어리마다 커밋" — 이 카드의 worktree 브랜치 `jf/<T>` 에 로컬 커밋만, push·merge·reset·브랜치 삭제 금지. 방식은 **D-094 결정을 따른다**(B 안 = 덩어리마다 커밋·커밋마다 사람 승인 / A 안 = 작업자는 커밋하지 않고 진행 메모, 사이클 통과 뒤 Queen 이 카드당 커밋 제안).
+- **C-4 작업 위치**: `JF/scripts/worktree.sh create taskflow <T>` → `JF/runtime/worktrees/taskflow/<T>`, 브랜치 `jf/<T>`, base = 배정 시 main HEAD. 명령은 `cd <worktree> && <명령>` 한 번에, git 은 `git -C <worktree>`.
+- **C-5 통합 방법(공통)**: 팩토리 단계(개발 → 테스트 → 새 리뷰어 → 통합 점검 → `python3 scripts/factory.py gate run <T>`) → Queen 이 `git -C <wt> diff --name-only <base>`(+ untracked)가 카드의 수정 가능 파일 안인지 대조 → 커밋(C-3) → main cherry-pick(사람 승인) → Queen 의 main 재실행(`cd apps/api && ./gradlew clean build`, `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`, 표적 회귀) → 핵심 가드 1~2곳을 일부러 깨뜨려 빨강 확인 → 원복(sha1 대조) → 녹색 → decision-log·current-status 기록 → worktree·브랜치 정리(사람 승인).
+- **C-6 E2E 독점**: E2E 를 쓰는 일은 한 번에 하나 — 카드의 `npm run e2e`·`e2e:preview`·`e2e:render`·풀스택 E2E, 그리고 **팩토리 게이트의 `integration_test`(`CI=1 npm run e2e`)**. 포트 8091·5174, DB `taskflow_e2e`(매 기동 재생성), 고정 jar 사본 경로. 개발 DB `taskflow` 를 쓰는 E2E 는 없다(D-058).
+- **C-7 자원**: 16 GB 기계 — 무거운 Gradle(Testcontainers)·Docker 빌드·perfTest·렌더 측정은 동시 2개 이하로. 측정(perfTest·`e2e:render`)은 다른 무거운 작업이 없는 창에서 하고 load 를 기록한다.
+- **C-8 파일 직렬화 묶음**(D-091 — 같은 묶음은 동시에 배정하지 않는다): `RES/application.yml`(T01·T02·T05·T21·T22) · `RES/application-prod.yml`(T04·T05) · `BE/identity/infrastructure/security/SecurityConfiguration.java`(T06·T21) · `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`·`BE/dashboard/application/DashboardQueryService.java`(T03·T08) · `WEB/playwright.config.ts`·`WEB/e2e/**`(T12·T13) · 계약(T01·T02·T03). `docs/development/testing-strategy.md` 는 절 단위로 나눈다(T09 = §12 "Phase 8 실행 결과" 소절, T12·T13·T23 = §5·§11·§13.9 — 같은 qa 줄로 순차, T15 = §3.4 풀스택 소절).
+- **C-9 작업자 보고 형식**: 변경 파일 · 실행 명령 · 테스트 결과(실제 출력 요약 — 수치는 출력 그대로) · 계약/결정과 다르게 한 것 · 미해결 문제 + 팩토리 출력 스키마 JSON 한 블록.
+- 위험도 표기: 낮음 / 중간 / 높음. 병렬: "가능"이면 C-6·C-8 을 지키는 한 다른 카드와 동시에 돈다.
+
+### 5G.2 결정 카드 (작업자 없음 — Queen 이 자료를 내고 사용자가 정한다)
+
+| ID | 무엇을 정하나 | 기록 | 막는 카드 | 시점 |
+|---|---|---|---|---|
+| **P8-D01** | P7-S-04 — Option 1(범위를 SQL 로) vs Option 2(프로젝트 생성 레이트 리밋 + 워크스페이스당 상한) vs 조합·연기, Option 2 의 값·보관 포함 여부 | D-092(Proposed) | P8-T03 | 2차 이후 언제든 — 늦어도 T03 배정 전 |
+| **P8-D02** | 쓰기·업로드 레이트 리밋의 범위·한도, 사용자/워크스페이스 첨부 용량, 초과 오류 표현, 알림 증폭 대응 | D-093(Proposed) | P8-T02 (+ Option 2 의 T03) | T02 배정 전 |
+| **P8-D03** | 작업자 커밋 방식(B 덩어리마다 커밋·커밋마다 승인 / A 팩토리 기본) | D-094(Proposed) | 모든 실행 카드 | **1차 착수 전** |
+
+P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 본문에 있다. 결정이 나면 Queen 이 해당 D 를 Accepted 로 바꾸고 카드의 "결정 대기" 표시를 지운다.
+
+### 5G.3 실행 카드 요약
+
+| ID | 목표 | 담당 | 선행 | 위험 | 병렬 | E2E |
+|---|---|---|---|---|---|---|
+| P8-T01 | 응답 압축·바이트 단위 응답 상한 | backend-engineer | — | 중간 | 가능(C-8 yml·계약) | 게이트만 |
+| P8-T02 | 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량 | backend-engineer (+ frontend 2단계) | **P8-D02** | 높음 | C-8 yml·계약 | 게이트만 |
+| P8-T03 | P7-S-04 조치(D-092 에서 고른 안) | backend-engineer | **P8-D01** (Option 2 면 + T02) | 높음 | C-8 T08·계약 | 게이트만 |
+| P8-T04 | 운영 DB TLS(`sslMode`) | devops-engineer | — | 중간 | 가능 | 게이트만 |
+| P8-T05 | 운영 로깅 정책·CR/LF 이스케이프 | devops-engineer (+ backend) | T04 | 중간 | C-8 yml | 게이트만 |
+| P8-T06 | 세션 쿠키 심기(계정 혼동) 방어 | backend-engineer | — | 높음 | C-8 T21 | 게이트만 |
+| P8-T07 | 경로 세그먼트 인코딩 오류의 problem 형식 | backend-engineer | — | 낮음 | 가능 | 게이트만 |
+| P8-T08 | 백엔드 성능 정리(Q12·마감 작업 키셋·대시보드 이중 계산) | backend-engineer | — | 중간 | C-8 T03 | 게이트만 |
+| P8-T09 | 성능 검증·V10 재검토(1 쓰기 비용 → 2 재측정 → 3 V10 채택 시) | database-engineer | 2단계 ← T01·T03·T08 | 낮음(3단계 중간) | 측정 창 단독(C-7) | 없음 |
+| P8-T10 | 보드 2,000 카드 렌더(F-1 — 메뉴 지연 생성) | frontend-engineer | — | 중간 | 가능 | **독점(`e2e:render`)** |
+| P8-T11 | 프런트 정리(`PagePlaceholder`·`placeholder.*`·`isIsoDate`·파일명 말줄임) | frontend-engineer | — | 낮음 | 가능 | 게이트만 |
+| P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** |
+| P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** |
+| P8-T14 | 컨테이너 이미지(api·web) | devops-engineer | — | 중간 | 가능(C-7 Docker) | 없음 |
+| P8-T15 | compose 풀스택 + 신규 설치·마이그레이션 검증 | devops-engineer (+ qa 실행) | T14 | 중간 | 가능 | **독점(풀스택)** |
+| P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 |
+| P8-T17 | 설치·운영·백업/복구 문서 + README | devops-engineer → Queen 검토 | T04·T05·T14·T15 | 낮음(복구 리허설 중간) | 가능 | 없음 |
+| P8-T18 | 릴리스 체크리스트 + 미완성 기능·운영 한계 | devops-engineer 초안 → Queen 확정 | T17 (최종본은 게이트 직전) | 낮음 | 가능 | 없음 |
+| P8-T19 | 스킬 `taskflow-release-check` | Queen 소유(작성은 developer, 검토 Queen) | T18 | 낮음 | 가능 | 리허설 시 독점 |
+| P8-T20 | 전체 보안 검토(1 기준선·미룬 항목 → 2 Phase 8 변경) | security-reviewer | 2단계 ← 구현 카드 병합 | 중간 | 가능 | 없음 |
+| P8-T21 | 보안 강화 후보(JSON 본문 상한·CORP·중복 키·`password_hash` 읽기) | backend-engineer | T20 1단계 · T06 | 중간 | C-8 yml·T06 | 게이트만 |
+| P8-T22 | 고아 첨부 파일 청소(P2) | backend-engineer | — | 높음 | C-8 yml | 게이트만 |
+| P8-T23 | 추적성·오류 코드 커버리지·TS 완결 점검 | qa-engineer | — | 낮음 | 가능 | 없음 |
+| P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
+
+수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
+
+### 5G.4 실행 카드 상세 (11항목 + 부가 항목)
+
+**P8-T01 — 응답 압축·바이트 단위 응답 상한**
+- 작업 ID: P8-T01
+- 목표: ① HTTP 응답 압축 — 앱(`server.compression`)과 웹 컨테이너 nginx(P8-T14) 중 **한 곳만** 켠다(1단계 측정 뒤 Queen 결정). 대상은 `application/json`·`application/problem+json`, 첨부 바이너리(미리보기·다운로드)는 압축하지 않는다. ② **BREACH 검토**: 지금 CSRF 토큰은 마스킹하지 않는다(`BE/identity/infrastructure/security/HeaderOnlyCsrfTokenRequestHandler.java`) — 비밀과 공격자 입력이 한 응답에 실리는 경로(`GET /auth/csrf` 등)는 압축에서 빼거나 토큰을 마스킹하는지 판정하고 기록한다. ③ 바이트 단위 응답 상한 — 댓글 목록 최악 ≈ 20 MB(D-080), 보드 1.88 MB·타임라인 2.21 MB(개수 상한 안 — D-048 A-04) — 상한의 모양(개수 축소 vs 바이트 기준 잘라내기 + 표시)을 설계하고, 계약이 바뀌면 Queen 승인 단계로. ④ 호환성: Vite 프록시·E2E·업로드 진행률(요청 쪽)·`Content-Length` 의존 코드 확인.
+- 선행: 없음(압축 위치는 P8-T14 와 조율).
+- 담당: backend-engineer
+- 수정 가능 파일: `RES/application.yml`(`server.compression` 절) · `BE/collaboration/application/CommentQueryService.java`·`CommentSettings.java`(바이트 상한을 채택할 때) · 새 실제 HTTP 테스트(`BT/` — 기존 `BT/security/RealHttpBrowser.java` 재사용 가능) · (승인 뒤) 계약의 해당 오퍼레이션 설명·스키마
+- 수정 금지 파일: C-1 · `BE/attachment/**` main(압축 제외는 설정으로) · `WEB/**` · `BT/security/**` 의 기존 클래스 · `BT/performance/**`(T09)
+- 입력: D-012·D-048 A-04·D-069(응답 상한 원칙)·D-072(응답 압축 Phase 8)·D-075·D-080 · security-review P6-S-04 · 계약 `listComments`·`listCommentReplies`·`getBoard`·`getTimeline` · testing-strategy §12 NFR-123
+- 산출물: 압축 설정 + 전후 측정표(보드·타임라인·댓글 최악의 바이트·p95), BREACH 판정 기록, 바이트 상한 설계안(채택 시 구현·테스트), 호환성 확인 목록
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · `Content-Encoding: gzip` 단언(JSON)과 비압축 단언(첨부 바이너리·제외 경로) · 가드(압축 끄기·제외 빼기 → 빨강) · 계약을 바꿨다면 승인 기록과 드리프트 테스트 녹색
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(C-8 yml·계약 묶음 제외) · E2E 개발 중 불필요(게이트만 — C-6)
+
+**P8-T02 — 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량** ⏸ 결정 대기(P8-D02 / D-093)
+- 작업 ID: P8-T02
+- 목표: D-093 에서 정한 범위·값으로 D-031 의 인메모리 고정 창 레이트 리밋을 쓰기 경로(댓글 작성 — 스팸·알림 증폭, Task·댓글 첨부 업로드, 정한 범위의 일반 쓰기)로 넓힌다 — 429 `RATE_LIMITED` + `Retry-After`. 사용자·워크스페이스 첨부 용량 할당량(삭제되지 않은 첨부 바이트 합, 업로드 경쟁에서도 초과 불가 — 기존 개수 상한의 잠금 순서 재사용). 2단계: 프런트 안내(429·용량 초과 문구, 업로드 UI).
+- 선행: P8-D02, 계약 변경 Queen 승인
+- 담당: backend-engineer (2단계 frontend-engineer)
+- 수정 가능 파일: `BE/identity/application/RateLimiter.java`·`RateLimitKey.java`·`RateLimitRules.java`(일반화 — 다른 모듈에서 쓰려고 위치를 옮겨야 하면 ArchUnit 규칙 확인 뒤 보고) · `BE/identity/infrastructure/config/IdentityProperties.java`(또는 새 설정 클래스) · `BE/collaboration/application/CommentService.java` · `BE/attachment/application/AttachmentService.java`·`AttachmentSettings.java`·`AttachmentErrors.java` · `BE/attachment/infrastructure/persistence/**`(사용량 조회) · `BE/shared/domain/ErrorCode.java`(새 코드가 필요할 때만 — 계약과 함께) · `RES/application.yml`(리밋·할당량 설정) · (사용량 표를 택하면) 새 마이그레이션(번호 Queen 배정) · 계약(승인 단계) · 해당 테스트 · (2단계) `WEB/src/i18n/{ko,en}/apiErrors.json`, `WEB/src/features/attachments/**`, `WEB/tests/features/attachments/**`
+- 수정 금지 파일: C-1 · `BE/project/**`(T03) · `BT/security/**` 기존 클래스 · `WEB/e2e/**`(런처 변경은 보고 → qa)
+- 입력: D-012·D-031·D-044·D-047(레이트 리밋 한도)·D-078·D-080·D-093 · ADR-005(다중 인스턴스 한계) · security-review P6-S-01 남은 경로·P6-3 관찰 6·P6-9.4 #3·#4 · testing-strategy §6.6(R)·§6.10(L) · 계약 README §16·§17
+- 산출물: 리밋·할당량 구현, 경계·`Retry-After`·키 분리·사용자 간 격리 테스트, 동시 업로드 경쟁 테스트, 계약 갱신, R·L 매트릭스 행, 프런트 안내
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · (2단계) `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 녹색 · 가드(리밋 끄기·할당량 판정 빼기 → 빨강) · 계약 드리프트 녹색 · E2E 런처의 상향 설정이 새 리밋에도 적용되는지 확인(필요하면 qa 에 보고)
+- 통합 방법: C-5 (계약 → 백엔드 → 프런트 순)
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음 · 병렬: C-8 yml·계약 묶음 제외 · E2E 게이트만(새 리밋이 E2E 를 깨지 않는지 게이트에서 확인)
+
+**P8-T03 — P7-S-04 조치** ⏸ 결정 대기(P8-D01 / D-092)
+- 작업 ID: P8-T03
+- 목표: D-092 에서 고른 안을 구현한다. Option 1: 대시보드 범위를 SQL(반조인·서브쿼리 또는 project 소유 뷰)로 옮기고 일반 구성원의 `ACCESSIBLE` 비용을 줄인다(유효 역할 규칙은 계속 project 한 곳 — 방식은 solution-architect 검토·Queen 승인). Option 2: 프로젝트 생성 레이트 리밋 + 워크스페이스당 프로젝트 상한(P8-T02 의 리밋 기반 사용). 공통: P7-S-04 재현(`max_allowed_packet` 경계)을 뒤집는다.
+- 선행: P8-D01 · Option 2 면 P8-T02 병합
+- 담당: backend-engineer (Option 1 은 solution-architect 검토)
+- 수정 가능 파일: (Option 1) `BE/project/application/ProjectScopeQueries.java` · `BE/project/infrastructure/persistence/JdbcProjectRepository.java`(`VIEWER_FROM`·`ACCESSIBLE`) · `BE/dashboard/application/DashboardQueryService.java` · `BE/task/application/TaskDashboardQueries.java` · `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`(추가 메서드) · (뷰를 택하면) 새 마이그레이션 · `docs/architecture/architecture-overview.md` R2·ADR(승인 뒤) · 해당 테스트 / (Option 2) `BE/project/application/ProjectService.java`·`ProjectCreator.java`·`ProjectSettings.java` · `BE/shared/domain/ErrorCode.java`(필요 시) · `RES/application.yml`(T02 뒤) · 계약 `createProject`(승인 단계) · 해당 테스트
+- 수정 금지 파일: C-1 · `BT/security/**` 기존 클래스(재검증은 T20) · `BT/performance/**`(T09) · `WEB/**`(Option 2 의 안내 문구는 2단계로 따로 배정)
+- 입력: D-013·D-083·D-086·D-087·D-090·D-092 · security-review P7-3(P7-S-04)·P7-9 · architecture-overview R2 · testing-strategy TS-14·M-39·M-40·V-14·§12 접근 프로젝트 수 축
+- 산출물: 구현 + 재현 테스트 뒤집기 + (Option 1) 실행 계획 가드 갱신·일반 구성원 비용 측정 자료(T09 2단계로)
+- 테스트 명령: `cd apps/api && ./gradlew clean build` (+ T09 2단계의 `./gradlew perfTest`)
+- 완료 조건: 녹색 · `BT/security/DashboardAccessSecurityTest.java`·`BT/performance/DashboardOracle.java` 녹색 · 가드(범위 조건 빼기 → 빨강, Option 2 는 상한 판정 빼기 → 빨강) · 계약 변경 시 승인 기록
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(권한 판정) · 병렬: C-8(T08·계약) 제외 · E2E 게이트만
+
+**P8-T04 — 운영 DB TLS**
+- 작업 ID: P8-T04
+- 목표: 운영 프로필 JDBC URL 에 `sslMode`(환경 변수, 운영 기본은 검증하는 모드) + 서버 인증서 지정 방법. 개발·테스트 프로필은 바뀌지 않는다. TLS 연결 검증(연결 뒤 세션의 TLS 상태 확인 — TLS 를 켠 MariaDB 컨테이너), 평문 서버·인증서 불일치 → 기동 실패(fail closed). 옵션 이름은 Connector/J 3.5.11 공식 문서로 확인한다(추측 금지 — D-002 원칙).
+- 선행: 없음
+- 담당: devops-engineer (backend-engineer 검토)
+- 수정 가능 파일: `RES/application-prod.yml` · `deploy/env/taskflow.env.example` · 새 테스트(`BT/shared/infrastructure/persistence/` 아래 — 이름 작업자 확정) · `BT/support/MariaDbTestContainer.java`(TLS 컨테이너 추가가 꼭 필요할 때만 — 기존 싱글턴 동작 불변, 보고)
+- 수정 금지 파일: C-1 · `RES/application.yml`(개발 기본값 불변) · `deploy/docker/mariadb/conf.d/taskflow.cnf`(compose·Testcontainers 공용 정본 — 바꿔야 하면 보고 → Queen 승인) · `docker-compose.yml`(T15)
+- 입력: D-007a(시간대 URL 옵션 유지)·D-036·D-056·D-078·D-079(`allowLocalInfile=false` 유지) · security-review P6-S-03
+- 산출물: prod URL TLS 설정·새 환경 변수·검증 테스트·문서 입력(진행 메모 → T17)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · TLS 상태 단언 · 평문/불일치 거부 단언 · 개발 프로필 URL 불변 단언 · 가드(`sslMode` 빼기 → 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(T05 와는 순차) · E2E 게이트만
+
+**P8-T05 — 운영 로깅 정책·CR/LF 이스케이프**
+- 작업 ID: P8-T05
+- 목표: 운영 로그 형식(구조화 로그 — Boot 4.1 의 지원 형식을 문서로 확인), **CR/LF 로그 주입 방지**(P7-S-01 후속 — `%0A` 줄 위조 재현을 운영 형식에서 뒤집는다), 민감 정보 제외를 테스트로 증명(비밀번호·토큰·세션 ID·쿠키·재설정 링크·파일 내용 — D-033, 로그 캡처), 수준 정책(운영 INFO, D-080 고정 로거 유지), `traceId` 유지. 보존·회전·수집은 운영 문서(T17)로.
+- 선행: P8-T04
+- 담당: devops-engineer (+ backend-engineer)
+- 수정 가능 파일: `RES/application-prod.yml` · `RES/application.yml` 의 `logging:` 절 · (필요하면) 새 `RES/logback-spring.xml` · `BE/shared/presentation/web/TraceIdFilter.java`(MDC 값 처리가 필요할 때) · `deploy/env/taskflow.env.example` · 새 테스트
+- 수정 금지 파일: C-1 · `application.yml` 의 다른 절 · `BT/security/**` 기존 클래스 · `BE/shared/presentation/web/QueryDecodingFilter.java`(D-089 판정 불변)
+- 입력: D-033·D-080(P6-S-05)·D-086·D-089(값 없는 INFO 한 줄) · security-review P7-S-01·P7-8(운영 로그 형식 UNVERIFIED)
+- 산출물: 운영 로깅 설정, CR/LF 재현 뒤집기 테스트, 민감 정보 캡처 테스트, 정책 초안(→ T17)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 줄 위조 재현이 운영 형식에서 한 줄로 남음 · 민감 값 0 · 가드(이스케이프·마스킹 끄기 → 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬: C-8 yml 묶음 제외 · E2E 게이트만
+
+**P8-T06 — 세션 쿠키 심기(계정 혼동) 방어**
+- 작업 ID: P8-T06
+- 목표: D-012a 가 Phase 8 로 미룬 것 — 같은 사이트(형제 서브도메인·같은 호스트 다른 포트)가 다른 Path/Domain 으로 `TASKFLOW_SESSION`·`XSRF-TOKEN` 을 심을 때 중복 이름 감지·정리. 운영 쿠키 `__Host-` 접두사 검토(Secure·`Path=/`·Domain 없음 필요 — 개발 http 에서는 불가하므로 프로필별 이름이 되는지, 프런트·E2E·계약 `csrfHeader` 설명에 영향이 있는지 확인 → 영향이 있으면 보고하고 멈춘다).
+- 선행: 없음
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/identity/infrastructure/security/SessionCookieConfiguration.java`·`SecurityConfiguration.java`·`HeaderOnlyCsrfTokenRequestHandler.java` · 새 필터(`BE/identity/infrastructure/security/` 아래) · 새 보안 테스트(`BT/security/` 아래 — 기존 `SessionCookieNameIsolationTest.java` 는 확장만)
+- 수정 금지 파일: C-1 · `RES/application-prod.yml`(쿠키 이름을 바꿔야 하면 보고 — T04·T05 와 순서 조정) · `WEB/**` · 계약
+- 입력: D-012·D-012a·D-036 · ADR-005 §6 · security-review Phase 2(쿠키 심기 범위 밖 기록) · testing-strategy §6.4(C)·§6.5(S)
+- 산출물: 방어 구현 + 실제 HTTP 부정 테스트(중복 쿠키 순서 바꾸기·다른 Path·다른 Domain)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 가드(감지 빼기 → 빨강) · 기존 CSRF·세션 테스트 녹색
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(인증) · 병렬: C-8 T21 제외 · E2E 게이트만(로그인 흐름 회귀)
+
+**P8-T07 — 경로 세그먼트 인코딩 오류의 problem 형식**
+- 작업 ID: P8-T07
+- 목표: 경로의 `%2F`·`%00` 등에서 Tomcat 이 앱보다 먼저 내는 400 이 problem 형식이 아니다(security-review P6-3 관찰 3, D-089 남긴 것) → problem+json 400 `MALFORMED_REQUEST`(보안 헤더는 보안 체인과 같게, 쿠키 없음, 값·스택 로그 없음). `;`·`//`·`%2e%2e` 는 이미 Spring Security 방화벽이 problem 으로 낸다 — 그대로. 앞단 nginx 의 같은 입력 처리는 T14 에서 대조.
+- 선행: 없음
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/shared/presentation/rest/ProblemErrorController.java` · (필요하면) `BE/shared/infrastructure/config/` 아래 새 Tomcat 설정 클래스 · 새 실제 HTTP 테스트(`BT/security/` 아래 — `RealHttpBrowser.java` 재사용)
+- 수정 금지 파일: C-1 · `RES/application.yml`(설정이 필요하면 보고 — C-8) · `BE/shared/presentation/web/QueryDecodingFilter.java`·`QueryStrings.java`(D-089 판정 불변) · `docs/api/README.md`(오류 형식 예외 문구는 제안만 — solution-architect·Queen 반영)
+- 입력: D-010·D-049(`MALFORMED_REQUEST`)·D-086·D-089 · security-review P6-3 관찰 3·P7-9 · 계약 `ErrorCode`·`BadRequest`
+- 산출물: problem 형식 400 + 실제 Tomcat 테스트(`%2F`·`%00`·잘못된 UTF-8 경로 등 — 본문·헤더·로그 단언)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 가드(설정 빼기 → 빨강) · `BT/security/MalformedQueryHttpSecurityTest.java`·`Phase7QueryDecodingHttpSecurityTest.java` 녹색
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E 게이트만 · **1차 후보**
+
+**P8-T08 — 백엔드 성능 정리**
+- 작업 ID: P8-T08
+- 목표: ① Q12 — 리스트 기본 정렬이 D-051 인덱스를 쓰지 않는다 → 계획 고정(D-084: 고정하면 20행·0.04 ms, D-069·D-071 방식). ② 마감 작업 고정 26문장 → 카테고리별 `(due_date, id)` 키셋(문장 ≈ 청크 + 2 — D-087), 만드는 알림 집합은 같다. ③ `getProjectDashboard` 가 `WorkflowQueryService.list` 안에서 상태별 수를 한 번 더 센다(D-090 — 대시보드는 그 값을 쓰지 않음) → 수 없이 상태만 읽는 공개 메서드 **추가**(기존 `list` 동작 불변).
+- 선행: 없음 (T03 과 동시 불가 — C-8)
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`·`TaskFilterSql.java` · `BE/task/application/TaskNotificationQueries.java` · `BE/notification/application/DueReminderService.java` · `BE/workflow/application/WorkflowQueryService.java`(추가 메서드만) · `BE/dashboard/application/DashboardQueryService.java` · 해당 테스트(단언 완화 금지)
+- 수정 금지 파일: C-1 · `BT/performance/**`(T09) · `BT/security/**` · 마이그레이션(V10 은 T09 3단계)
+- 입력: D-051·D-069·D-071·D-084(Q12)·D-087·D-090 · schema-specification §3 Q12 · ADR-012 §3.6
+- 산출물: 세 정리 + 결과 동일성·문장 수 테스트 + EXPLAIN 기록(→ T09 2단계)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 마감 알림 집합 동일(기존 `DueReminderChunkingIntegrationTest` 등 녹색) · 문장 수 기록 · 가드(키셋 조건·`FORCE INDEX` 빼기 → 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬: C-8 T03 제외 · E2E 게이트만
+
+**P8-T09 — 성능 검증·V10 재검토**
+- 작업 ID: P8-T09
+- 목표: 1단계 — V10 덮는 인덱스 `(project_id, archived_at, status_category, due_date)` 의 **쓰기 비용**(대표 시드에서 Task 생성·수정·상태 변경·보관 연쇄의 p95·문장, 인덱스 있음/없음 — 측정용 DB 에서만, 마이그레이션 파일은 만들지 않음)과 읽기 이득(D-087 수치 재확인) → Queen 결정 자료. 2단계 — T01·T03·T08 병합 뒤 NFR-122·123 재측정, 압축 효과(바이트·p95), 접근 프로젝트 수 축, 마감 작업 문장 수. 3단계(채택 시만) — V10 마이그레이션 + 마이그레이션 테스트.
+- 선행: 1단계 없음 · 2단계 T01·T03·T08 병합 · 3단계 Queen 승인
+- 담당: database-engineer
+- 수정 가능 파일: `BT/performance/**` · `database/seed/**`(필요할 때만) · testing-strategy §12 "Phase 8 실행 결과" 소절 · schema-specification §3 측정 기록 · (3단계) `RES/db/migration/V<n>__…sql`(새 — 번호 Queen 배정)·`BT/migration/**`
+- 수정 금지 파일: C-1 · main 코드 전부(결함은 보고) · `BT/security/**` · `WEB/**` · 계약
+- 입력: D-069·D-071·D-081·D-084·D-087·D-090 · testing-strategy §12 · schema-specification §3 Q12·Q13 · 기존 `BT/performance/*`(`RepresentativeScalePerformanceTest`·`QueryPlans`·`AccessAxisFixture`)
+- 산출물: 측정표(load 함께)·V10 결정 자료·`build/reports/performance/*.md`
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · `./gradlew perfTest`
+- 완료 조건: perfTest 녹색 · 판정 항목 p95 기록(미달은 결함) · 실행 계획 가드 유지
+- 통합 방법: C-5 (판정 수치는 게이트에서 Queen 이 다시 잰다)
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(3단계 중간) · 병렬: 측정 창 단독(C-7) · E2E 없음
+
+**P8-T10 — 보드 2,000 카드 렌더 (F-1)**
+- 작업 ID: P8-T10
+- 목표: 가설(카드마다 Mantine `Menu` 생성 — D-068)을 **먼저 측정으로 확인**한다(카드당 비용, 메뉴를 뺀 실험 빌드 비교). 맞으면 처음 열 때 메뉴를 만드는 방식으로 바꾸고, 틀리면 원인을 보고하고 Queen 결정을 받는다. 전후 비교는 `npm run e2e:render` 를 같은 조건(부하 기록)으로 각 2회 이상. 접근성·상호작용 보존(키보드로 메뉴 열기·화살표·Esc·초점 복귀, 상태 변경, 드래그, axe). 실제 수치를 기록한다.
+- 선행: 없음 (E2E 슬롯)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/features/board/StatusMenu.tsx`·`BoardCard.tsx`·`BoardColumnSection.tsx`·`TaskBoard.tsx` · `WEB/tests/features/board/**`(새 RTL 포함)
+- 수정 금지 파일: C-1 · `WEB/e2e/**`(`e2e/render/**` 는 읽기·실행만 — 측정 방법을 바꾸면 전후 비교가 깨진다) · `WEB/package.json`·lock(새 패키지 금지) · 계약 · `apps/api/**`
+- 입력: D-067·D-068·D-085(F-1)·D-072 · testing-strategy §13.8.1(측정 방법·기준 수치 — 응답 뒤 1,276 ms·긴 작업 최대 921 ms·메뉴 열기 255 ms, load 8.8~11.3) · ADR-009
+- 산출물: 가설 확인 기록, 구현, RTL, 전후 측정표
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · `cd apps/web && npm run e2e:render`(C-6 독점)
+- 완료 조건: 4명령 녹색 · 전후 측정표 · 키보드·axe 보존(RTL + 렌더 상호작용) · 가드(카드마다 메뉴 생성으로 되돌리면 RTL 의 메뉴 DOM 수 단언 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(다른 E2E 와는 불가) · **E2E 독점**
+
+**P8-T11 — 프런트 정리**
+- 작업 ID: P8-T11
+- 목표: ① 쓰이지 않는 `WEB/src/components/PagePlaceholder.tsx`(현재 import 0 — 확인함)와 `WEB/src/i18n/{ko,en}/common.json` 의 `placeholder` 묶음 제거(D-082 — 다른 사용처 grep 확인, i18n 키 테스트 녹색). ② `WEB/src/lib/form-values.ts` 의 `isIsoDate` 가 0000~0999 년을 통과시킨다(D-089) → 앞단에서 거르기 — 사용처 `WEB/src/features/tasks/view-search.ts`(URL 검색 파라미터)·`WEB/src/features/custom-fields/values.ts`(필드 값)의 의미를 확인하고 서버 규칙(D-086: 0000~0999 → `OUT_OF_RANGE`)과 같은 안내로. ③ 첨부 파일명 말줄임이 확장자를 숨기지 않게(security-review P6-3 관찰 5 — `WEB/src/features/attachments/AttachmentListing.tsx`).
+- 선행: 없음
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/components/PagePlaceholder.tsx`(삭제) · `WEB/src/i18n/ko/common.json`·`WEB/src/i18n/en/common.json` · `WEB/src/lib/form-values.ts` · `WEB/src/features/tasks/view-search.ts`·`WEB/src/features/custom-fields/values.ts`(호출 쪽 조정이 필요할 때만) · `WEB/src/features/attachments/AttachmentListing.tsx` · `WEB/tests/features/tasks/schemas.test.ts`·`WEB/tests/features/attachments/**`·`WEB/tests/i18n/**`(단언 추가)
+- 수정 금지 파일: C-1 · `WEB/src/features/board/**`(T10) · `WEB/e2e/**` · `WEB/package.json`·lock · 계약 · `apps/api/**`
+- 입력: D-082·D-086·D-089 · security-review P6-3 관찰 5 · testing-strategy §10(i18n)
+- 산출물: 정리 + RTL·단위 테스트
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 4명령 녹색 · 0999 년 거부·1000 년 통과 경계 단언 · 확장자가 보이는 말줄임 단언 · 가드(경계 검사 빼기 → 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E 게이트만 · **1차 후보**
+
+**P8-T12 — ko/en 전체 화면·오류/빈 상태 점검**
+- 작업 ID: P8-T12
+- 목표: testing-strategy §13.9 — 17개 화면 ko/en 점검표(NFR-064), 긴 영어 문구 360px(NFR-065), 뷰포트 스모크 1024×768·360×740 + 가로 스크롤 없음 + 터치 대상 44px(NFR-102~104), 키보드 흐름 K-1~K-8, 전 화면 axe critical·serious 0(D-045 P-11), 그리고 원본 §11 의 **오류·빈 상태 점검**(화면마다 로딩·빈·오류·권한 없음·없는 ID 상태). 결함은 DEF 로 기록 → P8-FIX-F<n>.
+- 선행: P8-T10·T11 병합(가능하면 T02 2단계 UI 도) · P8-T13 1단계 뒤(같은 파일 — C-8)
+- 담당: qa-engineer
+- 수정 가능 파일: `WEB/e2e/**`(새 spec — 이름 작업자 확정) · `WEB/playwright.config.ts`(뷰포트 프로젝트가 필요할 때) · testing-strategy §11·§13.9 실행 결과
+- 수정 금지 파일: C-1 · `WEB/src/**`(결함은 보고 — 고치는 것은 FIX 카드) · `apps/api/**` · 계약 · `WEB/e2e/support/start-api.ts` 의 격리 동작(D-058)
+- 입력: testing-strategy §5.3·§10·§11·§13.9 · requirements NFR-064·065·102~104 · D-045 P-11·D-043(i18n)
+- 산출물: 점검표(화면 × 언어 × 상태), 새 spec, DEF 목록
+- 테스트 명령: `cd apps/web && npm run e2e`(C-6) · 기준선 `npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 점검표 전 칸 결과 · axe serious/critical 0(또는 DEF) · 단언 완화 0 · flaky 0
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: C-8 T13 제외 · **E2E 독점**
+
+**P8-T13 — E2E-13 + 전체 흐름 ko·en + Firefox/WebKit**
+- 작업 ID: P8-T13
+- 목표: 1단계 — E2E-13 신규 `WEB/e2e/e2e-13-english-main-flow.spec.ts`(testing-strategy §5.4 그대로), `en` 프로젝트의 `grep: /@en\b/` 해제(모든 흐름을 두 언어로 — 한 언어를 전제한 단언은 언어별로 고치되 완화하지 않는다), E2E-12 en 확인, Firefox·WebKit 스모크 프로젝트(`firefox-smoke`·`webkit-smoke` — §13.9 명령). **브라우저 내려받기(`npx playwright install firefox webkit`)는 의존성 설치라 사용자 승인 뒤에만** — 승인이 없으면 "미검증"으로 기록. 2단계 — 게이트 직전 전체 재실행 기록(연속 2회 판정은 Queen).
+- 선행: 없음 (2단계는 구현 카드 병합 뒤)
+- 담당: qa-engineer
+- 수정 가능 파일: `WEB/e2e/**`(`e2e/support/**` 는 격리 동작 불변) · `WEB/playwright.config.ts` · testing-strategy §5.3·§5.4·§13.9
+- 수정 금지 파일: C-1 · `WEB/src/**`(결함 보고) · `apps/api/**` · 계약 · `.github/**`(CI 잡은 T16)
+- 입력: testing-strategy §3.4·§5.3·§5.4(E2E-12·13)·§10 I-8·§13.9 · AC-321·AC-324·AC-341·AC-344 · D-047·D-058·D-085(E2E-05 시간 위험)
+- 산출물: E2E-13, 두 언어 전체 실행, 브라우저 스모크(또는 미검증 기록), teardown 증거
+- 테스트 명령: `cd apps/web && npm run e2e` · `cd apps/web && npm run e2e -- --project=firefox-smoke --project=webkit-smoke`(C-6)
+- 완료 조건: E2E-13 녹색 · en 전체 녹색(retries 0, flaky 0) · 가드(E2E-13 단언 하나 깨뜨려 빨강) · 실행 시간 기록(팩토리 게이트 명령 제한 900 s 대비)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(실행 시간 증가) · 병렬: C-8 T12 제외 · **E2E 독점**
+
+**P8-T14 — 컨테이너 이미지**
+- 작업 ID: P8-T14
+- 목표: `apps/api/Dockerfile`(새 — 멀티 스테이지: 래퍼 `./gradlew bootJar` → JRE 21 실행 이미지, 비루트 사용자, `/actuator/health` 헬스체크, `TASKFLOW_*` 환경 변수만 — 비밀을 이미지에 넣지 않음), `apps/web/Dockerfile`(새 — Node 24 `npm ci && npm run build` → nginx 로 `dist` 제공 + `/api` 를 api 로 프록시, 앱의 보안 헤더·`nosniff`·첨부 CSP 는 그대로 통과), `deploy/docker/web/` 아래 nginx 설정(새), `.dockerignore` 점검(`.env*`·`node_modules`·`build` 제외 확인). **기반 이미지 태그는 레지스트리에서 존재를 확인**하고(D-002 원칙) 가능하면 다이제스트로 고정한다. 검증: 빌드·기동·헬스·비루트·크기·`docker history` 에 비밀 없음, nginx 의 잘못된 퍼센트 인코딩·경로 `%2F` 처리(security-review P7-8 — T07 과 대조).
+- 선행: 없음
+- 담당: devops-engineer
+- 수정 가능 파일: `apps/api/Dockerfile`(새) · `apps/web/Dockerfile`(새) · `deploy/docker/web/**`(새) · `.dockerignore`
+- 수정 금지 파일: C-1 · `docker-compose.yml`(T15) · `.github/**`(T16) · `apps/*/src/**` · `RES/*.yml`(필요하면 보고) · `deploy/docker/mariadb/**`
+- 입력: D-002·D-003(웹 8088)·D-036·D-037(루프백)·D-056 · 원본 §2 Deployment · security-review P6-3 관찰 3·P7-8
+- 산출물: Dockerfile 2개 + nginx 설정 + 검증 기록(실행한 명령·결과만)
+- 테스트 명령: 이미지 빌드 2개(`docker build -f apps/api/Dockerfile …`·`docker build -f apps/web/Dockerfile …` — 컨텍스트·태그는 작업자 확정·기록) · 기동·헬스 확인 · 기존 `cd apps/api && ./gradlew clean build`·FE 4종 영향 없음
+- 완료 조건: 두 이미지 빌드·기동·헬스 UP · 비루트 · 비밀 없음 · 실행한 명령만 "검증됨"
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(Docker 빌드가 무거움 — C-7) · E2E 없음(풀스택 E2E 는 T15) · **1차 후보** · 기반 이미지 내려받기(외부 다운로드)를 포함한다
+
+**P8-T15 — compose 풀스택 + 신규 설치·마이그레이션 검증**
+- 작업 ID: P8-T15
+- 목표: `docker-compose.yml` 에 `api`·`web` 서비스를 **프로필**로 추가(기본 `docker compose up` 은 지금처럼 DB·메일만 — 개발 흐름 불변), web 8088(D-003), 루프백 바인딩(D-037), 풀스택 전용 DB(개발 `taskflow`·E2E `taskflow_e2e` 와 분리 — 이름은 작업자 제안·Queen 승인). 빈 DB 신규 설치 → Flyway 전체 → 앱 기동(NFR-184), `E2E_BASE_URL=http://localhost:8088 npm run e2e`(testing-strategy §13.9) — `E2E_BASE_URL` 이면 globalSetup/Teardown 격리 확인이 건너뛰어지므로 개발 DB 오염 0 의 대체 증거를 설계한다.
+- 선행: P8-T14
+- 담당: devops-engineer (E2E 실행은 qa 와 합의)
+- 수정 가능 파일: `docker-compose.yml` · `deploy/**`(`deploy/docker/mariadb/conf.d/taskflow.cnf` 의 기존 설정 제외) · testing-strategy §3.4 풀스택 소절
+- 수정 금지 파일: C-1 · `deploy/docker/mariadb/conf.d/taskflow.cnf` 기존 설정(공용 정본 — 바꾸면 보고) · `WEB/e2e/**`(필요하면 보고 → T12·T13) · 개발 DB 볼륨 `taskflow-mariadb-data`(지우지 않는다)
+- 입력: D-003·D-035·D-036·D-037·D-056·D-058 · testing-strategy §3.4·§8·§13.9 · NFR-184
+- 산출물: compose 프로필, 신규 설치 기록, 풀스택 E2E 결과, 기본 compose 회귀 없음 확인
+- 테스트 명령: 프로필 기동(`docker compose --profile <이름> up -d --wait` — 정확한 명령은 작업자 확정·기록) · 헬스 · `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e`(C-6) · 정지 후 개발 DB·볼륨 그대로 확인
+- 완료 조건: 신규 설치 녹색 · 풀스택 E2E 녹색 · 개발 DB 오염 0 증거 · 기본 compose 동작 불변
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(개발 DB 볼륨 보호) · 병렬 가능 · **E2E 독점(풀스택)**
+
+**P8-T16 — CI 파이프라인 보강·검증**
+- 작업 ID: P8-T16
+- 목표: 1단계 — `.github/workflows/ci.yml` 에 Java 의존성 취약점 점검(지금 없음 — current-status 위험 표; 무료·무계정 도구, 도구·버전은 존재 확인 뒤 Queen 승인), 액션 메이저 버전 재확인(2026-10-25 고정). 2단계 — 이미지 빌드 잡(T14), (선택) Firefox·WebKit 스모크 잡(T13). 로컬 검증: actionlint(선례 `docker run rhysd/actionlint:<버전>` — 버전 확인) + CI 명령을 같은 순서로 로컬 실행. **GitHub 원격 실행은 push 가 필요해서 하지 않는다 → "미실행"으로 보고**.
+- 선행: 1단계 없음 · 2단계 T13·T14
+- 담당: devops-engineer
+- 수정 가능 파일: `.github/workflows/ci.yml`
+- 수정 금지 파일: C-1 · 그 밖의 모든 파일
+- 입력: 원본 §13 · testing-strategy §13.10 · current-status 위험 표(Java 의존성 점검·CI 미실행) · D-001
+- 산출물: 워크플로 변경, actionlint 결과, 잡별 로컬 실행 기록
+- 테스트 명령: actionlint · 각 잡의 명령 로컬 실행(e2e 잡은 C-6)
+- 완료 조건: actionlint 오류 0 · 로컬 실행 녹색 · 원격 "미실행" 명시
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E: 2단계 로컬 e2e 잡 실행 시 독점
+
+**P8-T17 — 설치·운영·백업/복구 문서**
+- 작업 ID: P8-T17
+- 목표: 설치(요구 도구·compose 풀스택·환경 변수·첫 기동·신규 DB 설치와 마이그레이션 확인), 운영(기동·중지·헬스·로그 — T05 정책·DB TLS — T04·레이트 리밋 설정 — T02·첨부 저장소·마감 작업 스케줄·업그레이드 절차·알려진 한계), 백업/복구(MariaDB 덤프 — 도구·옵션은 실제 실행으로 확인, 첨부 저장소 디렉터리, 세션 표, 복구 절차 — **별도 DB 에 복구 리허설을 실제로 실행**하고 행 수·검사합 대조, 개발 DB 는 건드리지 않음). README 갱신(빠른 시작·문서 링크). 실행한 명령만 "검증됨".
+- 선행: P8-T04·T05·T14·T15 (T02 설정 절은 나중에 보완)
+- 담당: devops-engineer → Queen 검토
+- 수정 가능 파일: `docs/operations/installation.md`(새) · `docs/operations/operations.md`(새) · `docs/operations/backup-recovery.md`(새) · `README.md`
+- 수정 금지 파일: C-1 · 코드·설정 전부 · 개발 DB `taskflow` 의 데이터
+- 입력: 원본 §11 Phase 8·§13·§14 · D-034(실행한 것만)·D-036·D-056 · T04·T05·T14·T15 진행 메모 · README 현재 절
+- 산출물: 문서 3개 + README + 복구 리허설 기록
+- 테스트 명령: 문서의 명령을 그대로 실행(리허설 — 별도 DB)
+- 완료 조건: 문서의 모든 명령에 실행 결과 · 미검증은 미검증으로 표시 · 복구 리허설 일치
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(리허설 중간) · 병렬 가능 · E2E 없음
+
+**P8-T18 — 릴리스 체크리스트 + 미완성 기능·운영 한계**
+- 작업 ID: P8-T18
+- 목표: `docs/development/release-checklist.md`(새 — 원본 §14 필수 문서): 게이트 명령과 결과 칸, 신규 설치·마이그레이션, 보안(CRITICAL/HIGH 0·미해결 목록), 의존성 점검, 문서, **미완성 기능·운영상 한계**(원본 §11 통과 기준 — 예: 인메모리 레이트 리밋·`@Scheduled` 의 단일 인스턴스 가정(ADR-005·D-032), P2 로 남긴 것, CI 원격 미실행, 운영 SMTP 자격 증명 없음, OpenAPI `info.license` 미결정, 실제 화면 낭독기 미검증 등 — current-status·decision-log 에서 모아 출처를 단다), 태그 절차(태그·push 는 사람).
+- 선행: P8-T17 (최종본은 게이트 직전)
+- 담당: devops-engineer 초안 → Queen 확정
+- 수정 가능 파일: `docs/development/release-checklist.md`(새)
+- 수정 금지 파일: C-1 · 그 밖의 모든 파일
+- 입력: 원본 §11·§14 · current-status(미해결 위험·외부 승인 필요 작업) · decision-log · security-review 남은 위험 절
+- 산출물: 체크리스트(항목마다 근거 링크)
+- 테스트 명령: 없음(문서 — 항목의 명령은 T24 게이트에서 실행)
+- 완료 조건: 모든 한계에 출처 · 실행하지 않은 것을 통과로 적지 않음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E 없음
+
+**P8-T19 — 스킬 `taskflow-release-check`**
+- 작업 ID: P8-T19
+- 목표: `.claude/skills/taskflow-release-check/SKILL.md`(새 — 원본 §15 Skills, 소유권 지도 `.claude/**`): 릴리스 체크리스트를 표준 순서로 실행·보고. `taskflow-test` 와 겹치지 않게 릴리스 전용 항목(신규 설치·compose 풀스택·이미지·의존성 점검·문서·한계·태그 준비 — 태그·push 는 사람)만. 존재하는 명령만 호출한다.
+- 선행: P8-T18
+- 담당: Queen 소유(작성은 developer 에 위임, 검토·확정은 Queen)
+- 수정 가능 파일: `.claude/skills/taskflow-release-check/SKILL.md`(새)
+- 수정 금지 파일: C-1(이 파일 제외) · 다른 스킬
+- 입력: `.claude/skills/taskflow-test/SKILL.md`·`taskflow-plan/SKILL.md`(형식) · release-checklist(T18)
+- 산출물: SKILL.md + 리허설 1회 기록
+- 테스트 명령: 스킬 절차를 한 번 그대로 따라 실행(리허설 — E2E 가 들면 C-6)
+- 완료 조건: 절차의 모든 명령이 존재하고 실행됨 · 결과 형식이 체크리스트와 일치
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E: 리허설 시 독점
+
+**P8-T20 — 전체 보안 검토**
+- 작업 ID: P8-T20
+- 목표: 1단계(다른 카드와 병렬) — Phase 2~7 보안 테스트의 회귀·가드 기록 확인, 미뤄진 항목 판정: 응답 시간 존재 오라클(P3-S-02·D-059·D-063 — 조인 1회로 합칠지), JSON 요청 본문 크기 상한(Phase 3 남은 위험), 이미지 디코드 폭탄(U-11 UNVERIFIED), slowloris·스레드 고갈(앞단 없이 미측정 — T14 nginx 와 함께), JSON 중복 키(P6-9.4 #2), `Cross-Origin-Resource-Policy`(P6-3 관찰 9), 의존성(OSV 재조회 — Maven 좌표만 보낸다(P6 선례), `npm audit` — 개발 의존성 moderate, D-063), 다중 인스턴스 가정(S-03·D-053 — 릴리스 한계로). 2단계(구현 병합 뒤) — Phase 8 변경의 반증 검토: 리밋·할당량 우회(T02), 압축 BREACH(T01), DB TLS 강제(T04), 로그 주입·민감 정보(T05), 쿠키 심기(T06), 경로 오류 형식(T07), P7-S-04 조치(T03 — 권한 매트릭스 재실행), 컨테이너(비루트·비밀·노출 포트)·compose(루프백)·CI 권한(`permissions`·`persist-credentials`).
+- 선행: 1단계 없음 · 2단계 T01~T07·T14~T16 병합
+- 담당: security-reviewer (팩토리 `developer` 에이전트에 역할 부여 — 테스트를 쓰므로)
+- 수정 가능 파일: `BT/security/**`(새 클래스) · `docs/development/security-review.md` 의 Phase 8 절
+- 수정 금지 파일: C-1 · main 코드 전부(결함은 보고 → P8-FIX-B<n>) · 기존 보안 테스트의 단언 완화
+- 입력: security-review 전부(특히 각 Phase 의 "검증하지 못한 범위·남은 위험") · testing-strategy §6 · `.claude/skills/taskflow-security-review/SKILL.md` · D-012a·D-053·D-059·D-063·D-078·D-080·D-086·D-089
+- 산출물: Phase 8 절(가설별 판정·결함 표·가드 기록·의존성), 새 부정 테스트
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · `cd apps/web && npm audit --omit=dev` · OSV 조회(기록)
+- 완료 조건: CRITICAL/HIGH 0(또는 수정 카드로) · 새 보안 테스트마다 가드 깨뜨려 보기 · T21 범위 판정
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능 · E2E 없음(필요하면 Queen 이 슬롯 배정)
+
+**P8-T21 — 보안 강화 후보**
+- 작업 ID: P8-T21
+- 목표: 보안 검토가 Phase 8 후보로 남긴 강화 — ① JSON 요청 본문 크기 상한(서버 차원 상한 없음), ② `Cross-Origin-Resource-Policy: same-origin`, ③ Jackson 중복 키 엄격 판정(D-063 엄격 JSON 계열), ④ identity 의 "오늘" 계산이 `users.findById` 로 `password_hash` 포함 행 전체를 읽음(Phase 3 관찰). **범위는 P8-T20 1단계 판정으로 확정** — 채택된 것만 한다.
+- 선행: P8-T20 1단계 · P8-T06(같은 파일)
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/identity/infrastructure/security/SecurityConfiguration.java`(헤더) · `BE/shared/presentation/web/JsonInputConfiguration.java`(중복 키·본문 상한) · `RES/application.yml`(본문 상한을 설정으로 할 때 — C-8) · identity 의 사용자 조회 경로(`BE/identity/application/UserQueryService.java`·`BE/identity/infrastructure/persistence/JdbcUserRepository.java` — 범위 확정 때 재확인) · 해당 테스트
+- 수정 금지 파일: C-1 · 계약(오류 형식이 바뀌면 보고) · `WEB/**`
+- 입력: security-review Phase 3 남은 위험·P6-3 관찰 9·P6-9.4 #2 · D-063·D-012 · current-status Phase 3 관찰
+- 산출물: 채택 항목 구현 + 부정 테스트
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 항목마다 가드 · 계약·프런트 영향 없음 확인(있으면 보고)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(전역 JSON 설정) · 병렬: C-8 yml·T06 제외 · E2E 게이트만
+
+**P8-T22 — 고아 첨부 파일 청소 (P2)**
+- 작업 ID: P8-T22
+- 목표: D-076·D-078·D-079 의 고아 파일(커밋 직후 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료)과 오래된 `.staging` 임시 파일을 정리하는 작업. **안전장치 필수**: 유예 시간(최근 파일 제외 — 진행 중 업로드와의 경쟁), 드라이런 모드, 실행당 삭제 수 상한, 저장소 루트 밖 경로 거부, 로그는 저장 키만(파일명 없음). 스케줄은 `BE/attachment/infrastructure/scheduling/`(AR-16a·b), 설정 스위치(테스트·E2E 에서 끔 — D-074 방식, E2E 런처 반영은 qa 에 보고).
+- 선행: 없음
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/attachment/infrastructure/storage/**` · `BE/attachment/infrastructure/scheduling/**`(새) · `BE/attachment/application/**`(정리 서비스 — 새 파일 우선) · `RES/application.yml`(스위치 — C-8) · 해당 테스트
+- 수정 금지 파일: C-1 · 다른 모듈 · `WEB/e2e/**`(런처 변경은 보고) · 계약
+- 입력: D-025·D-032·D-074·D-076·D-078·D-079 · ADR-008 · security-review P6-9.8·P6-9.9 · ArchUnit AR-16a·b
+- 산출물: 정리 작업 + 테스트(살아 있는 파일 보존·유예 안 파일 보존·고아 삭제·드라이런·상한·경로 거부)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 가드(유예 검사 빼기·행 존재 검사 빼기 → 빨강) · 기본값 꺼짐 또는 드라이런(채택 값은 Queen 승인)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · **위험 높음(파일 삭제)** · 병렬: C-8 yml 제외 · E2E 게이트만
+
+**P8-T23 — 추적성·오류 코드 커버리지·TS 완결 점검**
+- 작업 ID: P8-T23
+- 목표: testing-strategy §13.9 의 판정 재료 — TS-01~15 전부 구현 확인(TS-15 는 E2E-13 과 함께), §6 매트릭스·§6.10 상한 행 전부, 남은 `❓Q-nn`(§16.1) 해소 여부, 오류 코드 커버리지 P-21(계약 `ErrorCode` 전부 관측 — 부록 A 대조), 추적성 P-12(모든 TS·E2E ID 와 AC 에 태그된 테스트 1개 이상·최신 실행 결과), 불안정 테스트 격리 목록 비어 있음, 보안 테스트의 가드 기록. 빈칸은 결함 또는 카드로 보고(쓰는 것은 해당 카드).
+- 선행: 없음 (최종 대조는 게이트 직전 다시)
+- 담당: qa-engineer
+- 수정 가능 파일: testing-strategy §13.9 판정 표·§16·부록 A 기록
+- 수정 금지 파일: C-1 · 테스트 코드·main 코드 전부(빠진 테스트는 보고)
+- 입력: testing-strategy 전부 · acceptance-criteria · 계약 `ErrorCode` · 백엔드 테스트 결과 XML(`apps/api/build/test-results/test/*.xml` — 실행한 빌드의 것)
+- 산출물: 추적성 표·오류 코드 표·빈칸 목록
+- 테스트 명령: `cd apps/api && ./gradlew clean build`(대조할 결과 생성) · 읽기·대조
+- 완료 조건: 표 완성 · 빈칸은 전부 보고됨
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E 없음
+
+**P8-T24 — 전체 회귀·Phase 8 게이트 (Queen)**
+- 작업 ID: P8-T24
+- 목표: 다른 작업자가 없을 때 아래 게이트를 Queen 이 다시 실행해 판정 → `current-status.md` "Phase 8 게이트" 표, decision-log, README·CLAUDE.md 수, release-checklist 결과 칸, 로컬 커밋(사람 승인).
+- 선행: 모든 카드(결정 대기 카드는 결정 결과에 따라 완료 또는 "연기 — 한계로 기록")
+- 담당: Queen
+- 수정 가능 파일: `docs/development/{current-status,decision-log,implementation-plan}.md` · `CLAUDE.md` · `README.md`(수치) · `docs/development/release-checklist.md`(결과 칸)
+- 수정 금지 파일: C-1 의 코드·설정 영역
+- 입력: 이 절 전부 · 원본 §11 Phase 8 · testing-strategy §13.9
+- 산출물: 게이트 표·결정·커밋
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · `./gradlew perfTest` · `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · `npm run e2e` **연속 2회** · `npm run e2e:preview` · `npm run e2e -- --project=firefox-smoke --project=webkit-smoke` · 풀스택 `E2E_BASE_URL=http://localhost:8088 npm run e2e` · 신규 DB 설치 → 마이그레이션 → E2E · 이미지 빌드·기동 · CI 명령 로컬 실행 · 의존성 점검
+- 완료 조건: 원본 §11 Phase 8 통과 기준 전부 + 아래 게이트 목록 · 실패는 원인·재현·조치 기록
+- 통합 방법: main 로컬 커밋(사람 승인) — push 없음
+- 부가: 위험 — · 병렬: 단독 · **E2E 독점**
+
+### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
+
+| 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
+|---|---|---|---|
+| 0 | P8-D03 결정(커밋 방식) | — | 1차 착수 전 필수 |
+| **1차(제안)** | **P8-T07 ∥ P8-T11 ∥ P8-T14** | 각 카드의 팩토리 게이트만(직렬) | 결정 대기 없음·파일 겹침 없음. T14 는 기반 이미지 내려받기 포함 |
+| 2차 | P8-T10 ∥ P8-T04 ∥ P8-T20 1단계 | T10(`e2e:render`) | T10 측정 창에는 다른 무거운 작업을 쉬게 한다(C-7) |
+| 3차 | P8-T05 ∥ P8-T08 ∥ P8-T15 | T15(풀스택) | T05 ← T04, T15 ← T14 |
+| 4차 | P8-T09 1단계(측정 창) ∥ P8-T06 ∥ P8-T23 | — | T09 1단계는 다른 측정·E2E 와 겹치지 않게 |
+| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
+| 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
+| 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
+
+- 결정이 늦어지면 "결정 뒤" 줄만 밀리고 나머지는 그대로 진행한다. D-092 를 "연기"로 정하면 T03 은 릴리스 한계(T18)로 옮긴다.
+- 세션이 끊기면: `python3 scripts/factory.py task list --open` → 카드 ↔ task 대응(current-status) → `JF/runtime/reports/<T>/progress.md` → `scripts/worktree.sh status taskflow <T>`.
+
+### 5G.6 Phase 8 게이트 (원본 §11 + testing-strategy §13.9 — P8-T24 에서 Queen 재실행)
+- **전체 빌드·필수 테스트**: 백엔드 `./gradlew clean build`(실패·건너뜀 0 — ArchUnit·계약 드리프트·응답 스키마·마이그레이션 포함), FE lint 0·typecheck 0·test·build, `perfTest`(NFR-122·123 재측정 — 기록), 계약 89/89(+ 승인된 변경).
+- **E2E**: `npm run e2e` 연속 2회(ko·en 전체 — grep 해제 뒤, retries 0·flaky 0·teardown 증거), `npm run e2e:preview`, Firefox·WebKit 스모크(설치 미승인이면 "미검증"), 풀스택 `E2E_BASE_URL=http://localhost:8088`, 키보드 K-1~K-8·뷰포트·17화면 ko/en·axe 전 화면 serious/critical 0.
+- **중요 보안 결함 없음**: security-review Phase 8 절 CRITICAL·HIGH 0, 의존성 점검 결과(OSV·`npm audit --omit=dev`).
+- **신규 DB 설치·마이그레이션**: 빈 DB → Flyway 전체 → 앱 기동 → E2E 통과(NFR-184), 컨테이너 이미지로 같은 결과.
+- **실제 실행 방법 문서화**: 설치·운영·백업/복구 문서의 명령이 실행 기록과 일치, README·CLAUDE.md 갱신.
+- **미완성 기능·운영 한계 명시**: release-checklist 의 한계 목록(출처 포함).
+- **CI**: 워크플로 명령을 같은 순서로 로컬 실행 + actionlint, 원격 실행은 "미실행".
+- **추적성·커버리지**: TS-01~15·E2E-00~13 ↔ AC, 오류 코드 전부 관측(P-21), 불안정 테스트 0, 보안 테스트 가드 기록.
+- 판정 수치는 Queen 이 직접 잰 값만 쓴다. 다른 작업자가 없는 시간에 돈다(D-085 E2E-05 시간 위험).
 
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.

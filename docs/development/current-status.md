@@ -1,9 +1,11 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). 다음은 **Phase 8(안정화·배포 준비) 카드화** — 사용자 확인 뒤.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). 다음은 **1차 작업 착수 — 사용자 승인 대기**(작업자 미배정).
+>
+> Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-090) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-094 — D-092~D-094 는 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -47,7 +49,7 @@
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
 - **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
-- **Phase 8 (안정화·배포 준비)** — ⏳ 카드화 전(사용자 확인 뒤 — 아래 "다음 작업")
+- **Phase 8 (안정화·배포 준비)** — 📋 카드화 완료(2026-11-07 — `implementation-plan.md` §5G, D-091). 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T24. ⏸ 실행은 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
 
 ### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
 | 기준 | 결과 (Queen 재실행 — 코드 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음) |
@@ -166,11 +168,25 @@
 | P1-T05 | 통합 검증(위 표), 프런트 E2E 설정 보정(G-01~G-03), 스킬 4종, CONTRIBUTING, README·CLAUDE.md 명령 갱신, V5 리스트 정렬 인덱스(D-051) |
 
 ## 다음 작업 (Phase 8 — 안정화·배포 준비)
-1. **Phase 8 카드화**(사용자 확인 뒤 — `taskflow-plan` 스킬, `implementation-plan.md` §5G 신설). 원본 §11 Phase 8 + 아래 인계 목록.
-2. Phase 8 로 넘긴 것:
+1. ✅ **Phase 8 카드화**(2026-11-07 — `taskflow-plan` 스킬, `implementation-plan.md` §5G, D-091). 원본 §11 Phase 8 + 아래 인계 목록 + security-review 의 Phase 8 미룸 항목을 모두 카드에 배치했다(아래 대응표).
+   - ⏸ **사용자 결정 대기**: **P8-D03 / D-094**(작업자 커밋 방식 — 1차 착수 전 필요) · **P8-D01 / D-092**(P7-S-04 — Option 1 범위를 SQL 로 vs Option 2 프로젝트 생성 레이트 리밋 + 워크스페이스당 상한, P8-T03 을 막음) · **P8-D02 / D-093**(쓰기·업로드 레이트 리밋 범위·값, 첨부 용량, 초과 오류, 알림 증폭 — P8-T02 를 막음).
+   - ▶ **1차 제안**: **P8-T07**(경로 인코딩 오류 problem 형식 — backend) ∥ **P8-T11**(프런트 정리 — `PagePlaceholder`·`isIsoDate`·파일명 말줄임) ∥ **P8-T14**(컨테이너 이미지 — devops, 기반 이미지 내려받기 포함). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
+   - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
+2. Phase 8 로 넘긴 것 → 카드 대응:
+   - 첨부 용량 상한·업로드/쓰기 레이트 리밋·댓글 스팸 → 알림 폭주 → **P8-T02**(⏸ D-093) · 응답 압축·바이트 상한 → **P8-T01** · 운영 DB TLS → **P8-T04** · 운영 로깅 정책·CR/LF 이스케이프 → **P8-T05** · 고아 첨부 파일 청소(P2) → **P8-T22**
+   - 대시보드 접근 프로젝트 수 비용(P7-S-04) → **P8-D01 → P8-T03**(⏸ D-092) · 보드 2,000 카드 렌더(F-1) → **P8-T10** · Q12·마감 작업 26문장·`getProjectDashboard` 이중 계산 → **P8-T08** · V10 재검토 → **P8-T09** · `PagePlaceholder`·`placeholder.*`·`isIsoDate` 0000~0999 → **P8-T11** · 경로 세그먼트 인코딩 problem 형식 → **P8-T07** · Firefox·WebKit E2E → **P8-T13** · 세션 쿠키 심기(D-012a) → **P8-T06**
+   - (security-review 의 Phase 8 후보) JSON 본문 상한·CORP·중복 키·`users.findById` 의 `password_hash` 읽기 → **P8-T21**(범위는 P8-T20 1단계 판정) · 응답 시간 오라클·디코드 폭탄·slowloris·의존성(개발 `minimatch`)·다중 인스턴스 → **P8-T20**
+   - (원본 §11 Phase 8) 전체 회귀 → **P8-T24** · 보안 검토 → **P8-T20** · 성능 → **P8-T09** · 오류·빈 상태·ko/en 전체 화면 → **P8-T12** · 컨테이너 → **P8-T14** · compose 풀스택·신규 설치 → **P8-T15** · CI → **P8-T16** · 설치·운영·백업 문서 → **P8-T17** · 릴리스 체크리스트 → **P8-T18** · E2E-12·13 → **P8-T13** · 스킬 `taskflow-release-check` → **P8-T19** · 추적성·오류 코드 커버리지 → **P8-T23**
+   - 원래 인계 문장(2026-11-07 Phase 7 게이트 시점 — 기록으로 남긴다):
    - (Phase 6 — D-078·D-080) 사용자·워크스페이스 첨부 용량 상한·업로드/쓰기 레이트 리밋(댓글 스팸 → 알림 폭주 포함), 응답 압축·바이트 단위 응답 상한(댓글 목록 최악 ≈ 20 MB, 보드 1.88 MB·타임라인 2.21 MB), 운영 DB TLS(`sslMode`), 운영 로깅 정책, 고아 첨부 파일 청소(P2).
    - (Phase 7 — D-085~D-090) **대시보드 접근 프로젝트 수 비용**(P7-S-04 — 범위를 SQL 로 옮기기 또는 프로젝트 생성 레이트 리밋·워크스페이스당 상한 — 제품 결정 필요, 같은 워크스페이스 일반 구성원도 느려지는 `ACCESSIBLE` 조각), **로그 CR/LF 이스케이프**(P7-S-01 후속), **보드 2,000 카드 실제 브라우저 렌더**(F-1 — 카드 메뉴 지연 생성 후 `npm run e2e:render` 로 비교), 리스트 기본 정렬 계획(Q12), V10 덮는 인덱스 재검토(쓰기 비용과 함께 — D-087), 마감 작업 고정 26문장 축소(카테고리별 `(due_date, id)` 키셋), `getProjectDashboard` 의 상태별 수 이중 계산(약 1 ms — D-090), 쓰이지 않게 된 `PagePlaceholder`·`placeholder.*` 정리(D-082), 프런트 `isIsoDate` 의 0000~0999 년 앞단 거르기(D-089), 경로 세그먼트 인코딩 오류의 problem 형식(D-089), Firefox·WebKit E2E.
 3. 정리: ✅ 남아 있던 worktree 두 개(P6-FIX-B1·P7-T03 2단계 — 커밋은 모두 main 에 동등 패치)를 잠금이 풀린 뒤 지웠다(2026-11-07). 지금 worktree 는 main 하나.
+
+## Phase 8 진행 기록 (카드: `implementation-plan.md` §5G)
+1. ✅ **Phase 8 카드화**(2026-11-07, Queen = JARVIS Dev Factory 세션 — 작업자 0, worktree 0). 착수 전 점검: 저장소 main·HEAD `5f0b4c8`·작업 트리 깨끗·worktree 는 main 하나·브랜치 main 하나·stash 없음, 팩토리 열린 task 0·슬롯 0·잠금 0. 읽은 정본: CLAUDE.md → decision-log(D-078·D-080·D-083~D-090 외) → implementation-plan §5·§5F → 이 문서("다음 작업"·"미해결 위험·이슈") → 원본 요구사항(vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` — 읽기만, §11 Phase 8·§12 E2E 13·§13·§14·§15) → testing-strategy §5.3·§5.4·§13.8.1·§13.9·§13.10 → security-review Phase 2~7 의 남은 위험·Phase 8 미룸 항목 → `taskflow-plan` 스킬. 계약 `x-taskflow-phase: 8` 0개.
+   - 결과: 결정 카드 P8-D01~D03, 실행 카드 P8-T01~T24(11항목 + 진행 메모·커밋·위험·병렬·E2E 독점), 공통 규칙 C-1~C-9, 파일 직렬화 묶음, 순서·병렬 표, Phase 8 게이트. 결정 D-091(Accepted — 계획 구조), D-092·D-093·D-094(Proposed — 사용자 결정 대기).
+   - 카드 ↔ 팩토리 task 대응: (아직 없음 — 배정 때 여기에 `P8-Txx = T-…` 로 적는다)
+   - 확인한 사실(카드 근거): 컨테이너 Dockerfile·nginx 설정 없음(D-003 에 웹 8088 만 예약), `docs/development/release-checklist.md`·`e2e-13-english-main-flow.spec.ts` 없음, `PagePlaceholder` import 0, `isIsoDate` = `apps/web/src/lib/form-values.ts`, `ACCESSIBLE`·`VIEWER_FROM` = `project/infrastructure/persistence/JdbcProjectRepository.java`, CSRF 토큰 마스킹 없음(압축 BREACH 검토 대상), Playwright 프로젝트는 `ko`·`en`(`grep: /@en\b/`) 둘뿐.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -289,7 +305,7 @@
 | 첨부 용량·쓰기 레이트 리밋 | 개수 상한(Task 100·댓글 10)만 있고 용량·속도 상한 없음, 댓글 스팸 → 담당자 알림 폭주 — Phase 8(D-078·D-080) |
 | 댓글 목록 최악 응답 ≈ 20 MB | 대댓글 미리보기 5건으로 묶었지만 바이트 상한은 없다(최상위 100 × 6 × 약 33 KB) — Phase 8 응답 압축·상한과 함께(D-080) |
 | 운영 DB 연결 TLS·운영 로깅 정책 | Phase 8(devops — D-078·D-080), 로그 CR/LF 이스케이프(P7-S-01 후속 — D-086) |
-| 대시보드 접근 프로젝트 수 비용 | P7-S-04(LOW) — 범위를 앱에서 `IN` 목록으로 만들어 접근 프로젝트 수에 선형(1만 개 my-tasks p95 ~240 ms, 43만 개 `max_allowed_packet` 초과 500), 같은 워크스페이스 일반 구성원도 `ACCESSIBLE` 조각 때문에 느려짐 — Phase 8(범위를 SQL 로·프로젝트 생성 레이트 리밋·워크스페이스당 상한, D-086·D-090) |
+| 대시보드 접근 프로젝트 수 비용 | P7-S-04(LOW) — 범위를 앱에서 `IN` 목록으로 만들어 접근 프로젝트 수에 선형(1만 개 my-tasks p95 ~240 ms, 43만 개 `max_allowed_packet` 초과 500), 같은 워크스페이스 일반 구성원도 `ACCESSIBLE` 조각 때문에 느려짐 — Phase 8(범위를 SQL 로·프로젝트 생성 레이트 리밋·워크스페이스당 상한, D-086·D-090) → **P8-D01(D-092 — 사용자 결정 대기) → P8-T03** |
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit

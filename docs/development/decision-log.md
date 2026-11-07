@@ -286,6 +286,49 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-094 · Phase 8 작업자 커밋 방식 — "덩어리마다 커밋" × 팩토리 `AUTO_COMMIT=false` · Proposed(사용자 결정 대기 — P8-D03, 1차 착수 전) · 2026-11-07
+- **충돌**: TaskFlow 관례(Phase 2~7)는 작업자가 worktree 에서 덩어리마다 로컬 커밋 → Queen 검토 → main cherry-pick 이다. Phase 8 은 JARVIS Dev Factory 위에서 돈다(D-091) — 팩토리는 `AUTO_COMMIT=false` 이고, 팩토리 `developer` 정의가 `git commit` 을 금지하며, bash 가드가 모든 커밋·cherry-pick 에 사람 승인을 묻는다.
+- **B — 덩어리마다 커밋, 커밋마다 사람 승인**(사용자의 Phase 8 지시 "덩어리마다 커밋"을 그대로 따르는 안 — 계획의 기본값): 봉투에 "이 카드의 worktree 브랜치 `jf/<T>` 에 한해 덩어리마다 로컬 커밋 허용(push·merge·reset 금지)"을 명시한다(팩토리 정의 파일은 바꾸지 않는다). 커밋마다 승인 창이 뜬다. 이력·cherry-pick 은 기존 관례 그대로.
+- **A — 팩토리 기본 유지**: 작업자는 커밋하지 않고 덩어리마다 진행 메모 + `git diff --stat` 를 남긴다. 리뷰·게이트를 통과한 뒤 Queen 이 카드당 커밋(필요하면 몇 개로 나눔)을 제안 → 사람 승인으로 `jf/<T>` 에 커밋 → main cherry-pick(승인). 승인 창이 적지만 덩어리별 이력은 없다. 사용량 한도로 끊겨도 미커밋 변경은 잠긴 worktree 에 남는다.
+- (C — 권하지 않음) 팩토리 `AUTO_COMMIT=true` 로 바꾸기: 보호 경로(`config/safety.json`)와 `developer` 정의를 고쳐야 하고 Phase 1 안전 기본값을 바꾼다.
+- **결정할 것(사용자)**: B 를 그대로 쓸지(승인 창 부담 수용) 또는 A. 결정되면 Accepted 로 바꾸고 §5G 공통 규칙 C-3 에 반영한다.
+
+## D-093 · 쓰기·업로드 레이트 리밋과 첨부 용량 할당량 · Proposed(사용자 결정 대기 — P8-D02) · 2026-11-07
+- **배경**: 쓰기 레이트 리밋·용량 상한이 없다(D-078·D-080, security-review P6-S-01 의 남은 경로·P6-3 관찰 6·P6-9.4 #3·#4). 올리기·지우기 반복과 댓글 스팸이 디스크·알림(`TASK_COMMENTED`·`TASK_ASSIGNED` — 사건마다 키, D-052)을 키우고, VIEWER 가 댓글 첨부로 Task 의 첨부 100칸을 채울 수 있다. 지금 레이트 리밋은 로그인·가입·재설정·구성원 추가뿐이다(D-031·D-047 — `identity/application/RateLimiter.java`).
+- **기술 방안(Queen 제안 — 이 결정과 함께 확정)**: D-031 의 인메모리 고정 창(시계 주입)을 쓰기 경로로 넓힌다. 키는 사용자(필요하면 + 워크스페이스), 초과는 429 `RATE_LIMITED` + `Retry-After`(계약에 해당 오퍼레이션의 429 추가 — Queen 승인 → 계약 → 백엔드 → 프런트 → 테스트), 한도는 설정값. 다중 인스턴스 한계는 ADR-005 그대로 릴리스 한계에 적는다. 용량은 삭제되지 않은 첨부 바이트 합(사용자·워크스페이스) — 계산 방식(합계 조회 vs 사용량 표 + 새 마이그레이션)과 업로드 경쟁(기존 개수 상한의 잠금 순서 재사용)은 P8-T02 설계에서 측정으로 정한다.
+- **결정할 것(사용자 — 제품 판단)**: ① 제한할 쓰기의 범위(댓글·업로드·Task 생성/수정·프로젝트 생성(D-092 Option 2 와 연계)) ② 한도 값 ③ 사용자당·워크스페이스당 첨부 용량(개인 워크스페이스 포함 여부) ④ 용량 초과 오류 표현(413 `PAYLOAD_TOO_LARGE`·422 `LIMIT_EXCEEDED` 재사용 vs 새 코드) ⑤ 알림 증폭을 댓글 리밋만으로 막을지, 같은 수신자·Task 의 알림 묶기(ADR-012·D-052 의 "사건마다 키" 변경)까지 갈지.
+- **영향**: P8-T02(그리고 D-092 Option 2 를 고르면 P8-T03)는 이 결정 전에 착수하지 않는다. E2E 런처의 레이트 리밋 상향(`apps/web/e2e/support/start-api.ts`)도 새 한도에 맞춰야 한다(qa). 결정되면 Accepted 로 바꾸고 값과 이유를 적는다.
+
+## D-092 · P7-S-04 대시보드 접근 프로젝트 수 비용 — 두 대안 · Proposed(사용자 결정 대기 — P8-D01) · 2026-11-07
+- **현재(측정 — D-086·D-090, security-review P7-3)**: `dashboard/application/DashboardQueryService.java` 가 요청마다 접근 가능한 프로젝트 전부(보관 포함)를 앱으로 읽어 `IN` 목록을 만들고 수에 상한이 없다. W01 OWNER 가 1,000·5,000·10,000 개에 접근하면 내 업무 p95 ≈ 20 → 100 → 240 ms(비용은 실행 ≤ 10 ms 가 아니라 큰 `IN` 목록 — 1만 개 ≈ 400 KB — 의 해석·최적화), 5만 개 overdue p50 1.07 s, 43만 개는 `max_allowed_packet` 초과로 500. 같은 워크스페이스의 일반 구성원도 느려진다 — 접근 판정 조각 `ACCESSIBLE`(`project/infrastructure/persistence/JdbcProjectRepository.java`)이 자기 워크스페이스의 프로젝트를 전부 읽는다. 프로젝트 삭제 API 가 없어 대량 생성을 되돌리기 어렵다. 측정 기준 1만 개에서도 NFR-122(p95 < 500 ms) 안이다.
+- **Option 1 — 범위를 SQL 로 옮긴다**(앱 `IN` 목록 → SQL 안의 반조인·서브쿼리):
+  - 성능: 큰 `IN` 목록의 해석 비용과 `max_allowed_packet` 실패가 사라진다. 대신 대시보드 SELECT 의 실행 계획이 바뀌어 고정(D-069·D-071·D-087 — `FORCE INDEX` 16곳)과 perfTest 실행 계획 가드를 다시 맞춰야 한다. 일반 구성원의 `ACCESSIBLE` 비용은 조각 자체를 합집합 판정으로 다시 짜야 줄어든다(자동으로 해결되지 않는다).
+  - 아키텍처: overview R2(유효 역할 규칙은 project 한 곳)와 부딪힌다. 지금 규칙은 project 저장소의 SQL 조각이다 — task·dashboard 의 SQL 이 그것을 품으려면 (a) project 가 범위 SQL 조각을 공개 API 로 내놓거나 (b) project 소유 DB 뷰(새 마이그레이션)를 둬야 한다. 어느 쪽이든 모듈 경계를 넘는 SQL 결합이라 ADR·architecture-overview·ArchUnit 규칙 갱신과 solution-architect 검토가 필요하다(D-083 이 앱 목록을 택한 이유).
+  - 운영: 새 설정·제품 제한 없음. 위험: 권한 판정 SQL 을 옮기므로 회귀 위험이 가장 크다 — TS-14·M-39·M-40·V-14·오라클 전부 재실행·가드 필수.
+  - 제품: 사용자에게 보이는 변화 없음.
+- **Option 2 — 프로젝트 생성 레이트 리밋 + 워크스페이스당 프로젝트 상한**:
+  - 성능: 접근 프로젝트 수 ≤ (워크스페이스당 상한) × (소속 워크스페이스 수). D-086 의 시나리오(같은 워크스페이스 MEMBER 의 대량 생성)는 막지만, 여러 워크스페이스에 속한 사용자의 합은 묶지 않는다.
+  - 아키텍처: R2 그대로, 변경은 project 생성 경로 + 쓰기 레이트 리밋 기반(D-093·P8-T02)으로 작다.
+  - 운영: 상한·리밋 값 관리, 인메모리 리밋의 다중 인스턴스 한계(ADR-005).
+  - 제품: 사용자가 상한·속도 제한을 만난다 — 안내 문구·오류 표현(`createProject` 계약 변경), 그리고 삭제 API 가 없어 **보관한 프로젝트를 상한에 셀지**(세면 되돌릴 방법이 없고, 안 세면 보관으로 우회된다)를 정해야 한다.
+- 두 안은 배타가 아니다(예: Option 2 를 먼저, Option 1 을 나중에).
+- **결정할 것(사용자)**: ① 안 선택(또는 조합·연기) ② Option 2 면 워크스페이스당 상한 값·보관 포함 여부·생성 리밋 값·초과 오류(422 `LIMIT_EXCEEDED` 재사용 vs 새 코드) ③ 사용자당 소속 워크스페이스 수 축을 다룰지.
+- **Queen 의견(참고 — 선택이 아니다)**: 단기 위험(43만 개의 500, 같은 워크스페이스의 대량 생성 방해)을 가장 싸게 막는 것은 Option 2, R2 를 지키는 방식을 새로 설계해 근본 비용을 없애는 것은 Option 1 이다.
+- **영향**: P8-T03 은 이 결정 전에 착수하지 않는다. 결정되면 Accepted 로 바꾸고 선택 이유를 적는다.
+
+## D-091 · Phase 8(안정화·배포 준비) 계획 결정 — 카드 구성·경계·순서·JARVIS Dev Factory 실행 체계 · Accepted(Queen — 계획 구조. 실행 시작은 사용자 승인 대기) · 2026-11-07
+- **범위**: 원본 §11 Phase 8 + testing-strategy §13.9 + current-status "다음 작업" 인계 + security-review Phase 2~7 이 "Phase 8"로 미룬 항목 → 결정 카드 P8-D01~D03, 실행 카드 P8-T01~T24(`implementation-plan.md` §5G). 계약에 `x-taskflow-phase: 8` 오퍼레이션은 없다 — 89/89 유지가 기준이고, 계약을 바꿀 수 있는 카드는 T01(바이트 상한의 모양)·T02(쓰기 429·용량)·T03(D-092 Option 2) — 한 번에 하나, Queen 승인 → 계약 → 백엔드 → 프런트 → 테스트.
+- **마이그레이션**: V1~V9 불변. 새 버전은 병합 순서대로 Queen 이 번호를 배정한다(후보: 덮는 인덱스 — T09 3단계·채택 시, 할당량 사용량 표 — T02 설계에 따라).
+- **실행 체계**(Phase 8 부터 Queen = JARVIS Dev Factory 의 Queen 세션, 등록 id `taskflow`):
+  - 작업자 = 팩토리 에이전트에 카드의 TaskFlow 역할(`.claude/agents/<role>.md`)과 `CLAUDE.md` 규칙을 봉투로 준다. 리뷰는 개발 대화를 보지 않은 새 `reviewer`. 테스트를 쓰는 보안 검토(T20)는 쓰기가 필요해 `developer` 에 security-reviewer 역할을 준다.
+  - **worktree**: TaskFlow 세션의 `isolation: worktree` 는 팩토리 세션에서 대상 저장소에 쓸 수 없다(세션 자신의 저장소에만 만든다 — 팩토리 ADR-003) → `JARVIS-Dev-Factory/scripts/worktree.sh create taskflow <T>` 가 만드는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`(브랜치 `jf/<T>`, base = 배정 시 main HEAD), 작업 트리마다 잠금 1 task. 카드 ID ↔ 팩토리 task ID 대응은 current-status 에 기록한다.
+  - **동시 작업자 최대 3**(팩토리 기본 2 — 3번째는 훅이 사람 승인을 묻고 4번째는 거부). **E2E 는 한 번에 하나**(포트 8091·5174·`taskflow_e2e`·고정 jar 사본 경로) — 카드의 E2E 단계·`npm run e2e:render`·풀스택 E2E 와 **팩토리 게이트의 `integration_test`(= `CI=1 npm run e2e`)를 모두 E2E 로 센다**.
+  - **진행 메모**: `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(봉투가 이 파일 하나만 추가로 쓰기 허용 — git 밖이고 세션이 바뀌어도 남는다).
+  - **통합**: 팩토리 단계(개발 → 테스트 → 새 리뷰어 → 통합 점검 → `gate run`) → Queen 이 `git diff --name-only <base>` ⊆ 카드의 수정 가능 파일인지 대조 → 커밋(D-094) → main cherry-pick(사람 승인) → Queen 의 main 재실행(`./gradlew clean build`·FE lint·typecheck·test·build·표적 회귀) + 핵심 가드 1~2곳을 일부러 깨뜨려 빨강 확인 → 원복(sha1 대조) → 녹색 → decision-log·current-status 기록 → worktree·브랜치 정리(사람 승인). 게이트 판정은 Queen 이 직접 잰 값만 쓴다(작업자 보고 수치를 옮겨 적지 않는다).
+- **파일 직렬화 묶음**(같은 묶음은 동시에 배정하지 않는다): `apps/api/src/main/resources/application.yml`(T01·T02·T05·T21·T22) · `application-prod.yml`(T04·T05) · `identity/infrastructure/security/SecurityConfiguration.java`(T06·T21) · `task/infrastructure/persistence/JdbcTaskQueryRepository.java`·`dashboard/application/DashboardQueryService.java`(T03·T08) · `apps/web/playwright.config.ts`·`apps/web/e2e/**`(T12·T13) · 계약(T01·T02·T03).
+- **첫 실행 묶음(제안)**: P8-T07 ∥ P8-T11 ∥ P8-T14 — 결정 대기 없음·파일 겹침 없음·개발 중 E2E 없음. **사용자 승인 전에는 작업자를 띄우지 않는다.**
+- 근거: `taskflow-plan` 스킬 §3(파일 소유권·계약 순서·마이그레이션 불변·Gradle 직렬), D-058(E2E 격리), D-081(Phase 7 계획 선례), 팩토리 Phase 1 검증 결과(PHASE1-REPORT·ADR-001~004).
+
 ## D-090 · Phase 7 게이트(P7-T06) 통과와 성능 2단계(P7-T03) 확정 · Accepted · 2026-11-07
 - **게이트 통과**(Queen 재실행 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음): 백엔드 clean build 2,138(210 스위트)·프런트 857(70 파일)·lint·typecheck·build·E2E 30/30 연속 2회·preview 30/30·perfTest 19. NFR-122 대시보드 15 변형 p95 ≤ 13.1 ms, NFR-123 2,000 보드 33.1·타임라인 53.0 ms, 계약 89/89, 보안 CRITICAL/HIGH/MEDIUM 0(LOW P7-S-04 만 Phase 8). 판정 근거는 `current-status.md` "Phase 7 게이트" 표.
 - **성능 2단계 확정**(P7-T03 — `DashboardOracle`·`AccessAxisFixture`): 대시보드 응답은 앱과 다른 모양의 SQL(합집합)로 센 기대값과 대조하고, 실행 계획 가드(대시보드 SELECT 의 `tasks` 전체 훑기·모든 테넌트 범위 0, 고정 인덱스 16곳 사용)를 perfTest 의 실패 조건으로 둔다. `compare()` 는 고정한 문장은 "힌트를 뺀 고정 전"과, 고정하지 않은 문장은 후보와 비교한다.
@@ -786,6 +829,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-07 | D-091(Phase 8 계획 — 카드 P8-D01~D03·P8-T01~T24, 팩토리 실행 체계(worktree 위치·동시 3·게이트 포함 E2E 독점·진행 메모·통합 절차), 파일 직렬화 묶음, 1차 제안 T07 ∥ T11 ∥ T14), D-092·D-093·D-094 **Proposed**(P7-S-04 두 대안 · 쓰기/업로드 레이트 리밋·첨부 용량 값 · 작업자 커밋 방식 — 사용자 결정 대기) | Queen |
 | 2026-11-07 | D-090(Phase 7 게이트 통과 — 2138·857·E2E 30 ×2·preview·perf 19, NFR-122 p95 ≤ 13.1 ms·NFR-123 33·53 ms, 계약 89/89, 성능 2단계 오라클·계획 가드·접근 프로젝트 수 축 → Phase 8) | Queen |
 | 2026-11-07 | D-089(P7-FIX-B1 확정 — 보안 체인 앞 쿼리 해석 필터(Tomcat 규칙·`?=1`·1,001개 포함)·`FormContentFilter` 끔·쿼리 정수/날짜/UUID 엄격화(필수 빈 값은 `REQUIRED` 유지)·계약 설명 보강) | Queen |
 | 2026-11-07 | D-088(AC-267 구현 확정 — 지연·임박 수만 링크, 0건도 링크, 접근 이름 = 라벨 + 숫자 + 목적지, 초점은 이 탭의 라우터 이동일 때만, 공식 E2E 단계 없음(AC 유형 API+UI)) | Queen |
