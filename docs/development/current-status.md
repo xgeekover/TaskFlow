@@ -3,7 +3,7 @@
 > 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-07 — **Phase 0·1·2·3·4·5·6 게이트 통과**(Phase 6 협업 — D-073~D-080). **Phase 7(대시보드) 진행 중**(`implementation-plan.md` §5F, D-081) — 1차 배정 P7-T01 1단계 ∥ P7-T02 ∥ P7-T03 1단계(모두 git worktree, 2026-11-07).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-087) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-088) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -169,6 +169,7 @@
 10. ✅ **P7-T05 보안 검토**(worktree 6 커밋 → main cherry-pick `44a998b..e0f7ce4`): 새 보안 테스트 53(`DashboardAccessSecurityTest` 42·`Phase7DashboardInputSecurityTest` 7·`Phase7QueryDecodingHttpSecurityTest` 4 — 재현 6은 현재 동작 녹색), security-review Phase 7 절. CRITICAL·HIGH 0, 권한 우회·노출 0. **Queen 재실행 main `clean build` 1978·200 묶음 녹색**, Queen 가드(보관 프로젝트 제외 빼기) → 5 빨강 → 원복. 결정 D-086: P7-S-01(MEDIUM — 쿼리 디코딩 500·로그 위조) + P7-S-02·03·05(LOW — 쿼리 스칼라 엄격화) → **P7-FIX-B1**, P7-S-04(접근 프로젝트 수 비용) → Phase 8. worktree·브랜치 정리.
 11. 🔧 **P7-FIX-B1**(2026-11-07 배정, main `b6acc70`): P7-S-01(쿼리 디코딩 → 보안 체인 앞 400 `MALFORMED_REQUEST`, 로그에 값 없음) + P7-S-02·03·05(쿼리 UUID·날짜·정수 엄격화 — D-071 원칙, README §2·§4) — 격리 worktree, E2E 금지(FIX-F1 이 E2E 를 쓴다). 실행 중(3): P7-T01 2단계 · P7-FIX-F1 · P7-FIX-B1. 다음: 2단계 병합 → P7-T03 2단계(새 작업자 — 대시보드 NFR-122·마감 작업 재측정·접근 프로젝트 수 축) → 수정 병합 → P7-T06 게이트.
 12. ✅ **P7-T01 2단계**(worktree 4 커밋 → main cherry-pick `2c3cd4a..678b22a`): P6-S-02 마감 후보 쌍 키셋(40k 첫 실행 3,065 → 1,236 ms)·조인 고정·진행 가드, 판정식 한 곳, 계획 고정(`countsByProject`·`countsByAssignee`·`countsByTask`·`milestonesOfTasks` — DEF-20261107-01·02). **Queen 재실행 main `clean build` 1988·202 묶음 녹색**, Queen 가드(키셋 `id > ?` 빼기) → 7 빨강 → 원복. 결정 D-087(V10 보류). 이어서 같은 작업자: 지연 목록 COUNT·SELECT 계획 고정(모든 테넌트 지연 996행 → 접근 범위). 게이트 때 문서: security-review P6-S-02 조치됨, ADR-012 §3.6 후보 조회 방법, schema-specification 인덱스 사용 기록.
+13. ✅ **P7-FIX-F1**(AC-267 — worktree 1 커밋 → main cherry-pick `2ed3a8c`): SCR-04 의 내 담당 지연·임박 수 → 해당 목록(지연 = `overdueMine=true` + 초점, 임박 = 초점). 작업자 E2E 전체 30/30·가드 8곳. **Queen 재실행 main FE 4종 녹색(857/70)**, Queen 가드(지연 링크의 `overdueMine` 빼기) → 5 빨강 → 원복. D-088. worktree·브랜치 정리. 게이트 때 문서: testing-strategy §13.8 F-2 해소, CLAUDE.md 프런트 테스트 수.
 
 ## Phase 6 진행 기록 (완료 — 카드: `implementation-plan.md` §5E)
 1. ✅ **Phase 6 카드화**(2026-11-01 — `implementation-plan.md` §5E, D-073): 대상 15 오퍼레이션(활동 이력 1·댓글 4·첨부 6(댓글 첨부 업로드는 collaboration 이 처리)·알림 4) + 알림 생성(리스너·스케줄) → 계약 84/88. 카드 P6-T01 attachment · P6-T02 collaboration(P6-T01 뒤) · P6-T03 notification + 활동 이력 · P6-T04 프런트 · P6-T05 E2E · P6-T06 보안 · P6-T07 게이트. 이음매 이벤트 `collaboration.application.event.CommentCreated` 를 계획 커밋에 둠. ADR-008·ADR-012 의 Proposed 항목 확정(자체 형식 판별·저장 키·임시 파일, 이미지 치수 상한은 MVP 제외, 알림 dedupe 키·작업 주기). 문서 정리: D-052 의 의존성 422 순서를 D-066 으로 Superseded 표시하고 계약 `addTaskDependency` 설명에 순서(순환 → 상한)를 적음.
