@@ -160,6 +160,15 @@
 > - **404 본문의 `instance`** 는 요청 경로를 되풀이한다(RFC 9457) — "본문에 첨부 ID 가 없다" 는 단언하지 않는다(요청자가 직접 친 주소다). 대신 파일 이름·Task·프로젝트 정보가 없고 **없는 ID 의 404 와 같은 본문**(traceId·instance 제외)인지 본다.
 > - 여러 사람(관리자·구성원·열람자)이 한 Task 를 보는 흐름에서 다른 사람의 쓰기는 폴링 없이는 화면에 오지 않는다 — 그 사람의 화면으로 돌아올 때 `reload()` 한 뒤 단언한다(배지 표시가 결정적이 되는 효과도 있다).
 
+> **Phase 7 반영(2026-11-07, P7-T04 — D-081·D-082·D-083)**: 흐름 추가 `e2e-11-overdue-dashboard`(ko), E2E-02 의 Phase 7 단계(ko·`@en`). 전체 **30 테스트(ko 23 + en 7)**. 로그인 뒤 `/` 가 실제 대시보드(SCR-04)가 됐지만 기존 29개는 고칠 것 없이 통과했다(기준선 `61e6575` 29/29 — 고친 기존 단언 0).
+> - **시간 규칙(대시보드)**: 날짜는 그 계정의 `GET /dashboard/overview` 응답의 `today`(계정 시간대의 오늘 — D-081)를 **한 번** 읽어 시드와 기대값을 함께 만든다(기계 날짜를 쓰지 않고 서버 시계도 건드리지 않는다). E2E-11 은 **자정 가드**(`expectSeedDay`)를 둔다 — 비교 단계 앞에서 API 의 `today` 를 다시 읽고, 페이지가 받은 overview 응답의 `today` 도 본다. 다르면 "자정이 지났다 — 다시 실행" 메시지로 그 자리에서 실패하고 재시도하지 않는다(GB-5 로 메시지 확인). E2E-02 의 `today + 3` 은 임박 창의 마지막 날이라 실행 중 자정이 지나도 임박이다(창이 `+1 … +4` 로 옮겨 간다) — 가드가 필요 없다.
+> - **착지 요청**: `/` 는 요청 5개 — `dashboard/overview`·`dashboard/overdue?page=0&size=10`·`dashboard/my-tasks?dueSoon=true&page=0&size=10`·`projects?page=0&size=20`(프로젝트 카드)·`projects?workspaceId=<개인>&size=1&sort=createdAt,asc`(빠른 추가의 기본 프로젝트) — 이고 **모두 200**(자동 감시의 4xx 제외 목록에 넣은 것 없음). E2E-11 첫 단계가 경로 + 정렬한 쿼리로 정확히 이 다섯을 단언한다.
+> - **수 타일**은 `<dl>` — `term`(라벨)·`definition`(숫자)을 DOM 순서대로 `toHaveText([...])` 두 번(쌍은 순서가 묶는다). 아이콘은 기존 선례대로 `locator('svg')`(타일의 `term`, 표의 마감일 `cell` — 라벨마다 아이콘 1개, 라벨이 없으면 0개).
+> - **주소가 상태인 스위치**(Mantine `Switch` — "내 담당만" `overdueMine=true`, "완료·취소 포함" `includeClosed=true`): 숨은 `input` 이 스위치 크기만큼 덮고 있어(`opacity: 0`) `click()` 이 그대로 된다 → `toHaveURL` + `toBeChecked()`(Phase 6 체크박스와 같은 순서). 보낸 파라미터(`assigneeId=<내 ID>`, `statusCategory` 없음)는 `waitForResponse` 의 URL 로 확인한다.
+> - **"화면 어디에도 없음"** 은 `page.content()`(숨은 텍스트·속성까지 포함한 문서 전체) 문자열 검사 + 그 화면을 만든 API 응답 본문 검사. 검사 도우미가 실제로 잡는지는 GB-3(화면에 있는 이름을 넣으면 빨강)으로 확인했다.
+> - 지원 코드: `api.ts` Phase 7 헬퍼(`dashboardOverview`·`myTasks`·`overdueTasks`·`projectDashboard`·`accessibleProjects`(`workspaceId` 없는 `listProjects`)·`archiveProject`, 타입 `TaskCounts`·`TaskSummary`·`TaskSummaryPage`·`DashboardOverview`·`ProjectDashboard`), `ui.ts`(`addDays` — UTC 달력 날짜 더하기, `shownPercent` — 앱의 `formatPercent`).
+> - **대량 렌더 기록 `npm run e2e:render`**(게이트 아님 — 기본 `npm run e2e` 에 들어가지 않는다: 파일이 `e2e/render/*.render.ts` 라 기본 `testMatch`(`*.spec.ts`)에 걸리지 않고, 설정은 `e2e/render/playwright.render.config.ts`): preview 실행기를 그대로 써서(빌드 → E2E API(`taskflow_e2e` 재생성·임시 저장소) → `vite preview` 4175 → 같은 격리 확인) Chromium 1개·워커 1개로 돈 뒤, 8091 이 비면 런처의 가드된 재생성(`resetE2eDatabase`)으로 `taskflow_e2e` 를 비운다(대량 시드를 남기지 않는다). 측정 방법·결과는 §13.8.1.
+
 ```
 Playwright ─▶ Web :5173 (Vite dev) 또는 :4173 (vite preview) ─ /api 프록시 ─▶ API :8090 (Spring Boot) ─▶ MariaDB 12.3 :3306 (compose)
                                                                               └─▶ Mailpit SMTP :1025 / UI :8025
@@ -262,8 +271,9 @@ E2E 자동 감시 (위반하면 그 테스트가 실패한다):
 | 기능 (`src/features/<feature>/**`, D-008 — 생기면) | `tests/features/<feature>/` | `<대상>.test.ts(x)` |
 | 순수 유틸 (`src/lib/**`) | `tests/lib/` | `<대상>.test.ts` (예: 진행률 표시 포맷·날짜 포맷) |
 | 공용 도구 | `tests/setup.ts` (전역 설정), `tests/test-utils.tsx` (렌더·가짜 `fetch`·QueryClient 헬퍼) | — |
-| E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) — 있음 01~10·12 (2026-11-02). 필수 13 밖: `e2e-isolation.spec.ts` (D-058·D-076 가드, 브라우저 없음), `e2e-notifications.spec.ts` (SCR-16 알림 흐름 — Phase 6) |
+| E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) — 있음 01~12 (2026-11-07, E2E-11 = `e2e-11-overdue-dashboard.spec.ts` — P7-T04). 필수 13 밖: `e2e-isolation.spec.ts` (D-058·D-076 가드, 브라우저 없음), `e2e-notifications.spec.ts` (SCR-16 알림 흐름 — Phase 6) |
 | E2E 지원 | `e2e/support/` | `api.ts`, `fixtures.ts`, `i18n.ts`, `ui.ts`, `files.ts` (첨부용 실제 바이트), `mail.ts`, `start-api.ts` (E2E API 런처), `run-preview.ts`, `global-setup.ts`, `global-teardown.ts` |
+| 대량 렌더 기록 (게이트 아님 — §13.8.1) | `e2e/render/` | `large-render.render.ts` (기록 한 개 — `*.render.ts` 라 기본 `npm run e2e` 가 모으지 않는다), `playwright.render.config.ts` (Chromium 1·워커 1, `E2E_BASE_URL` 필수), `run-render.ts` (`npm run e2e:render` — preview 실행기 + 끝난 뒤 `taskflow_e2e` 재생성) |
 
 - 규칙: `tests/` 아래 폴더 이름은 대상이 있는 `src/` 최상위 폴더 이름을 따르고, 여러 곳에 걸친 관심사 (`forms`, i18n 정합) 는 주제 이름을 쓴다.
 - 테스트 제목은 영어 (D-034: 코드는 영어) 로 쓰고 ID 로 시작하며 태그를 단다: `test('E2E-07 moves a card to Done and keeps it after reload', { tag: ['@E2E-07', '@en'] }, …)`.
@@ -487,7 +497,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 |---|---|---|---|---|---|---|
 | E2E-00 | 스모크: 앱 셸·언어 전환 — 필수 13종 외 | 1 | 2: 백엔드 연결 뒤 프록시 경유 `GET /api/v1/auth/csrf` 200 | ko (테스트 안에서 en 전환) | — | `smoke.spec.ts` (있음, 백엔드 불필요) |
 | E2E-01 | 회원가입 및 로그인 | 2 | — | ko·en | AC-301, AC-304, AC-306 | `e2e-01-register-login.spec.ts` |
-| E2E-02 | 개인 워크스페이스에서 Todo 생성 | 3 | 5: 완료 필터 (`listTasks` 필터) · 7: "내 업무" 표시 | ko·en | AC-041 | `e2e-02-personal-todo.spec.ts` |
+| E2E-02 | 개인 워크스페이스에서 Todo 생성 | 3 | 5: 완료 필터 (`listTasks` 필터) · 7: "내 업무" 표시 (둘 다 구현됨 — P5-T05·P7-T04) | ko·en | AC-041 (AC-264) | `e2e-02-personal-todo.spec.ts` |
 | E2E-03 | 팀 워크스페이스 생성 | 2 | — | ko | AC-003 | `e2e-03-team-workspace.spec.ts` |
 | E2E-04 | 프로젝트 생성 및 구성원 관리 | 3 | — | ko | AC-021, AC-024 | `e2e-04-project-members.spec.ts` |
 | E2E-05 | 사용자 정의 필드 생성 | 4 | — | ko | AC-161 | `e2e-05-custom-fields.spec.ts` |
@@ -496,7 +506,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-08 | 간트에서 일정 변경 | 5 | — | ko | AC-102 | `e2e-08-gantt-schedule.spec.ts` |
 | E2E-09 | 마일스톤 및 의존성 관리 | 5 | — | ko | AC-105, AC-121, AC-124 (AC-106) | `e2e-09-milestones-dependencies.spec.ts` |
 | E2E-10 | 댓글 및 파일 첨부 | 6 | — | ko | AC-201, AC-202, AC-221 (AC-203, AC-205, AC-206, AC-225, AC-226, AC-228) | `e2e-10-comments-attachments.spec.ts` (있음 — P6-T05) |
-| E2E-11 | 지연 업무 대시보드 확인 | 7 | — | ko | AC-265 | `e2e-11-overdue-dashboard.spec.ts` |
+| E2E-11 | 지연 업무 대시보드 확인 | 7 | — | ko | AC-265 (AC-246, AC-262, AC-264, AC-266) | `e2e-11-overdue-dashboard.spec.ts` (있음 — P7-T04) |
 | E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 (구현됨 — P6-T05, AC-227) | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
 | E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 | `e2e-13-english-main-flow.spec.ts` |
 
@@ -519,6 +529,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 언어: ko·en.
 - **구현 메모(P3-T04, 2026-10-31)**: Phase 3 단계만(Phase 5 완료 필터·Phase 7 "내 업무" 제외). 내비 "프로젝트" → 개인 워크스페이스 프로젝트 목록의 "내 할 일" 빠른 추가(제목 + Enter, 입력이 비고 초점 유지) → "할 일 모두 보기"(기본 프로젝트 목록) → 업무 화면에서 마감일 `2099-06-15` 저장 → 상태를 DONE 카테고리 상태로 바꿔 저장(`완료:` 시각 표시) → 목록의 상태·마감일(앱과 같은 포맷) 확인. 기본 프로젝트는 API 로 판정(새 개인 워크스페이스의 유일한 활성 프로젝트, 이름 = 가입 언어의 기본 이름 — 화면의 "가장 오래된 활성 프로젝트" 규칙과 같은 결과). API 재조회: 같은 Task 가 그 프로젝트(PERSONAL) 소속·담당자 본인·`completedAt` 이 실행 시각 범위·`taskCounts` done 1. axe 가 잡은 결함(클릭한 현재 메뉴 항목의 hover 대비 4.12:1)은 단언을 유지한 채 테마 토큰으로 수정(P3-FIX-W1, D-059) — Queen 재실행 18/18 통과.
 - **구현 메모(P5-T05, 2026-11-01) — Phase 5 확장**: Phase 3 단계와 그 마지막 API 단계(`taskCounts` total 1·목록 1건)는 그대로 두고 **뒤에** 더했다. 뷰 내비 "업무 리스트"(`exact` — 개요에 "업무 리스트에서 보기" 링크가 따로 있다) → 리스트의 빠른 추가로 두 번째 할 일(열린 채) → 상태 필터(MultiSelect "상태")에서 완료 상태 → 주소 = `/projects/{id}/list?statusId={DONE 상태 ID}`, 행 1개(완료한 할 일)·"총 1개" → 새로고침·같은 주소 새로 열기에도 주소·결과 유지, 필터 옵션이 `aria-selected` → API `listTasks?statusId=` 가 같은 1건 → "필터 초기화" → 주소에서 빠지고 두 행, 두 번째 할 일은 기본 상태·`completedAt` null, `taskCounts` total 2·done 1. axe(필터 적용 리스트). 가드: 리스트가 주소의 `statusId` 를 버리게 하면 빨강(GB-6).
+- **구현 메모(P7-T04, 2026-11-07) — Phase 7 확장**: Phase 3·5 단계는 그대로 두고 **뒤에** 더했다. 그 계정의 `GET /dashboard/overview` 로 `today`·`dueSoonDays`(= 3, D-026a 기본 — 아니면 실패) → 내비 "내 업무" → `/my-tasks`: 기본(시작 전·진행 중)이라 열린 할 일 1행("—")만, 완료한 것 없음, "총 1개" → 이 화면의 "내 할 일" 빠른 추가로 세 번째 할 일 → `POST` 201·토스트·목록이 다시 조회돼 2행, 응답의 `projectId` = 기본 프로젝트·담당자 = 본인 → 그 업무 화면에서 마감일 = **서버 `today + 3`**(창의 마지막 날 — 자정이 지나도 임박) 저장 → "내 업무": 행 순서 [새 할 일, 날짜 없는 할 일](마감일 → 없음은 뒤), 새 할 일의 마감일 칸 = 날짜 + "마감 임박" + 아이콘 1개·"지연" 없음, 날짜 없는 칸 "—"·아이콘 0, API `listMyTasks?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS` = 같은 순서·`dueSoon` true/false → "완료·취소 포함"(접근 설명 = `includeClosedHint` — D-082) → 주소 `?includeClosed=true`·요청에 `statusCategory` 없음·3행 [새 할 일(+3), 완료한 할 일(`2099-06-15`, 완료 — 라벨 없음), 날짜 없음]·"총 3개"·API 순서 같음 → 내비 "대시보드" → "마감 임박 업무" 표 1행(프로젝트 = 기본 프로젝트·상태 = 기본 상태·날짜 + "마감 임박" + 아이콘)·"총 1개", 내 담당 타일 = API `myTasks`(total 3·시작 전 2·완료 1·임박 1·지연 0) → API `listMyTasks?dueSoon=true` = 그 할 일 하나(개인 워크스페이스 프로젝트·본인·`today + 3`·`dueSoon` true·`overdue` false — D-014). axe 3화면(내 업무·완료/취소 포함·대시보드) × ko·en. 가드: 마감일을 `today + 4` 로 바꾸면 "마감 임박" 단언이 빨강(GB-6, §13.8).
 
 #### E2E-03 팀 워크스페이스 생성
 - 선행 데이터: API 로 가입한 사용자.
@@ -580,6 +591,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - 검증 포인트: 지연 1건·임박 1건 (DONE·CANCELLED·보관·비접근 제외) · 지연·임박 표시가 텍스트 라벨 + 아이콘 (FR-262) · 진행률 = 시드로 계산한 값 · 비접근 프로젝트의 이름·Task 제목이 화면 텍스트에 없음 · 화면 수치 = API 수치.
 - 날짜: 서버 시계를 조작하지 않는다 (§3.2). 경계 (`today`·`today + dueSoonDays`·그 다음 날) 는 통합 테스트가 맡는다.
 - 언어: ko.
+- **구현 메모(P7-T04, 2026-11-07)**: 세 사람 — U(브라우저, 시간대 `Asia/Seoul`)·C(같은 팀 프로젝트의 MEMBER — API 만)·O(다른 사람 — API 만), 표시 이름은 U < C 로 정렬되게. ① U 의 `today`·`dueSoonDays` 를 overview 로 한 번 읽는다(시드·기대값 모두 이 값 — 기계 날짜 없음). ② **빈 대시보드**(AC-246): 착지 요청 5개 = 정확히 그 경로·쿼리, 모두 200 · "오늘: …" = 서버 `today` · "배정된 업무가 없습니다"(타일 없음)·"지연된 업무가 없습니다."·"마감이 임박한 업무가 없습니다."·빠른 추가 입력 · 프로젝트 카드 1개(가입 때 생긴 기본 프로젝트, "—", 막대 없음) · axe. ③ **시드(API)**: U 의 팀 프로젝트 P1 — U 담당 시작 전 2(지연 `today − 3` 1 포함)·진행 중 3(임박 `today + 1` 1 포함)·완료 4(`today − 3` 1 포함)·취소 5(`today − 3` 1 포함)·보관한 지연 1, C 담당 지연(`today − 5`) 1; U 의 보관 프로젝트 P2 에 U 담당 지연 1; O 의 워크스페이스(U 는 워크스페이스 구성원이지만 프로젝트 비구성원 — D-013)의 O 프로젝트 P3 에 지연 1(O 의 대시보드에는 보인다 — 데이터는 있다). 기대값은 시드 정의에서 테스트가 직접 계산(`countsOf` — 보관 제외, 완료·취소 분리, 진행률 = 완료 ÷ (전체 − 취소), 지연 = 열린 것 중 `today` 전, 임박 = 열린 것 중 `today … today + dueSoonDays`). ④ **대시보드**(자정 가드 뒤, 페이지가 받은 `today` 도 확인): 타일 라벨·숫자 = 시드(14·2·3·4·5·1·1 — 숫자를 서로 다르게 골라 칸이 바뀌면 드러난다), 지연·임박 타일에 아이콘, 임박 안내 문장 · 지연 표: 열 머리 5개·마감일 `aria-sort=ascending`, 행 [C 의 것(5일), U 의 것(3일)] — 프로젝트 링크·담당자·마감일 + "지연" + 아이콘·지연 일수(서버 `today` − 마감일)·제목 링크 `/tasks/{id}`, "총 2개" · 임박 표 1행(프로젝트·상태 "진행 중" + 분류 title·날짜 + "마감 임박" + 아이콘, "지연" 없음) · 프로젝트 카드 2개 — P1 진행률 `aria-valuenow` 40·"40%"(4 ÷ (15 − 5) — 취소를 완료로 세면 60 %, 취소를 분모에 두면 27 %, 보관을 세면 36 %)·"업무 15개 · 완료 4개"·워크스페이스 이름, 기본 프로젝트 "—", "총 2개", P2·P3 카드 없음 · P2·P3 의 이름·Task 제목과 보관 Task 제목이 문서 어디에도 없음(`page.content()`), 늦은 완료·취소 Task 가 지연·임박 표에 없음(AC-262) · axe. ⑤ **API 대조**: overview(`projectCount` 2, `myTasks` = 시드, `allTasks` = P1 시드), `listOverdueTasks` [C, U]·`listMyTasks?dueSoon=true`·`listProjects` 의 `taskCounts` = 화면, 그 응답 본문에 P2·P3 문자열 없음. ⑥ **"내 담당만"**(AC-266): 스위치 → 요청 `assigneeId=<U>` 200·주소 `/?overdueMine=true`·체크됨·U 의 1행·"총 1개" = API → 새로고침 유지 · axe → 키보드로 끄면(포커스 + Space — K-6) 주소 `/`·체크 해제·다시 2행. ⑦ 지연 항목 링크 → `/tasks/{id}`(SCR-14, AC-265): 제목·마감일 값·API `overdue` true. ⑧ **내 업무**(SCR-05): 기본 5행 = 마감일 → 우선순위 순서(시드로 계산) = API, 라벨·아이콘은 각 행의 서버 `overdue`/`dueSoon` 그대로(AC-264) · axe → "완료·취소 포함" 14행 = API 순서, 늦은 완료·취소 행에 "지연" 없음 · axe. ⑨ **개요 탭**(SCR-08 — 대시보드의 프로젝트 카드 링크로): 진행률 40·"업무 현황" 목록 "전체 15"…"마감 임박 1" · "상태별 업무" 3·3·4·5(보드 순서, 활성 상태 전부) · "담당자별 업무 수" [U(14·2·3·4·5·1·1·44%), C(1·1·0·0·0·1·0·0%)] · axe · `getProjectDashboard` = 시드, Σ 상태별 = Σ 담당자별 = 전체(D-081 한 시점). ⑩ 끝에 자정 가드 한 번 더. 가드: §13.8 GB-1 ~ GB-5.
 
 #### E2E-12 권한 없는 리소스 접근 시도
 - 선행 데이터: A 의 팀 워크스페이스·프로젝트·Task·첨부. B = 다른 워크스페이스 사용자, N = 같은 워크스페이스 비구성원, V = VIEWER.
@@ -991,6 +1003,7 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
   - 기준: 대상 화면 (로그인·대시보드·프로젝트 상세·Task 리스트·칸반·Task 상세·필드 설정·알림·계정 설정) 에서 WCAG 2.1 A/AA 태그 위반 중 `critical`·`serious` 0건 — Phase 5 부터 그때 있는 화면에, Phase 8 게이트에서 전 화면에 적용. 예외는 규칙 ID·화면·사유를 기록한다.
   - **Phase 5 적용 (P5-T05, 2026-11-01 — `checkScreen`, 실행마다)**: 업무 리스트(필터 적용·보드 이동 뒤)·칸반 보드(처음·상태 메뉴 열림·거부 안내)·간트(처음·일정 대화상자·시작 > 마감 오류·경고 — 서울·LA)·마일스톤(목록·새 마일스톤 대화상자·연결 업무 패널·이동 확인 단계)·간트의 마일스톤·Task 상세의 의존 관계(추가 뒤·순환 거부) — 실행마다 25검사(E2E-02 의 필터 리스트 ko·en 2 + E2E-07 ko·en 8 + E2E-08 두 시간대 8 + E2E-09 7) **serious/critical 0**. 기록(게이트 밖, moderate): Mantine 대화상자 전부의 `landmark-no-duplicate-banner`·`landmark-unique`(E2E-03~06 대화상자와 같음), 열린 메뉴·드롭다운의 `region` — Phase 8 전수 점검 대상. 키보드 흐름 K-3·K-4 는 E2E-07·08 이 실행한다(§3.4 Phase 5 메모).
 - **Phase 6 적용 (P6-T05, 2026-11-02 — `checkScreen`, 실행마다)**: Task 상세의 댓글·첨부 (구성원 — 답글 있음 / 관리자 — Task·댓글 첨부 / 열람자), 첨부 미리보기 대화상자, 거부된 업로드 안내 2건, 댓글 삭제 확인 대화상자, 삭제 뒤 자리표시, 활동 이력 탭 (E2E-10 8검사) + 알림 화면 (없음·미읽음 1·모두 읽음 뒤 — 알림 흐름 3검사) = 11검사. **결과: DEF-1** — 헤더 알림 링크의 `label-content-name-mismatch` (serious) 가 **미읽음 배지가 보이는 모든 화면**에서 나온다 (E2E-10 의 A 화면 6곳·알림 "미읽음 1"·기존 E2E-04 "project overview (member)"; §13.7 결함 기록). DEF-1 을 빼면 Phase 6 새 화면의 serious/critical 0. 단언은 그대로 둔다 (soft — 흐름은 끝까지 간다). 기록 (게이트 밖, moderate): 미리보기·댓글 삭제 대화상자의 `landmark-no-duplicate-banner`·`landmark-unique` (기존 Mantine 대화상자와 같음). 키보드: K-5 (B 의 답글 — "답글" 포커스 + Enter → 입력 → Tab → Enter, C 의 댓글 첨부 — 버튼 포커스 + Enter 로 파일 선택 창), 미리보기 대화상자 Esc 로 닫기 (K-6 일부).
+- **Phase 7 적용 (P7-T04, 2026-11-07 — `checkScreen`, 실행마다)**: SCR-04 대시보드 (빈 상태 · 지연·임박 데이터 · "내 담당만") · SCR-05 내 업무 (기본 · 완료·취소 포함) · SCR-08 개요 탭의 프로젝트 대시보드 (E2E-11 6검사, ko) + E2E-02 의 내 업무 (기본 · 완료·취소 포함)·대시보드 (ko·en 3검사씩) = **12검사 — serious/critical 0, 그 밖의 위반도 0** (전체 실행·preview 모두). 실행 전체로는 112검사 serious/critical 0 이고, 기록할 moderate 는 이전과 같은 것뿐 — Mantine 대화상자의 `landmark-no-duplicate-banner`·`landmark-unique` 31검사, 열린 메뉴·드롭다운의 `region` 4검사 (Phase 8 전수 점검 대상, 새 화면에는 없음). 색만이 아닌 표시 (FR-262·NFR-084) 는 E2E 가 직접 단언한다 — 지연·임박 타일과 마감일 칸마다 라벨 + 아이콘 1개, 라벨이 없으면 아이콘 0 (§5.4 E2E-11·E2E-02 구현 메모). 키보드 (K-6 일부): "내 담당만" 은 켤 때 클릭, 끌 때 포커스 + Space (주소·체크 상태·행이 함께 바뀐다); "완료·취소 포함" 은 클릭만 확인했다.
 - **Phase 8 점검**: 17개 화면 ko/en 점검표 (NFR-064), 360px 폭에서 긴 영어 문구가 겹치거나 넘치지 않음 (NFR-065), 뷰포트 스모크·터치 대상 (§3.4, NFR-101 ~ NFR-104), 200% 확대에서 핵심 흐름, 스크린 리더 스모크 (VoiceOver, 선택). 결과를 기록한다.
 
 ## 12. 성능 점검 (대표 데이터 규모 — NFR-121 ~ NFR-124)
@@ -1276,15 +1289,65 @@ cd apps/api && ./gradlew perfTest                                      # P6-T07 
 원본 통과 기준: 권한이 있는 데이터만 집계 · 완료와 취소 구분 · 집계 결과의 정확성 · 대표 데이터 규모에서 조회 성능 확인.
 
 ```bash
-cd apps/api && ./gradlew perfTest                                      # [미검증·P7] NFR-121 ~ NFR-123 기록 (2,000 초과 프로젝트 포함 — D-048 A-04, P-14) — CI 게이트 아님
+cd apps/web && npm run e2e                                             # 실행함 (P7-T04, 2026-11-07) — 30 테스트 (ko 23 + en 7) 통과, 아래 표
+cd apps/web && npm run e2e:preview                                     # 실행함 (P7-T04, `9e9b431` — 최종 `c1c98fe` 의 E2E-11 키보드 단계 추가 전) — 빌드 산출물로 30 통과 (연속 2회·preview 게이트 판정은 P7-T06 Queen)
+cd apps/web && npm run e2e:render                                      # 실행함 (P7-T04) — 실제 브라우저 대량 렌더 **기록** (게이트 아님 — §13.8.1)
+cd apps/api && ./gradlew perfTest                                      # P7-T03 이 실행·기록 (§12 "Phase 7 실행 결과", Queen 기록 `879505d`: main `9506fe2` perfTest 16 녹색) — 대시보드 4 오퍼레이션 NFR-122 는 P7-T03 2단계. P7-T04 는 perfTest 를 실행하지 않았다. CI 게이트 아님
 ```
 
 - TS-14, TS-07 (완결), TS-12 (완결 — 대시보드 제외).
 - **집계 정확성 오라클**: 시드 정의로부터 테스트가 직접 계산한 기대값 (같은 SQL 재사용 금지) 과 응답 수치 일치 — `TaskCounts` (`total`·`notStarted`·`inProgress`·`done`·`cancelled`·`overdue`·`dueSoon`·**`progress`** — 서버 값, 분모 0 이면 `null`), 상태별·담당자별 집계 (`getProjectDashboard`), 지연·임박 (사용자 시간대 경계 `today`·`today + dueSoonDays`·그 다음 날 — §3.2, 응답의 `today`·`dueSoonDays` 확인), 내 업무 기본 정렬 `dueDate,asc` (null 마지막), 지연 목록 `assigneeId` 필터.
 - N+1: 대시보드 오퍼레이션 (E-19). 성능 §12 — 활성 Task 2,000 초과 프로젝트 시나리오 포함 (D-048 A-04), 결과 기록.
 - 보안: M-39 ~ M-40, V-14.
-- 프런트: 진행률 **표시** (`tests/lib/progress.test.ts` — 서버 `progress` 를 정수 % 로 반올림, `null` 이면 "—", 화면이 다시 계산하지 않음 — TS-07).
-- E2E-11 (D-047), E2E-02 확장 ("내 업무").
+- 프런트: 진행률 **표시** (서버 `progress` 를 정수 % 로 반올림, `null` 이면 "—", 화면이 다시 계산하지 않음 — TS-07). 예정 파일 `tests/lib/progress.test.ts` 는 만들지 않고 기존 `format.test` + P7-T02 의 RTL 로 대신한다 (D-082). E2E 는 화면 값 = 시드로 계산한 값 (E2E-11 40 %·44 %·0 %·"—").
+- E2E-11 (D-047), E2E-02 확장 ("내 업무") — **구현됨** (P7-T04, §5.4 구현 메모). 환경·방식 메모는 §3.4 "Phase 7 반영".
+- **실행 결과 (P7-T04, 2026-11-07 — worktree, 기준 main `61e6575`, 로컬 Chromium 156 (Playwright Desktop Chrome 장치 — 1280×720), 5 워커, 재시도 0. 같은 시각 다른 worktree 에서 보안·성능 작업자의 Gradle·Testcontainers 작업이 돌았다)**:
+
+  | 실행 | 명령 | 결과 | teardown 증거 |
+  |---|---|---|---|
+  | 기준선 (05:59, 새 spec 을 쓰기 전 — `61e6575` 그대로) | `npm run e2e` (+ JSON 리포터) | 29: expected 29 · unexpected 0 · flaky 0 · skipped 0, 109.0 s — 로그인 뒤 `/` 가 실제 대시보드인데도 기존 spec 은 고칠 것 없이 통과 (고친 기존 단언 0). 부하 1분 평균 3.98 → 17.65 | `45 accounts in taskflow_e2e, 0 in taskflow` · `6 live rows … 6 files in the launch's store (0 in .staging)` · `due-date reminder runs …: 0` · `attachment store removed: … (6 files)` |
+  | 전체 #1 (11:31, `9e9b431`) | `npm run e2e` (+ JSON) | 30: expected 30 (ko 23 + en 7) · unexpected 0 · flaky 0 · skipped 0, 115.8 s. axe 112검사 serious/critical 0. 부하 3.97 → 23.56 | `48 accounts in taskflow_e2e, 0 in taskflow` · `6 live rows … 6 files (0 in .staging)` · reminder 0 · `store removed (6 files)` |
+  | preview (11:34, `9e9b431`) | `npm run e2e:preview` (+ JSON) | 30: expected 30 · unexpected 0 · flaky 0 · skipped 0, 60.7 s (빌드 산출물 4175 → 8091 → `taskflow_e2e`, 격리 확인 통과). axe 112검사 serious/critical 0. 부하 11.24 → 13.65 | `48 accounts in taskflow_e2e, 0 in taskflow` · 6 rows / 6 files · reminder 0 · `store removed (6 files)`. 개발 DB `taskflow` 의 e2e 계정 130 — 실행 전·후 같음 (최신 2026-10-25, D-072 의 잔재) |
+  | 렌더 기록 (11:36) | `npm run e2e:render` | 1 passed, 52.3 s — 수치는 §13.8.1 | `2 accounts in taskflow_e2e, 0 in taskflow` · `100 live rows … 100 files` · reminder 0 · `store removed (100 files)` · `the bulk seed is removed: database taskflow_e2e recreated empty` |
+  | **최종** (11:39, `c1c98fe` — 전체 #1 뒤 E2E-11 에 키보드 경로 추가) | `npm run e2e` (+ JSON) | 30: expected 30 (ko 23 + en 7) · **unexpected 0 · flaky 0 · skipped 0**, 143.9 s, 재시도 0. axe 112검사 serious/critical 0. 부하 6.28 → **26.28** (가장 긴 E2E-05 56.0 s — 기본 제한 60 s 에 가깝다, §13.8 미해결) | `48 accounts in taskflow_e2e, 0 in taskflow` · `6 live rows … 6 files (0 in .staging)` · reminder 0 · `store removed (6 files)` |
+
+  - **연속 2회는 이 작업에서 돌리지 않았다** (게이트에서 Queen — 카드). 단언 완화 0, 지운 단언 0, 기존 spec 수정은 E2E-02 뒤에 Phase 7 단계를 붙인 것뿐 (제목 끝에 "; a to-do due on today + 3 …" 를 더함 — Phase 5 확장 때와 같은 방식).
+  - 가드 깨뜨려 보기 7곳 — 모두 빨강 → 원복 (worktree — 이 작업만 쓰는 사본, 제품 파일은 건드리지 않고 **테스트의 기대값·도우미**를 일부러 틀리게; GB-1 ~ GB-6 은 `git checkout` 뒤 `shasum -c` 2파일 OK, GB-7 은 커밋 전 편집이라 줄을 되돌린 뒤 `git diff` 가 키보드 변경만인지 확인, `GUARD-BREAK` 표시 0):
+
+  | 일시 | 가드 (파일 — 무엇을 지키는가) | 부순 방법 | 실패한 테스트 | 실패 지점이 기대와 일치? | 원복 확인 |
+  |---|---|---|---|---|---|
+  | 11-07 11:28 | GB-1 `e2e-11` `countsOf` — 보관 Task 는 세지 않는다 (D-018) | 기대값 계산에서 보관 제외를 뺌 | E2E-11 | 예 — 대시보드 타일 `definition`: Expected 15·3·…·2 · Received 14·2·…·1 | sha1 일치 |
+  | 11:28 | GB-2 `e2e-11` `countsOf` — 늦은 완료·취소는 지연이 아니다 (AC-262) | 지연 판정에서 상태 분류 조건을 뺌 | E2E-11 | 예 — 지연 타일: Expected 3 · Received 1 | sha1 일치 |
+  | 11:29 | GB-3 `e2e-11` `expectNowhereOnScreen` — 문서 전체 검사가 실제로 잡는다 | 숨겨야 할 목록에 화면에 있는 P1 이름을 넣음 | E2E-11 | 예 — `"출시 준비 …" must not be anywhere on the dashboard` | sha1 일치 |
+  | 11:29 | GB-4 `e2e-11` "내 담당만" — `assigneeId` 로 내 것만 (AC-266) | 켠 뒤에도 C 의 행을 기대 | E2E-11 | 예 — 지연 표 rowheader: Expected 2 · Received 1 | sha1 일치 |
+  | 11:30 | GB-5 `e2e-11` 자정 가드 — 시드의 날 ≠ 서버 오늘이면 분명한 메시지로 멈춘다 | 가드에 `today − 1` 을 넘김 | E2E-11 | 예 — `before the dashboard: the server's today for this account is 2026-11-07, but the seed was made for 2026-11-06 — midnight passed …` | sha1 일치 |
+  | 11:30 | GB-6 `e2e-02` — `today + 3` 은 임박 (경계 포함, D-026a) | 마감일을 `today + 4` 로 | E2E-02 ko | 예 — 내 업무 마감일 칸: Expected "마감 임박" · Received "2026. 11. 11." | sha1 일치 |
+  | 11:38 | GB-7 `e2e-11` 키보드 경로 — 포커스 + Space 가 스위치를 끈다 (K-6) | Space 대신 Tab | E2E-11 | 예 — `toHaveURL`: Expected `/` · Received `/?overdueMine=true` | 줄 되돌림, `git diff` = 키보드 변경만 |
+
+  - **찾은 것 (제품 — 고치지 않고 보고)**:
+    - **F-1 (결함 후보 · 성능 · 기록)** — 2,000 카드 보드: 빌드 산출물에서도 보드 응답 뒤 1.28 s 를 브라우저가 쓰고 그중 한 긴 작업이 0.92 s (그동안 입력 불가), 카드 상태 메뉴 열기 255 ms (Event Timing 216 ms — INP 기준 "개선 필요" 200~500 ms), 스크롤 p95 33 ms (≈ 47 fps). Chromium 의 스크립트 시간 1,053 ms ≫ 레이아웃 143 ms·스타일 169 ms 라 React 렌더 비용이 지배한다 — D-068 의 추정 원인 (카드마다 Mantine `Menu`) 과 맞지만 이 기록만으로 원인을 확정하지는 않는다. 같은 실행에서 간트 (2,000 막대 — 가상화)·댓글 페이지는 응답 뒤 44 ms·226 ms, 스크롤 60 fps. M4 10코어·부하 ~11 기준이라 느린 기기에서는 몇 배일 수 있다. 소유: frontend (P5-T03 의 보드). 권고 후보: 메뉴를 처음 열 때 만들기 (D-068 남긴 위험) → 같은 명령으로 다시 재서 비교.
+    - **F-2 (요구사항 ↔ 구현 공백)** — AC-267 의 "화면(SCR-04)의 수를 누르면 해당 목록으로 이동": 내 담당 타일은 `dt`/`dd` 숫자일 뿐 링크·버튼이 아니다 (영역의 "내 업무 모두 보기" 링크 하나뿐). E2E-11 (AC-265) 의 실패는 아니고 P7-T02 카드 문구에도 없다 — 받아들일지 (AC 정정) 구현할지 Queen 판단.
+  - **위험 (기록)**: 기계 부하가 높을 때 가장 긴 흐름이 기본 제한 60 s 에 다가간다 — E2E-05 45.4 s (기준선) · 47.8 s (전체 #1) · 28.1 s (preview) · **56.0 s** (최종, 부하 26). E2E-11 은 `test.setTimeout(150_000)` 으로 32.1 · 14.5 · 40.0 s. 게이트의 연속 실행에서 E2E-05 가 시간 초과로 실패하면 재시도로 감추지 말고 부하·시각과 함께 결함으로 기록한다 (E2E-05 의 제한을 늘릴지는 Queen 판단 — 이 작업에서는 바꾸지 않았다).
+  - 미검증 (이 작업): SCR-04 의 "프로젝트 0" 빈 상태 (가입이 기본 프로젝트를 만들어 E2E 로는 닿지 않는다 — RTL), 폴링 120초·숨은 탭 멈춤 (RTL 가짜 타이머 — P7-T02), 대시보드의 오류·로딩 상태 (RTL), Firefox·WebKit (Phase 8), "완료·취소 포함" 스위치의 키보드 경로.
+
+#### 13.8.1 실제 브라우저 대량 렌더 기록 (P7-T04 — 게이트 아님, D-072·D-081)
+
+- **명령**: `cd apps/web && npm run e2e:render` (`e2e/render/run-render.ts` → preview 실행기: `npm run build` → E2E API (`taskflow_e2e` 재생성, 임시 첨부 저장소, 마감 작업 끔) → `vite preview` 4175 → Playwright (`e2e/render/playwright.render.config.ts` — Chromium 1, 워커 1, 재시도 0, 같은 globalSetup/globalTeardown 격리 확인) → 서버 종료 → 8091 이 비면 `taskflow_e2e` 를 런처의 가드된 재생성으로 비움). 기본 `npm run e2e` 는 이 파일을 모으지 않는다 (`*.render.ts`). 개발 서버로 재려면 `E2E_BASE_URL=http://localhost:5174 E2E_STACK=e2e npx playwright test -c e2e/render/playwright.render.config.ts` (E2E 런처·개발 서버를 먼저 띄움 — 개발 빌드라 느리다, 비교용).
+- **시드 (API, 새 계정 하나 — DI-9)**: 프로젝트 하나에 활성 Task **2,000** (보드·타임라인 응답 상한 — D-048 A-04), 기본 상태 4개에 500씩, 전부 일정 있음 — 100 줄 × 20 단계, 각 Task 가 같은 줄의 앞 Task 를 기다린다 (**의존성 1,900**, 충돌 0 — 후행 시작 = 선행 시작 + 8일 > 선행 마감 + 5일); 다른 프로젝트의 Task 하나에 **꽉 찬 댓글 페이지** — 최상위 댓글 20 (한 페이지 `COMMENTS_PAGE_SIZE`) × 답글 5 + 댓글마다 PNG 5 (320×240) = 첨부 100 (Task 상한 — D-048 A-23), 전부 미리보기 가능. 측정 전에 API 로 확인: 보드 `truncated=false`·열마다 500, 타임라인 Task 2,000·의존성 1,900·경고 0, 댓글 20, 첨부 100. 시드 시간 (같은 실행): Task 14.6 s · 의존성 19.4 s · 댓글·파일 2.3 s.
+- **측정 방법** (페이지 안 `performance.now()` = 이동 시작부터의 ms, `addInitScript` 로 PerformanceObserver 를 먼저 건다):
+  - **불러오기**: 주 API 응답의 `responseEnd` (Resource Timing) → 화면이 시드 전부를 담은 첫 애니메이션 프레임 (보드: `li[data-task-id]` 2,000 개 · 간트: 화살표 `path` 1,900 개 + 첫 행의 막대 · 댓글: `article` 120 개 + "미리보기: …" 버튼 200 개) → 그다음 프레임 (그 프레임의 레이아웃·페인트가 끝난 뒤 — "painted"). 그 사이의 긴 작업 (Long Tasks API), Chromium 카운터 (CDP `Performance.getMetrics` 의 Script·Layout·RecalcStyle·Task 시간 — 이동 직전 → painted 의 차이), 요소 수, 강제 GC 뒤 JS 힙 (CDP — `performance.memory` 는 값이 뭉개져 쓰지 않음).
+  - **스크롤**: 스크롤 상자 (보드·댓글은 문서, 간트는 `.tf-gantt-scroller`) 를 애니메이션 프레임마다 일정 거리 (400 px · 간트 360 px = 10행) 씩 맨 위에서 맨 아래까지 옮기며 프레임 간격을 잰다 (60 Hz = 16.7 ms). 간트는 맨 위에서 마지막 행으로 한 번에 건너뛴 뒤 그 행의 막대가 그려질 때까지도.
+  - **상호작용**: 실제 클릭 (Playwright 마우스) 의 `pointerdown.timeStamp` → 결과가 화면에 있는 프레임의 다음 프레임 + 그 누름의 Event Timing 최대 길이 (입력 지연 + 처리 + 다음 페인트, 16 ms 이상만 기록). 보드: 첫 카드의 "상태 변경" 메뉴 · 간트: "주" 척도 (화살표 전부 다시 그림) · 댓글: 첫 이미지의 미리보기 대화상자 (`img` 디코드 완료).
+- **결과 (빌드 산출물 — 2026-11-07 11:36:24 ~ 11:37:14 KST)**. 기계: Apple M4 (10코어)·메모리 16 GB·macOS (Darwin 27.2.0)·Chromium 156.0.8078.4 headless·뷰포트 1280×720·Node 24.16.0. 부하 (1분 평균): 시작 8.8 → 끝 11.3 (다른 worktree 의 Gradle·Testcontainers 작업과 겹침 — 숫자는 참고값):
+
+  | 시나리오 | 주 API 응답 끝 (크기) | 화면 완성 painted | 응답 뒤 브라우저 시간 | 긴 작업 (개수 · 합 · 최대) | Script · Layout · Style (ms) | 요소 · 힙 | 스크롤 (프레임 · 평균 · p95 · 최대 · 50 ms 초과) | 상호작용 (화면까지 · Event Timing) |
+  |---|---|---|---|---|---|---|---|---|
+  | 보드 2,000 카드 | 277 ms (1.73 MB) | 1,553 ms | **1,276 ms** | 2 · 1,235 · **921** ms | 1,053 · 143 · 169 | 63,106 · 155 MB | 209 · 21.2 · **33.4** · 33.5 ms · 0 | 상태 메뉴 열기 **255 ms** · 216 ms |
+  | 간트 2,000 막대 + 화살표 1,900 | 257 ms (2.08 MB) | 301 ms | 44 ms | 0 | 79 · 6 · 16 | 2,583 · 9.9 MB | 199 · 16.7 · 16.8 · 16.8 ms · 0 · 마지막 행으로 점프 49.5 ms | "주" 척도 30 ms · 16 ms 미만 |
+  | 댓글 페이지 (댓글 20 · 답글 100 · 미리보기 200) | 194 ms (126 KB — 댓글·첨부 두 응답) | 419 ms | 226 ms | 2 · 162 · 89 ms | 253 · 17 · 30 | 7,364 · 29 MB | 74 · 16.7 · 16.7 · 16.8 ms · 0 | 미리보기 열기 80 ms · 56 ms |
+
+  - 개발 서버 (개발 빌드 — React 개발 모드) 로 잰 시험 두 번 (11:23·11:26, 부하 5~11, 참고): 보드 painted 3,705·4,598 ms (응답 뒤 3,025·3,975 ms, 긴 작업 최대 2,608·2,848 ms, 메뉴 열기 332·912 ms), 간트 552·1,315 ms (응답 뒤 105·119 ms), 댓글 599·988 ms — 개발 빌드는 빌드 산출물보다 1.4~4배 느리고 (보드 2.4·3배) 부하에 따라 크게 흔들린다. 판정은 빌드 산출물 수치로 한다.
+  - 해석: 간트는 가상화 덕에 2,000 막대·1,900 화살표에서도 응답 뒤 50 ms 안에 그리고 60 fps 로 스크롤한다 (ADR-009 의 "대량 렌더" 위험은 이 규모에서 나타나지 않음). 댓글 페이지도 문제없다. **보드만 결함 후보** (§13.8 F-1). 게이트가 아니므로 Phase 7 판정에는 넣지 않는다 (D-081 — 수정 라운드 또는 Phase 8).
 
 ### 13.9 Phase 8 — 안정화·배포 준비
 
@@ -1599,3 +1662,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-11-01 | **P5-T05 — Phase 5 E2E**: E2E-07 (ko·en)·E2E-08 (ko, 브라우저 `Asia/Seoul` + `America/Los_Angeles`)·E2E-09 (ko) 신규, E2E-02 Phase 5 확장 (리스트 완료 필터·주소 유지), 누적 회귀 — §5.4 구현 메모 4개, §3.4 "Phase 5 반영" 메모 (preview 실행기 `npm run e2e:preview`·`E2E_STACK=e2e` 격리 확인, 드래그·키보드 헬퍼, 날짜 입력 Tab 정지, `locator.evaluate` 문자열 함정, 서버 `today` 기준 날짜, 보내기 전에 막는 거부의 단언 방식), 모드 표의 preview 행 (4175, 검증됨), §11 Phase 5 axe 적용 (새 화면 25검사 serious/critical 0, moderate 기록), §6.9 Phase 5 보안 클래스를 실제 이름으로 (`Phase5AccessMatrixSecurityTest` 외 4 — D-069), §13.6 명령의 `[미검증·P5]` 정리 (E2E·preview 검증됨, perfTest 는 P5-T07 몫으로 남김)·실행 결과 표. 실행: `npm run e2e` 연속 2회 각 25 통과·preview 25 통과 (재시도 0, teardown 0 in taskflow), 가드 7곳 빨강 확인 | qa-engineer |
 | 2026-11-01 | **P5-T07 — 성능 태그 분리·`perfTest`·NFR-123 기록**: `build.gradle` — 테스트 태스크 공통 설정을 `tasks.withType(Test).configureEach` 로 옮기고 `test` 는 `excludeTags 'performance'`, 새 `perfTest` (`Test`, `includeTags 'performance'`, 기록 위치 시스템 속성, 매번 실행) — §3.1·§12·§15.1 P-14·§15.2 G-04 "적용됨". 성능 패키지 `com.taskflow.performance` (기반 `PerformanceTestBase` — RANDOM_PORT, 실제 로그인 `HttpBrowser`, SQL 시드 `PerformanceSeed`, 기록 `PerformanceReport`·`LoadAverage`·`PerformanceEnvironment`) + `BoardTimelinePerformanceTest` (NFR-123 판정 1 + 기록 4) + `DependencyAddPerformanceTest` (의존성 추가·문턱 모의 3) — §4.1·§16.4. §12 에 구현 방식·Phase 5 실행 결과 (환경·표·의존성·문턱 모의·권고·위험) 를, §13.6 에 명령 "검증됨"·판정 결과를 적음. 실행: `./gradlew clean build` 1,471 테스트 (변화 없음), `./gradlew perfTest` 연속 2회 + 최종 코드 확인 1회 각 8 통과 (판정 p95 board 28.7 / 33.2 / 34.4 · timeline 46.2 / 47.7 / 48.0 ms), 가드 1곳 (판정 기준 1 ms) 빨강 → 원복 | qa-engineer |
 | 2026-11-02 | **P6-T05 — Phase 6 E2E**: E2E-10 신규 (ko — 세 사람·키보드 답글 K-5·마크업 텍스트·수정됨·PNG 미리보기 (프록시 경유 헤더)·한글 PDF 다운로드 바이트 일치·`.html`/`.svg` 415 안내·열람자 자기 댓글 첨부·API 강제 403·삭제 자리표시·활동 이력에 본문 없음), E2E-12 Phase 6 단계 (ko·en — 첨부 주소 직접 열기 404·없는 ID 와 같은 본문·PDF preview 도 404·로그아웃 401), 필수 13 밖 SCR-16 알림 흐름 (`e2e-notifications.spec.ts`). E2E 런처: 실행마다 임시 첨부 저장소 (`TASKFLOW_STORAGE_DIR`, 멈출 때 삭제 — D-076)·마감 알림 작업 끔 (D-074) 강제, teardown 이 행 ≤ 파일·작업 미실행을 확인 (§3.4 Phase 6 메모), `e2e-isolation.spec.ts` 저장소 삭제 가드. §5.2 TS-10·TS-11·TS-14, §6.9 의 Phase 6 클래스를 실제 이름으로 (`collaboration.CommentAccessIntegrationTest` — D-077, `attachment.*` — D-076, `notification.*`, `task.TaskActivityListIntegrationTest`), §4.2 E2E 파일 목록, U-06·Q-19 의 "`U+202E` (Cf) 는 지우지 않는다" 를 계약·D-050 대로 "서식 문자도 지운다" 로 정정 (D-076), §11 Phase 6 axe, §13.7 명령·실행 결과·DEF-20261102-01·가드 7곳. 실행: 기준선 24/25 (E2E-04 DEF-1), `npm run e2e` 2회 (as-is·최종) 각 28 중 25 통과·3 실패 = 전부 DEF-1 (flaky·skipped 0), teardown 0 in taskflow·첨부 7 행 = 7 파일·저장소 삭제. 연속 2회·preview 는 DEF-1 수정 뒤 게이트로 미룸 (Queen 지시) | qa-engineer |
+| 2026-11-07 | **P7-T04 — Phase 7 E2E**: E2E-11 신규 (ko — 서버 `today` 를 한 번 읽어 시드·기대값·자정 가드, 빈 대시보드와 착지 요청 5개 (모두 200), 내 담당 타일 = API = 시드 (보관·완료·취소·비접근 제외), 지연·임박 표의 라벨 + 아이콘·지연 일수·순서, "내 담당만" (주소·`assigneeId`·새로고침·키보드로 끄기), 비접근·보관 프로젝트의 이름·제목이 문서 어디에도 없음, SCR-05 기본·완료/취소 포함, SCR-08 개요 탭 = `getProjectDashboard` = 시드), E2E-02 Phase 7 확장 (ko·en — `today + 3` 할 일이 내 업무·대시보드 마감 임박에), axe Phase 7 12검사 (§11), 누적 회귀 30 (기존 29 는 고칠 것 없이 통과 — 단언 완화 0), preview 1회, 실제 브라우저 대량 렌더 기록 `npm run e2e:render` (§13.8.1 — 보드 결함 후보 F-1), AC-267 공백 F-2, 가드 7곳. §3.4 "Phase 7 반영"·§4.2·§5.3·§5.4 구현 메모 2개·§11·§13.8 (+ §13.8.1) | qa-engineer |
