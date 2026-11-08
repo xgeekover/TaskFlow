@@ -4,6 +4,9 @@
 # 기본값 없는 ${...} 를 추가하면 ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION 에도 추가한다 — 테스트가 강제한다.
 
 spring:
+  main:
+    # 시작 배너(여러 줄 평문)를 stdout 에 찍지 않는다 — 운영 stdout 은 이벤트마다 JSON 한 줄뿐이다(logback-spring.xml, P8-T05).
+    banner-mode: "off"
   datasource:
     # 연결 옵션은 application.yml 과 같다(시간대 D-007a, 격리 수준 D-042, LOCAL INFILE 끔 D-078 P6-S-03) + 운영만 검증된 TLS(P8-T04).
     # TLS 옵션 이름·값은 MariaDB Connector/J 3.5.11 jar 에서 확인했다(Configuration·SslMode·DefaultTlsSocketPlugin):
