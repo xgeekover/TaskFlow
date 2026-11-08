@@ -30,7 +30,12 @@ public class WebFilterConfiguration {
         return registration;
     }
 
-    /** 원래 요청에서 한 번(ERROR·ASYNC 디스패치는 같은 쿼리를 이미 통과했다). */
+    /**
+     * REQUEST 디스패치에서 한 번 — 그 요청의 뒤따르는 ERROR·ASYNC 디스패치는 같은 쿼리로 이 필터를 이미 통과했다. 예외: 컨테이너가 경로를
+     * 앱보다 먼저 거부해 {@code shared.infrastructure.config.RejectedPathErrorPageValve} 가 앱의 오류 페이지로 보낸 요청은 ERROR 디스패치만
+     * 타고 REQUEST 디스패치 필터를 한 번도 지나지 않는다 — 이 필터의 쿼리 판정도 받지 않는다. 오류 페이지는 파라미터를 읽지 않으므로
+     * 해석할 수 없는 쿼리가 붙어도 같은 400 {@code MALFORMED_REQUEST} problem 이다({@code ContainerPathRejectionHttpSecurityTest}).
+     */
     @Bean
     public FilterRegistrationBean<QueryDecodingFilter> queryDecodingFilter(
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver handlerExceptionResolver) {
