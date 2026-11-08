@@ -962,3 +962,125 @@ worktree 안에서 실행기가 파일의 원래 바이트를 저장한 뒤 최�
 
 실행: 작업자 clean build 2,128(새 150), 가드 13곳 빨강(필터 등록·컨테이너 해석 강제·판정기·보안 헤더·로그 값·안전망·빈 UUID·편집기·날짜 파서·필수 구별·FormContentFilter·`+` 허용·필터 순서). **Queen 재실행 main clean build 2,138·210 묶음 녹색**, Queen 가드(필터 무력화) → 4 빨강. 이로써 Phase 7 의 CRITICAL·HIGH 0, MEDIUM 0(P7-S-01 조치), LOW 미조치 1(P7-S-04 — Phase 8).
 
+
+---
+
+# Phase 8 (P8-T20) — 1단계: 미룬 항목 판정 (반증형)
+
+> 작성: security-reviewer (P8-T20 1단계 — 팩토리 task `T-20261108-103657-f179`) · 2026-11-08 · 기준 커밋 `32e923e`(main) · worktree `JARVIS-Dev-Factory/runtime/worktrees/taskflow/T-20261108-103657-f179`(브랜치 `jf/T-20261108-103657-f179`) · 방식: 반증 — `.claude/skills/taskflow-security-review`.
+> 범위: Phase 3~7 이 Phase 8 로 미룬 항목 + D-095·D-096 이 넘긴 입력. 2단계(Phase 8 변경의 반증 검토 — T01~T07·T14~T16 병합 뒤)는 따로 쓴다. 로그 주입 판정은 P8-T05·2단계 몫.
+> 운영 코드는 고치지 않았다 — 가드 깨뜨려 보기의 임시 변경은 실행기(스크래치 `p8/t20-guards/guard_break.py`)가 원래 바이트로 되돌렸고(회차마다 sha1 일치), 끝에 `git status` 는 새 테스트 파일뿐이었다. 작업자 두 명이 이어서 했다 — 1번째가 HIGH(P8-S-01)를 찾아 중단 규칙대로 멈췄고, Queen 결정(수정 카드 **P8-FIX-B3**, 회귀 테스트도 그 카드 소유) 뒤 2번째가 나머지를 했다. 앞 절의 수용된 위험(S-02·S-03·D-063·D-069 관찰)은 다시 보고하지 않는다.
+
+## P8-1. 기준선
+
+| 항목 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'`(`32e923e`, 11:19~11:21 KST) | 36 클래스 · **692 테스트, 실패·오류·건너뜀 0**(1m 15s) |
+| 결함 ID ↔ 회귀 테스트(grep) | S-01~03, P3-S-01·02, P4-S-01·02, P5-S-01~05, P6-S-01~06, P7-S-01~05 모두 테스트 이름·Javadoc 에 ID 가 있다. 각 Phase 의 가드 기록은 다시 돌리지 않았다(그 Phase 의 기록 그대로) |
+| 의존성 파일 | `32e923e` 대비 `apps/api/build.gradle`·`apps/web/package.json`·`package-lock.json` 변경 0 |
+
+## P8-2. 항목별 판정
+
+| # | 항목 (출처) | 판정 | 근거 (테스트·측정) | 권고 |
+|---|---|---|---|---|
+| 1 | JSON 요청 본문 크기 상한 (Phase 3 남은 위험) | **P8-S-01 · HIGH · CONFIRMED** | P8-3 — 비로그인 OOM(측정) | **P8-FIX-B3**(Queen) |
+| 2 | 응답 시간 존재 오라클 (P3-S-02 · D-059 · D-063 — "조인 1회로 합칠지") | **CONFIRMED(구조) · LOW · D-059 수용 유지** | `Phase8DeferredItemsSecurityTest#p3s02…` — 경로에 프로젝트가 없는 읽기의 "있지만 읽을 수 없는" ID 는 없는 ID 보다 문장이 많다: `/tasks/{id}`·`/comments`·`/attachments`·`/activities` 1 → 2, `/attachments/{id}/preview` 1 → 3(앞부분은 같은 문장). 대조 `/projects/{id}` 1 = 1. 시간은 재지 않았다 — 더 붙는 것은 PK 조회 1~2개(P7 가설 7 의 600쌍 측정에서 같은 문장 수는 구별되지 않았다) | 합치지 않는다(T21 범위 아님) — 경로 5종의 접근 판정을 모듈마다 다시 짜야 하고(회귀 위험), 얻는 정보는 UUIDv7 ID 를 이미 아는 공격자에게 "존재 여부"뿐. 원격·부하 상태의 통계 측정은 UNVERIFIED |
+| 3 | JSON 중복 키 (P6-9.4 #2) | **P8-S-03 · LOW · CONFIRMED** | P8-3 | P8-T21 ③ 채택 |
+| 4 | `Cross-Origin-Resource-Policy` (P6-3 관찰 9) | **P8-S-04 · LOW · CONFIRMED** | P8-3 | P8-T21 ② 채택 |
+| 5 | 이미지 디코드 폭탄 (U-11) | 서버 **NOT-A-DEFECT** / 브라우저 **UNVERIFIED** | main 에 `javax.imageio`·`java.awt`·`BufferedImage` 0(grep) — 서버는 바이트로 형식만 판별하고 디코드하지 않는다. 미리보기 `<img>` 의 브라우저 디코드는 E2E 없이 보지 않았다. 고정 테스트(ArchUnit)는 쓰지 않았다 | 브라우저 쪽은 E2E 슬롯이 있을 때(P8-T15) |
+| 6 | slowloris · 스레드 고갈 (P6-8 — 앞단 없이 미측정) | API 단독 **P8-S-02 · LOW · CONFIRMED(동작)** / 배포(nginx 뒤) 악용은 **PLAUSIBLE → 낮음** | P8-3. nginx(설정 읽기): `proxy_request_buffering` 기본 on(본문을 다 받은 뒤 API 로), `client_header_timeout`·`client_body_timeout` 기본 60 s, `limit_conn`·`limit_req` 없음, `worker_connections 1024`(`nginx.conf:22`, `worker_processes auto`) — 느린 연결은 nginx 의 연결 칸(이벤트 기반)을 쓰고 API 스레드는 쥐지 못한다. nginx 연결 고갈은 재지 않았다(UNVERIFIED) | nginx 카드(T25·T15 — C-8): 머리·본문 시간 제한 10~15 s, IP 당 `limit_conn`. API 포트를 앞단 밖에 노출하지 않음(2단계 compose 점검) |
+| 7 | D-095 — 방화벽·ERROR 디스패치 400 에 보안 헤더 없음 | **P8-S-05 · LOW · CONFIRMED** | P8-3 | Queen(P8-T07 의 헤더 기준 결정을 바꾸는 일) |
+| 8 | D-095 — 방화벽 거부가 세션 `LAST_ACCESS_TIME` 을 갱신 | **NOT-A-DEFECT** | `Phase8HttpEdgeSecurityTest#d095AFirewallRejectionTouchesTheSession…` — 쿠키 실은 `//` 거부 400 이 마지막 접근 시각을 바꾼다(측정 …510921 → …510958, 받아들인 요청 뒤 …510989). 받아들여진 요청과 같다 — 쿠키 주인, 또는 `SameSite=Lax` 가 쿠키를 싣는 최상위 이동(교차 사이트 링크)만 보낼 수 있고, 그 링크를 `/api/v1/auth/me` 로 걸어도 같은 일(유휴 만료 연장)이 된다. 쿠키 없는 거부는 세션을 만들지 않고 세션 쿠키를 내리지 않는다 | 없음(컨테이너 거부는 이미 쿠키를 지운다 — P8-T07) |
+| 9 | D-095 — nginx 가 인증 전 21 MiB 본문을 버퍼링 | **P8-S-01 에 흡수** | `nginx.conf:122` `client_max_body_size 21m` 이 `/api/` 전체(업로드용 하나뿐) — P8-S-01 은 16 MiB 로 재현 | P8-FIX-B3 ③ |
+| 10 | D-095 — nginx 자체 오류(502·413·`%00`·`%ZZ`)는 HTML | **P8-S-06 · LOW · CONFIRMED(실측)** | P8-3 | nginx 카드(T25·T15) |
+| 11 | Connector/J `VERIFY_FULL` 의 redirect (D-096) | **NOT-A-DEFECT**(바이트코드) | mariadb-java-client 3.5.11 `StandardClient.redirect`(javap): `permitRedirect` 가 없으면 `redirectByDefault()` = `sslMode == VERIFY_FULL` 또는 (허용 + SSL) → 켜짐. 새 설정 = `context.getConf().toBuilder()` + `addresses`(호스트·포트) + `user`/`password`(있을 때만) — **TLS 옵션(`sslMode`·`serverSslCert`·`fallbackToSystemTrustStore`)은 그대로 상속**, 새 호스트도 같은 CA·호스트 이름 검증. redirect 값은 이미 검증된 TLS 연결의 OK 패킷으로만 온다. 남는 것: 진짜(또는 같은 CA 가 서명한) 서버가 자격 증명을 다른 인증 호스트로 보내게 할 수 있음 | 선택적 다층 방어 `permitRedirect=false`(P8-FIX-B2·D-097 과 함께 — `application-prod.yml`, C-8) |
+| 12 | `Accept-Language` 엔진 밸브의 비동기 재디스패치 (D-096) | **NOT-A-DEFECT**(바이트코드) | tomcat-embed-core 11.0.27 `CoyoteAdapter.asyncDispatch` 가 `Engine.getPipeline().getFirst().invoke` 를 부른다(javap) → 엔진 밸브가 다시 돈다. main 에 비동기 엔드포인트 없음(`StreamingResponseBody`·`DeferredResult`·`Callable<`·`SseEmitter`·`startAsync`·`WebAsyncTask` grep 0) | 없음 |
+| 13 | 다중 인스턴스 가정 (S-03 · D-053) | **릴리스 한계**(결함 아님 — 설계 범위) | 인스턴스마다 따로인 상태: 레이트 리밋 인메모리(D-031·D-053 — 한도 N배, 재기동 시 초기화, 키 축출 S-03), 마감 알림 스케줄(인스턴스마다 돈다 — dedupe 로 중복 알림은 없고 비용 N배, P6-8), 첨부 로컬 파일 저장소(`taskflow.storage.dir` — 같은 볼륨 공유 필요, ADR-008). 세션(Spring Session JDBC)·CSRF(쿠키)는 공유돼 문제없다 | 릴리스 문서 문구(제안): "TaskFlow 는 API 인스턴스 1개를 전제로 한다. 2개 이상이면 레이트 리밋이 인스턴스마다 따로 세어져 한도가 인스턴스 수만큼 늘고 재기동하면 초기화되며, 첨부 저장소는 모든 인스턴스가 같은 볼륨을 써야 하고, 마감 알림 작업이 인스턴스마다 돈다(중복 알림은 막지만 비용이 는다)." |
+| 14 | `users.findById` 가 `password_hash` 를 읽음 (Phase 3 관찰 — P8-T21 ④) | **NOT-A-DEFECT** | `JdbcUserRepository.java:25-26`(`COLUMNS` 에 `password_hash`)·`:64-65`(`findById`). 호출자: `UserQueryService.java:32`(요약 — 해시를 버린다)·`:61`, `UserSettingsService:38·51`, `PasswordResetService:113`·`PasswordChangeService:68`(해시가 필요). `User.toString` 이 해시를 가리고(`User.java:42-44`) 응답은 DTO — 해시가 응답·로그로 나가는 경로를 찾지 못했다(코드 읽기). 남는 것은 BCrypt 해시가 힙에 더 자주 있다는 것뿐 | T21 에서 하지 않음(P8-8) |
+| 15 | 의존성 (OSV 재조회 · `npm audit`) | **결함 없음** | P8-7 — OSV 87 좌표 0건(대조 4건), `npm audit --omit=dev` 0 | — |
+
+## P8-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차·증거 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P8-S-01 | **HIGH** | **CONFIRMED**(측정) | `apps/api/src/main/java/com/taskflow/shared/presentation/web/JsonInputConfiguration.java:78-84`(본문 상한·`StreamReadConstraints` 설정 없음 — jackson-core 3.1.7 기본 `DEFAULT_MAX_STRING_LEN = 100000000`·`DEFAULT_MAX_DOC_LEN = -1`·`DEFAULT_MAX_TOKEN_COUNT = -1`, javap). 서버 차원 본문 상한 없음(Tomcat `maxPostSize` 는 폼만 — 254자 상한은 Bean Validation 이 문자열을 다 만든 뒤 판정). `deploy/docker/web/nginx.conf:122`(`client_max_body_size 21m` — `/api/` 전체). `apps/api/Dockerfile:61`(`-XX:+ExitOnOutOfMemoryError`) | **회귀 테스트: P8-FIX-B3**(Queen 결정 — 이 카드는 두지 않는다). 측정 원본: 스크래치 `p8/t20-probes/ScratchP8T20BodyProbeTest.java`·`probe-body-oom.log`(커밋 안 함) | ① MockMvc: 비로그인(공개 `/auth/csrf` 토큰만) `POST /api/v1/auth/login` 본문의 8 MiB 이메일 — **본문 8,388,664 B → 요청 스레드 할당 160,009,736 B(19.1배)**, 400 `VALIDATION_FAILED`(email 길이·형식), 413 아님. ② 실제 Tomcat(RANDOM_PORT, 테스트 JVM 힙 512 MiB, load 3.0~3.6): 16 MiB 이메일 로그인 K개 동시 — K = 1·2·4·6 은 400(힙 정점 합 331·578·579·610 MiB), **K = 8 → `java.lang.OutOfMemoryError: Java heap space`**(요청 스레드 — 응답 500 × 2·연결 실패 1·400 × 5, ERROR 스택). 같은 IP 약 3초 21요청에 429 없음(검증 400 이 레이트 리밋보다 먼저). 영향: 비로그인 공격자가 nginx 21m 안쪽 본문 몇 개로 힙을 고갈시킨다 → 운영 JVM 종료(`ExitOnOutOfMemoryError`) → 단일 인스턴스(D-053) API 전체 중단(재시작 정책까지). 힙이 크면 필요한 동시 요청 수만 는다(운영 메모리 한도는 P8-T15 미정). 로그인 사용자(가입 자유)는 모든 JSON 엔드포인트. 19배 할당의 구성은 분해하지 않았다(UNVERIFIED) | ① `JsonInputConfiguration` 에서 JsonFactory `StreamReadConstraints`(`maxDocumentLength` 예 1 MiB, `maxStringLength` = 계약 최대 문자열 × 4 바이트 여유) ② multipart 밖 요청 본문 상한 필터(`Content-Length` 초과 → 413 `PAYLOAD_TOO_LARGE`, chunked 는 세는 스트림) ③ nginx `/api/` 기본 `client_max_body_size 1m` + 업로드 두 경로만 21m(C-8 nginx 묶음). 회귀: 413·작은 할당 + 동시 요청 프로브 | **P8-FIX-B3**(Queen) |
+| P8-S-02 | LOW | **CONFIRMED**(API 단독 동작) / 배포 악용 PLAUSIBLE(낮음 — nginx 가 본문을 버퍼링) | `apps/api/src/main/resources/application.yml:88-91`(`server.tomcat` 은 `max-part-header-size` 뿐 — 커넥터 기본값) | `Phase8HttpEdgeSecurityTest#slowlorisConnectorLimitsAreTheContainerDefaults`·`#slowlorisASlowBodyHoldsARequestThreadWhileSlowHeadersDoNot`(현재 동작) | 커넥터 실측: `Http11NioProtocol`, `connectionTimeout` 60000·`keepAliveTimeout` 60000·`maxThreads` 200·`maxConnections` 8192·`acceptCount` 100, 플랫폼 스레드 풀. 머리를 끝내지 않은 연결 3개 → 활성 요청 스레드 0(NIO 폴러가 기다린다), 공개 CSRF 토큰으로 로그인 머리를 끝내고 본문 몇 바이트만 보낸 연결 3개 → 1.5 s 뒤에도 활성 3(풀 10/200). 본문 읽기의 시간 제한은 바이트마다 다시 세는 60 s — 바이트를 60 s 안에 하나씩 흘리면 스레드를 계속 쥔다. API 포트에 직접 닿으면 연결 200개로 API 전체가 멈춘다는 뜻 | nginx: `client_body_timeout`·`client_header_timeout` 10~15 s, IP 당 `limit_conn`, 요청 본문 버퍼링 유지(끄지 않는다). API 포트 비노출. 필요하면 API `server.tomcat.connection-timeout` 을 줄인다(C-8 yml) | devops(nginx — T25·T15) |
+| P8-S-03 | LOW | **CONFIRMED** | `JsonInputConfiguration.java:78-84`(`STRICT_DUPLICATE_DETECTION` 꺼짐 — Jackson 기본) | `Phase8DeferredItemsSecurityTest#p8s03DuplicateJsonKeysAreAcceptedAndTheLastValueWins`(현재 동작) | `{"title":"p8t20-first","title":"p8t20-second"}` → 201, `title` = second. 앞단 nginx 는 JSON 을 해석하지 않아 해석기 차이로 판정을 우회할 중간 계층은 지금 없다(감사·WAF 를 앞에 두면 생긴다) | `StreamReadFeature.STRICT_DUPLICATE_DETECTION` 켬 → 400(D-063 엄격 JSON 계열). FIX-PROBE F1: p8s03 과 기존 `Phase6CommentInputSecurityTest#observationDuplicateJsonKeysTakeTheLastValue`(P6-9.4 #2 관찰 고정) **둘만** 빨강 → T21 이 둘을 함께 뒤집는다. 400 의 `code` 는 확인하지 않았다(계약 README 와 맞출 것) | backend — P8-T21 |
+| P8-S-04 | LOW | **CONFIRMED** | `apps/api/src/main/java/com/taskflow/identity/infrastructure/security/SecurityConfiguration.java:60-88`(`headers` 설정 없음 — Spring Security 기본에 CORP 없음) | `#p8s04CrossOriginResourcePolicyIsAbsentOnApiAndAttachmentResponses`(현재 동작) | `/auth/me`·첨부 미리보기·다운로드에 CORP 없음, `nosniff` 있음(대조). 교차 사이트 하위 요청에는 `SameSite=Lax` 쿠키가 실리지 않아 401 — 지금은 방어된다. 같은 사이트(형제 서브도메인) 대비 강화 | `crossOriginResourcePolicy(SAME_ORIGIN)` — SPA 와 API 가 같은 출처(nginx). FIX-PROBE F2: p8s04 만 빨강 | backend — P8-T21 |
+| P8-S-05 | LOW | **CONFIRMED** | Spring Security 7.1.2 `FilterChainProxy` 의 방화벽 거부(`StrictHttpFirewall` → 기본 거부 처리기 `sendError(400)`)가 `HeaderWriterFilter` 보다 앞이고, 그 ERROR 디스패치(`ProblemErrorController`)의 응답에도 헤더가 붙지 않는다(실측). 컨테이너 거부도 같은 헤더 집합(P8-T07 결정 — `ContainerPathRejectionHttpSecurityTest`) | `Phase8HttpEdgeSecurityTest#d095FirewallRejectionsCarryNoneOfTheSecurityHeadersOtherApiResponsesHave`(현재 동작) | 비로그인·로그인 `GET /api/v1//auth/me` → 400 `MALFORMED_REQUEST`(`application/problem+json`) — `Cache-Control`·`Pragma`·`Expires`·`X-Content-Type-Options`·`X-Frame-Options`·`X-XSS-Protection` **6종 모두 없음**. 대조: 같은 클라이언트의 401·404 problem 은 6종 다 있다. 영향 낮음: 본문이 problem+json 이라 브라우저가 HTML 로 렌더하지 않고, 400 은 휴리스틱 캐시 대상 상태가 아니며, 반사되는 `instance` 는 JSON 문자열이다 | 거부 처리기(`RequestRejectedHandler` 빈) 또는 ERROR 디스패치 응답이 보통 응답과 같은 헤더를 쓰게 — P8-T07 의 "헤더 기준 = 방화벽 응답" 결정을 바꾸므로 Queen 결정, `ContainerPathRejectionHttpSecurityTest`·`MalformedQueryHttpSecurityTest` 의 헤더 대조와 이 재현이 함께 바뀐다 | Queen · backend(shared) |
+| P8-S-06 | LOW | **CONFIRMED**(실측) | `deploy/docker/web/nginx.conf:103`(`location /api/` — `error_page` 없음, `static-headers.conf` 를 넣지 않음) | 측정(스크래치 — CI 고정 없음): 로컬 이미지 `taskflow-web:main-dc49e8d`(`nginx.conf`·`static-headers.conf` md5 = `32e923e` 의 파일), 127.0.0.1:18089, 사용자 정의 네트워크, 끝나고 컨테이너·네트워크 제거 | `/api/v1/auth/me`(API 없음) → 502, `…/me%00` → 400, `…/auth/%ZZ` → 400, 22 MiB `POST /api/v1/auth/login` → 413 — 모두 nginx 고정 HTML(`Content-Type: text/html`, 150~176 B), **보안 헤더 없음**, 입력 반사 없음, `Server: nginx`(버전 없음 — `server_tokens off`). 대조: `/`·`/actuator`(404) 는 static-headers 3종이 붙는다. 영향: SPA 의 API 클라이언트가 problem+json 이 아닌 오류를 받는다(프런트 처리 UNVERIFIED), 고정 HTML 이라 XSS 표면 없음 | `/api/` 에 `error_page 400 413 502 503 504 = @api_problem` + 고정 problem+json(`default_type application/problem+json`, `code` 는 계약 enum 안 — 502~504 코드는 Queen 확인) + 보안 헤더 `always`. P8-FIX-B3 ③ 과 같은 파일(C-8) | devops(nginx — T25·T15) |
+
+CRITICAL 0 · **HIGH 1(P8-S-01 → P8-FIX-B3, 중단 규칙대로 즉시 보고함)** · MEDIUM 0 · LOW 5(P8-S-02~06). 재현 테스트는 모두 **현재 동작을 단언한 녹색**이다(고치는 카드가 뒤집는다). P8-S-01 의 회귀 테스트는 P8-FIX-B3 가 가진다.
+
+## P8-4. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. 기존 클래스·`SecurityWorld`·`RealHttpBrowser` 는 수정하지 않았다.
+
+| 클래스 | 내용 | 수 | 결과 |
+|---|---|---|---|
+| `Phase8DeferredItemsSecurityTest`(MockMvc) | P3-S-02 문장 구조(5경로 + 대조) · P8-S-03 중복 키 · P8-S-04 CORP | 3 | 3 통과 |
+| `Phase8HttpEdgeSecurityTest`(실제 Tomcat — 기존 실제 HTTP 컨텍스트 공유) | P8-S-02 커넥터 한도 · 느린 본문 ↔ 느린 머리 · P8-S-05 방화벽 400 헤더(대조 401·404) · D-095 `LAST_ACCESS_TIME`(NOT-A-DEFECT 고정 — 세션 생성 없음 포함) | 4 | 4 통과 |
+
+## P8-5. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+worktree 안에서 실행기가 파일의 원래 바이트를 저장 → 최소 변경(표식 `GUARD-BREAK Gn` / `FIX-PROBE Fn`) → 대상 테스트만 실행 → JUnit XML 기록 → 원래 바이트로 되돌림(회차마다 sha1 비교 — 모두 일치). 재현 테스트(현재 동작 단언)의 "가드"는 단언이 바뀐 동작을 잡는가이다 — FIX-PROBE 는 권고 수정안을 임시로 넣어 본 것이다. 결과 원본: 스크래치 `p8/t20-guards/guard-results.jsonl`.
+
+| # | 대상 (파일 — 무엇을 보는가) | 부순 방법 | 빨강이 된 테스트 | 기대? |
+|---|---|---|---|---|
+| G1 | `project/application/ProjectAccessService.access` — P3-S-02 대조군(경로에 프로젝트가 있으면 같은 SQL) | 행은 있는데 읽을 수 없으면 같은 조회 한 번 더 | `p3s02…` 1(대조군 "같은 SQL" — 실재 ID 2문장 ≠ 1) | 예 |
+| G2 | P3-S-02 본 단언(테스트 사본 — 임시 수정 뒤 원복) | 실재 ID 대신 무작위 ID(고친 상태 흉내 — 같은 문장) | `p3s02…` 1(5경로 모두 "1 > 1" 실패) | 예 |
+| F1 | **FIX-PROBE** P8-S-03 — `JsonInputConfiguration` | `.enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)` | `security.*` 699 중 2: `p8s03…`(201 → 400)·`Phase6CommentInputSecurityTest#observationDuplicateJsonKeysTakeTheLastValue`(201 → 400) | 예 — 나머지 697 녹색 |
+| F2 | **FIX-PROBE** P8-S-04 — `SecurityConfiguration` | `headers.crossOriginResourcePolicy(SAME_ORIGIN)` | `security.*` 699 중 1: `p8s04…`(3 응답 모두 `same-origin`) | 예 — 나머지 698 녹색 |
+| G5 | `SecurityConfiguration` — 보통 응답의 `nosniff`(두 클래스의 대조군) | `contentTypeOptions(disable)` | `p8s04…`(대조 nosniff) · `d095FirewallRejections…`(대조 401·404 의 `X-Content-Type-Options`) | 예 — 헤더를 읽는 방식이 맞다 |
+| G6 | D-095 `LAST_ACCESS_TIME` 단언(테스트 사본) | 거부 요청을 쿠키 없는 클라이언트로 | `d095AFirewallRejectionTouchesTheSession…`(전 = 후) | 예 |
+| G7 | `application.yml` — 커넥터 시간 제한 | `server.tomcat.connection-timeout: 300ms` | `slowlorisConnectorLimits…`(60000 → 300) · `slowlorisASlowBody…`(본문 흘림 활성 3 → 0 — 300 ms 읽기 시간 제한이 스레드를 놓는다). 대기 보강 뒤 다시 돌려 같은 결과 | 예 |
+
+P8-S-01 은 이 카드에 테스트가 없어 가드도 없다(P8-FIX-B3 몫 — 1번째 작업자의 현재 동작 재현 `p8s01…` 은 Queen 지시로 지웠다).
+
+## P8-6. 실행 결과
+
+| 명령 | 결과 |
+|---|---|
+| `./gradlew test --tests 'com.taskflow.security.*'`(시작 기준) | 692 tests, 0 failures(36 클래스, 1m 15s) |
+| `./gradlew test --tests '…Phase8HttpEdgeSecurityTest' --tests '…Phase8DeferredItemsSecurityTest'` | 4 + 3 통과, 실패·건너뜀 0(JUnit XML) |
+| 가드 7회 + G7 재실행(P8-5) | 모두 기대한 단언에서 빨강, sha1 일치, 끝에 `git status` = 새 파일 2개뿐 |
+| `cd apps/api && ./gradlew clean build`(최종) | **BUILD SUCCESSFUL in 6m 20s**(13:06~13:12 KST, 시작 load 5.6 — 다른 카드의 빌드와 동시), exit 0 — **2,177 tests, 0 failures, 0 errors, 0 skipped**(219 스위트 — `com.taskflow.security.*` 38 클래스 699 = 기준 692 + 새 7). ArchUnit·계약 드리프트·마이그레이션 포함, 의도된 빨강 없음 |
+| `cd apps/web && npm audit --omit=dev` | found 0 vulnerabilities, exit 0(npm 11.17.0, 2026-11-08 12:47 KST) |
+| OSV `querybatch`(`runtimeClasspath` 87 좌표 + 대조 1) | 87개 0건, 대조 `mariadb-java-client` 3.5.10 → 4건 |
+| nginx 실측(P8-S-06) | 502·400 × 2·413 = nginx HTML·보안 헤더 없음, 대조 `/`·`/actuator` 는 3종 |
+
+## P8-7. 의존성
+
+- 백엔드(Java): `./gradlew dependencies --configuration runtimeClasspath`(exit 0)의 해석된 좌표 **87개**를 OSV 공개 API(`https://api.osv.dev/v1/querybatch`)에 2026-11-08 12:46:55 KST 한 번 보냈다. **보낸 것은 `{"package":{"ecosystem":"Maven","name":"<group>:<artifact>"},"version":"<version>"}` 88개뿐**(87 + 도구 확인용 대조 `org.mariadb.jdbc:mariadb-java-client` 3.5.10) — 요청 본문 9,664 B, 스크래치 `p8/t20-deps/osv-request.json`·`osv-response.json`. 결과 **0건**(Spring Boot 4.1.2·Framework 7.0.10·Security 7.1.2·Session JDBC 4.1.1·Tomcat 11.0.27·Jackson 3.1.7·Flyway 12.4.0·Logback 1.5.38·HikariCP 7.0.2·MariaDB Connector/J 3.5.11 등), 대조는 GHSA-4jq2-8v3c-97w8·GHSA-fhx5-2xqw-2cgm·GHSA-grfq-r75j-rw9x·GHSA-h599-m3w5-9m7x 4건(P6-S-03 — 도구가 동작함). `testRuntimeClasspath` 는 이번에 보내지 않았다(P7 은 157 패키지 0건).
+- 프런트: `cd apps/web && npm audit --omit=dev` — **found 0 vulnerabilities**(exit 0, 두 번 실행 12:47:07·12:47:17). 보낸 것은 npm 이 하는 요청(운영 의존성 트리의 패키지 이름·버전을 npm 레지스트리 감사 API 로) 그것뿐. 개발 의존성을 포함한 전체 `npm audit`(D-063 의 moderate)은 이번 범위 밖이라 돌리지 않았다(P7: moderate 7 — `minimatch` 권고 1, 의존성 파일 변경 0 이라 같을 것으로 보지만 UNVERIFIED).
+- 한계: OSV 에 없는 권고, 도달 가능성 분석, Gradle 플러그인·빌드 도구 클래스패스는 보지 않았다(UNVERIFIED).
+
+## P8-8. P8-T21 범위 판정
+
+| T21 항목 | 판정 | 이유 |
+|---|---|---|
+| ① JSON 요청 본문 크기 상한 | **T21 에서 뺀다 → P8-FIX-B3** | HIGH(P8-S-01) — Queen 이 수정 카드로 앞당겼다(nginx ③ 포함 여부는 그 카드가 정한다) |
+| ② `Cross-Origin-Resource-Policy: same-origin` | **채택** | 헤더 하나, SPA 와 API 가 같은 출처(프런트는 상대 경로 `/api/v1` 만 — CLAUDE.md §4), F2 에서 다른 보안 테스트 영향 0. 회귀: `p8s04…` 를 `same-origin` 으로 뒤집는다. `SecurityConfiguration.java` 는 T06 과 같은 묶음(C-8) |
+| ③ Jackson 중복 키 엄격 | **채택** | D-063 엄격 JSON 원칙과 같은 계열, F1 에서 영향은 의도한 두 테스트뿐(`p8s03…`·`Phase6CommentInputSecurityTest#observationDuplicateJsonKeysTakeTheLastValue` — 둘 다 뒤집는다). 400 의 `code` 를 계약 README 와 맞춘다(확인 안 함) |
+| ④ `users.findById` 의 `password_hash` | **채택하지 않음** | NOT-A-DEFECT(P8-2 #14) — 해시가 응답·로그로 나가는 경로가 없고 해시가 필요한 호출자가 있어, 조회를 나눠 얻는 것이 작다. 사용자 조회 경로를 다시 짜는 다른 변경이 생기면 그때 함께 |
+
+T21 에 넣지 않은 새 강화 후보: P8-S-05(방화벽 400 헤더 — Queen 결정), P8-S-02·P8-S-06(nginx 카드).
+
+## P8-9. 검증하지 못한 범위·남은 위험
+
+- **P8-S-01**: 19배 할당의 구성 분해, 운영 힙 크기에서 필요한 동시 요청 수(P8-T15 메모리 한도 미정), 다른 JSON 엔드포인트별 배율 — UNVERIFIED. 동시 OOM 프로브는 다시 돌리지 않았다(기계 부하 — Queen 지시).
+- **nginx 연결 고갈**(`worker_connections 1024` × 워커, 시간 제한 60 s)형 slowloris — 재지 않았다(P8-T15 풀스택·T25).
+- **브라우저 이미지 디코드 폭탄**, 프런트가 nginx HTML 오류(P8-S-06)를 어떻게 보여 주는지 — E2E 없음.
+- **P3-S-02 의 원격·부하 상태 통계 측정** — 하지 않았다(문장 차이 PK 조회 1~2개).
+- **다중 인스턴스** — 릴리스 한계 문구만 제안(P8-2 #13), 다중 인스턴스 실행은 범위 밖.
+- 전체 `npm audit`(개발 의존성)·`testRuntimeClasspath` OSV — 이번에 하지 않았다.
+- Phase 2~7 가드 기록의 재실행 — 하지 않았다(기준선은 회귀 녹색 + ID 대조).
+- 로그 주입·민감 정보 — P8-T05·2단계.
+
+### 다른 카드·2단계로 넘길 것
+1. **P8-FIX-B3**(Queen) — P8-S-01: Jackson 제약 + 본문 상한 필터(413) + nginx `/api/` 기본 1m(업로드만 21m). 회귀 테스트와 동시 요청 프로브는 그 카드 소유.
+2. **P8-T21** — ② CORP, ③ 중복 키(두 테스트 뒤집기). ④ 는 하지 않는다.
+3. **Queen** — P8-S-05(방화벽·ERROR 400 에 보안 헤더를 붙일지 — P8-T07 결정 변경).
+4. **nginx 카드(T25·T15 — C-8)** — P8-S-02(머리·본문 시간 제한, `limit_conn`), P8-S-06(`/api/` problem+json 오류 페이지 + 보안 헤더), P8-FIX-B3 ③ 과 같은 파일.
+5. **릴리스 문서** — 다중 인스턴스 한계 문구(S-03·D-053).
+6. **2단계** — compose 의 API 포트 비노출(P8-S-02 의 전제), Connector/J `permitRedirect=false`(선택 — P8-FIX-B2·D-097).
