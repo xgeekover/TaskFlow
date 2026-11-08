@@ -1,5 +1,5 @@
 # =============================================================================
-# TaskFlow — 로컬 개발용 의존 서비스 (MariaDB · Mailpit)
+# TaskFlow — 로컬 개발용 의존 서비스 (MariaDB · Mailpit) + 선택 프로필 fullstack (api · web · 풀스택 전용 DB)
 #
 #   docker compose up -d     # 기동. 첫 기동은 DB 초기화 때문에 수십 초 걸린다
 #   docker compose ps        # 상태. mariadb 가 (healthy) 가 되면 사용 가능
@@ -11,7 +11,21 @@
 #   .env 가 없으면 아래 ${VAR:-기본값} 의 개발 기본값으로 뜬다. 이 기본값은 공개된 로컬 전용 값이다.
 # - 포트는 127.0.0.1 에만 연다. 공개된 개발 비밀번호로 열린 DB 와 인증 없는 Mailpit UI
 #   (비밀번호 재설정 링크가 보인다)를 같은 네트워크의 다른 기기에 노출하지 않기 위해서다.
-# - api·web 컨테이너는 Phase 8 에서 추가한다.
+#
+# 풀스택 프로필 (P8-T15 — 설명·검증 기록은 docs/development/testing-strategy.md §3.4 "compose 풀스택")
+#   위의 기본 명령은 프로필을 켜지 않으므로 지금처럼 mariadb·mailpit 만 다룬다(개발 흐름 불변).
+#   docker compose --profile fullstack up -d --wait --build   # 이미지 빌드 → TLS 준비 → 전용 DB → api → web(http://localhost:8088)
+#   docker compose --profile fullstack rm --stop --force web api fullstack-db fullstack-db-tls   # 풀스택만 내린다
+#   ⚠ 풀스택을 내릴 때 `docker compose down` 을 쓰지 않는다 — 개발 mariadb·mailpit 컨테이너까지 지운다.
+#   - 컨테이너 이미지(P8-T14 의 apps/api·apps/web Dockerfile)로 web(nginx) → api(prod 프로필) → 전용 MariaDB 를 띄운다.
+#     메일은 위의 mailpit 을 같이 쓴다(E2E 가 http://localhost:8025 에서 읽는다).
+#   - DB 는 개발 DB(taskflow, 볼륨 taskflow-mariadb-data)·E2E DB(taskflow_e2e — 개발 서버 안)와 서버째 분리한
+#     fullstack-db(데이터베이스 taskflow_fullstack, 볼륨 taskflow-fullstack-mariadb-data). 빈 볼륨이면 첫 기동이 신규 설치다(NFR-184).
+#   - api 는 운영과 같은 조건으로만 뜬다: DB 연결 TLS verify-full(이 기계에서 만든 CA — deploy/docker/fullstack/db-tls-init.sh),
+#     TASKFLOW_TRUSTED_PROXIES = nginx 의 /32(D-099), api 포트는 호스트에 게시하지 않는다. 레이트 리밋은 운영 기본값(D-047).
+#     E2E 처럼 한도를 올려야 하는 실행은 덧붙이는 파일 deploy/docker/fullstack/compose.e2e.yml 로만 바꾼다(그 실행에서만).
+#   - 이미지 태그는 TASKFLOW_IMAGE_TAG(기본 local — taskflow-api:local·taskflow-web:local).
+#   - 이 프로필의 비밀번호는 로컬 검증 전용 공개 값이다. 운영 배포 정의가 아니다(운영 값·절차는 P8-T17).
 # =============================================================================
 
 name: taskflow
@@ -76,8 +90,187 @@ services:
       - "127.0.0.1:8025:8025"
     logging: *default-logging
 
+  # ---------------------------------------------------------------------------
+  # 여기부터 프로필 fullstack 전용 (P8-T15). 위의 두 서비스 정의는 바꾸지 않는다 — 바뀌면 기본 `docker compose up` 이
+  # 개발 컨테이너를 다시 만든다.
+  # ---------------------------------------------------------------------------
+
+  fullstack-db-tls:
+    # 한 번 실행하고 끝나는 준비 작업: 이 기계에서 만든 일회용 CA 로 fullstack-db 의 서버 인증서를 서명해 두 볼륨에 둔다
+    # (CA 개인 키는 남기지 않는다). 이미 쓸 만한 인증서가 있으면 그대로 둔다 — 스크립트 머리 주석.
+    # DB 와 같은 이미지(openssl 포함)라 따로 받을 이미지가 없다. 네트워크 없음.
+    profiles: [fullstack]
+    image: mariadb:12.3
+    network_mode: none
+    entrypoint: ["sh", "/opt/taskflow/db-tls-init.sh"]
+    environment:
+      # 인증서 SAN = api 가 접속하는 호스트 이름(api 의 TASKFLOW_DB_HOST 와 같아야 verify-full 이 통과한다)
+      TLS_SERVER_HOST: fullstack-db
+      # mariadb 이미지의 mysql 사용자(uid/gid 999) — 서버 키(0600)를 읽는다
+      TLS_SERVER_UID: "999"
+      TLS_SERVER_GID: "999"
+      TLS_DAYS: "825"
+    volumes:
+      - type: bind
+        source: ./deploy/docker/fullstack/db-tls-init.sh
+        target: /opt/taskflow/db-tls-init.sh
+        read_only: true
+        bind:
+          create_host_path: false
+      - taskflow-fullstack-db-tls:/tls/server
+      - taskflow-fullstack-db-ca:/tls/ca
+    logging: *default-logging
+
+  fullstack-db:
+    # 풀스택 전용 MariaDB — 개발 DB(위 mariadb 의 taskflow)·E2E DB(taskflow_e2e)와 서버·볼륨째 분리. 호스트 포트를 열지 않는다
+    # (조회는 `docker compose exec fullstack-db …`). 서버 설정 정본 taskflow.cnf(D-035·D-007·D-042)를 개발 DB 와 똑같이 마운트하고,
+    # TLS 는 이 서비스의 명령행 옵션으로만 더한다(정본 파일은 바꾸지 않는다 — 개발 DB 도 그 파일을 읽는다).
+    profiles: [fullstack]
+    image: mariadb:12.3
+    restart: unless-stopped
+    command:
+      # D-096: verify-full 이 통과하는 인증서 — fullstack-db-tls 가 이 기계의 CA 로 서명한 것(SAN DNS:fullstack-db)
+      - --ssl-cert=/run/taskflow-tls/server-cert.pem
+      - --ssl-key=/run/taskflow-tls/server-key.pem
+      # TCP 평문 연결을 받지 않는다(운영과 같이 TLS 만) — 이미지의 healthcheck.sh 는 소켓으로 붙으므로 영향 없다.
+      - --require-secure-transport=ON
+    environment:
+      # ⚠ 아래 값은 데이터 볼륨이 비어 있을 때(첫 초기화) 한 번만 적용된다. 로컬 검증 전용 공개 값이다(.env 로 바꾸지 않는다 —
+      #   개발 DB 의 TASKFLOW_DB_* 와 섞이지 않게 고정).
+      MARIADB_DATABASE: &fullstack-db-name taskflow_fullstack
+      MARIADB_USER: &fullstack-db-user taskflow_fullstack
+      MARIADB_PASSWORD: &fullstack-db-password taskflow-fullstack-local-password
+      MARIADB_ROOT_PASSWORD: taskflow-fullstack-local-root
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes:
+      - taskflow-fullstack-mariadb-data:/var/lib/mysql
+      - ./deploy/docker/mariadb/conf.d:/etc/mysql/conf.d:ro
+      - taskflow-fullstack-db-tls:/run/taskflow-tls:ro
+    networks:
+      - fullstack-db
+    depends_on:
+      fullstack-db-tls:
+        condition: service_completed_successfully
+    healthcheck:
+      # 위 mariadb 와 같다(초기화가 끝나기 전에는 healthy 가 되지 않는다).
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 60s
+      start_interval: 2s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  api:
+    # P8-T14 api 이미지(기본 SPRING_PROFILES_ACTIVE=prod). prod 는 ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION 이 하나라도
+    # 없거나 비면 기동을 거부한다 — 아래 environment 가 그 13개 전부다. 서비스 이름은 api 여야 한다(nginx.conf 가 http://api:8090 을
+    # Docker DNS 로 찾는다). 포트를 호스트에 게시하지 않는다(D-099 — 게시 포트로 온 연결은 서브넷 안 게이트웨이 주소로 보인다).
+    profiles: [fullstack]
+    image: taskflow-api:${TASKFLOW_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      TASKFLOW_DB_HOST: fullstack-db
+      TASKFLOW_DB_PORT: "3306"
+      TASKFLOW_DB_NAME: *fullstack-db-name
+      TASKFLOW_DB_USERNAME: *fullstack-db-user
+      TASKFLOW_DB_PASSWORD: *fullstack-db-password
+      # 운영 값(D-096): 서버 인증서가 아래 CA 로 서명됐는지 + 이름이 TASKFLOW_DB_HOST 인지 둘 다 본다. 아니면 기동하지 않는다.
+      TASKFLOW_DB_SSL_MODE: verify-full
+      TASKFLOW_DB_SSL_CA: /run/taskflow-db-ca/ca.pem
+      # 메일은 기본 서비스 mailpit(같은 compose 의 default 네트워크). 컨테이너 안 포트는 늘 1025 —
+      # TASKFLOW_MAIL_PORT(.env)는 호스트에 여는 포트라 여기에 쓰지 않는다.
+      TASKFLOW_MAIL_HOST: mailpit
+      TASKFLOW_MAIL_PORT: "1025"
+      TASKFLOW_MAIL_FROM: no-reply@taskflow.local
+      # 재설정 메일 링크의 기준 = 사용자가 접속하는 web(nginx) 주소(D-003 8088)
+      TASKFLOW_APP_BASE_URL: http://localhost:8088
+      TASKFLOW_STORAGE_DIR: /var/lib/taskflow/attachments
+      # 신뢰 프록시 = web(nginx) 의 고정 주소 하나(D-099 — 서브넷이 아니라 /32: 서브넷에는 게이트웨이가 들어 있다).
+      # 아래 networks.fullstack-edge 의 web ipv4_address 와 같은 값이어야 한다.
+      TASKFLOW_TRUSTED_PROXIES: 172.30.0.10/32
+    volumes:
+      # 첨부 저장소(이미지가 10001 소유 0750 으로 만든 경로 — 새 볼륨은 그 소유·권한을 물려받는다)
+      - taskflow-fullstack-attachments:/var/lib/taskflow/attachments
+      # CA 인증서만 든 볼륨(공개 정보 — 서버 키 볼륨은 api 에 마운트하지 않는다)
+      - taskflow-fullstack-db-ca:/run/taskflow-db-ca:ro
+    # 쓰기는 /tmp(multipart 임시 파일·Tomcat 작업 디렉터리)와 첨부 볼륨뿐(apps/api/Dockerfile) — 나머지는 읽기 전용.
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # JVM 힙 상한 = 이 한도의 75 %(이미지의 MaxRAMPercentage) — 16 GB 개발 기계에서 다른 스택과 함께 돌린다.
+    mem_limit: 1536m
+    networks:
+      fullstack-edge: {}
+      fullstack-db: {}
+      # mailpit 이 있는 기본 네트워크. (mailpit 정의를 바꾸지 않으려고 api 가 그쪽에 붙는다)
+      default: {}
+    depends_on:
+      fullstack-db:
+        condition: service_healthy
+    stop_grace_period: 40s
+    logging: *default-logging
+
+  web:
+    # P8-T14 web 이미지(비루트 nginx — deploy/docker/web/nginx.conf). SPA 를 주고 /api/ 를 api:8090 으로 넘긴다.
+    # 사용자가 닿는 유일한 포트: 127.0.0.1:8088(D-003·D-037).
+    profiles: [fullstack]
+    image: taskflow-web:${TASKFLOW_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8088:8080"
+    read_only: true
+    tmpfs:
+      # pid·업로드 본문(최대 21m)·프록시 임시 파일(nginx.conf 의 *_temp_path)
+      - /tmp:mode=1777,size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      fullstack-edge:
+        # api 의 TASKFLOW_TRUSTED_PROXIES 와 같은 값. 동적 할당 대역(ip_range) 밖이라 다른 컨테이너가 먼저 가져갈 수 없다.
+        ipv4_address: 172.30.0.10
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *default-logging
+
+networks:
+  # 프로필 fullstack 전용 — 기본 `docker compose up` 은 만들지 않는다.
+  fullstack-edge:
+    # web(nginx) ↔ api. 서브넷과 nginx 주소를 고정해 신뢰 프록시를 /32 하나로 둔다(D-099). 동적 주소는 .128/25 에서만 나간다.
+    # 게이트웨이를 적어 둔다 — 없으면 Docker 가 ip_range 의 첫 주소(.128)를 게이트웨이로 잡는다(2026-11-08 실측). Docker Desktop 에서는
+    # 호스트에서 8088 로 온 연결이 모두 이 게이트웨이 주소로 nginx 에 닿는다(testing-strategy §3.4 풀스택 소절의 알려진 한계).
+    # 172.30.0.0/24: 이 기계의 Docker 네트워크(172.17~172.20/16)·호스트 경로와 겹치지 않음(2026-11-08 확인). 겹치면 바꾸고
+    # api 의 TASKFLOW_TRUSTED_PROXIES·web 의 ipv4_address 를 함께 바꾼다.
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
+          gateway: 172.30.0.1
+  fullstack-db:
+    # api ↔ fullstack-db. 바깥으로 나가는 경로가 없는 내부 네트워크.
+    internal: true
+
 volumes:
   taskflow-mariadb-data:
     # 이름을 고정한다(프로젝트명 접두사 taskflow_ 가 붙지 않게). 백업·복구 절차(Phase 8)가
     # 디렉터리·프로젝트 이름과 무관하게 같은 볼륨을 가리키게 하기 위해서다.
     name: taskflow-mariadb-data
+  # 이하 프로필 fullstack 전용 — 지워도 되는 것(개발 볼륨 taskflow-mariadb-data 와 다르다). 이름을 고정해 위와 같은 규칙으로 찾는다.
+  taskflow-fullstack-mariadb-data:
+    name: taskflow-fullstack-mariadb-data
+  taskflow-fullstack-attachments:
+    name: taskflow-fullstack-attachments
+  # TLS: 서버 인증서·키(fullstack-db 전용) / CA 인증서(api 전용). 파일은 Docker 볼륨에만 있다 — 저장소에 생기지 않는다.
+  taskflow-fullstack-db-tls:
+    name: taskflow-fullstack-db-tls
+  taskflow-fullstack-db-ca:
+    name: taskflow-fullstack-db-ca

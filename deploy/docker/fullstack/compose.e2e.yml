@@ -1,0 +1,27 @@
+# =============================================================================
+# 풀스택 E2E 실행 설정 (P8-T15) — docker-compose.yml 에 덧붙여 그 실행에서만 쓴다. 혼자서는 쓰지 않는다.
+#
+#   docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build
+#   cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e
+#   docker compose --profile fullstack up -d --wait      # (계속 쓸 거면) 이 파일 없이 다시 올려 운영 기본값으로 되돌린다
+#
+# 왜 필요한가: 풀스택의 api 는 운영 기본 레이트 리밋(D-047 — register-ip 10회/1시간, login-ip 20회/10분 …)으로 뜬다. E2E 한 번은
+# 한 기계에서 수십 명을 가입·로그인시키고, Docker Desktop 에서는 호스트의 모든 연결이 nginx 에 같은 게이트웨이 주소로 닿아 IP 버킷이
+# 하나다(testing-strategy §3.4 풀스택 소절의 알려진 한계) → 이 파일 없이 돌리면 429 RATE_LIMITED 로 실패한다(운영 한도가 켜져 있다는 증거).
+# 값은 E2E 런처(apps/web/e2e/support/start-api.ts)가 E2E API 에 주는 것과 같다 — 둘을 함께 바꾼다:
+#   - 레이트 리밋: 끄지 않고 한도만 올린다(리미터는 요청 경로에 남는다). 키 = taskflow.rate-limit.<키>.limit 의 완화 바인딩.
+#   - 마감 알림 작업 끔(D-074): 켜 두면 기동 1분 뒤부터 실행 중간에 TASK_DUE_SOON·TASK_OVERDUE 알림이 생겨 헤더 배지 수가 바뀐다.
+# 이 파일은 api 의 environment 에 더하기만 한다. compose 는 -f 로 준 파일의 설정 해시가 달라지므로 api 컨테이너를 다시 만든다(카운터도 비워진다).
+# =============================================================================
+
+services:
+  api:
+    environment:
+      TASKFLOW_RATELIMIT_LOGINIP_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_LOGINACCOUNT_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_REGISTERIP_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_RESETIP_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_RESETACCOUNT_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_PASSWORDCHANGEACCOUNT_LIMIT: "100000"
+      TASKFLOW_RATELIMIT_MEMBERADDACTOR_LIMIT: "100000"
+      TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED: "false"
