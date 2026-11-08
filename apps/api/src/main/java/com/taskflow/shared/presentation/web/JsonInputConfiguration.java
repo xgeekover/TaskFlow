@@ -7,10 +7,12 @@ import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
+import org.springframework.boot.jackson.autoconfigure.JsonFactoryBuilderCustomizer;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.core.JsonParser;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.BeanProperty;
@@ -69,9 +71,53 @@ import tools.jackson.databind.type.LogicalType;
  * 무관하게 문자열 값과 객체 키). UUID·날짜처럼 형식이 정해진 문자열은 그 형식 검사가 이미 {@code INVALID_FORMAT} 으로 거부한다. 짝이 맞는
  * 서로게이트(이모지 등 보조 평면 문자)는 그대로 받는다. 같은 JsonMapper 로 읽는 저장된 JSON(사용자 정의 필드 설정)은 앱이 쓴 값이라
  * 짝 없는 서로게이트가 있을 수 없다(DB 가 담지 못한다).
+ *
+ * <p><b>읽기 상한</b>(P8-FIX-B3, P8-S-01 HIGH): Jackson 3.1.7 기본값은 문서 길이·토큰 수 무제한, 문자열 1억 자라 비로그인 요청 하나가
+ * 본문 전체를 문자열로 만든 뒤에야 Bean Validation 이 길이를 거부했다(8 MiB 본문 → 요청 스레드 160 MB 할당, 16 MiB × 8 동시 →
+ * {@code OutOfMemoryError} — P8-T20 실측). JSON 팩토리의 {@link StreamReadConstraints}({@link #requestBodyReadLimitsCustomizer})가
+ * 상한에서 읽기를 멈추고, 그 {@code StreamConstraintsException}(Databind 예외가 아니다)은 {@code RequestErrors} 의 기본 분기로 계약의 400
+ * {@code MALFORMED_REQUEST} 가 된다(로그는 DEBUG 에 예외 이름만). 값은 계약에서 도출한다 — 계약이 받는 가장 큰 요청이 여유 있게 지나간다:
+ * <ul>
+ *   <li>문서 {@value #MAX_DOCUMENT_BYTES} B(2 MiB): 가장 큰 JSON 문서는 Task 생성·수정 — 제목 200 + 설명 20,000 + TEXT 사용자 정의
+ *       필드 값 50개(프로젝트당 활성 필드 최대 50 — D-021a) × 5,000 = 270,200 코드 포인트(길이는 코드 포인트로 센다). UTF-8 최악
+ *       4 B/코드 포인트 → 1,080,800 B + 봉투(필드 ID·참여자 50명 등 약 8 KB) ≈ 1.09 MB. 비ASCII 를 6바이트 유니코드 이스케이프로 보내는
+ *       클라이언트의 BMP 글자 최악도 약 1.63 MB 라 2 MiB 안이다. 전환 규칙 1,000개(가장 큰 배열)는 약 95 KB.</li>
+ *   <li>문자열 {@value #MAX_STRING_CHARS} 자(UTF-16): 가장 긴 문자열은 설명 20,000 코드 포인트 = 최대 40,000 자(보조 평면 문자는
+ *       2자). 그 위 ~ 상한까지는 지금처럼 필드의 {@code TOO_LONG}, 상한을 넘으면 읽지 않는다.</li>
+ *   <li>중첩 깊이 {@value #MAX_NESTING_DEPTH}: 가장 깊은 요청은 4단(Task → {@code customFieldValues} → 항목 → {@code MULTI_SELECT}
+ *       값 배열). Jackson 기본 500.</li>
+ *   <li>토큰 {@value #MAX_TOKENS} 개: 가장 많은 요청은 전환 규칙 1,000개 ≈ 6,008 토큰(Task 의 MULTI_SELECT 50 × 50 ≈ 3,100). JSON 트리로
+ *       받는 값(사용자 정의 필드 값)에 작은 값을 2 MiB 까지 채워 노드를 수십만 개 만드는 것을 막는다.</li>
+ * </ul>
+ * 숫자 길이(1,000자)·속성 이름(50,000자)은 Jackson 기본값 그대로다. 이 빈은 순서가 없어 Boot 의 표준 팩토리 customizer(순서 0 —
+ * {@code spring.jackson.factory.constraints.read.*})보다 뒤에 적용되고 읽기 제약 전체를 정한다({@code application.yml} 은 그 속성을
+ * 쓰지 않는다). 같은 JsonMapper 로 읽는 저장된 JSON(사용자 정의 필드 설정·활동 이력)은 앱이 쓴 작은 값이다.
  */
 @Configuration(proxyBeanMethods = false)
 public class JsonInputConfiguration {
+
+    /** 요청 본문 JSON 문서의 최대 바이트(2 MiB) — 근거는 클래스 설명. */
+    static final long MAX_DOCUMENT_BYTES = 2L * 1024 * 1024;
+    /** 문자열 값 하나의 최대 문자 수(UTF-16, 64 Ki) — 근거는 클래스 설명. */
+    static final int MAX_STRING_CHARS = 64 * 1024;
+    /** 최대 중첩 깊이(최상위 객체 = 1) — 근거는 클래스 설명. */
+    static final int MAX_NESTING_DEPTH = 32;
+    /** 문서 하나의 최대 토큰 수(속성 이름 포함) — 근거는 클래스 설명. */
+    static final long MAX_TOKENS = 100_000;
+
+    /**
+     * Boot 가 자동 구성된 JsonMapper(Spring MVC 의 JSON 변환기가 쓰는 것)의 {@code JsonFactory} 를 만들 때 읽기 상한을 건다
+     * (P8-FIX-B3).
+     */
+    @Bean
+    public JsonFactoryBuilderCustomizer requestBodyReadLimitsCustomizer() {
+        return builder -> builder.streamReadConstraints(StreamReadConstraints.builder()
+                .maxDocumentLength(MAX_DOCUMENT_BYTES)
+                .maxStringLength(MAX_STRING_CHARS)
+                .maxNestingDepth(MAX_NESTING_DEPTH)
+                .maxTokenCount(MAX_TOKENS)
+                .build());
+    }
 
     /** Boot 가 자동 구성된 JsonMapper 를 만들 때 {@code spring.jackson.*} 속성 다음에 적용한다. */
     @Bean
