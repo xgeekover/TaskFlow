@@ -423,6 +423,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
 | P8-FIX-B1 | `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500 (1차 리뷰 N2 — 기존 결함) | backend-engineer | — | 중간 | 가능 | 게이트만 |
 | P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 |
+| P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -792,17 +793,31 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(레이트 리밋 우회면) · 병렬: C-8 prod yml 묶음 제외 · E2E 게이트만
 
+**P8-FIX-B2 — 2차 리뷰 후속: 테스트 위생 + prod `sslMode` 허용 값(D-097)** (2차 P8-T04 리뷰 M1·M2·L1·L3, P8-FIX-B1 리뷰 R1 — D-096)
+- 작업 ID: P8-FIX-B2
+- 목표: ① `TestCertificateAuthority.keytool` 의 60초 타임아웃이 듣게 한다 — 지금은 `readAllBytes()` 가 `waitFor(60 s)` 보다 먼저라 keytool 이 멈추면 Gradle 이 끝없이 기다린다(stdin 을 닫거나 `/dev/null` 로, 출력은 파일·다른 스레드로, 시간 초과면 `destroyForcibly`) ② `ProductionDatabaseUrl` 의 쓰이지 않는 `withoutOptions`·`withHost` 를 지우거나 쓴다 ③ 두 TLS 통합 테스트 클래스 주석에 testing-strategy E-1/E-7 예외(공용 싱글턴을 쓰지 않는 이유·컨텍스트를 직접 만드는 이유)를 적는다 ④ `RejectedPathErrorPageValve.normalise()` 의 `Accept-Language` 제거 줄을 단독으로 지키는 단위 테스트(엔진 밸브 없이 — 로캘 11개·두 줄 → 다음 밸브가 헤더를 보지 않고 `getLocale()` 이 던지지 않는다) ⑤ **D-097 이 A 또는 C 일 때만**: `ProductionSettingsInitializer` 가 prod 의 `TASKFLOW_DB_SSL_MODE` 를 검증 모드(`verify-full`·`verify-ca` 와 같은 의미의 별칭)만 받고 나머지(별칭 포함 — `REQUIRED`=trust, `false`·`0`·`DISABLED`=disable, `allow`)는 변수 이름을 대고 기동 거부(C 면 결정된 탈출구 변수까지). D-097 이 B 면 ⑤ 대신 env 예시에 별칭과 의미를 적는다.
+- 선행: 없음(①~④) · ⑤ 는 D-097 결정
+- 담당: backend-engineer
+- 수정 가능 파일: `BT/shared/infrastructure/persistence/{TestCertificateAuthority,ProductionDatabaseUrl,ProductionDatabaseTlsSupport,ProductionDatabaseTlsIntegrationTest,ProductionDatabaseTlsPlaintextServerIntegrationTest}.java` · `BT/security/RejectedPathErrorPageValveTest.java`(또는 같은 패키지의 새 테스트) · ⑤ 일 때 `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트·`deploy/env/taskflow.env.example`
+- 수정 금지 파일: C-1 · `RES/application-prod.yml`(C-8 — T05·T25) · `RejectedPathErrorPageValve`·`AcceptLanguageRemovalValve` 의 동작
+- 입력: D-096·D-097 · `JF/runtime/reports/T-20261108-082433-2d57/artifacts/review-c1-*.json`(M1·M2·L1·L3) · `JF/runtime/reports/T-20261108-082433-a3ab/artifacts/review-c1-*.json`(R1)
+- 산출물: 테스트 정리 + (⑤) 검사·부정 테스트(거부 값마다) + 가드(검사 빼기 → 빨강, `normalise()` 줄 빼기 → 새 테스트 빨강)
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 가드 · 공용 싱글턴·prod yml 불변
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(⑤ 는 중간 — 운영 기동 조건) · 병렬 가능(C-8 prod yml 밖) · E2E 게이트만
+
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
 | 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
 |---|---|---|---|
 | 0 | P8-D03 결정(커밋 방식) | — | 1차는 계획 기본값 B 로 진행(사용자 명시 선택 없음 — D-094 그대로 Proposed) |
 | **1차** ✅ | **P8-T07 ∥ P8-T11 ∥ P8-T14** | 각 카드의 팩토리 게이트(직렬) | 2026-11-08 완료 — main `906db1a`(D-095) |
-| 2차(제안) | **P8-FIX-B1** ∥ P8-T10 ∥ P8-T04 | T10(`e2e:render`) | FIX-B1 = 보안 MEDIUM(로캘 초과 500) 우선. T10 측정 창에는 다른 무거운 작업을 쉬게 한다(C-7) |
-| 3차 | P8-T05 ∥ P8-T08 ∥ P8-T20 1단계 | — | T05 ← T04 |
+| **2차** ✅ | **P8-FIX-B1** ∥ P8-T10 ∥ P8-T04 | T10(`e2e:render`) · 각 카드 게이트(직렬) | 2026-11-08 완료 — main `570d34e`(D-096). 새로 연 것: D-097(Proposed)·P8-FIX-B2 |
+| 3차(제안) | P8-T05 ∥ P8-T08 ∥ P8-T20 1단계 | — | T05 ← T04(완료). T20 1단계는 D-096 이 넘긴 입력(redirect 경로·비동기 재디스패치)을 포함 |
 | 4차 | **P8-T25** ∥ P8-T09 1단계(측정 창) ∥ P8-T06 | — | T25 ← T05(prod yml 순차) · T09 1단계는 다른 측정·E2E 와 겹치지 않게 |
 | 5차 | P8-T15 ∥ P8-T23 | T15(풀스택) | **T15 ← T14·T25**(nginx 뒤 IP 리밋 공유가 풀스택 E2E 를 깨지 않게) |
-| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
+| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · **P8-FIX-B2**(⑤ ← D-097 — 결정이 늦으면 ①~④ 만 빈 자리에 먼저) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
 
