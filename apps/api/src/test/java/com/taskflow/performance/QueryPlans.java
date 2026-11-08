@@ -48,6 +48,35 @@ final class QueryPlans {
 
     /** {@code action} 동안 서버가 받은 SELECT 문장(순서대로 — 세션 저장소·연결 확인 제외). */
     List<String> capture(Runnable action) {
+        return capture(action, QueryPlans::relevant);
+    }
+
+    /**
+     * {@code action} 동안 서버가 받은 <b>모든</b> 문장(쓰기·잠그는 읽기·트랜잭션 제어 포함, 순서대로 — 세션 저장소·연결 확인만 뺀다). 쓰기 요청의
+     * 문장 수를 센다({@link #verbs}). 서버 전역 로그라 같은 동안 테스트가 보낸 문장도 잡힌다 — {@code action} 안에서는 요청만 보낸다(준비 조회는
+     * 그 전에).
+     */
+    List<String> captureAll(Runnable action) {
+        return capture(action, sql -> sql != null && !sql.contains("SPRING_SESSION") && !isConnectionCheck(sql)
+                && !sql.stripLeading().toUpperCase(Locale.ROOT).startsWith("SET GLOBAL GENERAL_LOG"));
+    }
+
+    /** 문장 수를 첫 낱말로 나눈다 — SELECT·INSERT·UPDATE·DELETE 와 그 밖(트랜잭션 제어·SET 등). */
+    static Map<String, Integer> verbs(List<String> statements) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String verb : List.of("SELECT", "INSERT", "UPDATE", "DELETE", "그 밖")) {
+            counts.put(verb, 0);
+        }
+        for (String sql : statements) {
+            String head = sql.stripLeading().toUpperCase(Locale.ROOT);
+            String verb = List.of("SELECT", "INSERT", "UPDATE", "DELETE").stream().filter(head::startsWith).findFirst()
+                    .orElse("그 밖");
+            counts.merge(verb, 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    private List<String> capture(Runnable action, java.util.function.Predicate<String> keep) {
         List<String> statements = new ArrayList<>();
         try (Connection root = RepresentativeSeedDatabase.root(); Statement admin = root.createStatement()) {
             admin.execute("SET GLOBAL general_log = 0");
@@ -63,7 +92,7 @@ final class QueryPlans {
                     "SELECT CONVERT(argument USING utf8mb4) FROM mysql.general_log WHERE command_type = 'Query' ORDER BY event_time")) {
                 while (rs.next()) {
                     String sql = rs.getString(1);
-                    if (relevant(sql)) {
+                    if (keep.test(sql)) {
                         statements.add(sql.strip());
                     }
                 }
@@ -182,8 +211,12 @@ final class QueryPlans {
             return false;
         }
         String head = sql.stripLeading().toUpperCase(Locale.ROOT);
-        return head.startsWith("SELECT") && !head.startsWith("SELECT 1") && !head.startsWith("SELECT @@")
-                && !sql.contains("SPRING_SESSION");
+        return head.startsWith("SELECT") && !isConnectionCheck(sql) && !sql.contains("SPRING_SESSION");
+    }
+
+    private static boolean isConnectionCheck(String sql) {
+        String head = sql.stripLeading().toUpperCase(Locale.ROOT);
+        return head.startsWith("SELECT 1") || head.startsWith("SELECT @@");
     }
 
     static String abbreviate(String sql, int max) {

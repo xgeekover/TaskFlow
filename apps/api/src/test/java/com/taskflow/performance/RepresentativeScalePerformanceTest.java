@@ -54,12 +54,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * NFR-121 ~ NFR-123 — <b>대표 규모 시드</b>({@code database/seed/representative-seed.sql}) 위의 조회 성능 (P7-T03 1·2단계, 테스트 전략 §12,
- * D-081·D-084·D-087).
+ * NFR-121 ~ NFR-123 — <b>대표 규모 시드</b>({@code database/seed/representative-seed.sql}) 위의 조회 성능 (P7-T03 1·2단계 · P8-T09 1단계,
+ * 테스트 전략 §12, D-081·D-084·D-087·D-098).
  *
  * <p><b>준비</b>: 같은 Testcontainers 컨테이너에 새 DB {@value RepresentativeSeedDatabase#MEASUREMENT} → Flyway → 시드(소요 시간 기록) —
  * 앱 컨텍스트가 뜨기 전에({@code @DynamicPropertySource}) 끝내고 앱은 그 DB 를 쓴다. 다른 성능 클래스의 컨텍스트·DB 와 섞이지 않는다
@@ -70,7 +72,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * 같은 워크스페이스의 비구성원 프로젝트 포함), B = {@code seed-user-002}(활성 2,000 프로젝트 P102 의 MEMBER — M 에게는 소음).
  *
  * <p><b>판정</b>(실제 HTTP · 워밍업 {@value #WARMUP} 뒤 순차 {@value #RUNS}회 · p95 — §12 기준표): NFR-122 &lt; 500 ms — {@code listTasks}
- * (대표 400 · 활성 2,500, size 20·100, 필터+정렬, 제목 검색 Q3b 흔한 말·없는 말), {@code getTask}(서로 다른 Task 220개를 돌아가며),
+ * (대표 400 · 활성 2,500, size 20·100, 활성 2,500 의 마지막 페이지 — Q12 고정의 가장 큰 OFFSET, 필터+정렬, 제목 검색 Q3b 흔한 말·없는 말), {@code getTask}(서로 다른 Task 220개를 돌아가며),
  * {@code listProjects}, {@code listNotifications}(전체·미읽음), <b>대시보드 4 오퍼레이션</b>(2단계 — {@code getDashboardOverview} 범위 없음·
  * {@code workspaceId}, {@code listMyTasks} 기본·{@code dueSoon}·범주 없음·정렬 변형·size 20·100, {@code listOverdueTasks} 기본·size 100·
  * "내 담당만", {@code getProjectDashboard} 활성 2,500·대표 400·활성 2,000). NFR-123 &lt; 1,000 ms — 활성 2,000·2,500 의 {@code getBoard}·
@@ -82,7 +84,8 @@ import org.springframework.test.context.DynamicPropertySource;
  * 앱 코드는 그대로, V10 후보 인덱스는 결정성 확인용 DB 에서만), 순환 판정 문턱 32 의 대표 규모 재확인(D-072 — 권고만), 마감 작업 1회 실행
  * 시간·문장 수(P6-S-02 수정 뒤 — 1단계 기준선과 나란히, 새 알림 수는 따로 센 기대값과), 시드 결정성(두 번째 DB 에 다시 적재 → 표 34개의 행
  * 수·검사합 비교), 접근 프로젝트 수 축(P7-S-04 — 워크스페이스 OWNER 가 1,000·5,000·10,000 프로젝트에 접근, 판정 아님 —
- * {@link AccessAxisFixture}, 측정 DB 에 시드 뒤 더하므로 마지막).
+ * {@link AccessAxisFixture}, 측정 DB 에 시드 뒤 더하므로 조회 측정의 마지막). 그 뒤 P8-T09 1단계: V10 후보 인덱스의 쓰기 비용·읽기 영향
+ * (측정 DB 에만 만들었다 지운다 — {@link CoveringIndexCandidate}), 토큰 상한 근처 트리 값의 보존량(P8-FIX-B3 R5 — {@link TokenLimitRetention}).
  */
 @Tag("performance")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -119,6 +122,22 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static final int BASELINE_CREATED = 928;
     private static final int BASELINE_STATEMENTS = 9;
     private static final int BASELINE_CANDIDATE_STATEMENTS = 3;
+    /** D-087 (카테고리, 마감일) 쌍 키셋의 대표 규모 기록(P7-T03 2단계 A·B — testing-strategy §12) — P8-T08 ② 전. */
+    private static final int PAIR_KEYSET_STATEMENTS = 34;
+    private static final int PAIR_KEYSET_CANDIDATE_STATEMENTS = 28;
+    /** 마감 후보 조회 문장의 표지 — {@code JdbcTaskQueryRepository.dueCandidatesSql} 의 FROM 절(같은 글자, 공백만 줄임). */
+    private static final String DUE_CANDIDATE_FROM =
+            "FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)";
+    /** 리스트 기본 정렬의 고정(P8-T08 ①, Q12 — {@code JdbcTaskQueryRepository.LIST_DEFAULT_SORT_INDEX} 와 같은 글자). */
+    private static final String LIST_DEFAULT_SORT_HINT = "FORCE INDEX (ix_tasks__project_id_archived_at_created_at)";
+
+    /** V10 후보(P8-T09 1단계) — 읽기는 기록이라 회수를 줄인다(계획 비교가 주 증거). 묶음 쓰기 문장은 단계마다 이만큼(중앙값). */
+    private static final int V10_READ_WARMUP = 10;
+    private static final int V10_READ_RUNS = 100;
+    private static final int V10_BULK_REPEATS = 5;
+    /** 토큰 상한 보존량(P8-FIX-B3 R5) — 낮춘 상한 후보(리뷰 권고 "20,000 도 3배 넘는 여유")와 동시 요청 수. */
+    private static final long RETENTION_LOWER_LIMIT = 20_000;
+    private static final int RETENTION_CONCURRENCY = 16;
 
     /** 접근 프로젝트 수 축(P7-S-04) — 피해자 V 의 접근 프로젝트 총수. */
     private static final int[] AXIS_TARGETS = {1_000, 5_000, 10_000};
@@ -153,6 +172,12 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     @Autowired
     TaskSettings taskSettings;
 
+    @Autowired
+    JsonMapper jsonMapper;
+
+    @Autowired
+    Environment environment;
+
     private RepresentativeSeedDatabase database;
     private QueryPlans plans;
     private PerformanceReport explain;
@@ -178,7 +203,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         plans = new QueryPlans(database.name);
         oracle = new DashboardOracle(jdbcTemplate);
         dueSoonDays = taskSettings.dueSoonDays();
-        report = new PerformanceReport(getClass().getSimpleName(), "대표 규모 성능 — NFR-121·122·123 (P7-T03 1·2단계)");
+        report = new PerformanceReport(getClass().getSimpleName(), "대표 규모 성능 — NFR-121·122·123 (P7-T03 1·2단계 · P8-T09 1단계)");
         explain = new PerformanceReport(getClass().getSimpleName() + "-plans",
                 "대표 규모 — 측정한 요청이 보낸 SQL 의 실행 계획 (P7-T03 1·2단계)");
         report.environment(PerformanceEnvironment.describe(jdbcTemplate));
@@ -318,6 +343,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         Sample size100 = measure("listTasks size=100", WARMUP, RUNS, 200, i -> m.get(tasks + "?size=100"));
         record("활성 2,500 (P101)", size100, verdict(size100, NFR_122_P95_MS), checkPage(size100.last(), active, 100));
         samples.add(size100);
+        // 마지막 페이지(D-098 → P8-T09): Q12 고정(P8-T08 ①)은 인덱스 역방향으로 OFFSET + LIMIT 건을 읽는다 — 가장 먼 페이지가 최악이다.
+        List<UUID> defaultOrder = listDefaultOrder(p101);
+        for (int size : new int[] {20, 100}) {
+            int last = lastPage(p101, size);
+            Sample tail = measure("listTasks size=" + size + " 마지막 페이지 page=" + last + " (Q12 고정 — OFFSET "
+                    + PerformanceReport.number((long) last * size) + ")", WARMUP, RUNS, 200,
+                    i -> m.get(tasks + "?size=" + size + "&page=" + last));
+            record("활성 2,500 (P101)", tail, verdict(tail, NFR_122_P95_MS), checkPage(tail.last(), active,
+                    (int) (active - (long) last * size)) + "; " + checkPageIds(tail.last(), defaultOrder, last, size));
+            samples.add(tail);
+        }
         String filter = "?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS&priority=HIGH&priority=URGENT"
                 + "&sort=priority,desc&sort=dueDate,asc&size=100";
         long filtered = count("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND archived_at IS NULL"
@@ -502,20 +538,38 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 + explainFileName() + ")");
         String t103 = TaskApi.tasksPath(p103.toString());
         String t101 = TaskApi.tasksPath(p101.toString());
-        explainRequest("listTasks P103 size=20 (Q12 기본 정렬)", m, t103 + "?size=20");
-        explainRequest("listTasks P103 q=" + SEARCH_COMMON + " (Q3b)", m, t103 + "?" + Q_COMMON + "&size=20");
-        explainRequest("listTasks P101 size=20 (Q12)", m, t101 + "?size=20");
-        explainRequest("listTasks P101 상태 분류 + 우선순위 + sort=priority,desc&dueDate,asc", m,
+        List<RequestPlan> listDefault = new ArrayList<>();
+        List<RequestPlan> firstStage = new ArrayList<>();
+        listDefault.add(explainRequest("listTasks P103 size=20 (Q12 기본 정렬 — 고정)", m, t103 + "?size=20"));
+        firstStage.add(explainRequest("listTasks P103 q=" + SEARCH_COMMON + " (Q3b)", m, t103 + "?" + Q_COMMON + "&size=20"));
+        listDefault.add(explainRequest("listTasks P101 size=20 (Q12 — 고정)", m, t101 + "?size=20"));
+        listDefault.add(explainRequest("listTasks P101 size=20 마지막 페이지 page=" + lastPage(p101, 20) + " (Q12 — 고정)", m,
+                t101 + "?size=20&page=" + lastPage(p101, 20)));
+        firstStage.add(explainRequest("listTasks P101 상태 분류 + 우선순위 + sort=priority,desc&dueDate,asc", m,
                 t101 + "?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS&priority=HIGH&priority=URGENT"
-                        + "&sort=priority,desc&sort=dueDate,asc&size=100");
-        explainRequest("listTasks P101 q=" + SEARCH_COMMON + " (Q3b)", m, t101 + "?" + Q_COMMON + "&size=20");
-        explainRequest("listTasks P101 q=" + SEARCH_RARE + " (Q3b 일치 없음)", m, t101 + "?" + Q_RARE + "&size=20");
-        explainRequest("getBoard P101 (Q13 기본 정렬)", m, TaskApi.boardPath(p101.toString()));
-        explainRequest("getTimeline P101", m, TaskApi.timelinePath(p101.toString()));
-        explainRequest("getTask", m, TaskApi.taskPath(detailTargets(1).getFirst().toString()));
-        explainRequest("listProjects", m, "/api/v1/projects");
-        explainRequest("listNotifications", m, "/api/v1/notifications");
-        explainRequest("listNotifications unreadOnly=true", m, "/api/v1/notifications?unreadOnly=true");
+                        + "&sort=priority,desc&sort=dueDate,asc&size=100"));
+        firstStage.add(explainRequest("listTasks P101 q=" + SEARCH_COMMON + " (Q3b)", m, t101 + "?" + Q_COMMON + "&size=20"));
+        firstStage.add(explainRequest("listTasks P101 q=" + SEARCH_RARE + " (Q3b 일치 없음)", m, t101 + "?" + Q_RARE + "&size=20"));
+        firstStage.add(explainRequest("getBoard P101 (Q13 기본 정렬)", m, TaskApi.boardPath(p101.toString())));
+        firstStage.add(explainRequest("getTimeline P101", m, TaskApi.timelinePath(p101.toString())));
+        firstStage.add(explainRequest("getTask", m, TaskApi.taskPath(detailTargets(1).getFirst().toString())));
+        firstStage.add(explainRequest("listProjects", m, "/api/v1/projects"));
+        firstStage.add(explainRequest("listNotifications", m, "/api/v1/notifications"));
+        firstStage.add(explainRequest("listNotifications unreadOnly=true", m, "/api/v1/notifications?unreadOnly=true"));
+        firstStage.addAll(listDefault);
+        // 가드(P8-T08 ① 뒤): 리스트 기본 정렬 페이지는 D-051 인덱스를 고정하고 계획이 그것을 쓴다 · 1단계 요청 전부 — 앱이 고정한 인덱스를
+        // 계획이 쓴다(어기면 빨강).
+        SoftAssertions.assertSoftly(soft -> {
+            listDefault.forEach(plan -> soft.assertThat(plan.forced()).as(plan.label() + " — Q12 고정 (P8-T08 ①)")
+                    .anyMatch(use -> use.contains(" t ix_tasks__project_id_archived_at_created_at ✓")));
+            firstStage.forEach(plan -> soft.assertThat(plan.forcedMismatches())
+                    .as(plan.label() + " — 고정한 인덱스(FORCE INDEX)를 계획이 쓴다").isEmpty());
+        });
+        planSummary.add(String.format(Locale.ROOT, "1단계 요청 계획(요청 %d · SELECT %d): 고정한 인덱스 %d 곳 중 실제로 쓰지 않은 것 %d"
+                        + " · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①)", firstStage.size(),
+                firstStage.stream().mapToInt(RequestPlan::statements).sum(),
+                firstStage.stream().mapToLong(plan -> plan.forced().size()).sum(),
+                firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), listDefault.size()));
 
         planTable("기록 — 실행 계획 (2단계 — 대시보드): 요청이 보낸 SELECT 의 tasks 접근 · 전체 훑기 · 전역 인덱스 범위 · 고정한 인덱스의 실제"
                 + " 사용 (ANALYZE, 상세는 " + explainFileName() + ")");
@@ -555,7 +609,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     /**
      * 같은 DB·같은 값으로 문장의 변형을 잰다(앱 코드는 그대로 — 수정은 backend 카드, 새 인덱스는 결정성 확인용 DB 에서만 —
      * {@link #seedLoadIsDeterministic}). 앱이 <b>이미 고정한</b> 문장(D-087)은 힌트를 뺀 변형(= 고정 전, 옵티마이저가 통계로 고른 계획)과
-     * 비교해 고정이 무엇을 막는지 남기고, <b>고정하지 않은</b> 문장은 인덱스를 고정한 후보와 비교한다(Q12 — Phase 8 후보 등).
+     * 비교해 고정이 무엇을 막는지 남기고, <b>고정하지 않은</b> 문장은 인덱스를 고정한 후보와 비교한다(내 업무 개수 — D-087 이 고정하지 않음).
+     * Q12 리스트 기본 정렬은 P8-T08 ① 로 고정됐다 — page 0 과 마지막 페이지(OFFSET 이 가장 큰 곳, D-098 → P8-T09)를 "고정 ↔ 힌트 뺌" 으로
+     * 비교하고, 고정이 빠지면 빨강이다.
      */
     @Test
     @Order(7)
@@ -574,8 +630,19 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 "FROM milestone_tasks mt", "FORCE INDEX (PRIMARY)");
         String page = statement(plans.capture(() -> m.get(TaskApi.tasksPath(p101.toString()) + "?size=20").expect(200)),
                 "ORDER BY t.created_at DESC, t.id DESC LIMIT");
-        compare("리스트 page 0 기본 정렬 — listTasks P101 size=20 (Q12, JdbcTaskQueryRepository.page — Phase 8 후보)", page,
-                "FROM tasks t", "FORCE INDEX (ix_tasks__project_id_archived_at_created_at)");
+        assertThat(page).as("Q12 — 리스트 기본 정렬 page 0 은 D-051 인덱스로 고정 (P8-T08 ①)").contains(LIST_DEFAULT_SORT_HINT);
+        compare("리스트 page 0 기본 정렬 — listTasks P101 size=20 (Q12 — P8-T08 ① 고정, JdbcTaskQueryRepository.pageItemsSql)", page,
+                "FROM tasks t", LIST_DEFAULT_SORT_HINT);
+        String lastPage = statement(plans.capture(() -> m.get(TaskApi.tasksPath(p101.toString()) + "?size=20&page="
+                + lastPage(p101, 20)).expect(200)), "ORDER BY t.created_at DESC, t.id DESC LIMIT");
+        assertThat(lastPage).as("Q12 — 마지막 페이지도 같은 고정 (P8-T08 ①)").contains(LIST_DEFAULT_SORT_HINT);
+        compare("리스트 마지막 페이지 기본 정렬 — listTasks P101 size=20 page=" + lastPage(p101, 20) + " (Q12 고정 — OFFSET "
+                + PerformanceReport.number(lastPage(p101, 20) * 20L) + ", D-098 → P8-T09)", lastPage, "FROM tasks t",
+                LIST_DEFAULT_SORT_HINT);
+        String lastPage100 = statement(plans.capture(() -> m.get(TaskApi.tasksPath(p101.toString()) + "?size=100&page="
+                + lastPage(p101, 100)).expect(200)), "ORDER BY t.created_at DESC, t.id DESC LIMIT");
+        compare("리스트 마지막 페이지 기본 정렬 — listTasks P101 size=100 page=" + lastPage(p101, 100) + " (Q12 고정 — OFFSET "
+                + PerformanceReport.number(lastPage(p101, 100) * 100L) + ")", lastPage100, "FROM tasks t", LIST_DEFAULT_SORT_HINT);
 
         String byAssignee = statement(plans.capture(() -> m.get(DashboardApi.OVERVIEW).expect(200)), "AS group_key",
                 "GROUP BY t.assignee_id");
@@ -649,24 +716,31 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     // ── 기록 — 마감 작업 (P6-S-02 수정 뒤 — 1단계 기준선과 나란히) ──────────────────────
 
     /**
-     * 마감 작업 1회 실행({@code DueReminderService.run} 직접 — 같은 시각 3번). P6-S-02 수정(D-087) 뒤에는 후보를 (카테고리, 마감일) 쌍마다
-     * {@code id} 키셋으로 읽는다 — 문장 수가 쌍 수(2 × 창 13일 = 26) + 청크 경계에서 이어 읽는 수로 고정이고, 청크마다 창 전체를 다시 읽어
-     * 정렬하지 않는다. 1단계(수정 전) 기준선을 같은 표에 기록값으로 둔다. 후보 수·새 알림 수는 원시 행으로 따로 센 기대값과 맞춘다(만드는 알림
-     * 집합이 수정 전과 같아야 한다 — 1단계도 928).
+     * 마감 작업 1회 실행({@code DueReminderService.run} 직접 — 같은 시각 3번). P8-T08 ② 뒤에는 후보를 끝나지 않은 카테고리마다
+     * {@code (due_date, id)} 키셋으로 읽는다({@code JdbcTaskQueryRepository.dueCandidatesSql} — 앞 두 열이 등호인 후보 인덱스의 한 범위,
+     * 이어 읽기는 {@code (t.due_date > ? OR (t.due_date = ? AND t.id > ?))}) — 한 실행의 후보 조회 문장 수는 <b>꽉 찬 청크 수 + 2</b>(창의
+     * 날짜 수와 무관 — 단언한다)이고, 청크마다 창 전체를 다시 읽어 정렬하지 않는다(정렬·임시 표 없음·고정 인덱스 사용 — 단언한다). 1단계(P6-S-02
+     * 수정 전)와 D-087 (카테고리, 마감일) 쌍 키셋(P7-T03 2단계)을 같은 표에 기록값으로 둔다. 후보 수·새 알림 수는 원시 행으로 따로 센 기대값과
+     * 맞춘다(만드는 알림 집합이 수정 전과 같아야 한다 — 1단계도 928).
      */
     @Test
     @Order(9)
     void recordsTheDueReminderJobAfterTheP6S02Fix() throws Exception {
-        report.table("기록 — 마감 작업 1회 실행 (DueReminderService.run — P6-S-02 수정 뒤 = D-087 (카테고리, 마감일) 쌍 키셋 · 1단계 기준선(수정"
-                        + " 전)과 나란히, 대표 규모)", "실행", "청크", "후보", "새 알림", "실패 청크", "SQL 문장", "후보 조회 문장", "시간 ms",
-                "load 1분 전→후");
+        report.table("기록 — 마감 작업 1회 실행 (DueReminderService.run — P8-T08 ② 카테고리별 (due_date, id) 키셋 · 1단계 기준선(P6-S-02"
+                        + " 수정 전)·D-087 쌍 키셋(P7-T03 2단계)과 나란히, 대표 규모)", "실행", "청크", "후보", "새 알림", "실패 청크",
+                "SQL 문장", "후보 조회 문장", "시간 ms", "load 1분 전→후");
         report.row("1단계 기준선 — 첫 실행 (수정 전 · 작업자 실행 B · D-084 기록값)", BASELINE_CHUNKS,
                 PerformanceReport.number(BASELINE_CANDIDATES), BASELINE_CREATED, 0, BASELINE_STATEMENTS,
                 BASELINE_CANDIDATE_STATEMENTS, "64.6", "(1단계 B)");
         report.row("1단계 기준선 — 2·3번째 (수정 전 · 새 알림 0)", BASELINE_CHUNKS, PerformanceReport.number(BASELINE_CANDIDATES), 0,
                 0, BASELINE_STATEMENTS, BASELINE_CANDIDATE_STATEMENTS, "41.1~42.9", "(1단계 B)");
+        report.row("D-087 쌍 키셋 — 첫 실행 (P7-T03 2단계 A / B 기록값)", BASELINE_CHUNKS, PerformanceReport.number(BASELINE_CANDIDATES),
+                BASELINE_CREATED, 0, PAIR_KEYSET_STATEMENTS, PAIR_KEYSET_CANDIDATE_STATEMENTS, "76.7 / 73.6", "(2단계 A·B)");
+        report.row("D-087 쌍 키셋 — 2·3번째 (새 알림 0)", BASELINE_CHUNKS, PerformanceReport.number(BASELINE_CANDIDATES), 0, 0,
+                PAIR_KEYSET_STATEMENTS, PAIR_KEYSET_CANDIDATE_STATEMENTS, "48.0~48.2 / 46.5~55.4", "(2단계 A·B)");
         Instant now = clock.instant();
         DueExpectation expected = dueExpectation(now);
+        int expectedCandidateStatements = expected.candidates() / DueReminderService.CHUNK_SIZE + 2;
         List<Integer> statementCounts = new ArrayList<>();
         for (int run = 1; run <= 3; run++) {
             LoadAverage.Wait wait = LoadAverage.awaitQuiet();
@@ -675,15 +749,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             SqlStatementCounter.Measured<DueReminderRun> measured = SqlStatementCounter.measure(() -> dueReminders.run(now));
             double millis = (System.nanoTime() - started) / 1e6;
             DueReminderRun result = measured.result();
-            long candidateStatements = measured.statements().stream().filter(sql -> sql.contains("FORCE INDEX")).count();
+            long candidateStatements = measured.statements().stream().filter(sql -> sql.contains(DUE_CANDIDATE_FROM)).count();
             statementCounts.add(measured.count());
-            report.row(run == 1 ? "수정 뒤 — 첫 실행 (같은 시각)" : "수정 뒤 — " + run + "번째 (같은 시각 — 새 알림 0)", result.chunks(),
-                    PerformanceReport.number(result.candidates()), result.created(), result.failedChunks(), measured.count(),
-                    candidateStatements, PerformanceReport.ms(millis), String.format(Locale.ROOT, "%.2f→%.2f",
-                            wait.after().one(), LoadAverage.read().one()));
+            report.row(run == 1 ? "P8-T08 ② — 첫 실행 (같은 시각)" : "P8-T08 ② — " + run + "번째 (같은 시각 — 새 알림 0)",
+                    result.chunks(), PerformanceReport.number(result.candidates()), result.created(), result.failedChunks(),
+                    measured.count(), candidateStatements, PerformanceReport.ms(millis), String.format(Locale.ROOT,
+                            "%.2f→%.2f", wait.after().one(), LoadAverage.read().one()));
             assertThat(result.failedChunks()).as("마감 작업 실패 청크").isZero();
             assertThat(result.candidates()).as("후보 = 창 안의 끝나지 않은·담당자 있는 Task(원시 행으로 센 기대값)")
                     .isEqualTo(expected.candidates());
+            assertThat(candidateStatements).as("후보 조회 문장 = 꽉 찬 청크 %d + 2 (P8-T08 ② — 창의 날짜 수와 무관)",
+                    expected.candidates() / DueReminderService.CHUNK_SIZE).isEqualTo(expectedCandidateStatements);
             if (run == 1) {
                 assertThat(result.created()).as("첫 실행 새 알림 = 담당자 시간대로 판정한 기대값(임박 + 7일 안 지연)")
                         .isEqualTo(expected.notifications());
@@ -691,34 +767,43 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 assertThat(result.created()).as("같은 시각 재실행은 새 알림이 없다(dedupe)").isZero();
             }
         }
-        planSummary.add(String.format(Locale.ROOT, "마감 작업(수정 뒤): 후보 %,d = 기대값 · 첫 실행 새 알림 %,d = 기대값 (1단계 %,d — %s) ·"
-                        + " SQL %s문장 (1단계 %d)", expected.candidates(), expected.notifications(), BASELINE_CREATED,
+        planSummary.add(String.format(Locale.ROOT, "마감 작업(P8-T08 ②): 후보 %,d = 기대값 · 첫 실행 새 알림 %,d = 기대값 (1단계 %,d — %s) ·"
+                        + " SQL %s문장 (1단계 %d · D-087 쌍 키셋 %d) · 후보 조회 %d문장 = 꽉 찬 청크 %d + 2 (D-087 쌍 키셋 %d)",
+                expected.candidates(), expected.notifications(), BASELINE_CREATED,
                 expected.notifications() == BASELINE_CREATED ? "같음" : "다름", statementCounts.stream().map(String::valueOf)
-                        .distinct().collect(Collectors.joining("·")), BASELINE_STATEMENTS));
+                        .distinct().collect(Collectors.joining("·")), BASELINE_STATEMENTS, PAIR_KEYSET_STATEMENTS,
+                expectedCandidateStatements, expected.candidates() / DueReminderService.CHUNK_SIZE,
+                PAIR_KEYSET_CANDIDATE_STATEMENTS));
 
+        // 계획: 앱이 보낸 SQL(일반 로그 — 드라이버가 값을 넣은 최종 문장, 이어 읽기의 (마감일, id) 자리 포함)을 같은 DB 에서 ANALYZE 한다.
         List<String> statements = plans.capture(() -> dueReminders.run(now));
-        List<String> candidates = statements.stream().filter(sql -> sql.contains("FORCE INDEX")).toList();
-        assertThat(candidates).as("후보 조회 문장").isNotEmpty();
-        explain.table("마감 작업 — 후보 조회 (JdbcTaskQueryRepository.dueCandidates — D-087 쌍 키셋)", "문장", "SQL", "id",
-                "select_type", "table", "type", "key", "rows", "r_rows", "Extra");
-        Map<String, String> picked = new LinkedHashMap<>();
-        picked.put("첫 쌍", candidates.getFirst());
-        candidates.stream().filter(sql -> sql.contains("t.id >")).findFirst().ifPresent(sql -> picked.put("청크 경계에서 이어 읽기", sql));
-        picked.put("마지막 쌍", candidates.getLast());
-        boolean anySort = false;
-        for (Map.Entry<String, String> entry : picked.entrySet()) {
-            String sql = entry.getValue();
+        List<String> candidates = statements.stream().filter(sql -> sql.contains(DUE_CANDIDATE_FROM)).toList();
+        assertThat(candidates).as("후보 조회 문장 (일반 로그)").hasSize(expectedCandidateStatements);
+        List<String> continuations = candidates.stream().filter(sql -> sql.contains("t.id >")).toList();
+        assertThat(continuations).as("청크 경계에서 이어 읽는 문장 — (마감일, id) 자리가 값으로 들어갔다")
+                .isNotEmpty()
+                .allSatisfy(sql -> assertThat(sql).doesNotContain("?").doesNotContain(":afterDue").doesNotContain(":afterId")
+                        .containsPattern("t\\.due_date > '\\d{4}-\\d{2}-\\d{2}' OR \\(t\\.due_date = '\\d{4}-\\d{2}-\\d{2}' AND t\\.id > '"));
+        explain.table("마감 작업 — 후보 조회 (JdbcTaskQueryRepository.dueCandidates — P8-T08 ② 카테고리별 (due_date, id) 키셋)", "문장",
+                "SQL", "id", "select_type", "table", "type", "key", "rows", "r_rows", "Extra");
+        SoftAssertions soft = new SoftAssertions();
+        for (int i = 0; i < candidates.size(); i++) {
+            String sql = candidates.get(i);
             Plan plan = plans.plan(sql);
-            plan.rows().forEach(row -> explain.row(entry.getKey() + " " + (candidates.indexOf(sql) + 1) + "/" + candidates.size(),
-                    QueryPlans.abbreviate(sql, 400), row.id(), row.selectType(), row.table(), row.type(), row.key(),
-                    row.rows(), row.actualRows(), row.extra()));
-            anySort |= plan.filesort() || plan.temporary();
-            planSummary.add("마감 작업 후보 조회 " + entry.getKey() + ": " + access(plan).replace("<br>", "; ")
-                    + (plan.temporary() ? " · Using temporary" : "") + (plan.filesort() ? " · Using filesort" : " · 정렬 없음")
+            String label = (sql.contains("t.id >") ? "이어 읽기 " : "카테고리 처음부터 ") + (i + 1) + "/" + candidates.size()
+                    + (sql.contains("'NOT_STARTED'") ? " NOT_STARTED" : sql.contains("'IN_PROGRESS'") ? " IN_PROGRESS" : "");
+            plan.rows().forEach(row -> explain.row(label, QueryPlans.abbreviate(sql, 400), row.id(), row.selectType(), row.table(),
+                    row.type(), row.key(), row.rows(), row.actualRows(), row.extra()));
+            soft.assertThat(plan.filesort() || plan.temporary()).as(label + " — 정렬·임시 표 없음 (P6-S-02)").isFalse();
+            soft.assertThat(plan.forcedTaskIndexMismatches()).as(label + " — 고정한 후보 인덱스를 계획이 쓴다").isEmpty();
+            planSummary.add("마감 작업 후보 조회 " + label + ": " + access(plan).replace("<br>", "; ")
+                    + (plan.temporary() ? " · **Using temporary**" : "") + (plan.filesort() ? " · **Using filesort**" : " · 정렬 없음")
                     + " · 고정 " + String.join(", ", plan.forcedTaskIndexUse()));
         }
-        planSummary.add("마감 작업 후보 조회 문장 " + candidates.size() + "개 (쌍 2 × 13일 = 26 + 청크 경계에서 이어 읽기) — "
-                + (anySort ? "**정렬·임시 표가 남았다**" : "어느 문장도 정렬·임시 표 없음 (P6-S-02 의 \"청크마다 창 전체 재정렬\" 해소)"));
+        soft.assertAll();
+        planSummary.add("마감 작업 후보 조회 문장 " + candidates.size() + "개 (꽉 찬 청크 " + continuations.size()
+                + " 의 이어 읽기 + 카테고리 2 — D-087 쌍 키셋은 " + PAIR_KEYSET_CANDIDATE_STATEMENTS + ") — 어느 문장도 정렬·임시 표 없음"
+                + " (P6-S-02 의 \"청크마다 창 전체 재정렬\" 해소, 단언)");
     }
 
     /** 마감 작업의 기대값 — 원시 행(후보 창 [U − 8, U + dueSoonDays + 1] 의 끝나지 않은·담당자 있는 Task)과 담당자 시간대로 센다. */
@@ -958,6 +1043,515 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         }
     }
 
+    // ── 기록 — V10 후보 인덱스의 쓰기 비용·읽기 영향 (P8-T09 1단계 — Queen 결정 자료) ──────────────────────
+
+    /**
+     * V10 후보 {@value CoveringIndexCandidate#NAME} {@value CoveringIndexCandidate#COLUMNS} 를 <b>측정 DB 에만</b> 만들었다 지우며(마이그레이션
+     * 아님 — 3단계는 Queen 승인 뒤) 같은 요청을 세 단계로 잰다: <b>A 없음 → B 있음 → A′ 없음(다시)</b>. 단계마다 같은 대상·같은 순서이고 쓰기는
+     * 단계 안에서 되돌린다(재지 않음) — 그래서 단계마다 읽는 데이터가 같고(응답이 A 와 같은지 단언), 추정값 B − (A + A′)/2 가 단계 사이의 일정한
+     * 흐름(load·캐시)을 지운다. A 와 A′ 의 차이가 곧 잡음의 크기다.
+     * <ul>
+     *   <li>쓰기(HTTP — 측정 사용자 M, 활성 2,500 P101): Task 생성(대표 400 P103 — 만든 것은 재지 않고 바로 보관해 읽기 범위에 넣지 않는다)·수정
+     *       ({@code dueDate} +1일 — 인덱스 열)·상태 변경(진행 전 ↔ 진행 중 — {@code status_category})·보관 연쇄(하위 Task 가 있는 부모 — 매번
+     *       복원 뒤 보관). 요청 하나의 문장 수(일반 로그 — SELECT·INSERT·UPDATE·DELETE)도 단계마다 센다(인덱스는 문장 수를 바꾸지 않는다 —
+     *       단언).</li>
+     *   <li>쓰기의 서버 쪽 몫(JDBC 직접 — {@link CoveringIndexCandidate#bulk}, 트랜잭션 안에서 실행 후 되돌림): P101 의 활성 행 전부를 바꾸는
+     *       묶음 문장 4개 — 행당 µs 의 차이가 인덱스 하나의 유지 비용이다.</li>
+     *   <li>읽기: 고정하지 않은 문장이 V10 을 고르는지(계획 — 단계마다 ANALYZE) · 그 요청들의 HTTP p50/p95 · B 에서도 고정한 인덱스를 계획이 쓰고
+     *       {@code tasks} 전체 훑기가 없는지(가드 — 단언). 고정 힌트를 V10 으로 <b>바꾼</b> 변형의 이득(D-087 의 수치 재확인)은
+     *       {@link #seedLoadIsDeterministic} 의 결정성 확인용 DB 에서 잰다(앱 코드는 그대로라 V10 을 쓰려면 힌트를 바꿔야 한다).</li>
+     * </ul>
+     * 판정 아님(기록) — 접근 프로젝트 수 축 뒤라 W01 에 빈 프로젝트 1만 개가 더해진 상태다: 쓰기 경로의 접근 판정은 프로젝트 하나씩이라 무관하고,
+     * M 의 대시보드 읽기는 구경꾼 비용(+수 ms)이 세 단계에 똑같이 든다.
+     */
+    @Test
+    @Order(12)
+    void recordsTheV10CoveringIndexWriteCostAndReadEffect() {
+        CoveringIndexCandidate v10 = new CoveringIndexCandidate(database.name);
+        assertThat(v10.exists()).as("측정 DB 에 V10 후보가 아직 없다 (V1~V9 그대로)").isFalse();
+        List<String> secondary = v10.secondaryIndexes();
+        V10Targets targets = v10Targets();
+        report.seed(String.format(Locale.ROOT, "V10 후보 측정(P8-T09 1단계): tasks 보조 인덱스 %d개(V1~V9) → 후보를 더하면 %d개 · 쓰기 대상 P101 —"
+                        + " 수정(마감일 있음) %d · 상태 변경(진행 전·중) %d · 보관 연쇄 부모 %d (하위 활성 합 %d, 부모당 최대 %d) · 생성은 P103",
+                secondary.size(), secondary.size() + 1, targets.updates().size(), targets.statuses().size(),
+                targets.parents().size(), targets.parents().values().stream().mapToInt(Integer::intValue).sum(),
+                targets.parents().values().stream().mapToInt(Integer::intValue).max().orElse(0)));
+        List<ReadOp> reads = v10Reads();
+        List<String> phases = List.of("A 인덱스 없음", "B V10 있음", "A′ 인덱스 없음 (다시)");
+        Map<String, Map<String, Sample>> samples = new LinkedHashMap<>();
+        Map<String, Map<String, String>> verbs = new LinkedHashMap<>();
+        Map<String, Map<String, CoveringIndexCandidate.Bulk>> bulks = new LinkedHashMap<>();
+        Map<String, Map<String, List<String>>> readPlans = new LinkedHashMap<>();
+        Map<String, String> fingerprints = new LinkedHashMap<>();
+        List<String> v10Picks = new ArrayList<>();
+        Duration created = Duration.ZERO;
+        Duration dropped = Duration.ZERO;
+        Map<String, Long> pages = Map.of();
+        standardTable("기록 — V10 후보 " + CoveringIndexCandidate.NAME + " 의 쓰기·읽기 HTTP (측정 DB 에서만 — 단계 A 없음 → B 있음 → A′ 없음,"
+                + " 같은 대상·같은 순서, 쓰기 워밍업 " + WARMUP + " + 순차 " + RUNS + " · 읽기 워밍업 " + V10_READ_WARMUP + " + 순차 "
+                + V10_READ_RUNS + ")");
+        SoftAssertions soft = new SoftAssertions();
+        try {
+            for (String phase : phases) {
+                if (phase.startsWith("A ")) {
+                    v10.analyze();
+                } else if (phase.startsWith("B ")) {
+                    created = v10.create();
+                    pages = v10.indexPages();
+                    assertThat(v10.exists()).as("B — 후보가 있다").isTrue();
+                } else {
+                    dropped = v10.drop();
+                    assertThat(v10.exists()).as("A′ — 후보를 지웠다").isFalse();
+                }
+                boolean present = phase.startsWith("B ");
+                for (ReadOp read : reads) {
+                    Sample sample = measure(read.operation(), V10_READ_WARMUP, V10_READ_RUNS, 200,
+                            i -> read.browser().get(read.path()));
+                    String fingerprint = read.fingerprint().apply(sample.last());
+                    String first = fingerprints.putIfAbsent(read.operation(), fingerprint);
+                    soft.assertThat(fingerprint).as(phase + " — " + read.operation() + " 응답 = A 단계 응답 (인덱스는 결과를 바꾸지 않는다)")
+                            .isEqualTo(first == null ? fingerprint : first);
+                    record(phase, sample, "기록", first == null ? "기준 응답" : fingerprint.equals(first) ? "응답 = A" : "**응답 다름**");
+                    samples.computeIfAbsent(read.operation(), key -> new LinkedHashMap<>()).put(phase, sample);
+                    List<String> statements = plans.capture(() -> read.browser().get(read.path()).expect(200));
+                    List<String> access = new ArrayList<>();
+                    for (int s = 0; s < statements.size(); s++) {
+                        Plan plan = plans.plan(statements.get(s));
+                        if (plan.taskAliases().isEmpty()) {
+                            continue;
+                        }
+                        boolean picked = plan.rows().stream().anyMatch(row -> CoveringIndexCandidate.NAME.equals(row.key()));
+                        access.add("#" + (s + 1) + " " + plan.taskAccess() + (plan.filesort() ? " · filesort" : "")
+                                + (picked ? " · **V10**" : ""));
+                        if (present) {
+                            if (picked) {
+                                v10Picks.add(read.operation() + " #" + (s + 1) + " " + plan.taskAccess());
+                            }
+                            soft.assertThat(plan.fullTaskScans()).as(phase + " " + read.operation() + " #" + (s + 1)
+                                    + " — tasks 전체 훑기 없음").isEmpty();
+                            soft.assertThat(plan.forcedTaskIndexMismatches()).as(phase + " " + read.operation() + " #" + (s + 1)
+                                    + " — 고정한 인덱스를 V10 이 있어도 쓴다").isEmpty();
+                        }
+                    }
+                    readPlans.computeIfAbsent(read.operation(), key -> new LinkedHashMap<>()).put(phase, access);
+                }
+                for (WriteOp write : v10Writes(targets, phase)) {
+                    Sample sample = measure(write.operation(), WARMUP, RUNS, write.status(), write.call());
+                    String check = write.check().apply(sample.last());
+                    write.revert().run();
+                    Runnable single = write.single().get();
+                    List<String> statements = plans.captureAll(single);
+                    write.revert().run();
+                    Map<String, Integer> counted = QueryPlans.verbs(statements);
+                    String summary = counted.entrySet().stream().map(entry -> entry.getKey() + " " + entry.getValue())
+                            .collect(Collectors.joining(" · "));
+                    String firstSummary = verbs.computeIfAbsent(write.operation(), key -> new LinkedHashMap<>()).values().stream()
+                            .findFirst().orElse(summary);
+                    verbs.get(write.operation()).put(phase, summary);
+                    soft.assertThat(summary).as(phase + " — " + write.operation() + " 문장 수 = A 단계 (인덱스는 문장을 바꾸지 않는다)")
+                            .isEqualTo(firstSummary);
+                    record(phase, sample, "기록", check + "; 요청 하나의 문장: " + summary);
+                    samples.computeIfAbsent(write.operation(), key -> new LinkedHashMap<>()).put(phase, sample);
+                }
+                for (Map.Entry<String, String> bulk : v10BulkStatements(v10, targets).entrySet()) {
+                    Object[] params = bulk.getKey().startsWith("상태") ? new Object[] {targets.inProgress(), targets.notStarted(),
+                            targets.inProgress(), p101} : bulk.getKey().startsWith("보관") ? new Object[] {
+                            JdbcValues.utc(RepresentativeSeedDatabase.SEED_NOW), p101} : new Object[] {p101};
+                    LoadAverage.awaitQuiet();
+                    bulks.computeIfAbsent(bulk.getKey(), key -> new LinkedHashMap<>()).put(phase,
+                            v10.bulk(bulk.getValue(), V10_BULK_REPEATS, params));
+                }
+            }
+        } finally {
+            if (v10.exists()) {
+                v10.drop();
+            }
+        }
+        assertThat(v10.exists()).as("끝 — 측정 DB 의 tasks 인덱스는 V1~V9 그대로").isFalse();
+        assertThat(v10.secondaryIndexes()).as("끝 — 보조 인덱스 목록이 처음과 같다").isEqualTo(secondary);
+        v10Summary(samples, verbs, bulks, readPlans, v10Picks, phases, created, dropped, pages, v10.pageSize());
+        soft.assertAll();
+    }
+
+    /** 쓰기 대상(P101 — 같은 목록을 세 단계가 같은 순서로 쓴다)과 상태 ID. */
+    private record V10Targets(List<UUID> updates, List<UUID> statuses, Map<UUID, Integer> parents, UUID notStarted,
+            UUID inProgress) {
+    }
+
+    private V10Targets v10Targets() {
+        int needed = WARMUP + RUNS + 1;
+        List<UUID> updates = jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
+                + " AND due_date IS NOT NULL ORDER BY id LIMIT ?", UUID.class, p101, needed);
+        List<UUID> statuses = jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
+                + " AND status_category IN ('NOT_STARTED', 'IN_PROGRESS') ORDER BY id DESC LIMIT ?", UUID.class, p101, needed);
+        Map<UUID, Integer> parents = new LinkedHashMap<>();
+        jdbcTemplate.query("""
+                SELECT t.id, COUNT(*) AS children FROM tasks t
+                  JOIN tasks c ON c.project_id = t.project_id AND c.parent_task_id = t.id AND c.archived_at IS NULL
+                 WHERE t.project_id = ? AND t.archived_at IS NULL AND t.parent_task_id IS NULL
+                 GROUP BY t.id ORDER BY t.id
+                """, rs -> {
+                    parents.put(rs.getObject("id", UUID.class), rs.getInt("children"));
+                }, p101);
+        assertThat(updates).as("수정 대상").hasSize(needed);
+        assertThat(statuses).as("상태 변경 대상").hasSize(needed);
+        assertThat(parents).as("보관 연쇄 대상 — 하위 Task 가 있는 부모").isNotEmpty();
+        UUID notStarted = uuid("SELECT id FROM workflow_statuses WHERE project_id = ? AND category = 'NOT_STARTED'"
+                + " AND archived_at IS NULL ORDER BY position, id LIMIT 1", p101);
+        UUID inProgress = uuid("SELECT id FROM workflow_statuses WHERE project_id = ? AND category = 'IN_PROGRESS'"
+                + " AND archived_at IS NULL ORDER BY position, id LIMIT 1", p101);
+        return new V10Targets(updates, statuses, parents, notStarted, inProgress);
+    }
+
+    /** 읽기 요청 하나 — 응답의 지문(단계마다 같아야 한다 — 버전·수정 시각처럼 되돌린 쓰기가 남기는 값은 넣지 않는다). */
+    private record ReadOp(String operation, HttpBrowser browser, String path,
+            java.util.function.Function<HttpBrowser.Response, String> fingerprint) {
+    }
+
+    /** V10 이 있을 때 계획이 바뀔 수 있는 고정하지 않은 문장의 요청 + 대조(고정한 지연 목록). */
+    private List<ReadOp> v10Reads() {
+        java.util.function.Function<HttpBrowser.Response, String> page = response -> "totalElements "
+                + response.json().read("$.totalElements") + " · ids " + response.json().read("$.items[*].id");
+        return List.of(
+                new ReadOp("listTasks P101 상태 분류 2 + 우선순위 2 + sort size=100 (고정 안 함)", m, TaskApi.tasksPath(p101.toString())
+                        + "?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS&priority=HIGH&priority=URGENT"
+                        + "&sort=priority,desc&sort=dueDate,asc&size=100", page),
+                new ReadOp("listMyTasks 기본 (진행 전·중 — 고정 안 함)", m, DashboardApi.MY_TASKS + "?" + OPEN_FILTER, page),
+                new ReadOp("listMyTasks dueSoon=true (고정 안 함)", m, DashboardApi.MY_TASKS + "?dueSoon=true", page),
+                new ReadOp("getProjectDashboard P101 (고정 안 함)", m, DashboardApi.projectDashboardPath(p101.toString()),
+                        HttpBrowser.Response::text),
+                new ReadOp("getBoard P101 (고정 안 함)", m, TaskApi.boardPath(p101.toString()), response -> "taskCount "
+                        + response.json().read("$.columns[*].taskCount") + " · ids " + response.json().read("$.columns[*].tasks[*].id")),
+                new ReadOp("listOverdueTasks (대조 — 고정)", m, DashboardApi.OVERDUE, page));
+    }
+
+    /**
+     * 쓰기 요청 하나 — 재는 호출, 잰 뒤 되돌리기, 문장 수를 셀 한 번(준비 — 버전 조회 등 — 를 한 뒤 HTTP 만 보내는 {@code Runnable} 을
+     * 돌려준다: 일반 로그는 서버 전역이라 준비 조회가 섞이지 않게), 마지막 응답 확인.
+     */
+    private record WriteOp(String operation, int status, java.util.function.IntFunction<HttpBrowser.Response> call,
+            java.util.function.Supplier<Runnable> single, Runnable revert,
+            java.util.function.Function<HttpBrowser.Response, String> check) {
+    }
+
+    private List<WriteOp> v10Writes(V10Targets targets, String phase) {
+        String tag = phase.substring(0, phase.indexOf(' '));
+        String p103Tasks = TaskApi.tasksPath(p103.toString());
+        LocalDate due = RepresentativeSeedDatabase.SEED_TODAY.plusDays(60);
+        Runnable archiveCreated = () -> jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
+                + " AND title LIKE 'V10 측정 %'", UUID.class, p103).forEach(id -> m.postJson(TaskApi.taskPath(id.toString())
+                + "/archive", "{\"version\":" + taskVersion(id) + "}").expect(200));
+        List<UUID> updates = targets.updates();
+        Map<UUID, LocalDate> originalDue = new HashMap<>();
+        updates.forEach(id -> originalDue.put(id, jdbcTemplate.queryForObject("SELECT due_date FROM tasks WHERE id = ?",
+                LocalDate.class, id)));
+        Runnable revertDue = () -> updates.forEach(id -> {
+            LocalDate original = originalDue.get(id);
+            if (!original.equals(jdbcTemplate.queryForObject("SELECT due_date FROM tasks WHERE id = ?", LocalDate.class, id))) {
+                m.patchJson(TaskApi.taskPath(id.toString()), "{\"version\":" + taskVersion(id) + ",\"dueDate\":\"" + original + "\"}")
+                        .expect(200);
+            }
+        });
+        List<UUID> statuses = targets.statuses();
+        Map<UUID, UUID> originalStatus = new HashMap<>();
+        statuses.forEach(id -> originalStatus.put(id, uuid("SELECT status_id FROM tasks WHERE id = ?", id)));
+        Runnable revertStatus = () -> statuses.forEach(id -> {
+            UUID original = originalStatus.get(id);
+            if (!original.equals(uuid("SELECT status_id FROM tasks WHERE id = ?", id))) {
+                m.patchJson(TaskApi.statusPath(id.toString()), "{\"version\":" + taskVersion(id) + ",\"statusId\":\"" + original
+                        + "\"}").expect(200);
+            }
+        });
+        List<UUID> parents = List.copyOf(targets.parents().keySet());
+        Runnable restoreParents = () -> parents.forEach(this::restoreIfArchived);
+        java.util.function.IntFunction<HttpBrowser.Response> archive = i -> {
+            UUID parent = parents.get(i % parents.size());
+            restoreIfArchived(parent);
+            return m.postJson(TaskApi.taskPath(parent.toString()) + "/archive", "{\"version\":" + taskVersion(parent) + "}");
+        };
+        return List.of(
+                new WriteOp("createTask (P103 — 제목 + 마감일)", 201, i -> m.postJson(p103Tasks, "{\"title\":\"V10 측정 " + tag + " "
+                        + i + "\",\"dueDate\":\"" + due + "\"}"), () -> () -> m.postJson(p103Tasks, "{\"title\":\"V10 측정 " + tag
+                        + " 문장\",\"dueDate\":\"" + due + "\"}").expect(201), archiveCreated,
+                        response -> "만든 Task 의 마감일 = " + response.json().read("$.dueDate") + " (잰 뒤 보관 — 읽기 범위 밖)"),
+                new WriteOp("updateTask dueDate +1일 (P101)", 200, i -> {
+                    UUID id = updates.get(i);
+                    return m.patchJson(TaskApi.taskPath(id.toString()), "{\"version\":" + taskVersion(id) + ",\"dueDate\":\""
+                            + originalDue.get(id).plusDays(1) + "\"}");
+                }, () -> {
+                    UUID id = updates.getLast();
+                    String body = "{\"version\":" + taskVersion(id) + ",\"dueDate\":\"" + originalDue.get(id).plusDays(1) + "\"}";
+                    return () -> m.patchJson(TaskApi.taskPath(id.toString()), body).expect(200);
+                }, revertDue, response -> "dueDate = 원래 + 1일 (" + response.json().read("$.dueDate") + ", 잰 뒤 되돌림)"),
+                new WriteOp("changeTaskStatus 진행 전 ↔ 진행 중 (P101)", 200, i -> statusFlip(statuses.get(i), targets), () -> {
+                    String body = statusFlipBody(statuses.getLast(), targets);
+                    return () -> m.patchJson(TaskApi.statusPath(statuses.getLast().toString()), body).expect(200);
+                }, revertStatus,
+                        response -> "statusCategory → " + response.json().read("$.statusCategory") + " (잰 뒤 되돌림)"),
+                new WriteOp("archiveTask 부모 + 하위 연쇄 (P101 — 매번 복원 뒤)", 200, archive, () -> {
+                    restoreIfArchived(parents.getFirst());
+                    String body = "{\"version\":" + taskVersion(parents.getFirst()) + "}";
+                    return () -> m.postJson(TaskApi.taskPath(parents.getFirst().toString()) + "/archive", body).expect(200);
+                }, restoreParents, response -> {
+                    UUID id = UUID.fromString(response.json().read("$.id", String.class));
+                    long via = count("SELECT COUNT(*) FROM tasks WHERE parent_task_id = ? AND archived_via_parent = 1", id);
+                    assertThat(via).as("보관 연쇄 — 하위 활성 Task 가 함께 보관됐다").isEqualTo(targets.parents().get(id).longValue());
+                    return "부모 보관 + 하위 " + via + "개 연쇄 (문장 셈은 첫 부모 — 하위 " + targets.parents().get(parents.getFirst())
+                            + "개; 잰 뒤 복원)";
+                }));
+    }
+
+    private HttpBrowser.Response statusFlip(UUID task, V10Targets targets) {
+        return m.patchJson(TaskApi.statusPath(task.toString()), statusFlipBody(task, targets));
+    }
+
+    /** 진행 전 ↔ 진행 중 — 지금 상태의 반대 끝나지 않은 상태로(최신 version 과 함께). */
+    private String statusFlipBody(UUID task, V10Targets targets) {
+        UUID current = uuid("SELECT status_id FROM tasks WHERE id = ?", task);
+        UUID next = current.equals(targets.notStarted()) ? targets.inProgress() : current.equals(targets.inProgress())
+                ? targets.notStarted() : null;
+        if (next == null) {
+            String category = jdbcTemplate.queryForObject("SELECT status_category FROM tasks WHERE id = ?", String.class, task);
+            next = "NOT_STARTED".equals(category) ? targets.inProgress() : targets.notStarted();
+        }
+        return "{\"version\":" + taskVersion(task) + ",\"statusId\":\"" + next + "\"}";
+    }
+
+    private void restoreIfArchived(UUID task) {
+        if (count("SELECT COUNT(*) FROM tasks WHERE id = ? AND archived_at IS NOT NULL", task) > 0) {
+            m.postJson(TaskApi.taskPath(task.toString()) + "/restore", "{\"version\":" + taskVersion(task) + "}").expect(200);
+        }
+    }
+
+    private long taskVersion(UUID task) {
+        return count("SELECT version FROM tasks WHERE id = ?", task);
+    }
+
+    /** 서버 쪽 몫 — P101 의 활성 행 전부를 바꾸는 묶음 문장(트랜잭션 안에서 실행 후 되돌림). 자리는 호출자가 이름으로 고른다. */
+    private Map<String, String> v10BulkStatements(CoveringIndexCandidate v10, V10Targets targets) {
+        Map<String, String> statements = new LinkedHashMap<>();
+        statements.put("생성 — 활성 행 복사 INSERT (새 UUIDv7 — 보조 인덱스마다 한 항목)", v10.copyActiveTasksSql());
+        statements.put("수정 — due_date +1일 (인덱스 열)", "UPDATE tasks SET due_date = due_date + INTERVAL 1 DAY"
+                + " WHERE project_id = ? AND archived_at IS NULL AND due_date IS NOT NULL");
+        // 대입은 왼쪽부터 — 둘째 식은 바뀐 status_id 를 본다(MariaDB 기본, SIMULTANEOUS_ASSIGNMENT 꺼짐). 복합 FK (project_id, status_id,
+        // status_category) 가 짝을 확인한다.
+        statements.put("상태 — 진행 전 ↔ 진행 중 (status_id·status_category)", "UPDATE tasks SET status_id = IF(status_category ="
+                + " 'NOT_STARTED', ?, ?), status_category = IF(status_id = ?, 'IN_PROGRESS', 'NOT_STARTED') WHERE project_id = ?"
+                + " AND archived_at IS NULL AND status_category IN ('NOT_STARTED', 'IN_PROGRESS')");
+        statements.put("보관 — archived_at 설정 (프로젝트의 활성 행 전부)", "UPDATE tasks SET archived_at = ?, archived_by = created_by"
+                + " WHERE project_id = ? AND archived_at IS NULL");
+        return statements;
+    }
+
+    private void v10Summary(Map<String, Map<String, Sample>> samples, Map<String, Map<String, String>> verbs,
+            Map<String, Map<String, CoveringIndexCandidate.Bulk>> bulks, Map<String, Map<String, List<String>>> readPlans,
+            List<String> v10Picks, List<String> phases, Duration created, Duration dropped, Map<String, Long> pages,
+            long pageSize) {
+        String a = phases.get(0);
+        String b = phases.get(1);
+        String a2 = phases.get(2);
+        report.table("기록 — V10 후보 요약: HTTP p50 · p95 (ms) — A 없음 / B 있음 / A′ 없음, 추정 = B − (A + A′)/2 (A·A′ 의 차이 = 잡음)",
+                "오퍼레이션", "요청 하나의 문장", "p50 A / B / A′", "p50 추정", "p95 A / B / A′", "p95 추정", "|A − A′| p95");
+        samples.forEach((operation, byPhase) -> {
+            Latency la = byPhase.get(a).latency();
+            Latency lb = byPhase.get(b).latency();
+            Latency la2 = byPhase.get(a2).latency();
+            String statementText = verbs.containsKey(operation) ? verbs.get(operation).get(a) : "(읽기 — 계획 표)";
+            report.row(operation, statementText, triple(la.p50(), lb.p50(), la2.p50()), signed(lb.p50() - (la.p50() + la2.p50()) / 2),
+                    triple(la.p95(), lb.p95(), la2.p95()), signed(lb.p95() - (la.p95() + la2.p95()) / 2),
+                    PerformanceReport.ms(Math.abs(la.p95() - la2.p95())));
+            planSummary.add(String.format(Locale.ROOT, "V10 후보 — %s: p50 %.2f / %.2f / %.2f · p95 %.2f / %.2f / %.2f ms (A / B / A′)"
+                            + " → p95 추정 %+.2f ms (|A − A′| %.2f)", operation, la.p50(), lb.p50(), la2.p50(), la.p95(), lb.p95(),
+                    la2.p95(), lb.p95() - (la.p95() + la2.p95()) / 2, Math.abs(la.p95() - la2.p95())));
+        });
+        report.table("기록 — V10 후보 쓰기의 서버 쪽 몫: P101 활성 행 전부를 바꾸는 묶음 문장 (JDBC 직접, 트랜잭션 안에서 실행 후 ROLLBACK — "
+                        + V10_BULK_REPEATS + "회의 중앙값 (최소))", "문장", "행", "A 없음 ms", "B 있음 ms", "A′ 없음 ms", "추정 ms",
+                "행당 µs A / B / A′", "행당 µs 추정");
+        bulks.forEach((label, byPhase) -> {
+            CoveringIndexCandidate.Bulk ba = byPhase.get(a);
+            CoveringIndexCandidate.Bulk bb = byPhase.get(b);
+            CoveringIndexCandidate.Bulk ba2 = byPhase.get(a2);
+            report.row(label, PerformanceReport.number(ba.rows()), bulkText(ba), bulkText(bb), bulkText(ba2),
+                    signed(bb.median() - (ba.median() + ba2.median()) / 2), String.format(Locale.ROOT, "%.1f / %.1f / %.1f",
+                            ba.microsPerRow(), bb.microsPerRow(), ba2.microsPerRow()), String.format(Locale.ROOT, "%+.1f",
+                            bb.microsPerRow() - (ba.microsPerRow() + ba2.microsPerRow()) / 2));
+            planSummary.add(String.format(Locale.ROOT, "V10 후보 묶음 — %s (%,d행): 중앙값 %.1f / %.1f / %.1f ms (A / B / A′) — 행당 %+.1f µs",
+                    label, ba.rows(), ba.median(), bb.median(), ba2.median(), bb.microsPerRow() - (ba.microsPerRow()
+                            + ba2.microsPerRow()) / 2));
+        });
+        long v10Pages = pages.getOrDefault(CoveringIndexCandidate.NAME, 0L);
+        long otherPages = pages.entrySet().stream().filter(entry -> !entry.getKey().equals(CoveringIndexCandidate.NAME)
+                && !entry.getKey().equals("PRIMARY")).mapToLong(Map.Entry::getValue).sum();
+        report.seed(String.format(Locale.ROOT, "V10 후보 DDL(측정 DB — tasks %,d행): CREATE INDEX %.0f ms · DROP INDEX %.0f ms · 크기 %,d 페이지"
+                        + " (%.2f MiB — 페이지 %d B) · 다른 보조 인덱스 합 %,d 페이지 (%.2f MiB) · PRIMARY %,d 페이지",
+                count("SELECT COUNT(*) FROM tasks"), created.toNanos() / 1e6, dropped.toNanos() / 1e6, v10Pages,
+                v10Pages * pageSize / 1048576.0, pageSize, otherPages, otherPages * pageSize / 1048576.0,
+                pages.getOrDefault("PRIMARY", 0L)));
+        report.table("기록 — V10 후보가 있을 때 고정하지 않은 문장의 계획 (요청이 보낸 SELECT 의 tasks 접근 — ANALYZE, 단계마다)", "요청",
+                "A 없음", "B V10 있음", "A′ 없음");
+        readPlans.forEach((operation, byPhase) -> report.row(operation, String.join("<br>", byPhase.get(a)),
+                String.join("<br>", byPhase.get(b)), String.join("<br>", byPhase.get(a2))));
+        planSummary.add("V10 후보가 있을 때 V10 을 고른 문장 " + v10Picks.size() + "개" + (v10Picks.isEmpty()
+                ? " — 고정하지 않은 문장도 계획이 그대로다" : ": " + String.join("; ", v10Picks)));
+    }
+
+    private static String triple(double first, double second, double third) {
+        return String.format(Locale.ROOT, "%.2f / %.2f / %.2f", first, second, third);
+    }
+
+    private static String signed(double value) {
+        return String.format(Locale.ROOT, "%+.2f", value);
+    }
+
+    private static String bulkText(CoveringIndexCandidate.Bulk bulk) {
+        return String.format(Locale.ROOT, "%.1f (%.1f)", bulk.median(), bulk.min());
+    }
+
+    // ── 기록 — 토큰 상한 근처의 트리 값 보존량 (P8-FIX-B3 리뷰 R5 → P8-T09, 측정만) ─────────────────────────
+
+    /**
+     * 로그인한 사용자 하나가 사용자 정의 필드 값({@code customFieldValues[].value} — 앱이 {@code JsonNode} 트리로 받는다)에 토큰 상한 근처의
+     * 트리를 넣으면 요청 하나가 힙에 얼마나 붙잡는가(P8-FIX-B3 R5 — "몇 MB 로 추정", 미검증). 모양마다 토큰 상한 그대로(봉투 포함
+     * {@code MAX_TOKENS})와 낮춘 상한 후보 20,000 에서 잰다({@link TokenLimitRetention} — 앱의 {@link JsonMapper}·실제 HTTP). HTTP 는
+     * TEXT 필드에 트리를 보내 400 {@code VALIDATION_FAILED} 로 거부되는 경로다(트리는 거부 전에 다 만들어진다 — 데이터는 바뀌지 않는다).
+     * 상한 + 1 토큰은 400 {@code MALFORMED_REQUEST} 여야 한다(상한이 이 컨텍스트에서 켜져 있다는 대조 — 단언). 끝으로 가장 큰 모양
+     * {@value #RETENTION_CONCURRENCY} 개를 동시에 보내 OOM 이 없는지와 GC 를 본다(판정 아님).
+     */
+    @Test
+    @Order(13)
+    void recordsTheHeapRetainedByATreeValueNearTheTokenLimit() throws Exception {
+        long maxTokens = jsonTokenLimit();
+        UUID task = uuid("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL AND parent_task_id IS NULL ORDER BY id"
+                + " LIMIT 1", p101);
+        UUID field = uuid("SELECT id FROM custom_field_definitions WHERE project_id = ? AND field_type = 'TEXT'"
+                + " AND archived_at IS NULL ORDER BY id LIMIT 1", p101);
+        String path = TaskApi.taskPath(task.toString());
+        Class<?> requestType = TokenLimitRetention.updateRequestType();
+        report.table("기록 — 토큰 상한 근처의 트리 값 보존량 (P8-FIX-B3 R5, 측정만 — 문서 상한 2 MiB·문자열 65,536·깊이 32·토큰 "
+                        + PerformanceReport.number(maxTokens) + "; JVM 최대 힙 " + PerformanceReport.number(TokenLimitRetention.maxHeap()
+                        / 1048576) + " MiB)", "모양", "문서 토큰", "본문 B", "읽기 할당 MB (앱 매퍼 → 요청 DTO — 그 스레드)",
+                "요청 DTO 보존 MB (GC 뒤 ÷ " + TokenLimitRetention.HELD + ")", "읽기 ms (최소)", "HTTP 상태 · code", "HTTP ms (중앙값)",
+                "HTTP 한 번의 JVM 전체 할당 MB (최소 — 클라이언트 포함)");
+        long version = taskVersion(task);
+        HttpOutcome baseline = httpAllocation(path, TokenLimitRetention.updateBody(version, field.toString(), "[]"), 400);
+        report.row("(기준) 값 [] — 봉투 + 2 토큰", TokenLimitRetention.ENVELOPE_TOKENS + 2, 2, "-", "-", "-",
+                baseline.status() + " " + baseline.code(), String.format(Locale.ROOT, "%.1f", baseline.medianMillis()),
+                mb(baseline.allocated()));
+        long worstRetained = 0;
+        String worstShape = "";
+        byte[] worstBody = null;
+        for (TokenLimitRetention.Shape shape : TokenLimitRetention.shapes()) {
+            for (long documentTokens : new long[] {maxTokens, RETENTION_LOWER_LIMIT}) {
+                String value = shape.json().apply((int) (documentTokens - TokenLimitRetention.ENVELOPE_TOKENS));
+                String body = TokenLimitRetention.updateBody(version, field.toString(), value);
+                long tokens = TokenLimitRetention.tokens(jsonMapper, body);
+                assertThat(tokens).as(shape.name() + " — 문서 토큰 ≤ 상한").isLessThanOrEqualTo(maxTokens);
+                TokenLimitRetention.Measured measured = TokenLimitRetention.measure(jsonMapper, body, requestType);
+                HttpOutcome http = httpAllocation(path, body, 400);
+                assertThat(http.code()).as(shape.name() + " — 상한 안의 문서는 읽힌다(형식 오류가 아니다)").isNotEqualTo("MALFORMED_REQUEST");
+                report.row(shape.name(), PerformanceReport.number(tokens), PerformanceReport.number(measured.documentBytes()),
+                        mb(measured.allocated()), mb(measured.retained()), String.format(Locale.ROOT, "%.1f", measured.parseMillis()),
+                        http.status() + " " + http.code(), String.format(Locale.ROOT, "%.1f", http.medianMillis()), mb(http.allocated()));
+                if (documentTokens == maxTokens && measured.retained() > worstRetained) {
+                    worstRetained = measured.retained();
+                    worstShape = shape.name();
+                    worstBody = body.getBytes(StandardCharsets.UTF_8);
+                }
+            }
+        }
+        String over = TokenLimitRetention.updateBody(version, field.toString(), TokenLimitRetention.shapes().getFirst().json()
+                .apply((int) (maxTokens - TokenLimitRetention.ENVELOPE_TOKENS + 1)));
+        HttpOutcome rejected = httpAllocation(path, over, 400);
+        assertThat(rejected.code()).as("상한 + 1 토큰 → 400 MALFORMED_REQUEST (P8-FIX-B3 상한이 켜져 있다)").isEqualTo("MALFORMED_REQUEST");
+        report.row("(대조) 정수 배열 — 상한 + 1 토큰", PerformanceReport.number(maxTokens + 1), PerformanceReport.number(over.length()),
+                "-", "-", "-", rejected.status() + " " + rejected.code(), String.format(Locale.ROOT, "%.1f", rejected.medianMillis()),
+                mb(rejected.allocated()));
+        assertThat(count("SELECT version FROM tasks WHERE id = ?", task)).as("거부된 요청은 Task 를 바꾸지 않는다").isEqualTo(version);
+
+        int threads = Integer.parseInt(environment.getProperty("server.tomcat.threads.max", "200"));
+        long heap = TokenLimitRetention.maxHeap();
+        long used = TokenLimitRetention.usedAfterGc();
+        report.seed(String.format(Locale.ROOT, "토큰 상한 보존량(P8-FIX-B3 R5): 가장 큰 모양 = %s — 요청 하나 %.1f MB · 요청 스레드 상한 %d (server.tomcat"
+                        + ".threads.max) × %.1f MB = %.0f MB ↔ 이 JVM 최대 힙 %.0f MiB (GC 뒤 사용 %.0f MiB) · 남은 힙을 채우는 동시 요청 ≈ %d",
+                worstShape, worstRetained / 1e6, threads, worstRetained / 1e6, threads * worstRetained / 1e6, heap / 1048576.0,
+                used / 1048576.0, worstRetained == 0 ? 0 : (heap - used) / worstRetained));
+        if (worstBody != null) {
+            concurrentRetention(path, worstBody, worstShape);
+        }
+    }
+
+    /** 요청 하나를 {@value TokenLimitRetention#TIMED} 번 — 상태·code(같아야 한다)·시간 중앙값·JVM 전체 할당(최소). */
+    private HttpOutcome httpAllocation(String path, String body, int status) {
+        List<Double> millis = new ArrayList<>();
+        long allocated = Long.MAX_VALUE;
+        String code = null;
+        for (int run = 0; run < TokenLimitRetention.TIMED; run++) {
+            long before = TokenLimitRetention.totalAllocated();
+            HttpBrowser.Response response = m.patchJson(path, body).expect(status);
+            allocated = Math.min(allocated, TokenLimitRetention.totalAllocated() - before);
+            millis.add(response.millis());
+            String current = response.json().read("$.code", String.class);
+            assertThat(code == null ? current : code).as("같은 요청은 같은 code").isEqualTo(current);
+            code = current;
+        }
+        List<Double> sorted = millis.stream().sorted().toList();
+        return new HttpOutcome(status, code, sorted.get((sorted.size() - 1) / 2), allocated);
+    }
+
+    private record HttpOutcome(int status, String code, double medianMillis, long allocated) {
+    }
+
+    /** 가장 큰 모양 {@value #RETENTION_CONCURRENCY} 개를 같은 세션으로 동시에 — 모두 400·OOM 없음, 걸린 시간·GC·Old 영역 최대(판정 아님). */
+    private void concurrentRetention(String path, byte[] body, String shape) throws Exception {
+        List<java.lang.management.MemoryPoolMXBean> heapPools = java.lang.management.ManagementFactory.getMemoryPoolMXBeans()
+                .stream().filter(pool -> pool.getType() == java.lang.management.MemoryType.HEAP).toList();
+        List<java.lang.management.GarbageCollectorMXBean> collectors =
+                java.lang.management.ManagementFactory.getGarbageCollectorMXBeans();
+        long usedBefore = TokenLimitRetention.usedAfterGc();
+        heapPools.forEach(java.lang.management.MemoryPoolMXBean::resetPeakUsage);
+        long gcCount = collectors.stream().mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionCount).sum();
+        long gcMillis = collectors.stream().mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionTime).sum();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(RETENTION_CONCURRENCY);
+        long started = System.nanoTime();
+        List<Integer> statuses;
+        try {
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < RETENTION_CONCURRENCY; i++) {
+                futures.add(pool.submit(() -> {
+                    go.await();
+                    return m.sendJsonWithoutCookieUpdate("PATCH", path, body).status();
+                }));
+            }
+            go.countDown();
+            statuses = new ArrayList<>();
+            for (java.util.concurrent.Future<Integer> future : futures) {
+                statuses.add(future.get(3, java.util.concurrent.TimeUnit.MINUTES));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        double wall = (System.nanoTime() - started) / 1e6;
+        String peaks = heapPools.stream().map(heapPool -> heapPool.getName() + " 최대 " + PerformanceReport.number(heapPool
+                .getPeakUsage().getUsed() / 1048576) + " MiB").collect(Collectors.joining(" · "));
+        long gcAfter = collectors.stream().mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionCount).sum();
+        long gcMillisAfter = collectors.stream().mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionTime).sum();
+        assertThat(statuses).as("동시 " + RETENTION_CONCURRENCY + " — 모두 400 (OOM·500 없음)").containsOnly(400);
+        report.seed(String.format(Locale.ROOT, "토큰 상한 동시 %d (%s — 같은 세션, 동시에 시작): 모두 400 · %.0f ms · GC %d회 %d ms · 시작 전 GC 뒤"
+                        + " 힙 %.0f MiB · %s", RETENTION_CONCURRENCY, shape, wall, gcAfter - gcCount, gcMillisAfter - gcMillis,
+                usedBefore / 1048576.0, peaks));
+    }
+
+    private static long jsonTokenLimit() throws ReflectiveOperationException {
+        var limit = Class.forName("com.taskflow.shared.presentation.web.JsonInputConfiguration").getDeclaredField("MAX_TOKENS");
+        limit.setAccessible(true);
+        return limit.getLong(null);
+    }
+
+    private static String mb(long bytes) {
+        return String.format(Locale.ROOT, "%.2f", bytes / 1e6);
+    }
+
     // ── 확인 ────────────────────────────────────────────────────────────────────────
 
     private static String verdict(Sample sample, double limit) {
@@ -1005,6 +1599,36 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         assertThat(totalElements.longValue()).as("totalElements").isEqualTo(total);
         assertThat(items).as("items").isEqualTo((int) Math.min(total, size));
         return String.format(Locale.ROOT, "totalElements %,d · items %d", totalElements.longValue(), items);
+    }
+
+    /** 기본 정렬의 마지막 페이지 번호(0부터) — 그 프로젝트의 활성 Task 수로. */
+    private int lastPage(UUID project, int size) {
+        return (int) ((activeTasks(Set.of(project)) - 1) / size);
+    }
+
+    /**
+     * 리스트 기본 정렬의 기대 순서 — 계약 {@code TaskSort} 기본 {@code createdAt,desc} → 마지막 키 {@code id} 같은 방향(D-048 A-22). 앱의
+     * SQL 을 다시 쓰지 않는다: 활성 행을 {@code ORDER BY id} 로 읽어 순번을 매기고(UUID 비교를 가정하지 않음 — {@link DashboardOracle} 와
+     * 같은 방식) Java 로 정렬한다.
+     */
+    private List<UUID> listDefaultOrder(UUID project) {
+        record Row(UUID id, Instant created, int rank) {
+        }
+        List<Row> rows = jdbcTemplate.query("SELECT id, created_at FROM tasks WHERE project_id = ? AND archived_at IS NULL"
+                + " ORDER BY id", (rs, n) -> new Row(rs.getObject("id", UUID.class), JdbcValues.getInstant(rs, "created_at"), n),
+                project);
+        return rows.stream().sorted(Comparator.comparing(Row::created).thenComparingInt(Row::rank).reversed())
+                .map(Row::id).toList();
+    }
+
+    /** 페이지 항목 = 기대 순서의 그 구간(순서까지). */
+    private static String checkPageIds(HttpBrowser.Response response, List<UUID> order, int page, int size) {
+        List<String> ids = response.json().read("$.items[*].id");
+        List<String> expected = order.subList(page * size, Math.min(order.size(), (page + 1) * size)).stream()
+                .map(UUID::toString).toList();
+        assertThat(ids).as("page %d 항목 = 기본 정렬(createdAt desc → id desc)의 그 구간", page).containsExactlyElementsOf(expected);
+        return "항목 = 기대 순서 [" + PerformanceReport.number((long) page * size) + ", "
+                + PerformanceReport.number((long) page * size + ids.size()) + ")";
     }
 
     private static String checkCreatedAtDescending(HttpBrowser.Response response) {

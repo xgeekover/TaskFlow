@@ -60,17 +60,37 @@ final class HttpBrowser {
     }
 
     Response postJson(String path, String json) {
+        return send(jsonRequest("POST", path, HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8)));
+    }
+
+    Response patchJson(String path, String json) {
+        return send(jsonRequest("PATCH", path, HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * 쿠키 표를 바꾸지 않는 JSON 요청(본문 바이트 그대로) — 같은 세션으로 여러 스레드가 동시에 보낼 때 쓴다(쿠키는 읽기만 한다 — 응답의
+     * {@code Set-Cookie} 는 반영하지 않는다).
+     */
+    Response sendJsonWithoutCookieUpdate(String method, String path, byte[] json) {
+        return send(jsonRequest(method, path, HttpRequest.BodyPublishers.ofByteArray(json)), false);
+    }
+
+    private HttpRequest.Builder jsonRequest(String method, String path, HttpRequest.BodyPublisher body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+                .method(method, body);
         String token = cookies.get(CSRF_COOKIE);
         if (token != null) {
             builder.header(CSRF_HEADER, token);
         }
-        return send(builder);
+        return builder;
     }
 
     private Response send(HttpRequest.Builder builder) {
+        return send(builder, true);
+    }
+
+    private Response send(HttpRequest.Builder builder, boolean updateCookies) {
         builder.timeout(Duration.ofMinutes(3));
         if (!cookies.isEmpty()) {
             StringJoiner header = new StringJoiner("; ");
@@ -82,7 +102,9 @@ final class HttpBrowser {
             long start = System.nanoTime();
             HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
             long elapsed = System.nanoTime() - start;
-            absorbCookies(response);
+            if (updateCookies) {
+                absorbCookies(response);
+            }
             return new Response(request.method() + " " + request.uri().getRawPath()
                     + (request.uri().getRawQuery() == null ? "" : "?" + request.uri().getRawQuery()),
                     response.statusCode(), response.body(), elapsed);
