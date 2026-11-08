@@ -1643,7 +1643,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | Q-06 | 이미 보관된 Task 의 보관 / 보관 안 된 Task 의 복원 | TS-12 | 변경 없이 200 (멱등, `version` 검사 생략 — README §5) | 해소 |
 | Q-07 | 접근을 잃은 프로젝트의 기존 알림 | N-05, TS-14 | 삭제하지 않고 목록·미읽음 수에서 제외 (D-046, A-27) | 해소 |
 | Q-08 | 이미 다른 마일스톤에 연결된 Task 의 연결 | E2E-09, §13.6 | 409 `TASK_ALREADY_IN_MILESTONE` — 자동으로 옮기지 않는다 (D-047, AC-124) | 해소 |
-| Q-09 | ZIP 허용 시 JAR·APK 등 실행 가능한 아카이브 | U 표 | 계약은 ZIP 허용만 명시 (FR-223 도 같음) | **열림** — security-reviewer 검토 필요 |
+| Q-09 | ZIP 허용 시 JAR·APK 등 실행 가능한 아카이브 | U 표 | 계약은 ZIP 허용만 명시 (FR-223 도 같음) | **열림** — security-reviewer 검토 필요 → 2026-11-08: 답 있음 (D-050 — 아래 기록) |
 | Q-10 | 개인 Todo 의 담당자 기본값 | E2E-02 | 화면이 본인을 채워 보낸다 (요구사항 FR-042·A-18 — 프런트 동작이라 계약 영향 없음) | 요구사항 가정 — E2E-02 가 따른다 |
 | Q-11 | 기본 프로젝트 이름의 언어 | E2E-01·13, I-7, I-8 | 가입 로케일 기준 한 언어 (D-043) | 해소 |
 | Q-12 | 서버 소유·알 수 없는 JSON 속성 | V-08, TS-11 | 400 `VALIDATION_FAILED` (`UNKNOWN_FIELD`, `additionalProperties: false`) | 해소 |
@@ -1657,6 +1657,11 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | Q-20 | 첨부 개수 상한 (Task 100·댓글 10 — D-048 A-23) 에 소프트 삭제된 첨부를 세는가 | U-19, L-10 | 세지 않는다 — **삭제되지 않은** 첨부만 (계약 `uploadTaskAttachment`·`uploadCommentAttachment`), Task 100 은 그 Task 의 **댓글 첨부 포함** (D-049 승인) | 해소 (D-049·계약) |
 | Q-21 | `CUSTOM_FIELD_ARCHIVED` 의 상태 — 보관된 필드 자신·그 옵션의 수정 (원칙 ③) 은 원칙상 409 인데 계약은 422 였다 | TS-05, TS-13, §13.5, 부록 A | **D-049 (README §17.2 의 A안)**: `CUSTOM_FIELD_ARCHIVED` = 409 (보관된 필드 자신·옵션 수정·추가·보관), 보관된 필드에 값 쓰기 = 422 `CUSTOM_FIELD_NOT_IN_PROJECT` | 해소 (D-049) — 계약 반영됨 (P0-T08-API, `ErrorCode` 표 409) |
 | Q-22 | 경로가 섞인 첨부 파일명 (`..\..\notes.txt`) 의 정규화 결과 | U-18 | 구분자 문자만 제거 → `....notes.txt` (계약 ②) — AC-233(d) 도 같은 날 이 값으로 맞춰졌다 | 해소 (계약·AC) |
+
+**2026-11-08 대조 기록 (P8-T23, base `0d10b94` — §13.9 #8)**: 남은 세 질문을 다시 확인했다. 표의 원문은 그대로 두고 확인한 것만 적는다.
+- **Q-09 — 답 있음**: D-050 (Accepted, 2026-10-25) "첨부 형식 이중 검사" — 확장자 거부 목록에 `jar`·`apk` 가 있고, ZIP 바이트라도 확장자는 `.zip` 만 허용, 서버는 압축을 풀지 않는다 (계약 `uploadTaskAttachment` ②③, ADR-008 §3.4·§8). 테스트: `attachment.AttachmentUploadIntegrationTest#disguisedAndForbiddenFilesAre415FileTypeNotAllowed` (ZIP 바이트의 `tool.jar`·`app.apk` → 415 `FILE_TYPE_NOT_ALLOWED`) — 2026-11-08 `./gradlew clean build` 에서 통과. `.zip` 안의 실행 파일 내용은 검사하지 않는다 (설계 — ADR-008 운영 과제, `security-review.md` P6 "악성 내용"). 상태를 "해소" 로 바꾸는 것은 Queen 확인 뒤 (§13.9.1 T23-G17).
+- **Q-10 — 요구사항 가정 그대로 (A-18)**: `e2e-02-personal-todo.spec.ts` 가 개인 Todo 의 `assigneeId = me.id` 를 단언하고, 최신 실행 (Queen main `1302297`, `CI=1 npm run e2e` 30 passed) 에서 통과.
+- **Q-16 — 요구사항 가정 그대로 (A-34)**: §12 가 NFR-121 ~ NFR-124 를 따른다. Phase 8 재측정 (NFR-122·123) 은 P8-T09 2단계 (§13.9.1 T23-G15).
 
 ### 16.2 계약 정렬 기록 — 이전 판의 불일치 21건과 이번 갱신의 정정 (현재 계약 기준으로 다시 만듦)
 
@@ -1701,6 +1706,44 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 - 대조 방법 (스크립트, 저장소 밖 스크래치에서 실행): ① 이 문서가 참조하는 모든 `AC-nnn` ⊆ AC 문서에 정의된 ID ② AC 문서의 태그 집합과 §5.1·§5.3 의 대표 AC 가 일치. P0-T08 시점 결과는 부록 B 변경 이력과 작업 보고에 남긴다.
 - 요구사항 작업자 (P0-T08-REQ) 가 AC 본문의 옛 오류 코드·권한 (마일스톤 이동 등) 을 계약·결정에 맞게 고치는 중이다. 그 작업이 태그를 바꾸면 위 대조를 다시 돌려 §5.1·§5.3 을 맞춘다.
 - AC 에는 있지만 TS·E2E·매트릭스 어디에도 없는 항목을 찾으면 테스트를 추가하거나 범위 밖인 이유를 적는다. 확정된 AC 는 `@Tag("AC-nnn")` 로 단다 (P-12).
+
+**2026-11-08 추적성 대조 기록 (P-12 — P8-T23, base `0d10b94`, §13.9 #14)**
+- 입력: JUnit `@Tag` (테스트 소스 — 클래스에 단 태그는 그 클래스의 케이스 전부를 센다) ↔ ① `./gradlew clean build` 의 XML (2026-11-08 21:00 ~ 21:03 KST, 2,217 통과·실패 0), Playwright `tag` ↔ `npx playwright test --list` (30 tests in 15 files) ↔ 최신 E2E ③ Queen main `1302297` `CI=1 npm run e2e` 30 passed (코드는 `0d10b94` 와 같다). ID 와 AC 는 §5.1·§5.3 의 열 그대로 (AC 문서 요약표의 #7·#10·#12·#14·#15 행과 같음을 확인).
+- AC 문서: 정의 207 (P0-T08 시점 193 에서 늘었다, 폐기 `AC-012`), 태그된 서로 다른 AC 147, 태그 없는 유효 AC 59 (§5.1·§5.3 밖 포함 — 이 중 §5.1·§5.3 에 든 것은 아래 표의 굵은 글씨 12). 정의되지 않은·폐기된 AC 나 없는 TS·E2E ID 를 가리키는 태그 0.
+- 결과: TS 15 중 TS 태그 있음 11 — **TS-02·03·06** 은 TS 태그가 없지만 그 AC 태그 메서드가 있고 통과 (태그만 빠짐), **TS-15** 는 테스트도 없음 (E2E-13). E2E 14 중 13 — **E2E-13** spec 없음. 빈칸과 담당은 §13.9.1 T23-G01·G10·G11.
+- 스크립트·전체 출력 (저장소 밖): 팩토리 `runtime/reports/T-20261108-205807-de9c/scripts/{tags,p12,p12_compact}.py` → `out/p12.{md,json}`.
+
+| ID | TS·E2E 태그 — 클래스(파일) 수 · 케이스 (통과) | §5.1·§5.3 AC — 태그된 케이스 (J = JUnit, E = Playwright 프로젝트별) | 최신 결과 |
+|---|---|---|---|
+| TS-01 | 8 클래스 · 409 (409) | AC-341 J1+E2 · AC-010 J2 · AC-028 J2 · AC-342 J1 | ① 통과 |
+| TS-02 | **TS 태그 없음** | AC-181 J1+E2 · AC-182 J2 | AC 태그 케이스 ① 통과 |
+| TS-03 | **TS 태그 없음** | AC-183 J1 · AC-184 J2 | AC 태그 케이스 ① 통과 |
+| TS-04 | 3 클래스 · 9 (9) | AC-142 J1 · AC-143 J5 | ① 통과 |
+| TS-05 | 1 클래스 · 1 (1) | AC-167 J1 | ① 통과 |
+| TS-06 | **TS 태그 없음** | AC-170 J1+E2 · AC-171 J1 | AC 태그 케이스 ① 통과 |
+| TS-07 | 4 클래스 · 14 (14) | **AC-144 없음** · **AC-243 없음** · AC-262 E1 | ① 통과 |
+| TS-08 | 5 클래스 · 38 (38) | AC-106 J3+E1 · AC-107 J1 | ① 통과 |
+| TS-09 | 8 클래스 · 10 (10) | AC-345 J1 · AC-014 J1 · AC-016 J2 · **AC-346 없음** · AC-349 J1 | ① 통과 |
+| TS-10 | 2 클래스 · 20 (20) | AC-227 E2 · **AC-232 없음** | ① 통과 |
+| TS-11 | 7 클래스 · 25 (25) | AC-202 J1+E2 · AC-201 J1+E1 | ① 통과 |
+| TS-12 | 15 클래스 · 21 (21) | **AC-049 없음** · AC-052 J1 · AC-048 J1 · AC-050 J1 · **AC-051 없음** | ① 통과 |
+| TS-13 | 2 클래스 · 4 (4) | AC-168 J1 · AC-169 J1 | ① 통과 |
+| TS-14 | 2 클래스 · 56 (56) | **AC-244 없음** · **AC-245 없음** | ① 통과 |
+| TS-15 | **TS 태그 없음** | **AC-324 없음** · **AC-321 없음** · **AC-327 없음** · **AC-328 없음** | — (E2E-13 없음) |
+| E2E-00 | `smoke.spec.ts` · ko 2 | — | ③ 통과 |
+| E2E-01 | `e2e-01-register-login.spec.ts` · ko 3 · en 3 | AC-301 J1+E2 · AC-304 J3+E2 · AC-306 J1+E2 | ③ 통과 |
+| E2E-02 | `e2e-02-personal-todo.spec.ts` · ko 1 · en 1 | AC-041 J1+E2 · AC-264 E1 | ③ 통과 |
+| E2E-03 | `e2e-03-team-workspace.spec.ts` · ko 2 | AC-003 J1+E1 | ③ 통과 |
+| E2E-04 | `e2e-04-project-members.spec.ts` · ko 1 | AC-021 J1+E1 · AC-024 J1+E1 | ③ 통과 |
+| E2E-05 | `e2e-05-custom-fields.spec.ts` · ko 1 | AC-161 J1+E1 | ③ 통과 |
+| E2E-06 | `e2e-06-task-assignee.spec.ts` · ko 1 · en 1 | AC-043 J1+E2 · AC-181 J1+E2 | ③ 통과 |
+| E2E-07 | `e2e-07-kanban-status-change.spec.ts` · ko 1 · en 1 | AC-064 J1+E2 | ③ 통과 |
+| E2E-08 | `e2e-08-gantt-schedule.spec.ts` · ko 2 | AC-102 J1+E2 | ③ 통과 |
+| E2E-09 | `e2e-09-milestones-dependencies.spec.ts` · ko 1 | AC-105 J1+E1 · AC-121 J2+E1 · AC-124 J2+E1 · AC-106 J3+E1 | ③ 통과 |
+| E2E-10 | `e2e-10-comments-attachments.spec.ts` · ko 2 | AC-201 J1+E1 · AC-202 J1+E2 · AC-221 E1 · AC-203 J2+E1 · AC-205 J1+E1 · AC-206 J2+E1 · AC-225 E1 · AC-226 E1 · AC-228 E1 | ③ 통과 |
+| E2E-11 | `e2e-11-overdue-dashboard.spec.ts` · ko 1 | AC-265 E1 · AC-246 E1 · AC-262 E1 · AC-264 E1 · AC-266 E1 | ③ 통과 |
+| E2E-12 | `e2e-12-unauthorized-access.spec.ts` · ko 1 · en 1 | AC-341 J1+E2 · AC-344 E2 | ③ 통과 |
+| E2E-13 | **태그 없음 — spec 없음** | **AC-321 없음** · **AC-324 없음** | — |
 
 ### 16.4 NFR → 테스트 위치 (`requirements-v1.md` 기준)
 
