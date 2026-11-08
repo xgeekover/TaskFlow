@@ -1,5 +1,7 @@
 import { Button, Group, Loader, Menu, Text } from '@mantine/core';
-import type { Ref } from 'react';
+import { useMergedRef } from '@mantine/hooks';
+import type { TFunction } from 'i18next';
+import { type Ref, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { BlockedIcon, ChevronDownIcon } from '@/components/icons';
@@ -29,8 +31,54 @@ interface StatusMenuProps {
  * statuses — the current one checked — and choosing one moves the card. Statuses the transition rules forbid are
  * marked "not allowed" by icon and text, yet can still be chosen: the server decides (the rules on screen may be
  * outdated) and a refused move comes back with its reason (FR-068, AC-069).
+ *
+ * The menu is created when it is first opened (P8-T10, D-085 F-1); until then the card holds only its button. A
+ * Mantine menu costs every card something even while closed — its floating position, three document listeners for
+ * "click outside", the portal and transition of its dropdown: measured on a full board of 2,000 cards, about a quarter
+ * of the browser's time after the response and 64 MB of heap. Once created, the menu stays: opening it again costs
+ * nothing more, and its button is not replaced when the focus comes back to it.
  */
-export function StatusMenu({
+export function StatusMenu(props: StatusMenuProps) {
+  const { task, disabled, pending, buttonRef } = props;
+  const { t } = useTranslation('task');
+  const [created, setCreated] = useState(false);
+
+  if (created) {
+    return <CreatedStatusMenu {...props} />;
+  }
+  return (
+    <Button
+      ref={buttonRef}
+      {...statusButtonProps(t, task, disabled, pending)}
+      // A menu button, collapsed. It controls no element yet, so no `aria-controls` (the menu adds it while open).
+      aria-haspopup="menu"
+      aria-expanded={false}
+      // Enter and Space arrive as a click too. While a move is on its way there is nothing to open, as with the menu.
+      onClick={pending ? undefined : () => setCreated(true)}
+    />
+  );
+}
+
+/** What the button is, before its menu exists and as the menu's target. */
+function statusButtonProps(t: TFunction<'task'>, task: TaskSummary, disabled: boolean, pending: boolean) {
+  return {
+    variant: 'default',
+    size: 'compact-sm',
+    disabled,
+    'aria-disabled': pending || undefined,
+    'aria-label': t('board.statusMenuFor', { title: task.title }),
+    rightSection: pending ? <Loader size={12} aria-hidden="true" /> : <ChevronDownIcon size={14} />,
+    children: t('board.statusMenu'),
+  } as const;
+}
+
+/**
+ * The menu, mounted by the button's first activation. It mounts closed and opens straight away — before the next
+ * paint — by replaying that activation on its own button: so Mantine records the button as where the focus goes back
+ * to (it does so when the menu opens, not when it mounts) and moves the focus into the menu, as on every later
+ * opening. The activated button went with the switch; the new one takes the focus first.
+ */
+function CreatedStatusMenu({
   task,
   columns,
   allowed,
@@ -42,6 +90,19 @@ export function StatusMenu({
 }: StatusMenuProps) {
   const { t } = useTranslation('task');
   const statusName = useStatusName();
+  const button = useRef<HTMLButtonElement>(null);
+  const ref = useMergedRef(buttonRef, button);
+  const replayed = useRef(false);
+
+  useLayoutEffect(() => {
+    // Once: React's development double run of effects must not close the menu again.
+    if (replayed.current) {
+      return;
+    }
+    replayed.current = true;
+    button.current?.focus({ preventScroll: true });
+    button.current?.click();
+  }, []);
 
   return (
     <Menu
@@ -53,17 +114,7 @@ export function StatusMenu({
       withInitialFocusPlaceholder={false}
     >
       <Menu.Target>
-        <Button
-          ref={buttonRef}
-          variant="default"
-          size="compact-sm"
-          disabled={disabled}
-          aria-disabled={pending || undefined}
-          aria-label={t('board.statusMenuFor', { title: task.title })}
-          rightSection={pending ? <Loader size={12} aria-hidden="true" /> : <ChevronDownIcon size={14} />}
-        >
-          {t('board.statusMenu')}
-        </Button>
+        <Button ref={ref} {...statusButtonProps(t, task, disabled, pending)} />
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{t('board.menuTitle')}</Menu.Label>
