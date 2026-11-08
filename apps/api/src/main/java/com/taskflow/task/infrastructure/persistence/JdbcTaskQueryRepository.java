@@ -375,35 +375,37 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * (카테고리, 마감일) 쌍 하나의 키셋 — 계획 전체를 고정한다(D-069·D-071 "통계에 기대지 않는다"):
+     * 마감 후보 키셋의 이어 읽기 조건 — 자리 {@code (afterDue, afterId)} 보다 뒤({@code (due_date, id)} 순). 같은 마감일의 동점은 {@code id}
+     * 로 가른다. 후보 인덱스의 범위가 자리에서 시작한다(보조 인덱스 끝의 기본 키까지 범위에 쓴다 — 자리 앞의 같은 날짜 행을 읽고 버리지
+     * 않는다).
+     */
+    static final String DUE_KEYSET_CONTINUATION =
+            "(t.due_date > :afterDue OR (t.due_date = :afterDue AND t.id > :afterId))";
+
+    /**
+     * 한 끝나지 않은 카테고리의 창을 {@code (due_date, id)} 키셋으로(P8-T08 ②, D-087) — 계획 전체를 고정한다(D-069·D-071 "통계에 기대지
+     * 않는다"):
      * <ul>
-     *   <li>{@code tasks} 는 후보 인덱스 {@code ix_tasks__archived_at_status_category_due_date}(ADR-012 §3.6 의 "범위 조회") — 세 열이 모두
-     *       등호라 인덱스 안의 순서가 {@code id} 순이고 {@code id > ?} 는 그 점 안의 범위다. 그래서 {@code ORDER BY t.id LIMIT} 이 정렬 없이
-     *       {@code limit} 건에서 멈춘다(P6-S-02: 예전 문장은 창 전체 [U − 8, U + N + 1] 를 범위로 읽어 청크마다 다시 정렬했다).</li>
+     *   <li>{@code tasks} 는 후보 인덱스 {@code ix_tasks__archived_at_status_category_due_date}(ADR-012 §3.6 의 "범위 조회") — 앞 두 열이
+     *       등호라 그 범위 안의 순서가 {@code (due_date, id)} 순(보조 인덱스 끝의 기본 키)이고 {@link #DUE_KEYSET_CONTINUATION} 은 그 범위의
+     *       시작이다. 그래서 {@code ORDER BY t.due_date, t.id LIMIT} 이 정렬 없이 {@code limit} 건에서 멈춘다(P6-S-02: 예전 문장은 창 전체를
+     *       범위로 읽어 청크마다 {@code id} 로 다시 정렬했다). 쌍(카테고리, 마감일)마다 읽던 D-087 의 고정 26문장이 카테고리 2 로 준다.</li>
      *   <li>조인은 {@code tasks} 다음 차례로({@code STRAIGHT_JOIN}) 기본 키 한 행씩({@code FORCE INDEX (PRIMARY)} — eq_ref) — 사용자·프로젝트
-     *       표가 작으면 옵티마이저가 그 표를 통째로 읽는 블록 조인(BNL)을 골라 행 순서가 깨지고 쌍 전체를 임시 표에 넣어 정렬했다(실측: 한 쌍
-     *       40,000 건에서 청크마다 남은 쌍 전부 39,500 행 · 41 ms → 고정하면 500 행 · 0.4 ms).</li>
+     *       표가 작으면 옵티마이저가 그 표를 통째로 읽는 블록 조인(BNL)을 골라 행 순서가 깨지고 범위 전체를 임시 표에 넣어 정렬했다(실측: 한
+     *       쌍 40,000 건에서 청크마다 남은 쌍 전부 39,500 행 · 41 ms → 고정하면 500 행 · 0.4 ms).</li>
      * </ul>
      */
     @Override
-    public List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueDate, UUID afterTaskId,
-            int limit) {
-        return jdbc.sql("""
-                SELECT t.id, t.project_id, t.assignee_id, t.due_date, t.status_category, u.time_zone
-                  FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)
-                  STRAIGHT_JOIN projects p FORCE INDEX (PRIMARY) ON p.id = t.project_id
-                  STRAIGHT_JOIN users u FORCE INDEX (PRIMARY) ON u.id = t.assignee_id
-                 WHERE t.archived_at IS NULL
-                   AND t.status_category = :category
-                   AND t.due_date = :dueDate
-                   AND t.assignee_id IS NOT NULL
-                   AND p.archived_at IS NULL
-                """ + (afterTaskId == null ? "" : "   AND t.id > :afterId\n") + """
-                 ORDER BY t.id
-                 LIMIT :limit
-                """)
+    public List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueFrom, LocalDate dueTo,
+            LocalDate afterDueDate, UUID afterTaskId, int limit) {
+        if ((afterDueDate == null) != (afterTaskId == null)) {
+            throw new IllegalArgumentException("자리는 마감일과 id 를 함께 준다: " + afterDueDate + " " + afterTaskId);
+        }
+        return jdbc.sql(dueCandidatesSql(afterTaskId != null))
                 .param("category", category.name())
-                .param("dueDate", dueDate)
+                .param("dueFrom", dueFrom)
+                .param("dueTo", dueTo)
+                .param("afterDue", afterDueDate)
                 .param("afterId", afterTaskId)
                 .param("limit", limit)
                 .query((rs, rowNum) -> new DueCandidateRow(JdbcValues.getUuid(rs, "id"),
@@ -411,6 +413,24 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                         JdbcValues.getLocalDate(rs, "due_date"), StatusCategory.valueOf(rs.getString("status_category")),
                         rs.getString("time_zone")))
                 .list();
+    }
+
+    /** {@link #dueCandidates} 의 문장 — {@code continuing} 이면 {@link #DUE_KEYSET_CONTINUATION} 을 붙인다(계획 테스트가 같은 글자를 본다). */
+    static String dueCandidatesSql(boolean continuing) {
+        return """
+                SELECT t.id, t.project_id, t.assignee_id, t.due_date, t.status_category, u.time_zone
+                  FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)
+                  STRAIGHT_JOIN projects p FORCE INDEX (PRIMARY) ON p.id = t.project_id
+                  STRAIGHT_JOIN users u FORCE INDEX (PRIMARY) ON u.id = t.assignee_id
+                 WHERE t.archived_at IS NULL
+                   AND t.status_category = :category
+                   AND t.due_date BETWEEN :dueFrom AND :dueTo
+                   AND t.assignee_id IS NOT NULL
+                   AND p.archived_at IS NULL
+                """ + (continuing ? "   AND " + DUE_KEYSET_CONTINUATION + "\n" : "") + """
+                 ORDER BY t.due_date, t.id
+                 LIMIT :limit
+                """;
     }
 
     // ── 대시보드(dashboard)가 쓰는 조회 (P7-T01, D-081) ─────────────────────────────────────────

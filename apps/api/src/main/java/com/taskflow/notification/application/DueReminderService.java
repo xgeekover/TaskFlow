@@ -31,8 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ol>
  *   <li>후보: 보관되지 않은 Task·프로젝트, 끝나지 않은 카테고리, 담당자 있음, 마감일이 UTC 날짜 U 기준 {@code [U − 8, U + dueSoonDays + 1]}
  *       (어떤 시간대의 오늘도 담는 창 — {@link DueReminderPolicy}). task 공개 API 가 최대 {@value #CHUNK_SIZE}건의 청크로 준다 — 창을
- *       (카테고리, 마감일) 쌍으로 나눠 쌍마다 Task {@code id} 순 키셋으로 채우므로 한 실행의 읽기가 창의 Task 수에 비례한다(P6-S-02). 다음
- *       청크는 앞 청크가 돌려준 자리({@code DueCursor})부터다.</li>
+ *       끝나지 않은 카테고리마다 {@code (마감일, Task id)} 순 키셋으로 채우므로 한 실행의 읽기가 창의 Task 수에 비례하고(P6-S-02) 읽기
+ *       문장은 꽉 찬 청크 수 + 2 다(P8-T08 ②, D-087). 다음 청크는 앞 청크가 돌려준 자리({@code DueCursor})부터다.</li>
  *   <li>Task 마다 <b>담당자 시간대의 오늘</b>로 임박·지연(task 가 Task 요약과 같은 규칙으로 판정 — {@code dueSoonDays} 는 대시보드와 같은
  *       설정 {@link TaskSettings}) → {@code TASK_DUE_SOON}, 또는 마감 후 7일 안의 지연이면 {@code TASK_OVERDUE}.</li>
  *   <li>중복 무시 삽입(키 {@code due_soon:<taskId>:<dueDate>}·{@code overdue:<taskId>:<dueDate>}) — <b>청크({@value #CHUNK_SIZE}건)마다

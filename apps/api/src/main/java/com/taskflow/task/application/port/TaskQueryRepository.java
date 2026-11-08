@@ -84,16 +84,19 @@ public interface TaskQueryRepository {
     Optional<TaskAudienceRow> audience(UUID projectId, UUID taskId);
 
     /**
-     * 마감 알림 후보(ADR-012 §3.6 ①) 중 <b>한 (상태 카테고리, 마감일) 쌍</b> — 보관되지 않음 · 그 카테고리 · {@code due_date = dueDate} ·
-     * 담당자 있음 · 프로젝트 보관되지 않음. {@code id} 오름차순, {@code afterTaskId} 보다 큰 것부터 최대 {@code limit} 건(키셋). 쌍 하나는
-     * 후보 인덱스 {@code (archived_at, status_category, due_date)} 의 한 점이고 그 안의 순서가 곧 기본 키 순이라, 읽는 행이 돌려주는 행에
-     * 비례한다(정렬 없음 — P6-S-02: 창 전체를 {@code id} 로 정렬하면 청크마다 창 전체를 다시 읽는다). 끝나지 않은 카테고리·창의 날짜를
-     * 차례로 넘기는 것은 호출자(application)다. 담당자의 시간대를 같은 문장으로 읽는다.
+     * 마감 알림 후보(ADR-012 §3.6 ①) 중 <b>한 상태 카테고리의 창</b> — 보관되지 않음 · 그 카테고리 · {@code dueFrom ≤ due_date ≤ dueTo} ·
+     * 담당자 있음 · 프로젝트 보관되지 않음. {@code (due_date, id)} 오름차순, 자리 {@code (afterDueDate, afterTaskId)} 보다 뒤인 것부터 최대
+     * {@code limit} 건(키셋 — P8-T08 ②, D-087 의 "카테고리별 키셋"). 카테고리 하나는 후보 인덱스 {@code (archived_at, status_category,
+     * due_date)} 의 앞 두 열이 등호인 범위이고 그 안의 순서가 곧 {@code (due_date, 기본 키)} 순이라, 읽는 행이 돌려주는 행에 비례한다(정렬
+     * 없음 — P6-S-02: 창 전체를 다시 정렬하면 청크마다 창 전체를 다시 읽는다). 한 청크의 문장 수가 창의 날짜 수와 무관하다(쌍마다 읽던
+     * 고정 26문장 → 카테고리 2). 끝나지 않은 카테고리를 차례로 넘기는 것은 호출자(application)다. 담당자의 시간대를 같은 문장으로 읽는다.
      *
-     * @param category    끝나지 않은 카테고리(NOT_STARTED·IN_PROGRESS) — 호출자가 고른다
-     * @param afterTaskId null 이면 그 쌍의 처음부터
+     * @param category     끝나지 않은 카테고리(NOT_STARTED·IN_PROGRESS) — 호출자가 고른다
+     * @param afterDueDate 앞에서 마지막으로 준 행의 마감일 — {@code afterTaskId} 와 함께 null(그 카테고리 창의 처음부터)이거나 함께 값
+     * @param afterTaskId  앞에서 마지막으로 준 행의 {@code id}
      */
-    List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueDate, UUID afterTaskId, int limit);
+    List<DueCandidateRow> dueCandidates(StatusCategory category, LocalDate dueFrom, LocalDate dueTo,
+            LocalDate afterDueDate, UUID afterTaskId, int limit);
 
     // ── 대시보드(dashboard)가 쓰는 조회 — TaskDashboardQueries (P7-T01, D-081) ─────────────────────
     // 범위(프로젝트 ID 묶음 — 접근 가능·보관되지 않은 프로젝트)는 호출자가 정했다. 세는 행·목록 행은 그 안의 보관되지 않은 Task 다.

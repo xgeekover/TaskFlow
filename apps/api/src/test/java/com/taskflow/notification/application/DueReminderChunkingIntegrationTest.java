@@ -36,8 +36,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 마감 작업의 청크 경계 (P6-S-02 — 후보를 (끝나지 않은 카테고리, 마감일) 쌍마다 키셋으로 읽는다, ADR-012 §3.6). 바꾼 것은 읽는 방법뿐이라
- * <b>만드는 알림 집합은 같아야 한다</b> — 후보는 한 번씩만(쌍 경계·청크 경계에서 빠짐·중복 없음), 알림의 유형·dedupe 키는 담당자의 오늘로
+ * 마감 작업의 청크 경계 (P6-S-02 — 후보를 끝나지 않은 카테고리마다 {@code (마감일, id)} 키셋으로 읽는다, ADR-012 §3.6·P8-T08 ②). 바꾼
+ * 것은 읽는 방법뿐이라
+ * <b>만드는 알림 집합은 같아야 한다</b> — 후보는 한 번씩만(마감일·카테고리·청크 경계에서 빠짐·중복 없음), 알림의 유형·dedupe 키는 담당자의 오늘로
  * 정한 규칙 그대로(테스트가 직접 계산한 기대값과 비교), 같은 시각 두 번째 실행은 새 알림 0.
  *
  * <p>Given 의 대량 Task 는 SQL 로 넣는다 — 앱이 만들 수 있는 행만(같은 프로젝트의 활성 상태와 그 카테고리 사본, 담당자 = 프로젝트 구성원
@@ -45,8 +46,8 @@ import org.springframework.test.web.servlet.MockMvc;
  * 다른 먼 미래의 해(2440~2445)를 쓴다(그 창에는 그 테스트의 Task 만 있다 — {@code DueReminderServiceIntegrationTest} 와 같은 방식). 담당자는
  * 가입 기본 시간대(서울)이고 실행 시각은 그날 03:00 UTC(서울 12:00)라 담당자의 오늘 = UTC 날짜 U.
  *
- * <p>읽기 문장 수도 본다(E-19 처럼 결정적 — 창의 Task 수와 무관): 쌍 수(빈 쌍도 한 문장 — 카테고리 2 × 창의 날짜 {@code dueSoonDays + 10}) +
- * 꽉 찬 청크 수(다음 청크가 자리의 쌍을 한 번 더 읽는다).
+ * <p>읽기 문장 수도 본다(E-19 처럼 결정적 — 창의 Task 수·날짜 수와 무관): 카테고리 수 2(빈 카테고리도 한 문장) + 꽉 찬 청크 수(다음
+ * 청크가 자리의 카테고리를 한 번 더 읽는다). 예전 (카테고리, 마감일) 쌍 키셋(D-087)은 쌍 26 + 꽉 찬 청크였다.
  */
 @Tag("P6-S-02")
 @Tag("ADR-012")
@@ -95,9 +96,9 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
      */
     @ParameterizedTest
     @CsvSource({
-            "500, 2440, NOT_STARTED, 1, 1, 27",
-            "501, 2441, NOT_STARTED, 1, 2, 27",
-            "1234, 2442, IN_PROGRESS, -3, 3, 28"})
+            "500, 2440, NOT_STARTED, 1, 1, 3",
+            "501, 2441, NOT_STARTED, 1, 2, 3",
+            "1234, 2442, IN_PROGRESS, -3, 3, 4"})
     void chunkBoundariesInsideOnePair(int size, int year, String category, int offset, int chunks, int reads)
             throws Exception {
         LocalDate u = LocalDate.of(year, 3, 10);
@@ -111,7 +112,7 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
         assertThat(run.chunks()).as("청크 = ceil(%d / 500)", size).isEqualTo(chunks);
         assertThat(run.candidates()).as("후보는 한 번씩").isEqualTo(size);
         assertThat(run.created()).isEqualTo(size);
-        assertThat(candidateReads(first)).as("읽기 문장 = 쌍 26 + 꽉 찬 청크").isEqualTo(reads);
+        assertThat(candidateReads(first)).as("읽기 문장 = 카테고리 2 + 꽉 찬 청크").isEqualTo(reads);
         assertThat(notificationKeys()).isEqualTo(expectedKeys(now));
 
         DueReminderRun again = dueReminders.run(now);
@@ -144,7 +145,7 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
         assertThat(run.candidates()).as("후보는 한 번씩 — 쌍·청크 경계에서 빠짐·중복 없음").isEqualTo(candidates);
         assertThat(run.chunks()).isEqualTo(5);
         assertThat(run.created()).as("U − 8 의 3건·U + 4 의 30건은 알림 없음").isEqualTo(candidates - 33);
-        assertThat(candidateReads(first)).as("쌍 26 + 꽉 찬 청크 4").isEqualTo(30);
+        assertThat(candidateReads(first)).as("카테고리 2 + 꽉 찬 청크 4").isEqualTo(6);
         assertThat(notificationKeys()).as("후보가 아닌 DONE·CANCELLED·담당자 없음에는 알림이 없다").isEqualTo(expectedKeys(now));
 
         DueReminderRun again = dueReminders.run(now);
@@ -171,7 +172,7 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
         assertThat(run.candidates()).isEqualTo(candidates).isEqualTo(79);
         assertThat(run.chunks()).as("ceil(79 / 7)").isEqualTo(12);
         assertThat(run.created()).as("진행 중 U − 8·U + 4 의 14건은 알림 없음").isEqualTo(65);
-        assertThat(candidateReads(first)).as("쌍 26 + 꽉 찬 청크 11").isEqualTo(37);
+        assertThat(candidateReads(first)).as("카테고리 2 + 꽉 찬 청크 11").isEqualTo(13);
         assertThat(notificationKeys()).isEqualTo(expectedKeys(now));
         assertThat(dueReminders.run(now, 7).created()).isZero();
     }

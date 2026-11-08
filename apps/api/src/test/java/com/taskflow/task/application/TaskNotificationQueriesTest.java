@@ -2,6 +2,7 @@ package com.taskflow.task.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -15,6 +16,7 @@ import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,14 +80,18 @@ class TaskNotificationQueriesTest {
         return new TaskNotificationQueries(repository, new TaskSettings(dueSoonDays));
     }
 
-    /** 행마다 자기 (카테고리, 마감일) 쌍의 첫 읽기에 돌려준다(포트는 쌍 하나씩 읽는다 — 나머지 쌍은 Mockito 기본값인 빈 목록). */
+    /**
+     * 행마다 자기 카테고리의 첫 읽기에 돌려준다 — 마감일 순(같은 마감일은 준 순서)으로(포트는 카테고리 하나씩 {@code (due_date, id)} 순으로
+     * 읽는다 — 나머지 카테고리는 Mockito 기본값인 빈 목록).
+     */
     private void candidates(DueCandidateRow... rows) {
-        Map<List<Object>, List<DueCandidateRow>> byPair = new LinkedHashMap<>();
+        Map<StatusCategory, List<DueCandidateRow>> byCategory = new LinkedHashMap<>();
         for (DueCandidateRow row : rows) {
-            byPair.computeIfAbsent(List.of(row.statusCategory(), row.dueDate()), pair -> new ArrayList<>()).add(row);
+            byCategory.computeIfAbsent(row.statusCategory(), category -> new ArrayList<>()).add(row);
         }
-        byPair.forEach((pair, pairRows) -> when(repository.dueCandidates(eq((StatusCategory) pair.get(0)),
-                eq((LocalDate) pair.get(1)), isNull(), anyInt())).thenReturn(List.copyOf(pairRows)));
+        byCategory.forEach((category, categoryRows) -> when(repository.dueCandidates(eq(category), any(), any(),
+                isNull(), isNull(), anyInt())).thenReturn(categoryRows.stream()
+                        .sorted(Comparator.comparing(DueCandidateRow::dueDate)).toList()));
     }
 
     private static DueCandidateRow row(String zone, LocalDate due) {
