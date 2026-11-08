@@ -39,7 +39,9 @@ import org.apache.tomcat.util.http.MimeHeaders;
  *   <li>{@code Accept-Language} 헤더를 지운다 — API 는 이 헤더로 응답을 바꾸지 않는다(ADR-007, problem 본문은 로캘과 무관). 남겨 두면
  *       오류 디스패치의 {@code RequestContextFilter} 가 {@code getLocale()} 을 처음 부르고, Tomcat 11.0.27 은 로캘이 상한
  *       ({@code maxLocaleCount} 10)을 넘으면 {@code IllegalArgumentException} 을 던진다(오류 페이지 실패 → HTML 400 + ERROR 스택 2건).
- *       상한을 올리는 것은 해결이 아니다(어떤 상한이든 넘을 수 있다).</li>
+ *       상한을 올리는 것은 해결이 아니다(어떤 상한이든 넘을 수 있다). 지금은 엔진 파이프라인의 {@link AcceptLanguageRemovalValve} 가 모든
+ *       요청에서 이 헤더를 먼저 지운다(P8-FIX-B1) — 여기서 한 번 더 지우는 것은 <b>이중 방어</b>로 남긴다: 이 밸브가 오류 페이지로 보내는
+ *       요청은 그 밸브의 등록·순서에 기대지 않고 맞다(그 밸브가 빠지거나 이 밸브만 다른 구성에 붙어도). 한 줄이고 멱등이다.</li>
  * </ul>
  * 쿼리는 그대로 둔다 — 오류 디스패치에서 파라미터를 읽는 곳이 없다(테스트가 해석할 수 없는 쿼리도 같은 400 임을 고정한다).
  *
@@ -89,7 +91,7 @@ public final class RejectedPathErrorPageValve extends ValveBase {
         MimeHeaders headers = request.getCoyoteRequest().getMimeHeaders();
         headers.removeHeader("Cookie");
         headers.removeHeader("Content-Type");
-        headers.removeHeader("Accept-Language");
+        headers.removeHeader("Accept-Language"); // 보통은 엔진의 AcceptLanguageRemovalValve 가 이미 지웠다 — 이중 방어(클래스 설명)
         request.setCharacterEncoding(StandardCharsets.UTF_8);
     }
 
