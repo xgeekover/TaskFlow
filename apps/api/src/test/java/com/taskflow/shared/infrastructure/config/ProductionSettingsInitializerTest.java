@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -33,8 +34,31 @@ class ProductionSettingsInitializerTest {
                 .hasMessageContaining("TASKFLOW_DB_PASSWORD")
                 .hasMessageContaining("TASKFLOW_STORAGE_DIR")
                 .hasMessageContaining("TASKFLOW_APP_BASE_URL")
+                .hasMessageContaining("TASKFLOW_DB_SSL_MODE")
+                .hasMessageContaining("TASKFLOW_DB_SSL_CA")
                 .hasMessageNotContaining("TASKFLOW_DB_HOST")
                 .hasMessageNotContaining("db.internal");
+    }
+
+    /**
+     * P8-T04 — DB TLS 변수는 기본값이 없다. 빈 값은 "없음"과 같이 거부한다: MariaDB Connector/J 3.5.11 은 빈 옵션 값({@code sslMode=})을
+     * 옵션이 없는 것으로 보고 평문(disable)으로 연결한다(ProductionDatabaseUrlTest 가 드라이버에서 확인).
+     */
+    @Test
+    void prodProfileRefusesToStartWithoutDatabaseTlsSettingsOrWithBlankOnes() {
+        for (String name : List.of("TASKFLOW_DB_SSL_MODE", "TASKFLOW_DB_SSL_CA")) {
+            for (String blank : new String[] {null, "", "  "}) {
+                MockEnvironment environment = prodEnvironmentWithAllVariablesExcept(name);
+                if (blank != null) {
+                    environment.setProperty(name, blank);
+                }
+
+                assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                        .as("%s = %s", name, blank == null ? "(없음)" : "'" + blank + "'")
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageEndingWith("(D-036): " + name);
+            }
+        }
     }
 
     @Test
@@ -71,9 +95,15 @@ class ProductionSettingsInitializerTest {
     }
 
     private static MockEnvironment prodEnvironmentWithAllVariables() {
+        return prodEnvironmentWithAllVariablesExcept(null);
+    }
+
+    private static MockEnvironment prodEnvironmentWithAllVariablesExcept(String excluded) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> environment.setProperty(name, "set"));
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.stream()
+                .filter(name -> !name.equals(excluded))
+                .forEach(name -> environment.setProperty(name, "set"));
         return environment;
     }
 

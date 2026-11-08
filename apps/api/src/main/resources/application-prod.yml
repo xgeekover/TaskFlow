@@ -5,8 +5,18 @@
 
 spring:
   datasource:
-    # 연결 옵션은 application.yml 과 같다(시간대 D-007a, 격리 수준 D-042, LOCAL INFILE 끔 D-078 P6-S-03).
-    url: "jdbc:mariadb://${TASKFLOW_DB_HOST}:${TASKFLOW_DB_PORT}/${TASKFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED&allowLocalInfile=false"
+    # 연결 옵션은 application.yml 과 같다(시간대 D-007a, 격리 수준 D-042, LOCAL INFILE 끔 D-078 P6-S-03) + 운영만 검증된 TLS(P8-T04).
+    # TLS 옵션 이름·값은 MariaDB Connector/J 3.5.11 jar 에서 확인했다(Configuration·SslMode·DefaultTlsSocketPlugin):
+    #  sslMode=TASKFLOW_DB_SSL_MODE         운영 값은 verify-full(서버 인증서 체인 + 호스트 이름). verify-ca 는 호스트 이름 검사를 뺀다.
+    #                                       trust·allow·disable 은 서버를 검증하지 않거나 평문을 허용한다. 기본값을 두지 않는다(D-036):
+    #                                       드라이버는 빈 값(sslMode=)을 옵션이 없는 것으로 보고 평문(disable)으로 연결하므로, 없거나
+    #                                       빈 값이면 ProductionSettingsInitializer 가 기동을 거부한다.
+    #  serverSslCert=TASKFLOW_DB_SSL_CA     DB 서버 인증서를 발급한 CA 인증서(PEM 파일 경로 — 여러 개면 한 파일에 이어 붙인다).
+    #                                       이 값이 있으면 드라이버는 이 인증서만 믿는다(JDK 기본 신뢰 저장소를 섞지 않는다).
+    #  fallbackToSystemTrustStore=false     serverSslCert 가 없을 때 JDK 신뢰 저장소 + 인증 뒤 지문 확인(MariaDB 11.4+ zero-config)으로
+    #                                       넘어가지 않고 연결을 거부한다(이중 안전장치).
+    # 평문 서버·다른 CA·호스트 이름 불일치는 연결 실패 = Flyway 가 연결하지 못해 기동 실패다 — ProductionDatabaseTls*IntegrationTest.
+    url: "jdbc:mariadb://${TASKFLOW_DB_HOST}:${TASKFLOW_DB_PORT}/${TASKFLOW_DB_NAME}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&transactionIsolation=READ_COMMITTED&allowLocalInfile=false&sslMode=${TASKFLOW_DB_SSL_MODE}&serverSslCert=${TASKFLOW_DB_SSL_CA}&fallbackToSystemTrustStore=false"
     username: ${TASKFLOW_DB_USERNAME}
     password: ${TASKFLOW_DB_PASSWORD}
   mail:
