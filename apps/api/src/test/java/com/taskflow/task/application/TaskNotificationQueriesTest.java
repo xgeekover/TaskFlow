@@ -2,7 +2,6 @@ package com.taskflow.task.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -37,8 +36,8 @@ class TaskNotificationQueriesTest {
     @Test
     void todayIsTheAssigneesTodayAtTheSameInstant() {
         LocalDate due = LocalDate.of(2026, 10, 25);
-        candidates(row("Asia/Seoul", due), row("America/Los_Angeles", due), row("Etc/GMT+12", due),
-                row("Pacific/Kiritimati", due));
+        candidates(due.minusDays(8), due.plusDays(4), row("Asia/Seoul", due), row("America/Los_Angeles", due),
+                row("Etc/GMT+12", due), row("Pacific/Kiritimati", due));
 
         List<DueCandidate> result = queries(3).dueCandidates(NOW, due.minusDays(8), due.plusDays(4), null, 500)
                 .candidates();
@@ -53,8 +52,8 @@ class TaskNotificationQueriesTest {
     @Test
     void dueSoonRangeFollowsTheSharedSetting() {
         LocalDate today = LocalDate.of(2026, 10, 26); // 서울
-        candidates(row("Asia/Seoul", today.plusDays(3)), row("Asia/Seoul", today.plusDays(4)),
-                row("Asia/Seoul", today.plusDays(5)));
+        candidates(today, today.plusDays(5), row("Asia/Seoul", today.plusDays(3)),
+                row("Asia/Seoul", today.plusDays(4)), row("Asia/Seoul", today.plusDays(5)));
 
         assertThat(queries(3).dueCandidates(NOW, today, today.plusDays(5), null, 500).candidates())
                 .extracting(DueCandidate::dueSoon).as("기본 3일 — 오늘 + 3 까지").containsExactly(true, false, false);
@@ -64,7 +63,8 @@ class TaskNotificationQueriesTest {
 
     @Test
     void unknownTimeZoneFallsBackToTheDefaultAndArgumentsAreChecked() {
-        candidates(row("Mars/Base", LocalDate.of(2026, 10, 26)));
+        candidates(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31),
+                row("Mars/Base", LocalDate.of(2026, 10, 26)));
 
         assertThat(queries(3).dueCandidates(NOW, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), null, 1)
                 .candidates())
@@ -82,15 +82,16 @@ class TaskNotificationQueriesTest {
 
     /**
      * 행마다 자기 카테고리의 첫 읽기에 돌려준다 — 마감일 순(같은 마감일은 준 순서)으로(포트는 카테고리 하나씩 {@code (due_date, id)} 순으로
-     * 읽는다 — 나머지 카테고리는 Mockito 기본값인 빈 목록).
+     * 읽는다 — 나머지 카테고리는 Mockito 기본값인 빈 목록). 창은 부르는 쪽이 준 {@code [dueFrom, dueTo]} 그대로여야 돌려준다(리뷰 R3 —
+     * 공개 API 가 창을 포트에 그대로 넘기는지 본다).
      */
-    private void candidates(DueCandidateRow... rows) {
+    private void candidates(LocalDate dueFrom, LocalDate dueTo, DueCandidateRow... rows) {
         Map<StatusCategory, List<DueCandidateRow>> byCategory = new LinkedHashMap<>();
         for (DueCandidateRow row : rows) {
             byCategory.computeIfAbsent(row.statusCategory(), category -> new ArrayList<>()).add(row);
         }
-        byCategory.forEach((category, categoryRows) -> when(repository.dueCandidates(eq(category), any(), any(),
-                isNull(), isNull(), anyInt())).thenReturn(categoryRows.stream()
+        byCategory.forEach((category, categoryRows) -> when(repository.dueCandidates(eq(category), eq(dueFrom),
+                eq(dueTo), isNull(), isNull(), anyInt())).thenReturn(categoryRows.stream()
                         .sorted(Comparator.comparing(DueCandidateRow::dueDate)).toList()));
     }
 

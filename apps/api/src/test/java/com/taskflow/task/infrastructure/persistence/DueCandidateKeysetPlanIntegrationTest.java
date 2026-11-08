@@ -67,14 +67,18 @@ class DueCandidateKeysetPlanIntegrationTest extends IntegrationTest {
     private long position = 3_000_000_000L;
     private int sequence;
 
-    /** 데이터는 한 번만 — 두 테스트가 같은 창을 본다(테스트마다 넣으면 다른 테스트의 동점이 같은 범위에 섞인다). */
+    /**
+     * 데이터는 한 번만 — 두 테스트가 같은 창을 본다(테스트마다 넣으면 다른 테스트의 동점이 같은 범위에 섞인다). 다음 마감일(DUE + 1)의
+     * 5건을 <b>먼저</b> 넣는다(리뷰 R1): UUIDv7 id 가 동점 300 의 어느 id 보다 작아서, 동점 끝의 자리 뒤를 id 만으로 이어 읽으면
+     * ({@code t.id > :afterId}) 그 5건을 빠뜨린다 — {@code (due_date, id)} 키셋만 다음 마감일로 넘어간다.
+     */
     @BeforeAll
     void setUp() {
         world = ProjectWorld.create(new TestApi(mockMvc), "nkplan");
         statuses = statuses(world.p1Id());
+        insert("NOT_STARTED", DUE.plusDays(1), 5);
         insert("NOT_STARTED", DUE.minusDays(1), 5);
         insert("NOT_STARTED", DUE, TIE);
-        insert("NOT_STARTED", DUE.plusDays(1), 5);
         insert("IN_PROGRESS", DUE, 5);
     }
 
@@ -113,6 +117,7 @@ class DueCandidateKeysetPlanIntegrationTest extends IntegrationTest {
         List<DueCandidateRow> tail = repository.dueCandidates(StatusCategory.NOT_STARTED, FROM, TO, DUE,
                 tie.getLast(), LIMIT);
         assertThat(tail).extracting(DueCandidateRow::dueDate).as("동점 끝의 자리 → 다음 마감일").containsOnly(DUE.plusDays(1));
+        assertThat(tail).as("다음 마감일 5건 전부 — id 가 자리보다 작아도").hasSize(5);
 
         double continuing = tasksRowsRead(true, cursor);
         double start = tasksRowsRead(false, null);

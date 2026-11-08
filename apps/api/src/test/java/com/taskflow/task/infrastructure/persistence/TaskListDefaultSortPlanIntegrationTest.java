@@ -212,10 +212,27 @@ class TaskListDefaultSortPlanIntegrationTest extends IntegrationTest {
         return new TaskFilter(archived, null, null, null, false, null, null, null, null, search);
     }
 
-    /** 고정 전(P8-T08 이전)의 항목 문장 — {@code SUMMARY_FROM} 을 그대로 쓰던 모양. */
+    /**
+     * 고정 전(base {@code 32e923e})의 항목 문장 앞부분 — 그때의 {@code "SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM} 을 글자 그대로 옮겨 둔
+     * 독립 기대값(리뷰 R2: 새 {@code pageItemsSql} 에서 힌트를 빼 만들면 새 코드를 자기 자신과 비교한다 — 고정하지 않는 경로의 열·조인이
+     * 바뀌어도 잡지 못한다).
+     */
+    private static final String SELECT_FROM_BEFORE_THE_PIN = "SELECT " + """
+            t.id, t.project_id, p.name AS project_name, p.workspace_id, t.parent_task_id, pt.title AS parent_title,
+            pt.status_category AS parent_status_category, pt.archived_at AS parent_archived_at, t.status_id,
+            t.status_category, s.name_ko AS status_name_ko, s.name_en AS status_name_en, s.color AS status_color,
+            t.title, t.assignee_id, au.display_name AS assignee_name, t.priority, t.start_date, t.due_date,
+            t.completed_at, t.archived_at, t.version, t.created_at, t.updated_at""" + "  FROM tasks t\n" + """
+              JOIN projects p ON p.id = t.project_id
+              JOIN workflow_statuses s ON s.project_id = t.project_id AND s.id = t.status_id
+              LEFT JOIN tasks pt ON pt.project_id = t.project_id AND pt.id = t.parent_task_id
+              LEFT JOIN users au ON au.id = t.assignee_id
+            """;
+
+    /** 고정 전(base {@code 32e923e} 의 {@code page})의 항목 문장 — 앞부분 + 조건 + 정렬 + 페이지. */
     private static String unpinnedBefore(TaskFilterSql filter, List<TaskSort> sort) {
-        return withoutHints(JdbcTaskQueryRepository.pageItemsSql(filter, TaskPageQuery.DEFAULT_SORT)).replace(
-                JdbcTaskQueryRepository.orderBy(TaskPageQuery.DEFAULT_SORT), JdbcTaskQueryRepository.orderBy(sort));
+        return SELECT_FROM_BEFORE_THE_PIN + filter.where() + JdbcTaskQueryRepository.orderBy(sort)
+                + " LIMIT :limit OFFSET :offset";
     }
 
     private List<UUID> ids(TaskFilterSql filter, String sql, int offset, int size) {

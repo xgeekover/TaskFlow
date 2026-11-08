@@ -46,7 +46,9 @@ import org.springframework.test.web.servlet.MockMvc;
  *
  * <p>경계 데이터: 같은 마감일의 동점(청크 경계가 동점 한가운데·500 동점), 청크 크기의 정확한 배수(카테고리 끝·창 끝이 청크 끝 — 다음 호출은
  * 빈 청크), 빈 카테고리·빈 창, 그리고 후보가 아닌 행(DONE·CANCELLED·담당자 없음·보관된 Task·보관된 프로젝트의 Task·지운 Task·창 밖 마감일·
- * 마감일 없음)이 후보와 같은 날짜에 섞인다. 담당자 둘 중 매니저는 로스앤젤레스 시간대(실행 시각 03:00 UTC 에 오늘 = U − 1). 창은 DB 전체를
+ * 마감일 없음)이 후보와 같은 날짜에 섞인다. 후보는 늦은 마감일부터 넣어 한 카테고리 안의 id 순서가 {@code (due_date, id)} 순서와 어긋난다
+ * (청크 경계 뒤에 자리보다 id 가 작은 늦은 마감일 후보 — id 만 보는 키셋을 가른다, {@link #fill}). 담당자 둘 중 매니저는 로스앤젤레스
+ * 시간대(실행 시각 03:00 UTC 에 오늘 = U − 1). 창은 DB 전체를
  * 보므로 테스트마다 다른 먼 미래의 해(2451~2454 — 다른 테스트가 쓰지 않는 해)를 쓴다.
  */
 @Tag("P8-T08")
@@ -174,12 +176,21 @@ class DueReminderKeysetEquivalenceIntegrationTest extends IntegrationTest {
         LocalDate to = DueReminderPolicy.candidateTo(u, taskSettings.dueSoonDays());
         Instant now = Instant.parse(u + "T03:00:00Z");
         SoftAssertions counts = new SoftAssertions();
+        int crossingBoundaries = 0;
         for (int size : chunkSizes) {
             List<PairShapeChunk> oracle = pairShapeChunks(from, to, size);
             List<PairShapeRow> oracleRows = oracle.stream().flatMap(chunk -> chunk.rows().stream()).toList();
             assertThat(oracleRows).extracting(PairShapeRow::taskId).as("기준 — 넣은 후보 한 번씩")
                     .doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(candidates);
             int full = (int) oracle.stream().filter(chunk -> chunk.rows().size() == size).count();
+            int crossing = 0;
+            for (int i = 0; i + 1 < oracle.size(); i++) {
+                // 마지막이 아닌 기준 청크는 꽉 찼다 — 자리가 있다
+                if (laterDueWithSmallerId(oracle.get(i).next()) > 0) {
+                    crossing++;
+                }
+            }
+            crossingBoundaries += crossing;
 
             SqlStatementCounter.Measured<List<DueCandidateChunk>> keyset = SqlStatementCounter.measure(
                     () -> keysetChunks(now, from, to, size));
@@ -207,14 +218,37 @@ class DueReminderKeysetEquivalenceIntegrationTest extends IntegrationTest {
 
             long apiReads = candidateReads(keyset);
             long jobReads = candidateReads(measured);
-            System.out.printf("D-087 카테고리 키셋 · %s · 청크 %d: 후보 %d · 청크 %d(꽉 찬 %d) · 읽기 %d문장(공개 API) · %d문장(작업)%n",
-                    u, size, oracleRows.size(), run.chunks(), full, apiReads, jobReads);
+            System.out.printf("D-087 카테고리 키셋 · %s · 청크 %d: 후보 %d · 청크 %d(꽉 찬 %d) · 읽기 %d문장(공개 API) · %d문장(작업)"
+                    + " · id 가 어긋난 경계 %d%n", u, size, oracleRows.size(), run.chunks(), full, apiReads, jobReads,
+                    crossing);
             counts.assertThat(apiReads).as("청크 %d — 공개 API 읽기 = 꽉 찬 청크 %d + 2", size, full).isEqualTo(full + 2);
             counts.assertThat(jobReads).as("청크 %d — 작업 읽기 = 꽉 찬 청크 %d + 2", size, full).isEqualTo(full + 2);
             counts.assertThat(jobReads).as("청크 %d — 작업 읽기 ≤ 청크 %d + 2", size, run.chunks())
                     .isLessThanOrEqualTo(run.chunks() + 2L);
         }
+        if (!candidates.isEmpty()) {
+            assertThat(crossingBoundaries)
+                    .as("경계 데이터 — 자리보다 id 가 작은 늦은 마감일 후보가 뒤에 남는 청크 경계가 있다(리뷰 R1, id 만 보는 키셋을 가른다)")
+                    .isPositive();
+        }
         counts.assertAll();
+    }
+
+    /**
+     * 자리 뒤에 남은 같은 카테고리의 후보 중 마감일이 더 늦은데 id 가 자리보다 작은 것의 수(DB 의 id 순서로) — id 만으로 이어 읽으면
+     * ({@code t.id > :afterId}) 빠뜨릴 후보다.
+     */
+    private long laterDueWithSmallerId(DueCursor cursor) {
+        return jdbc.sql("""
+                SELECT COUNT(*) FROM tasks
+                 WHERE id IN (:candidates) AND status_category = :category AND due_date > :afterDue AND id < :afterId
+                """)
+                .param("candidates", List.copyOf(candidates))
+                .param("category", cursor.statusCategory())
+                .param("afterDue", cursor.dueDate())
+                .param("afterId", cursor.lastTaskId())
+                .query(Long.class)
+                .single();
     }
 
     /** 공개 API 를 창 끝까지 — 청크가 limit 보다 적으면 끝(DueReminderService 와 같은 규칙). */
@@ -307,9 +341,16 @@ class DueReminderKeysetEquivalenceIntegrationTest extends IntegrationTest {
 
     // ── 픽스처 ─────────────────────────────────────────────────────────────────────
 
-    /** P1 의 창 [U − 8, U + 4] 날짜마다 그 수만큼 — 담당자는 MEMBER(서울)·MANAGER(로스앤젤레스)를 날짜마다 번갈아. */
+    /**
+     * P1 의 창 [U − 8, U + 4] 날짜마다 그 수만큼 — 담당자는 MEMBER(서울)·MANAGER(로스앤젤레스)를 날짜마다 번갈아. 날짜는 <b>늦은 것부터</b>
+     * 넣는다(리뷰 R1): UUIDv7 id 는 넣은 순서로 엄격히 커지므로({@code UuidV7Generator}) 한 카테고리 안에서 id 순서가 마감일 순서와
+     * 반대다 — 늦은 마감일의 행일수록 id 가 작고, 같은 날짜의 동점끼리만 넣은 순서 = id 순서다. 그래서 카테고리 끝이 아닌 청크 경계마다
+     * 자리보다 id 가 작은 늦은 마감일의 후보가 남아 있어, id 만으로 이어 읽는 문장({@code t.id > :afterId})이면 그 후보를 빠뜨리고 앞
+     * 날짜의 후보를 다시 읽는다. 기준(쌍 모양)은 날짜마다 따로 읽으므로 넣은 순서와 무관하다. 다른 마감 테스트
+     * ({@code DueReminderChunkingIntegrationTest} 등)는 날짜 오름차순 그대로라 두 방향을 모두 본다.
+     */
     private void fill(LocalDate u, int[] notStarted, int[] inProgress) {
-        for (int day = 0; day < 13; day++) {
+        for (int day = 12; day >= 0; day--) {
             LocalDate due = u.minusDays(8).plusDays(day);
             insert(world.p1Id(), "NOT_STARTED", due, day % 2 == 0 ? world.pmember1().id() : world.manager1().id(),
                     notStarted[day], false);
