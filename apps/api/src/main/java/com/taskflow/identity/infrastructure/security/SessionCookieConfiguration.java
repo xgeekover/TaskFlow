@@ -1,8 +1,12 @@
 package com.taskflow.identity.infrastructure.security;
 
+import jakarta.servlet.DispatcherType;
+import java.util.EnumSet;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.session.SessionRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
 /**
@@ -13,6 +17,9 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  * 컨텍스트가 미리 있는 환경(WAR 배포, 그리고 MockMvc 통합 테스트)에서는 그 컨텍스트의 세션 쿠키 설정을 읽어 이름이 기본값
  * {@code SESSION} 이 되고 HttpOnly·SameSite 가 빠진다(P2-T01 실측). 그래서 직렬화기를 직접 만들어 환경과 무관하게 같은 쿠키를
  * 쓴다. HttpOnly·SameSite 는 보안 정책이라 설정으로 끌 수 없게 고정한다. 쿠키 값은 세션 ID 의 base64(Spring Session 기본).
+ *
+ * <p>Domain 은 두지 않는다(host-only) — 세션·CSRF 쿠키의 이 좌표(host-only·{@code Path=/})가 {@link DuplicateCookieFilter} 가 지우지 않는
+ * "정본"이다(P8-T06).
  */
 @Configuration(proxyBeanMethods = false)
 public class SessionCookieConfiguration {
@@ -27,5 +34,23 @@ public class SessionCookieConfiguration {
         serializer.setSameSite("Lax");
         serializer.setUseSecureCookie(secure);
         return serializer;
+    }
+
+    /**
+     * 같은 이름의 세션·CSRF 쿠키가 한 요청에 여럿이면 어느 값도 쓰지 않는다(P8-T06 — 쿠키 심기 방어). 세션 필터보다 앞이어야 하고
+     * ({@link DuplicateCookieFilter#ORDER}), 모든 디스패치에 건다(컨테이너 ERROR 디스패치도 원래 요청의 쿠키로 세션을 다시 찾는다).
+     */
+    @Bean
+    FilterRegistrationBean<DuplicateCookieFilter> duplicateCookieFilter(DefaultCookieSerializer cookieSerializer,
+            SessionRepository<?> sessionRepository,
+            @Value("${server.servlet.session.cookie.name}") String cookieName,
+            @Value("${server.servlet.session.cookie.secure:false}") boolean secure) {
+        FilterRegistrationBean<DuplicateCookieFilter> registration = new FilterRegistrationBean<>(
+                new DuplicateCookieFilter(cookieName, SecurityConfiguration.CSRF_COOKIE_NAME, cookieSerializer,
+                        sessionRepository, secure));
+        registration.setOrder(DuplicateCookieFilter.ORDER);
+        registration.setDispatcherTypes(EnumSet.allOf(DispatcherType.class));
+        registration.addUrlPatterns("/*");
+        return registration;
     }
 }

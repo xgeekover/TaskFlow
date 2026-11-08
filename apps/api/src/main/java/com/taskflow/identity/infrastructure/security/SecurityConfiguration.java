@@ -56,6 +56,12 @@ public class SecurityConfiguration {
 
     static final String[] PUBLIC_ACTUATOR_PATTERNS = {"/actuator/health", "/actuator/health/**", "/actuator/info"};
 
+    /**
+     * CSRF 쿠키 이름(D-012 — {@code CookieCsrfTokenRepository} 기본값과 같은 값을 명시). 저장소와 {@link DuplicateCookieFilter} 가 같은
+     * 상수를 써서 이름이 갈라지지 않는다(P8-T06).
+     */
+    static final String CSRF_COOKIE_NAME = "XSRF-TOKEN";
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemSecurityHandler problemSecurityHandler,
             CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository)
@@ -92,6 +98,7 @@ public class SecurityConfiguration {
     @Bean
     CsrfTokenRepository csrfTokenRepository(@Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        repository.setCookieName(CSRF_COOKIE_NAME);
         repository.setCookieCustomizer(cookie -> cookie.secure(secureCookies).sameSite("Lax"));
         return repository;
     }
