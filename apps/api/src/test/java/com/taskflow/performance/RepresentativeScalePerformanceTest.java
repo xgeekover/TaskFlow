@@ -1287,7 +1287,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                     String body = statusFlipBody(statuses.getLast(), targets);
                     return () -> m.patchJson(TaskApi.statusPath(statuses.getLast().toString()), body).expect(200);
                 }, revertStatus,
-                        response -> "statusCategory → " + response.json().read("$.statusCategory") + " (잰 뒤 되돌림)"),
+                        response -> "status.category → " + response.json().read("$.status.category") + " (잰 뒤 되돌림)"),
                 new WriteOp("archiveTask 부모 + 하위 연쇄 (P101 — 매번 복원 뒤)", 200, archive, () -> {
                     restoreIfArchived(parents.getFirst());
                     String body = "{\"version\":" + taskVersion(parents.getFirst()) + "}";
