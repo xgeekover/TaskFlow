@@ -1,11 +1,11 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-08 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). **Phase 8 1차 완료**(2026-11-08 — P8-T07·P8-T11·P8-T14, main `906db1a`, D-095 — Queen 재검증 백엔드 2149·FE 868·E2E 30/30). **Phase 8 2차 완료**(2026-11-08 — P8-FIX-B1·P8-T10·P8-T04, main `570d34e`, D-096 — Queen 재검증 백엔드 2170·FE 876·E2E 30/30·가드 3). 새 결정 대기 **D-097**(prod `sslMode` 허용 값). 다음은 **3차 제안(P8-T05 ∥ P8-T08 ∥ P8-T20 1단계) — 사용자 승인 대기**.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-11-08 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). **Phase 8 1차 완료**(2026-11-08 — P8-T07·P8-T11·P8-T14, main `906db1a`, D-095 — Queen 재검증 백엔드 2149·FE 868·E2E 30/30). **Phase 8 2차 완료**(2026-11-08 — P8-FIX-B1·P8-T10·P8-T04, main `570d34e`, D-096 — Queen 재검증 백엔드 2170·FE 876·E2E 30/30·가드 3). 새 결정 대기 **D-097**(prod `sslMode` 허용 값). **Phase 8 3차 완료**(2026-11-08 — P8-T05·P8-T08·P8-T20 1단계 + 차수 중 HIGH 수정 **P8-FIX-B3**, main `f5f4865`, D-098 — Queen 재검증 백엔드 2199·FE 876·E2E 30/30·가드 3). 다음은 **4차 제안(P8-T25 ∥ P8-T09 1단계 ∥ P8-T06) — 사용자 승인 대기**.
 >
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-097 — D-092~D-094·D-097 은 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-098 — D-092~D-094·D-097 은 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -49,7 +49,7 @@
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
 - **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
-- **Phase 8 (안정화·배포 준비)** — 🔧 진행 중. 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1·B2). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ✅ 2차(P8-FIX-B1·T10·T04 — 2026-11-08, D-096). ⏸ 3차는 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
+- **Phase 8 (안정화·배포 준비)** — 🔧 진행 중. 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1·B2·B3). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ✅ 2차(P8-FIX-B1·T10·T04 — 2026-11-08, D-096). ✅ 3차(P8-T05·T08·T20 1단계 + FIX-B3 — 2026-11-08, D-098). ⏸ 4차는 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
 
 ### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
 | 기준 | 결과 (Queen 재실행 — 코드 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음) |
@@ -172,7 +172,9 @@
    - ⏸ **사용자 결정 대기**: **P8-D03 / D-094**(작업자 커밋 방식 — 1차 착수 전 필요) · **P8-D01 / D-092**(P7-S-04 — Option 1 범위를 SQL 로 vs Option 2 프로젝트 생성 레이트 리밋 + 워크스페이스당 상한, P8-T03 을 막음) · **P8-D02 / D-093**(쓰기·업로드 레이트 리밋 범위·값, 첨부 용량, 초과 오류, 알림 증폭 — P8-T02 를 막음) · **D-097**(prod `TASKFLOW_DB_SSL_MODE` 허용 값 — A 검증 모드만 / B 운영자 선택 / C A + 이름 붙은 탈출구, P8-FIX-B2 의 구현 범위를 정함).
    - ✅ **1차 완료**(2026-11-08 — 사용자 승인 "1차 작업 시작하세요"): P8-T07 ∥ P8-T11 ∥ P8-T14 → main `906db1a`(D-095, 아래 "Phase 8 진행 기록" 2).
    - ✅ **2차 완료**(2026-11-08 — 사용자 승인 "네 시작해주세요"): P8-FIX-B1 ∥ P8-T10 ∥ P8-T04 → main `570d34e`(D-096, 아래 "Phase 8 진행 기록" 3).
-   - ▶ **3차 제안**: **P8-T05**(운영 로깅 정책·CR/LF 이스케이프 — ← T04 완료) ∥ **P8-T08**(Q12·마감 작업 26문장·`getProjectDashboard` 이중 계산) ∥ **P8-T20 1단계**(보안 기준선 — 2차가 넘긴 입력 포함). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.** P8-FIX-B2(2차 리뷰 후속)는 D-097 결정 뒤(결정이 늦으면 테스트 위생 부분만 먼저 — §5G.5 "결정 뒤" 줄).
+   - ✅ **3차 완료**(2026-11-08 — 사용자 승인 "네. 시작해주세요", 차수 중 P8-FIX-B3 추가 — 사용자 결정 "이번 차수에 바로"): P8-T05 ∥ P8-T08 ∥ P8-T20 1단계 + P8-FIX-B3 → main `f5f4865`(D-098, 아래 "Phase 8 진행 기록" 4).
+   - ▶ **4차 제안**: **P8-T25**(프록시 뒤 클라이언트 IP·레이트 리밋 키 + nginx 헤더 정리 — ← T05 완료, P8-S-02·S-06 입력) ∥ **P8-T09 1단계**(성능 측정 창 — D-098 이 넘긴 Q12·D-087 문구·토큰 상한 측정) ∥ **P8-T06**(세션 쿠키 심기). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.** P8-T21 은 범위 확정(D-098 — ② CORP·③ 중복 키·⑤ 방화벽 400 보안 헤더) — ← T06(같은 파일) 이라 4차 뒤.
+   - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), D-097(그대로).
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
    - 첨부 용량 상한·업로드/쓰기 레이트 리밋·댓글 스팸 → 알림 폭주 → **P8-T02**(⏸ D-093) · 응답 압축·바이트 상한 → **P8-T01** · 운영 DB TLS → **P8-T04** · 운영 로깅 정책·CR/LF 이스케이프 → **P8-T05** · 고아 첨부 파일 청소(P2) → **P8-T22**
@@ -215,6 +217,21 @@
    - 동작 변화: 검증 오류 `fieldErrors[].message` 가 `Accept-Language` 를 따르지 않는다(ADR-007 준수 — 웹은 `code` 만 번역). 운영 이미지·배포는 이제 `TASKFLOW_DB_SSL_MODE`·`TASKFLOW_DB_SSL_CA` 가 필요하다(D-036 표).
    - 새로 연 것: **D-097**(Proposed — prod `sslMode` 허용 값) · **P8-FIX-B2**(2차 리뷰 후속 테스트 위생 + D-097 구현). 다른 카드로 넘긴 입력(T15·T17·T20·T12·T09·T16)은 D-096.
    - 정리: worktree 3개 제거(브랜치 `jf/T-20261108-082433-{a3ab,a2b6,2d57}` 은 남김 — 지울지는 사용자), 남은 테스트 컨테이너 0, E2E·렌더 포트 비어 있음.
+
+
+4. ✅ **3차**(2026-11-08 10:36 배정 → 14:50 Queen 재검증, 셋 다 simple + 차수 중 P8-FIX-B3, 커밋 방식 D-094 기본값 B — 작업자 커밋 13개 모두 사람 승인):
+
+   | 카드 | 팩토리 task | 경로 | main |
+   |---|---|---|---|
+   | P8-T05 운영 로깅 | `T-20261108-103657-b50e` | developer(BLOCKED — TLS 테스트가 JSON 로그를 새게 함 → Queen 범위 확장) → test PASS → reviewer APPROVE(low 5) → 게이트 8/8 | `4bee6ed`·`013765c`·`84df425` |
+   | P8-FIX-B3 JSON 본문 상한(P8-S-01 HIGH) | `T-20261108-124142-42bf` | T20 이 찾음 → 사용자 "이번 차수에 바로" → developer(빨강 재현 → 상한 → nginx 1m → Queen 정정 2m) → reviewer APPROVE(low 2) → 게이트 8/8 | `7f726ca`·`1751b3b`·`4eded07` |
+   | P8-T20 1단계 보안 기준선 | `T-20261108-103657-f179` | developer(HIGH 정지 → 이어받기) → reviewer APPROVE(medium 1 → 2단계) → 게이트 E2E-04 시간 초과(load 32) → 재게이트 8/8 | `d12ef78`·`19909da`·`263e443` |
+   | P8-T08 백엔드 성능 | `T-20261108-103657-8efb` | developer(③① → ② BLOCKED → Queen 범위 확장 → 이어받기) → reviewer REQUEST_CHANGES(R1 — id 만 보는 키셋을 못 잡는 테스트) → 테스트 보강 → 새 reviewer APPROVE → 게이트 8/8 | `36a66a8`·`8a13d9f`·`edd3250`·`f5f4865` |
+
+   - **Queen 재검증**(main `f5f4865`): 백엔드 `./gradlew clean build` 2199 통과(227 스위트, 실패·건너뜀 0), FE lint 0·typecheck 0·test 876·build, `CI=1 npm run e2e` 30/30(teardown 0 in taskflow), 가드 3곳 빨강 → 원복(sha1) → 녹색. 결정·판단은 D-098.
+   - 동작 변화: prod 로그가 ECS JSON(stdout 한 줄 — `logging.file.*` 효과 없음), JSON 본문 상한 초과는 400 `MALFORMED_REQUEST`(nginx 뒤에서는 2m 초과 nginx 413), 마감 작업 읽기 문장 = 꽉 찬 청크 + 2.
+   - 새로 정한 것: P8-T21 범위(②·③·⑤ 채택, ④ 아님), P8-FIX-B2 에 ⑥~⑨ 추가. 다른 카드로 넘긴 입력은 D-098.
+   - 정리: worktree 4개 제거(브랜치 `jf/T-20261108-103657-{b50e,8efb,f179}`·`jf/T-20261108-124142-42bf` 는 남김 — 지울지는 사용자), T20 증거(프로브·가드 결과·OSV 요청/응답)는 `JARVIS-Dev-Factory/runtime/reports/T-20261108-103657-f179/evidence/`.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -332,7 +349,8 @@
 | 첨부 고아 파일 | 커밋 직후 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료 때 남는다 — 정리는 P2(D-076·D-079) |
 | 첨부 용량·쓰기 레이트 리밋 | 개수 상한(Task 100·댓글 10)만 있고 용량·속도 상한 없음, 댓글 스팸 → 담당자 알림 폭주 — Phase 8(D-078·D-080) |
 | 댓글 목록 최악 응답 ≈ 20 MB | 대댓글 미리보기 5건으로 묶었지만 바이트 상한은 없다(최상위 100 × 6 × 약 33 KB) — Phase 8 응답 압축·상한과 함께(D-080) |
-| 운영 DB 연결 TLS·운영 로깅 정책 | TLS ✅ P8-T04(main `be6cff0`·`570d34e`, D-096 — `verify-full` + CA 고정, 필수 변수 2개). 남은 것: 약한 `sslMode` 값 허용 여부 **D-097(사용자 결정 대기)**, compose 풀스택의 CA 서명 DB 인증서(P8-T15). 운영 로깅 정책·로그 CR/LF 이스케이프(P7-S-01 후속 — D-086) → P8-T05(3차 제안) |
+| 운영 DB 연결 TLS·운영 로깅 정책 | TLS ✅ P8-T04(main `be6cff0`·`570d34e`, D-096 — `verify-full` + CA 고정, 필수 변수 2개). 남은 것: 약한 `sslMode` 값 허용 여부 **D-097(사용자 결정 대기)**, compose 풀스택의 CA 서명 DB 인증서(P8-T15). 로깅 ✅ P8-T05(main `4bee6ed`..`84df425`, D-098 — prod ECS JSON 한 줄, CR/LF 위조 0, 민감 값 0). 남은 것: 보존 기간(사용자 결정)·운영 문서(P8-T17) |
+| JSON 요청 본문 상한(P8-S-01 HIGH) | ✅ **해결** P8-FIX-B3(main `7f726ca`..`4eded07`, D-098 — 문서 2 MiB·문자열 65,536·깊이 32·토큰 100,000 → 400 `MALFORMED_REQUEST`, nginx `/api/` 2m). 남은 것: 동시성 예산·토큰 상한 측정(P8-T09), CORP·중복 키·방화벽 400 헤더(P8-T21) |
 | 대시보드 접근 프로젝트 수 비용 | P7-S-04(LOW) — 범위를 앱에서 `IN` 목록으로 만들어 접근 프로젝트 수에 선형(1만 개 my-tasks p95 ~240 ms, 43만 개 `max_allowed_packet` 초과 500), 같은 워크스페이스 일반 구성원도 `ACCESSIBLE` 조각 때문에 느려짐 — Phase 8(범위를 SQL 로·프로젝트 생성 레이트 리밋·워크스페이스당 상한, D-086·D-090) → **P8-D01(D-092 — 사용자 결정 대기) → P8-T03** |
 | `Accept-Language` 로캘 10개 초과 → 비로그인 500 | ✅ **해결**(P8-FIX-B1 — main `13d9bbc`, D-096): 엔진 밸브가 모든 요청에서 헤더를 지운다. 남은 것: `normalise()` 이중 방어 줄의 단독 테스트(P8-FIX-B2), 별도 관리 포트를 쓰게 되면 다시 확인(P8-T17) |
 | nginx 뒤 IP 기준 레이트 리밋 공유 | 웹 컨테이너(P8-T14) 뒤에서는 모든 요청의 IP 가 nginx 컨테이너 IP — `login-ip` 등을 모든 사용자가 함께 쓴다 → **P8-T25**(P8-T15 풀스택 E2E 전, D-095) |
