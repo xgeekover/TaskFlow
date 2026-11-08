@@ -89,6 +89,7 @@ final class ProductionDatabaseTlsSupport {
         values.put("TASKFLOW_MAIL_FROM", "no-reply@taskflow.local");
         values.put("TASKFLOW_APP_BASE_URL", "https://taskflow.test");
         values.put("TASKFLOW_STORAGE_DIR", storage.toString());
+        values.put("TASKFLOW_TRUSTED_PROXIES", "192.0.2.1/32");
         values.put("spring.datasource.hikari.maximum-pool-size", "2");
         values.put("spring.datasource.hikari.connection-timeout", "10000");
         String[] arguments = values.entrySet().stream().map(e -> "--" + e.getKey() + "=" + e.getValue())

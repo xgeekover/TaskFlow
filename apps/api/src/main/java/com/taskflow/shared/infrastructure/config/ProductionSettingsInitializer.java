@@ -19,6 +19,10 @@ import org.springframework.util.StringUtils;
  *
  * <p>DB TLS 변수(P8-T04)는 빈 값도 위험하다: MariaDB Connector/J 3.5.11 은 빈 옵션 값({@code sslMode=})을 옵션이 없는 것으로 보고
  * 기본값 {@code disable}(평문)로 연결한다. 그래서 "없음"과 같이 "비어 있음"도 거부한다(아래 {@code hasText}).
+ *
+ * <p>신뢰 프록시 대역 {@code TASKFLOW_TRUSTED_PROXIES}(P8-T25 — {@code server.tomcat.remoteip.internal-proxies})는 배포 망에 따라
+ * 다르므로 기본값을 두지 않는다. 빈 값이면 Tomcat 은 아무도 믿지 않아 안전하지만 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 되므로
+ * 역시 거부한다.
  */
 public class ProductionSettingsInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
@@ -28,7 +32,8 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
             "TASKFLOW_DB_SSL_MODE", "TASKFLOW_DB_SSL_CA",
             "TASKFLOW_MAIL_HOST", "TASKFLOW_MAIL_PORT", "TASKFLOW_MAIL_FROM",
-            "TASKFLOW_APP_BASE_URL", "TASKFLOW_STORAGE_DIR");
+            "TASKFLOW_APP_BASE_URL", "TASKFLOW_STORAGE_DIR",
+            "TASKFLOW_TRUSTED_PROXIES");
 
     @Override
     public void initialize(ConfigurableApplicationContext context) {

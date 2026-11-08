@@ -61,6 +61,25 @@ class ProductionSettingsInitializerTest {
         }
     }
 
+    /**
+     * P8-T25 — 신뢰 프록시 대역(application-prod.yml 의 {@code server.tomcat.remoteip.internal-proxies})은 배포 망마다 달라 기본값이 없다.
+     * 빈 값도 거부한다: Tomcat 은 빈 값을 "아무도 믿지 않음"으로 보므로 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 된다.
+     */
+    @Test
+    void prodProfileRefusesToStartWithoutATrustedProxyRangeOrWithABlankOne() {
+        for (String blank : new String[] {null, "", "  "}) {
+            MockEnvironment environment = prodEnvironmentWithAllVariablesExcept("TASKFLOW_TRUSTED_PROXIES");
+            if (blank != null) {
+                environment.setProperty("TASKFLOW_TRUSTED_PROXIES", blank);
+            }
+
+            assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                    .as("TASKFLOW_TRUSTED_PROXIES = %s", blank == null ? "(없음)" : "'" + blank + "'")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageEndingWith("(D-036): TASKFLOW_TRUSTED_PROXIES");
+        }
+    }
+
     @Test
     void prodProfileStartsWhenAllVariablesArePresent() {
         assertThatCode(() -> initializer.initialize(contextWith(prodEnvironmentWithAllVariables())))
