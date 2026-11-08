@@ -4,6 +4,7 @@ import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.IntegrationTestBoundaries;
 import com.taskflow.workflow.application.WorkflowQueryService;
+import com.taskflow.workflow.application.WorkflowViews;
 import com.taskflow.workflow.application.WorkflowViews.WorkflowStatusView;
 import com.taskflow.workflow.application.port.WorkflowStatusRepository;
 import com.taskflow.workflow.application.spi.StatusUsageLookup;
@@ -102,7 +103,10 @@ abstract class DashboardClockIntegrationTest extends IntegrationTest {
             super(statuses, projectAccess, usage);
         }
 
-        /** 다음 {@link #list} 가 상태를 읽은 뒤 {@code action} 을 한 번 돈다. */
+        /**
+         * 다음 상태 목록 읽기({@link #list} 또는 프로젝트 대시보드가 쓰는 {@link #activeStatuses} — D-090)가 상태를 읽은 뒤 {@code action} 을
+         * 한 번 돈다.
+         */
         void afterNextList(Runnable action) {
             afterNextList.set(action);
         }
@@ -110,11 +114,22 @@ abstract class DashboardClockIntegrationTest extends IntegrationTest {
         @Override
         public List<WorkflowStatusView> list(UUID actorId, UUID projectId, boolean includeArchived) {
             List<WorkflowStatusView> statuses = super.list(actorId, projectId, includeArchived);
+            runInterleaving();
+            return statuses;
+        }
+
+        @Override
+        public List<WorkflowViews.StatusRef> activeStatuses(UUID actorId, UUID projectId) {
+            List<WorkflowViews.StatusRef> statuses = super.activeStatuses(actorId, projectId);
+            runInterleaving();
+            return statuses;
+        }
+
+        private void runInterleaving() {
             Runnable action = afterNextList.getAndSet(null);
             if (action != null) {
                 action.run();
             }
-            return statuses;
         }
     }
 

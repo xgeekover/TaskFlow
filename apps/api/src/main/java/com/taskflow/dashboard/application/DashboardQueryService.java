@@ -17,7 +17,7 @@ import com.taskflow.task.application.TaskViews.ProjectRef;
 import com.taskflow.task.application.TaskViews.StatusRef;
 import com.taskflow.task.application.TaskViews.TaskSummaryView;
 import com.taskflow.workflow.application.WorkflowQueryService;
-import com.taskflow.workflow.application.WorkflowViews.WorkflowStatusView;
+import com.taskflow.workflow.application.WorkflowViews;
 import com.taskflow.workspace.application.WorkspaceAccessService;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -83,13 +83,14 @@ public class DashboardQueryService {
 
     /**
      * 프로젝트 대시보드 — 읽을 수 있으면(VIEWER 포함, 보관된 프로젝트도 — 계약) 200, 아니면 404. 상태별은 활성 상태 전부(workflow 공개 API
-     * — {@code position} → {@code id}, 0건 포함), 수치는 task 가 한 문장으로 센 것(보관되지 않은 Task 만). 활성 상태 목록과 집계를 한
-     * 스냅샷에서 읽는다({@code REPEATABLE_READ} — 사이에 상태가 생기거나 보관돼 Task 가 옮겨져도 Σ 상태별 = 전체).
+     * {@code activeStatuses} — {@code position} → {@code id}, 0건 포함, 상태별 수를 세지 않는 읽기 — D-090), 수치는 task 가 한 문장으로 센
+     * 것(보관되지 않은 Task 만). 활성 상태 목록과 집계를 한 스냅샷에서 읽는다({@code REPEATABLE_READ} — 사이에 상태가 생기거나 보관돼 Task 가
+     * 옮겨져도 Σ 상태별 = 전체).
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProjectDashboardView project(UUID viewerId, UUID projectId) {
         ProjectAccess project = projectAccess.requireRead(viewerId, projectId);
-        List<WorkflowStatusView> statuses = workflowStatuses.list(viewerId, projectId, false);
+        List<WorkflowViews.StatusRef> statuses = workflowStatuses.activeStatuses(viewerId, projectId);
         ProjectBreakdown breakdown = tasks.project(viewerId, projectId);
         List<StatusCountView> byStatus = statuses.stream()
                 .map(status -> new StatusCountView(new StatusRef(status.id(), status.category(), status.nameKo(),

@@ -170,6 +170,37 @@ class DashboardSqlStatementCountIntegrationTest extends IntegrationTest {
         assertThat(crowded.<List<Object>>json("$.byAssignee")).as("담당자 15명 + 나 + 담당자 없음").hasSize(CROWD + 2);
     }
 
+    /**
+     * P8-T08 ③(D-090): 프로젝트 대시보드는 상태 목록을 <b>수 없이</b> 읽는다 — workflow {@code list} 안의 상태별 Task 수 문장
+     * ({@code … COUNT(*) AS task_count FROM tasks …})이 없고, Task 를 세는 문장은 (상태, 담당자)별 집계 하나뿐이다. 응답은 그대로다 — 상태는
+     * 상태 목록 API({@code listWorkflowStatuses} 활성)와 같은 상태·같은 순서·같은 표시 값이고, 상태별 수는 그 API 가 따로 센
+     * {@code taskCount}(세는 경로)와 같다.
+     */
+    @Test
+    void projectDashboardReadsItsStatusesWithoutCountingTasksPerStatusAgain() throws Exception {
+        String path = DashboardApi.projectDashboardPath(crowdedProject);
+        me.browser().get(path).expectStatus(200);
+        Measured<ApiResponse> measured = SqlStatementCounter.measure(() -> me.browser().get(path));
+        ApiResponse dashboard = measured.result().expectStatus(200);
+        List<String> statements = withoutSessionStore(measured.statements());
+        System.out.printf("E-19 getProjectDashboard (P8-T08 ③) %d문장: %s%n", statements.size(), statements);
+        assertThat(statements).as("상태별 Task 수(workflow list 의 taskCount) 문장이 없다%n%s", statements)
+                .noneMatch(sql -> sql.contains("AS task_count"));
+        assertThat(statements).as("Task 집계는 (상태, 담당자)별 한 문장%n%s", statements)
+                .filteredOn(sql -> sql.startsWith("SELECT t.status_id, t.assignee_id")).hasSize(1);
+
+        List<Map<String, Object>> listed = WorkflowApi.activeStatuses(me, crowdedProject);
+        assertThat(listed).as("전제: 상태 14개, 수가 있는 상태와 0 인 상태가 섞여 있다").hasSize(4 + EXTRA_STATUSES)
+                .anySatisfy(status -> assertThat(status.get("taskCount")).isEqualTo(0))
+                .anySatisfy(status -> assertThat((Integer) status.get("taskCount")).isGreaterThan(0));
+        for (String field : List.of("id", "category", "nameKo", "nameEn", "color")) {
+            assertThat(dashboard.<List<Object>>json("$.byStatus[*].status." + field)).as("byStatus[].status.%s", field)
+                    .containsExactlyElementsOf(listed.stream().map(status -> status.get(field)).toList());
+        }
+        assertThat(dashboard.<List<Integer>>json("$.byStatus[*].count")).as("상태별 수 = 상태 목록 API 의 taskCount")
+                .containsExactlyElementsOf(listed.stream().map(status -> (Integer) status.get("taskCount")).toList());
+    }
+
     // ── 도우미 ─────────────────────────────────────────────────────────────────────
 
     /** 두 요청이 같은 수의 SQL(세션 저장소 문장 제외)을 실행한다 — 다르면 문장별 실행 횟수를 보여 준다. */

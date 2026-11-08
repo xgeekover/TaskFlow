@@ -51,6 +51,17 @@ public class WorkflowQueryService {
     }
 
     /**
+     * 프로젝트를 읽을 수 있으면(아니면 404) <b>활성</b> 상태 — {@link #list}{@code (actorId, projectId, false)} 와 같은 상태·같은 순서
+     * ({@code position} → {@code id})이지만 상태별 Task 수를 세지 않는다(D-090: 수가 필요 없는 호출자 — 프로젝트 대시보드는 수를 task 의
+     * 집계 한 문장으로 따로 센다). 문장은 접근 판정 + 상태 목록 한 문장(상태 수와 무관).
+     */
+    @Transactional(readOnly = true)
+    public List<StatusRef> activeStatuses(UUID actorId, UUID projectId) {
+        projectAccess.requireRead(actorId, projectId);
+        return statuses.list(projectId, false).stream().map(WorkflowQueryService::toRef).toList();
+    }
+
+    /**
      * 그 프로젝트의 기본 상태 — Task 를 상태 없이 만들 때(계약 {@code CreateTaskRequest.statusId} 생략)와 복원할 Task 의 상태가 보관됐을
      * 때(D-046). 기본 상태 행 하나만 공유 잠금으로 읽는다(상태를 지정하는 쓰기 — ADR-011 §3.4: 상태 행 공유 잠금 → Task 행 쓰기 순서,
      * D-059: 다른 상태 행을 잠그며 훑지 않는다). 호출자 트랜잭션 안에서만, 권한 판정은 호출자가 먼저 한다.
