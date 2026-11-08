@@ -44,8 +44,12 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  *       감지에서 죽는다. 피해자는 다시 로그인한다(로그인 요청도 같은 규칙으로 세션 없이 처리돼 새 정본 세션을 받는다).</li>
  *   <li>정본 좌표(host-only·{@code Path=/} — 이 서버가 심는 유일한 좌표)가 <b>아닌</b> 변종을 {@code Max-Age=0} 으로 지운다: 이 요청에 올 수
  *       있었던 좌표 = 요청 경로의 RFC 6265 경로 접두사(짧은 것부터) × (부모 도메인 ≤ {@value #MAX_PARENT_DOMAINS}개, host-only), 이름당
- *       {@value #MAX_EXPIRED_VARIANTS}개(앞단 응답 머리 버퍼 4 KB 안). <b>정본은 지우지 않는다</b> — 정본만 지워지고 공격자 것이 남으면 공격자
- *       쿠키 하나만 남아 더는 감지할 수 없다. 못 지운 변종이 남으면 다음 요청도 같은 규칙으로 버려진다(실패는 닫힌 쪽).
+ *       {@value #MAX_EXPIRED_VARIANTS}개. 경로(와 호스트)는 요청을 보낸 쪽이 정하므로 지우는 머리는 <b>바이트로도</b> 막는다:
+ *       {@value #MAX_EXPIRY_PATH_LENGTH}자보다 긴 경로 후보는 지우지 않고, 이름당 지우는 줄({@code Set-Cookie: …\r\n})의 합은
+ *       {@value #MAX_EXPIRY_BYTES_PER_NAME} B 이하다(넘칠 좌표는 건너뛴다). 둘 다 중복이어도 2 KB 이하라 다른 응답 머리와 합쳐 앞단(nginx 기본
+ *       {@code proxy_buffer_size} 4 KB)·Tomcat 응답 머리 상한 아래다 — 상한이 없으면 인증 없이 중복 쿠키 둘과 긴 경로 하나로 502·500 을
+ *       낼 수 있었다(리뷰 R1). <b>정본은 지우지 않는다</b> — 정본만 지워지고 공격자 것이 남으면 공격자 쿠키 하나만 남아 더는 감지할 수 없다.
+ *       못 지운 변종(깊은 경로·긴 경로·예산 밖)이 남으면 다음 요청도 같은 규칙으로 버려진다(실패는 닫힌 쪽).
  *       {@code Domain=<요청 호스트>}·IP 호스트의 도메인 변종은 지우지 않는다 — 같은 호스트만 심을 수 있는 좌표이고, 같은 호스트는 정본
  *       자체를 덮어쓸 수 있어(감지 불가) 운영 배치 규칙으로 막는다(ADR-005 §6).</li>
  *   <li>INFO 한 줄 — 이름과 개수만. 쿠키 값·세션 ID·토큰·경로는 남기지 않는다.</li>
@@ -61,13 +65,22 @@ final class DuplicateCookieFilter implements Filter {
 
     /** traceId({@code MIN+10})·쿼리 판정({@code MIN+20}) 뒤, Spring Session({@code MIN+50})·보안 체인(-100) 앞. */
     static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 30;
-    /** 이름당 지우는 비정본 변종 상한 — 둘 다 중복이면 응답 머리 약 2 KB. */
+    /** 이름당 지우는 비정본 변종 수 상한 — 바이트 상한은 {@link #MAX_EXPIRY_PATH_LENGTH}·{@link #MAX_EXPIRY_BYTES_PER_NAME}. */
     static final int MAX_EXPIRED_VARIANTS = 12;
+    /** 지우는 경로 후보의 길이 상한(문자 = 바이트, 검사한 ASCII 만) — 이보다 긴 접두사는 지우지 않는다(쿠키는 그래도 버린다). */
+    static final int MAX_EXPIRY_PATH_LENGTH = 128;
+    /**
+     * 이름당 지우는 줄({@code Set-Cookie: } + 값 + CRLF, 이름·{@code ; Secure} 포함)의 바이트 합 상한. 형제 호스트의
+     * {@code /api/v1/auth/me} 12개는 운영(Secure)에서도 이 안이다(세션 924 B·CSRF 852 B).
+     */
+    static final int MAX_EXPIRY_BYTES_PER_NAME = 1024;
     /** 요청 호스트 위로 지우는 부모 도메인 수(가까운 것부터, 한 이름표 도메인은 제외). */
     static final int MAX_PARENT_DOMAINS = 2;
     /** 한 요청에서 끝내는 세션 값 상한 — 쿠키를 많이 붙인 요청이 DB 쓰기를 키우지 못하게(브라우저·공격자 하나면 2개). */
     static final int MAX_ENDED_SESSIONS = 8;
 
+    /** 지우는 줄의 값 밖 바이트 — {@code Set-Cookie: } 와 CRLF(앞단 버퍼가 세는 것). */
+    private static final int SET_COOKIE_LINE_OVERHEAD = HttpHeaders.SET_COOKIE.length() + ": ".length() + "\r\n".length();
     private static final String HANDLED = DuplicateCookieFilter.class.getName() + ".HANDLED";
     private static final Logger log = LoggerFactory.getLogger(DuplicateCookieFilter.class);
 
@@ -142,16 +155,34 @@ final class DuplicateCookieFilter implements Filter {
         if (!response.isCommitted()) {
             List<Coordinates> variants = expiryCoordinates(request.getRequestURI(), request.getServerName());
             for (String name : duplicated.keySet()) {
-                for (Coordinates variant : variants) {
-                    response.addHeader(HttpHeaders.SET_COOKIE, expiry(name, variant));
+                for (String header : expiryHeaders(name, variants)) {
+                    response.addHeader(HttpHeaders.SET_COOKIE, header);
                     expired++;
                 }
             }
         }
         StringJoiner names = new StringJoiner(", ");
         duplicated.forEach((name, count) -> names.add(name + " x" + count));
-        log.info("Duplicate cookie names in one request; values ignored, {} presented session(s) ended, "
+        log.info("Duplicate cookie names in one request; values ignored, {} presented session id(s) deleted if present, "
                 + "{} non-canonical variant(s) expired: {}", ended, expired, names);
+    }
+
+    /**
+     * 그 이름을 지우는 머리(좌표 순서) — 줄 바이트 합이 {@value #MAX_EXPIRY_BYTES_PER_NAME} B 를 넘게 할 좌표는 건너뛴다(뒤의 짧은 좌표는
+     * 계속 본다 — 큰 좌표 하나가 나머지를 막지 않게).
+     */
+    List<String> expiryHeaders(String name, List<Coordinates> variants) {
+        List<String> headers = new ArrayList<>();
+        int bytes = 0;
+        for (Coordinates variant : variants) {
+            String header = expiry(name, variant);
+            int line = SET_COOKIE_LINE_OVERHEAD + header.length();
+            if (bytes + line <= MAX_EXPIRY_BYTES_PER_NAME) {
+                headers.add(header);
+                bytes += line;
+            }
+        }
+        return headers;
     }
 
     /** {@code <name>=; Max-Age=0; Path=…[; Domain=…][; Secure]} — 경로·도메인은 {@link #expiryCoordinates} 가 검사한 문자만. */
@@ -190,7 +221,8 @@ final class DuplicateCookieFilter implements Filter {
     /**
      * 요청 경로와 RFC 6265 §5.1.4 로 맞는 쿠키 경로(짧은 것부터): {@code /}, 각 {@code /} 앞까지와 그 {@code /} 까지, 경로 전체. 경로 매개변수
      * ({@code ;…})부터는 쿠키 경로가 될 수 없다. 앞의 {@value #MAX_EXPIRED_VARIANTS} + 1개면 충분하므로 거기서 멈춘다(긴 경로에서 일을 키우지
-     * 않게). 쿠키 경로에 쓸 수 없는 문자가 든 후보는 뺀다.
+     * 않게). {@value #MAX_EXPIRY_PATH_LENGTH}자보다 긴 후보(요청 경로는 보낸 쪽이 정한다 — 리뷰 R1)와 쿠키 경로에 쓸 수 없는 문자가 든 후보는
+     * 뺀다. 접두사는 짧은 것부터라 그 길이에 닿으면 더 보지 않는다.
      */
     static List<String> cookiePaths(String requestUri) {
         String path = requestUri == null || !requestUri.startsWith("/") ? "/" : requestUri;
@@ -200,15 +232,16 @@ final class DuplicateCookieFilter implements Filter {
         }
         Set<String> candidates = new LinkedHashSet<>();
         candidates.add("/");
-        for (int i = 1; i < path.length() && candidates.size() <= MAX_EXPIRED_VARIANTS; i++) {
+        for (int i = 1; i < path.length() && i <= MAX_EXPIRY_PATH_LENGTH && candidates.size() <= MAX_EXPIRED_VARIANTS;
+                i++) {
             if (path.charAt(i) == '/') {
                 candidates.add(path.substring(0, i));
                 candidates.add(path.substring(0, i + 1));
             }
         }
         candidates.add(path);
-        return candidates.stream().filter(DuplicateCookieFilter::isCookiePath).limit(MAX_EXPIRED_VARIANTS + 1L)
-                .toList();
+        return candidates.stream().filter(candidate -> candidate.length() <= MAX_EXPIRY_PATH_LENGTH)
+                .filter(DuplicateCookieFilter::isCookiePath).limit(MAX_EXPIRED_VARIANTS + 1L).toList();
     }
 
     private static boolean isCookiePath(String path) {

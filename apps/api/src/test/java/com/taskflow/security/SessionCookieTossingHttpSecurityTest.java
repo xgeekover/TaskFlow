@@ -48,7 +48,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       CSRF 토큰도 없는 것과 같다(상태 변경 403 {@code CSRF_INVALID} + 새 정본 토큰). 새 오류 코드·응답 형식은 없다.</li>
  *   <li>세션 쿠키가 중복이면 제시된 세션을 <b>모두 끝낸다</b> — 로그아웃이 피해자 세션을 남기지 않고, 심은 세션은 다른 피해자에게도 죽는다.</li>
  *   <li>정본 좌표(host-only·{@code Path=/})가 아닌 변종을 지운다(요청 경로의 접두사 × host-only·부모 도메인, 이름당 12개). 정본은 지우지
- *       않는다 — 정본만 지우고 공격자 것이 남으면 공격자 쿠키 하나만 남아 더는 감지할 수 없다.</li>
+ *       않는다 — 정본만 지우고 공격자 것이 남으면 공격자 쿠키 하나만 남아 더는 감지할 수 없다. 경로는 공격자가 정하므로 지우는 머리는
+ *       바이트로도 막는다 — 128자보다 긴 경로 후보는 지우지 않고 이름당 지우는 줄의 합은 1 KB 이하(리뷰 R1).</li>
  *   <li>로그에는 이름·개수만(INFO 한 줄) — 쿠키 값·세션 ID·토큰·경고·스택 없음.</li>
  * </ul>
  * 사용자는 MockMvc 로 가입해 쿠키 값만 옮긴다(같은 Spring Session JDBC 저장소 — {@link RealHttpBrowser} 와 같은 이유로 실제 로그인은 하나만).
@@ -64,6 +65,12 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
     private static final String ME = "/api/v1/auth/me";
     /** 형제 서브도메인이 있는 호스트 — 부모 도메인 {@code taskflow.test} 로 심은 쿠키가 이 호스트에 온다. */
     private static final String SIBLING_HOST = "app.taskflow.test";
+    /** 지우는 경로 후보의 길이 상한 — {@code DuplicateCookieFilter.MAX_EXPIRY_PATH_LENGTH}. */
+    private static final int MAX_EXPIRY_PATH_LENGTH = 128;
+    /** 이름당 지우는 {@code Set-Cookie} 줄 바이트 합의 상한 — {@code DuplicateCookieFilter.MAX_EXPIRY_BYTES_PER_NAME}. */
+    private static final int MAX_EXPIRY_BYTES_PER_NAME = 1024;
+    /** 응답 머리 전체(상태 줄 ~ 빈 줄) 상한 — nginx 기본 {@code proxy_buffer_size}(4 KB)보다 넉넉히 아래. */
+    private static final int MAX_RESPONSE_HEAD_BYTES = 3 * 1024;
 
     @LocalServerPort
     int port;
@@ -237,9 +244,13 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
     // ── 회복: 로그아웃·로그인 ──────────────────────────────────────────────────────────────
 
     /**
-     * 심은 쿠키가 계속 오는 동안에도 피해자는 로그아웃·로그인할 수 있다. 로그아웃(두 순서): 204, 제시된 두 세션이 모두 끝난다(고치기 전: 앞의
-     * 유효한 세션만 끝나 다른 하나가 살아 있다). 로그인: 200 으로 피해자 계정이고, 새 세션 쿠키는 정본 좌표에 심은 값·피해자의 옛 값과 다른
-     * 값이며 그 쿠키 하나로 피해자로 인증된다.
+     * 심은 쿠키가 계속 오는 동안에도 피해자는 로그아웃·로그인할 수 있다. 로그아웃(두 순서): 204, 제시된 두 세션 모두 쿠키 하나로 다시 보내도
+     * 인증되지 않고, 두 {@code SESSION_ID} 의 {@code SPRING_SESSION} 행이 저장소에 없다. (고치기 전: 인증은 둘 다 풀린다 — 앞의 유효한
+     * 세션을 무효화한 뒤 Spring Session 이 다음 쿠키 값으로 세션을 다시 찾고 로그아웃 처리기가 거기에 빈 SecurityContext 를 저장하기 때문 —
+     * 그러나 두 번째 세션 행은 익명으로 남는다. 그래서 401 만으로는 가드가 아니고 행을 {@code SESSION_ID} 로 센다 — {@code PRINCIPAL_NAME}
+     * 은 그 저장 뒤 비어 있을 수 있다.) 정본 세션 쿠키는 일부러 지우지 않는다 — 필터는 정본을 지우지 않고, 세션 없는 요청이라 Spring
+     * Session 도 지우지 않는다(브라우저에 남는 ID 의 행은 이미 없다). 로그인: 200 으로 피해자 계정이고, 새 세션 쿠키는 정본 좌표에 심은
+     * 값·피해자의 옛 값과 다른 값이며 그 쿠키 하나로 피해자로 인증된다.
      */
     @Test
     void aVictimCanStillLogOutAndLogInWhileThePlantedCookieIsSent() {
@@ -255,6 +266,8 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
             softly.assertThat(logout.status()).as("%s 로그아웃 — %s", order, logout).isEqualTo(204);
             softly.assertThat(alone(pair.victimSession()).status()).as("%s — 피해자 세션 끝남", order).isEqualTo(401);
             softly.assertThat(alone(pair.attackerSession()).status()).as("%s — 공격자 세션 끝남", order).isEqualTo(401);
+            softly.assertThat(sessionRowsById(decoded(pair.victimSession()), decoded(pair.attackerSession())))
+                    .as("%s — 제시된 두 세션의 행이 모두 지워졌다", order).isZero();
         }
 
         Pair pair = pair("login");
@@ -341,6 +354,91 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
         softly.assertAll();
     }
 
+    // ── 긴 경로: 지우는 머리의 바이트 상한(리뷰 R1) ─────────────────────────────────────────────
+
+    /**
+     * 요청 경로는 공격자가 정한다. 고치기 전에는 경로 접두사를 그대로 지우는 머리에 써서, 인증 없이 중복 쿠키 둘과 긴 세그먼트 하나로 응답
+     * 머리가 앞단 버퍼를 넘었다(리뷰 R1 실측: 410자 세그먼트 → 4,400 B, nginx 기본 4 KB 를 넘어 502) — 더 길면 Tomcat 이 응답 머리를 못
+     * 써서 500 과 WARN·ERROR 스택(3,007자). 400자·3,000자 세그먼트 × (형제 호스트, localhost)에서: 그 경로의 보통 응답(401
+     * {@code AUTHENTICATION_REQUIRED}), {@value #MAX_EXPIRY_PATH_LENGTH}자보다 긴 경로는 지우지 않고(쿠키는 그래도 버린다 — 실패는 닫힌
+     * 쪽) 짧은 접두사({@code /api}·{@code /api/})는 여전히 지우며 정본은 지우지 않는다. 이름당 지우는 머리 ≤
+     * {@value #MAX_EXPIRY_BYTES_PER_NAME} B, 응답 머리 전체 < 3 KB, 로그에 WARN·ERROR·스택·쿠키 값 없음.
+     */
+    @Test
+    void aLongPathSegmentNeitherInflatesTheExpiryHeadersNorFailsTheRequest(CapturedOutput output) {
+        Pair pair = pair("long-path");
+        String planted = "p8t06-long-" + UUID.randomUUID();
+        String token = pair.victimToken();
+        int start = output.getAll().length();
+        SoftAssertions softly = new SoftAssertions();
+        for (String path : List.of("/api/v1/" + "a".repeat(400) + "/x", "/api/" + "a".repeat(3_000) + "/x")) {
+            for (String host : List.of(SIBLING_HOST + ":" + port, localhost())) {
+                String label = path.length() + "자 경로 · Host " + host;
+                Raw answer = send("GET", path, host, List.of(SESSION + "=" + pair.attackerSession() + "; " + SESSION + "="
+                        + pair.victimSession() + "; " + CSRF + "=" + planted + "; " + CSRF + "=" + token), Map.of(), null);
+                assertExpiriesWithinTheBounds(softly, label, answer);
+                softly.assertThat(answer.expiries(SESSION).stream().map(SetCookie::coordinates).toList())
+                        .as("%s — 짧은 접두사는 여전히 지운다", label)
+                        .contains(new Coordinates("/api", null), new Coordinates("/api/", null));
+            }
+        }
+        assertQuietLog(softly, output.getAll().substring(start), pair.attackerSession(), pair.victimSession(),
+                decoded(pair.attackerSession()), decoded(pair.victimSession()), token, planted);
+        softly.assertAll();
+    }
+
+    /**
+     * 경로 상한 안의 후보도 여럿이면 줄마다 길다 — 115~127자 접두사가 여럿인 경로에서 지우는 머리는 이름당 바이트 합
+     * {@value #MAX_EXPIRY_BYTES_PER_NAME} B 에서 멈춘다(상한이 없으면 localhost 에서 이름당 약 1.8 KB, 응답 머리 4 KB 안팎). 부모 도메인이
+     * 둘인 형제 호스트({@code app.eu.taskflow.test})와 localhost: 401, 이름당 ≤ {@value #MAX_EXPIRY_BYTES_PER_NAME} B, 응답 머리 < 3 KB,
+     * 짧은 좌표({@code /api})부터 지운다, 로그 조용함.
+     */
+    @Test
+    void manyPrefixesUnderThePathLimitStillStopAtTheByteBudget(CapturedOutput output) {
+        String path = "/api/" + "b".repeat(110) + "/c/d/e/f/g/h";
+        int start = output.getAll().length();
+        SoftAssertions softly = new SoftAssertions();
+        for (String host : List.of("app.eu.taskflow.test:" + port, localhost())) {
+            String label = path.length() + "자 경로 · Host " + host;
+            Raw answer = send("GET", path, host, List.of(SESSION + "=p8t06-budget-x; " + SESSION + "=p8t06-budget-y; " + CSRF
+                    + "=p8t06-budget-k; " + CSRF + "=p8t06-budget-t"), Map.of(), null);
+            assertExpiriesWithinTheBounds(softly, label, answer);
+            for (String name : List.of(SESSION, CSRF)) {
+                softly.assertThat(answer.expiries(name).stream().map(SetCookie::coordinates).toList())
+                        .as("%s %s — 짧은 좌표부터 지운다", label, name).contains(new Coordinates("/api", null));
+            }
+        }
+        assertQuietLog(softly, output.getAll().substring(start), "p8t06-budget-");
+        softly.assertAll();
+    }
+
+    /** 긴 경로의 보통 응답 — 401, 경로·바이트 상한 안의 지우는 머리, 정본 없음, 응답 머리 < 3 KB. */
+    private static void assertExpiriesWithinTheBounds(SoftAssertions softly, String label, Raw answer) {
+        softly.assertThat(answer.status()).as("%s — 상태(%s)", label, answer.code()).isEqualTo(401);
+        softly.assertThat(answer.code()).as(label).isEqualTo("AUTHENTICATION_REQUIRED");
+        for (String name : List.of(SESSION, CSRF)) {
+            List<SetCookie> expiries = answer.expiries(name);
+            softly.assertThat(expiries).as("%s %s — 지우는 머리가 있다", label, name).isNotEmpty();
+            softly.assertThat(expiries.stream().map(cookie -> cookie.coordinates().path().length()).toList())
+                    .as("%s %s — 경로 길이", label, name).allMatch(length -> length <= MAX_EXPIRY_PATH_LENGTH);
+            softly.assertThat(expiries.stream().map(SetCookie::coordinates).toList()).as("%s %s", label, name)
+                    .doesNotContain(Coordinates.CANONICAL);
+            softly.assertThat(answer.expiryLineBytes(name)).as("%s %s — 지우는 머리 바이트", label, name)
+                    .isLessThanOrEqualTo(MAX_EXPIRY_BYTES_PER_NAME);
+        }
+        softly.assertThat(answer.headBytes()).as("%s — 응답 머리 바이트", label).isLessThan(MAX_RESPONSE_HEAD_BYTES);
+    }
+
+    /** 이 구간의 출력에 WARN·ERROR·스택이 없고 주어진 값(쿠키 값·세션 ID·토큰)이 없다. */
+    private static void assertQuietLog(SoftAssertions softly, String logged, String... secrets) {
+        for (String secret : secrets) {
+            softly.assertThat(logged).as("쿠키 값·세션 ID·토큰은 로그에 없다").doesNotContain(secret);
+        }
+        softly.assertThat(logged.lines().filter(line -> line.contains(" WARN ") || line.contains(" ERROR ")))
+                .as("WARN·ERROR 없음").isEmpty();
+        softly.assertThat(logged).as("스택 없음").doesNotContain("Exception").doesNotContain("\tat ");
+    }
+
     // ── 도우미 ─────────────────────────────────────────────────────────────────────────
 
     private record Pair(RegisteredUser victim, RegisteredUser attacker) {
@@ -386,6 +484,12 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
     private long sessionRows(RegisteredUser user) {
         return jdbc.sql("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = :principal")
                 .param("principal", user.id().toString()).query(Long.class).single();
+    }
+
+    /** 그 {@code SESSION_ID} 들의 행 수 — 로그아웃 뒤 {@code PRINCIPAL_NAME} 이 비어도 남은 행을 센다. */
+    private long sessionRowsById(String... sessionIds) {
+        return jdbc.sql("SELECT COUNT(*) FROM SPRING_SESSION WHERE SESSION_ID IN (:ids)").param("ids", List.of(sessionIds))
+                .query(Long.class).single();
     }
 
     /** 쿠키 값(base64) → {@code SPRING_SESSION.SESSION_ID}. */
@@ -462,8 +566,8 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
         }
     }
 
-    /** 원시 응답 — 머리는 이름 대소문자 무시, 본문은 청크를 이은 것. */
-    record Raw(String request, int status, Map<String, List<String>> headers, String body) {
+    /** 원시 응답 — 머리는 이름 대소문자 무시, 본문은 청크를 이은 것, {@code headBytes} 는 상태 줄부터 빈 줄까지의 바이트. */
+    record Raw(String request, int status, Map<String, List<String>> headers, String body, int headBytes) {
 
         static Raw parse(String request, byte[] bytes) {
             String text = new String(bytes, StandardCharsets.UTF_8);
@@ -480,7 +584,10 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
             String body = split < 0 ? "" : text.substring(split + 4);
             boolean chunked = headers.getOrDefault("Transfer-Encoding", List.of()).stream()
                     .anyMatch(value -> value.equalsIgnoreCase("chunked"));
-            return new Raw(request, Integer.parseInt(lines[0].split(" ")[1]), headers, chunked ? dechunk(body) : body);
+            // 머리는 US-ASCII 라 문자 위치 = 바이트 위치.
+            int headBytes = split < 0 ? bytes.length : split + 4;
+            return new Raw(request, Integer.parseInt(lines[0].split(" ")[1]), headers, chunked ? dechunk(body) : body,
+                    headBytes);
         }
 
         private static String dechunk(String chunked) {
@@ -504,6 +611,16 @@ class SessionCookieTossingHttpSecurityTest extends IntegrationTest {
         /** 그 이름을 지우는 {@code Set-Cookie}(빈 값 + {@code Max-Age=0}) — 응답 순서대로. */
         List<SetCookie> expiries(String name) {
             return setCookies().stream().filter(cookie -> cookie.name().equals(name) && cookie.expiry()).toList();
+        }
+
+        /** 그 이름을 지우는 {@code Set-Cookie} 줄({@code Set-Cookie: …\r\n})의 바이트 합. */
+        int expiryLineBytes(String name) {
+            return headers.getOrDefault("Set-Cookie", List.of()).stream()
+                    .filter(value -> {
+                        SetCookie cookie = SetCookie.parse(value);
+                        return cookie.name().equals(name) && cookie.expiry();
+                    })
+                    .mapToInt(value -> "Set-Cookie: ".length() + value.length() + "\r\n".length()).sum();
         }
 
         /** 그 이름에 값을 심는 {@code Set-Cookie}. */
