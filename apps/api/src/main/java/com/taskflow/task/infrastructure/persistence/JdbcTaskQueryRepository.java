@@ -4,6 +4,7 @@ import com.taskflow.shared.application.PageResult;
 import com.taskflow.shared.domain.SortDirection;
 import com.taskflow.shared.infrastructure.persistence.JdbcValues;
 import com.taskflow.task.application.TaskViews.TaskSort;
+import com.taskflow.task.application.TaskViews.TaskSortField;
 import com.taskflow.task.application.port.TaskQueryRepository;
 import com.taskflow.task.domain.Priority;
 import com.taskflow.workflow.domain.StatusCategory;
@@ -135,6 +136,16 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
+     * 리스트 기본 정렬(스키마 명세 §3 Q12 — 계약 {@code listTasks} 기본 {@code createdAt,desc} → {@code id desc})을 받치는 인덱스(D-051).
+     * InnoDB 보조 인덱스는 끝에 기본 키가 붙어 {@code (project_id, archived_at, created_at, id)} 순서라, 그 프로젝트의 보관되지 않은 범위를
+     * 역방향으로 앞에서부터 {@code OFFSET + LIMIT} 건만 읽는다(정렬 없음). 고정하지 않으면 옵티마이저가 같은 범위의 다른
+     * {@code (project_id, archived_at, …)} 인덱스로 그 프로젝트의 보관되지 않은 Task 를 전부 읽고 정렬했다(D-084 — 대표 규모에서 고정하면
+     * 20행·0.04 ms, D-069·D-071 "통계에 기대지 않는다"). 조건이 범위뿐일 때만({@link TaskFilterSql#activeScopeOnly}) 고정한다 — 필터가
+     * 있으면 맞는 인덱스(담당자·상태·마감 등)가 필터마다 달라 옵티마이저에 맡긴다(D-087 의 {@code listMyTasks} 와 같은 이유).
+     */
+    static final String LIST_DEFAULT_SORT_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_created_at)";
+
+    /**
      * 페이지: 조건({@link TaskFilterSql} — 보드·타임라인과 같은 빌더) → 정렬 → 마지막 키 {@code t.id}(방향은 마지막 정렬 키 — D-048
      * A-22). 개수와 항목은 같은 조건이다.
      */
@@ -144,13 +155,28 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         long total = filter.bind(jdbc.sql("SELECT COUNT(*) FROM tasks t" + filter.where()))
                 .query(Long.class)
                 .single();
-        List<TaskSummaryRow> items = filter.bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + filter.where()
-                        + orderBy(sort) + " LIMIT :limit OFFSET :offset"))
+        List<TaskSummaryRow> items = filter.bind(jdbc.sql(pageItemsSql(filter, sort)))
                 .param("limit", size)
                 .param("offset", PageResult.offset(page, size))
                 .query((rs, rowNum) -> mapSummary(rs))
                 .list();
         return new PageResult<>(items, page, size, total);
+    }
+
+    /**
+     * 페이지 항목 문장(자리 {@code :limit}·{@code :offset} + {@code filter} 의 값) — 조건이 범위뿐이고 정렬이 리스트 기본
+     * ({@code createdAt,desc} 하나)이면 {@link #LIST_DEFAULT_SORT_INDEX} 로 고정한다(Q12). 그 밖의 조합은 고정 전과 글자까지 같은 문장이다.
+     */
+    static String pageItemsSql(TaskFilterSql filter, List<TaskSort> sort) {
+        String tasksIndex = filter.activeScopeOnly() && isListDefaultSort(sort) ? " " + LIST_DEFAULT_SORT_INDEX : "";
+        return "SELECT " + SUMMARY_COLUMNS + "  FROM tasks t" + tasksIndex + "\n" + SUMMARY_JOINS + filter.where()
+                + orderBy(sort) + " LIMIT :limit OFFSET :offset";
+    }
+
+    /** 정렬이 {@code createdAt,desc} 하나인가(마지막 키 {@code t.id DESC} 는 {@link #sortKeys} 가 붙인다) — 인덱스 순서의 역방향과 같다. */
+    private static boolean isListDefaultSort(List<TaskSort> sort) {
+        return sort.size() == 1 && sort.getFirst().field() == TaskSortField.CREATED_AT
+                && sort.getFirst().direction() == SortDirection.DESC;
     }
 
     /** 보드 열 개수 — 리스트와 같은 조건 + 열(활성 상태) 범위, 상태별 {@code COUNT(*)}(잘린 응답이어도 실제 개수 — D-011). */

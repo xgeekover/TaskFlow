@@ -29,6 +29,8 @@ final class TaskFilterSql {
 
     private final StringBuilder where = new StringBuilder();
     private final Map<String, Object> params = new LinkedHashMap<>();
+    /** 보관되지 않은 범위({@code archived=false})의 범위 조건이 끝나는 자리 — 보관된 범위면 -1. {@link #activeScopeOnly} 가 쓴다. */
+    private int activeScopeEnd = -1;
 
     private TaskFilterSql() {
     }
@@ -39,6 +41,9 @@ final class TaskFilterSql {
         sql.where.append(" WHERE t.project_id = :projectId")
                 .append(filter.archived() ? " AND t.archived_at IS NOT NULL" : " AND t.archived_at IS NULL");
         sql.params.put("projectId", scope.projectId());
+        if (!filter.archived()) {
+            sql.activeScopeEnd = sql.where.length();
+        }
         if (scope.onlyTaskIds() != null) {
             if (scope.onlyTaskIds().isEmpty()) {
                 sql.where.append(" AND FALSE");
@@ -92,6 +97,14 @@ final class TaskFilterSql {
         where.append(" AND t.status_id IN (:viewStatusIds)");
         params.put("viewStatusIds", List.copyOf(statusIds));
         return this;
+    }
+
+    /**
+     * 조건이 범위뿐인가 — 그 프로젝트의 <b>보관되지 않은</b> Task 전부이고 마일스톤·상태·범주·담당자·우선순위·마감·검색·열 조건이 하나도
+     * 없다(범위 뒤에 덧붙은 조건이 없다). 리스트 기본 정렬의 계획 고정(Q12 — {@code JdbcTaskQueryRepository#pageItemsSql})이 이때만 쓴다.
+     */
+    boolean activeScopeOnly() {
+        return activeScopeEnd == where.length();
     }
 
     /** {@code " WHERE …"} — 앞에 공백. */
