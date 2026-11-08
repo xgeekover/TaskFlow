@@ -402,10 +402,10 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T03 | P7-S-04 조치(D-092 에서 고른 안) | backend-engineer | **P8-D01** (Option 2 면 + T02) | 높음 | C-8 T08·계약 | 게이트만 |
 | P8-T04 | 운영 DB TLS(`sslMode`) | devops-engineer | — | 중간 | 가능 | 게이트만 |
 | P8-T05 | 운영 로깅 정책·CR/LF 이스케이프 | devops-engineer (+ backend) | T04 | 중간 | C-8 yml | 게이트만 |
-| P8-T06 | 세션 쿠키 심기(계정 혼동) 방어 | backend-engineer | — | 높음 | C-8 T21 | 게이트만 |
+| P8-T06 | 세션 쿠키 심기(계정 혼동) 방어 | backend-engineer | — | 높음 | C-8 T21 | 게이트만 · ✅ 4차 완료(D-099) |
 | P8-T07 | 경로 세그먼트 인코딩 오류의 problem 형식 | backend-engineer | — | 낮음 | 가능 | 게이트만 |
 | P8-T08 | 백엔드 성능 정리(Q12·마감 작업 키셋·대시보드 이중 계산) | backend-engineer | — | 중간 | C-8 T03 | 게이트만 |
-| P8-T09 | 성능 검증·V10 재검토(1 쓰기 비용 → 2 재측정 → 3 V10 채택 시) | database-engineer | 2단계 ← T01·T03·T08 | 낮음(3단계 중간) | 측정 창 단독(C-7) | 없음 |
+| P8-T09 | 성능 검증·V10 재검토(1 쓰기 비용 → 2 재측정 → 3 V10 채택 시) | database-engineer | 2단계 ← T01·T03·T08 | 낮음(3단계 중간) | 측정 창 단독(C-7) | 없음 · ✅ 1단계 4차 완료(D-099 — V10 채택 안 함, 3단계 생략) |
 | P8-T10 | 보드 2,000 카드 렌더(F-1 — 메뉴 지연 생성) | frontend-engineer | — | 중간 | 가능 | **독점(`e2e:render`)** |
 | P8-T11 | 프런트 정리(`PagePlaceholder`·`placeholder.*`·`isIsoDate`·파일명 말줄임) | frontend-engineer | — | 낮음 | 가능 | 게이트만 |
 | P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** |
@@ -422,9 +422,10 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T23 | 추적성·오류 코드 커버리지·TS 완결 점검 | qa-engineer | — | 낮음 | 가능 | 없음 |
 | P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
 | P8-FIX-B1 | `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500 (1차 리뷰 N2 — 기존 결함) | backend-engineer | — | 중간 | 가능 | 게이트만 |
-| P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 |
+| P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 · ✅ 4차 완료(D-099) |
 | P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 |
 | P8-FIX-B3 | JSON 요청 본문 상한 없음 → 비로그인 OOM·프로세스 종료 (3차 P8-T20 1단계 P8-S-01 — HIGH) | backend-engineer (+ devops) | — | 중간(모든 JSON 요청) | 가능(C-8 yml 밖) | 게이트만 · ✅ 3차 완료(D-098) |
+| P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ⏸ 결정 대기 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -513,6 +514,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 가드(감지 빼기 → 빨강) · 기존 CSRF·세션 테스트 녹색
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(인증) · 병렬: C-8 T21 제외 · E2E 게이트만(로그인 흐름 회귀)
+- 결과(D-099): ✅ 4차 완료 — main `b7b9432`·`1302297`. 중복 `TASKFLOW_SESSION`·`XSRF-TOKEN` → 값 모두 버림·보낸 세션 삭제(최대 8)·비정본 좌표 만료(이름당 12개·경로 128자·1,024 B). 리뷰 2회(cycle 1 R1 — 만료 머리 크기 무제한 → 바이트 상한). 차이: 단위 테스트 위치 `BT/identity/infrastructure/security/`(Queen 수락). **`__Host-` 는 영향이 있어 멈췄다 → D-100(사용자 결정)·P8-T26**.
 
 **P8-T07 — 경로 세그먼트 인코딩 오류의 problem 형식**
 - 작업 ID: P8-T07
@@ -555,6 +557,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: perfTest 녹색 · 판정 항목 p95 기록(미달은 결함) · 실행 계획 가드 유지
 - 통합 방법: C-5 (판정 수치는 게이트에서 Queen 이 다시 잰다)
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(3단계 중간) · 병렬: 측정 창 단독(C-7) · E2E 없음
+- 결과(D-099): ✅ **1단계** 4차 완료 — main `ba74a47`·`f3d3f65`(perfTest 19 → 21). **V10 채택 안 함(Queen) → 3단계 진행하지 않는다**(다시 볼 조건은 D-099). 토큰 상한 보존량 → P8-T21 ⑦. **2단계 입력**: 1단계 리뷰 R1(size 100 마지막 페이지의 명시적 Q12 고정 단언)·R2(V10 단계 데이터 원복을 finally 로 — 실패해도 측정 DB 가 바뀐 채 남지 않게)·R3(일반 로그 캡처를 요청 스레드로 거르기 — 백그라운드 SQL 로 흔들리면).
 
 **P8-T10 — 보드 2,000 카드 렌더 (F-1)**
 - 작업 ID: P8-T10
@@ -633,7 +636,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 담당: devops-engineer (E2E 실행은 qa 와 합의)
 - 수정 가능 파일: `docker-compose.yml` · `deploy/**`(`deploy/docker/mariadb/conf.d/taskflow.cnf` 의 기존 설정 제외) · testing-strategy §3.4 풀스택 소절
 - 수정 금지 파일: C-1 · `deploy/docker/mariadb/conf.d/taskflow.cnf` 기존 설정(공용 정본 — 바꾸면 보고) · `WEB/e2e/**`(필요하면 보고 → T12·T13) · 개발 DB 볼륨 `taskflow-mariadb-data`(지우지 않는다)
-- 입력: D-003·D-035·D-036·D-037·D-056·D-058 · testing-strategy §3.4·§8·§13.9 · NFR-184
+- 입력: D-003·D-035·D-036·D-037·D-056·D-058 · testing-strategy §3.4·§8·§13.9 · NFR-184 · **4차 입력(D-099 — P8-T25)**: API 포트를 게시하지 않는다(게시 포트로 온 연결은 서브넷 안 게이트웨이 주소로 보인다) · web·api 네트워크 서브넷 고정 또는 nginx 고정 IP — `TASKFLOW_TRUSTED_PROXIES` 는 **nginx 의 /32 를 우선**(서브넷으로 잡으면 Docker Desktop·userland-proxy 에서 모든 클라이언트가 게이트웨이 한 버킷 — T25 리뷰 R4) · api 서비스에 `TASKFLOW_TRUSTED_PROXIES` 전달(api 이미지는 기본 prod — 없으면 기동하지 않는다) · 대상 호스트에서 실제 클라이언트 IP 가 nginx 에 닿는지 확인 · P8-S-02 slowloris·P8-S-06 nginx HTML 오류(D-098) · T06 의 응답 머리 상한 근거 = nginx `proxy_buffer_size` 기본 4k(바꾸면 T06 테스트 값과 대조)
 - 산출물: compose 프로필, 신규 설치 기록, 풀스택 E2E 결과, 기본 compose 회귀 없음 확인
 - 테스트 명령: 프로필 기동(`docker compose --profile <이름> up -d --wait` — 정확한 명령은 작업자 확정·기록) · 헬스 · `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e`(C-6) · 정지 후 개발 DB·볼륨 그대로 확인
 - 완료 조건: 신규 설치 녹색 · 풀스택 E2E 녹색 · 개발 DB 오염 0 증거 · 기본 compose 동작 불변
@@ -661,7 +664,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 담당: devops-engineer → Queen 검토
 - 수정 가능 파일: `docs/operations/installation.md`(새) · `docs/operations/operations.md`(새) · `docs/operations/backup-recovery.md`(새) · `README.md`
 - 수정 금지 파일: C-1 · 코드·설정 전부 · 개발 DB `taskflow` 의 데이터
-- 입력: 원본 §11 Phase 8·§13·§14 · D-034(실행한 것만)·D-036·D-056 · T04·T05·T14·T15 진행 메모 · README 현재 절
+- 입력: 원본 §11 Phase 8·§13·§14 · D-034(실행한 것만)·D-036·D-056 · T04·T05·T14·T15 진행 메모 · README 현재 절 · **D-099**: 신뢰 대역 `TASKFLOW_TRUSTED_PROXIES` 설명(nginx /32·API 포트 비공개, `forward-headers-strategy: none` 한 줄로는 밸브가 꺼지지 않는다 — T25 R3), 쿠키 심기 방어의 남은 위험(D-099 ①~④ — D-100 결과에 따라)
 - 산출물: 문서 3개 + README + 복구 리허설 기록
 - 테스트 명령: 문서의 명령을 그대로 실행(리허설 — 별도 DB)
 - 완료 조건: 문서의 모든 명령에 실행 결과 · 미검증은 미검증으로 표시 · 복구 리허설 일치
@@ -712,7 +715,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 
 **P8-T21 — 보안 강화 후보**
 - 작업 ID: P8-T21
-- 목표: 보안 검토가 Phase 8 후보로 남긴 강화 — ① JSON 요청 본문 크기 상한(서버 차원 상한 없음), ② `Cross-Origin-Resource-Policy: same-origin`, ③ Jackson 중복 키 엄격 판정(D-063 엄격 JSON 계열), ④ identity 의 "오늘" 계산이 `users.findById` 로 `password_hash` 포함 행 전체를 읽음(Phase 3 관찰). **범위는 P8-T20 1단계 판정으로 확정** — 채택된 것만 한다. **확정(D-098)**: ① → P8-FIX-B3 로 끝남 · ② 채택 · ③ 채택(기존 `Phase6CommentInputSecurityTest#observationDuplicateJsonKeysTakeTheLastValue` 도 뒤집는다) · ④ 채택 안 함 · **⑤ 추가 — 방화벽·ERROR 디스패치 400 에 보안 헤더(P8-S-05 — `ContainerPathRejectionHttpSecurityTest`·`MalformedQueryHttpSecurityTest`·`Phase8HttpEdgeSecurityTest` 의 헤더 비교를 함께 바꾼다)** · ⑥ 후보 — `server.tomcat.max-http-form-post-size` 낮추기(C-8 yml).
+- 목표: 보안 검토가 Phase 8 후보로 남긴 강화 — ① JSON 요청 본문 크기 상한(서버 차원 상한 없음), ② `Cross-Origin-Resource-Policy: same-origin`, ③ Jackson 중복 키 엄격 판정(D-063 엄격 JSON 계열), ④ identity 의 "오늘" 계산이 `users.findById` 로 `password_hash` 포함 행 전체를 읽음(Phase 3 관찰). **범위는 P8-T20 1단계 판정으로 확정** — 채택된 것만 한다. **확정(D-098)**: ① → P8-FIX-B3 로 끝남 · ② 채택 · ③ 채택(기존 `Phase6CommentInputSecurityTest#observationDuplicateJsonKeysTakeTheLastValue` 도 뒤집는다) · ④ 채택 안 함 · **⑤ 추가 — 방화벽·ERROR 디스패치 400 에 보안 헤더(P8-S-05 — `ContainerPathRejectionHttpSecurityTest`·`MalformedQueryHttpSecurityTest`·`Phase8HttpEdgeSecurityTest` 의 헤더 비교를 함께 바꾼다)** · ⑥ 후보 — `server.tomcat.max-http-form-post-size` 낮추기(C-8 yml) · **⑦ 후보(D-099 — P8-T09 1단계 측정)** — JSON 토큰 상한 `maxTokenCount` 100,000 → 20,000(Queen 제안: 요청 하나가 붙잡는 힙 최대 8.43 → 1.68 MB, 계약의 가장 큰 정상 요청 약 6천 토큰의 3배 이상 — 정할 때 운영 JVM 힙·요청 스레드 수와 대조, 가장 큰 정상 요청 통과 단언 유지).
 - 선행: P8-T20 1단계 · P8-T06(같은 파일)
 - 담당: backend-engineer
 - 수정 가능 파일: `BE/identity/infrastructure/security/SecurityConfiguration.java`(헤더) · `BE/shared/presentation/web/JsonInputConfiguration.java`(중복 키·본문 상한) · `RES/application.yml`(본문 상한을 설정으로 할 때 — C-8) · identity 의 사용자 조회 경로(`BE/identity/application/UserQueryService.java`·`BE/identity/infrastructure/persistence/JdbcUserRepository.java` — 범위 확정 때 재확인) · 해당 테스트
@@ -793,13 +796,14 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 위조 테스트 빨강/녹색 가드 · nginx 문법 통과
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(레이트 리밋 우회면) · 병렬: C-8 prod yml 묶음 제외 · E2E 게이트만
+- 결과(D-099): ✅ 4차 완료 — main `054f51c`·`46b2974`. 신뢰 대역 = 기본값 없는 prod 필수 변수 `TASKFLOW_TRUSTED_PROXIES`(Queen 1안 — 1차 BLOCKED 뒤 `ProductionDatabaseTlsSupport` 한 줄 범위 확장). 후속: 값 검사(CIDR·/0 거부) → P8-FIX-B2 ⑩, 주석 → ⑪, 배포 입력 → P8-T15.
 
 **P8-FIX-B2 — 2차 리뷰 후속: 테스트 위생 + prod `sslMode` 허용 값(D-097)** (2차 P8-T04 리뷰 M1·M2·L1·L3, P8-FIX-B1 리뷰 R1 — D-096)
 - 작업 ID: P8-FIX-B2
-- 목표: ① `TestCertificateAuthority.keytool` 의 60초 타임아웃이 듣게 한다 — 지금은 `readAllBytes()` 가 `waitFor(60 s)` 보다 먼저라 keytool 이 멈추면 Gradle 이 끝없이 기다린다(stdin 을 닫거나 `/dev/null` 로, 출력은 파일·다른 스레드로, 시간 초과면 `destroyForcibly`) ② `ProductionDatabaseUrl` 의 쓰이지 않는 `withoutOptions`·`withHost` 를 지우거나 쓴다 ③ 두 TLS 통합 테스트 클래스 주석에 testing-strategy E-1/E-7 예외(공용 싱글턴을 쓰지 않는 이유·컨텍스트를 직접 만드는 이유)를 적는다 ④ `RejectedPathErrorPageValve.normalise()` 의 `Accept-Language` 제거 줄을 단독으로 지키는 단위 테스트(엔진 밸브 없이 — 로캘 11개·두 줄 → 다음 밸브가 헤더를 보지 않고 `getLocale()` 이 던지지 않는다) ⑤ **D-097 이 A 또는 C 일 때만**: `ProductionSettingsInitializer` 가 prod 의 `TASKFLOW_DB_SSL_MODE` 를 검증 모드(`verify-full`·`verify-ca` 와 같은 의미의 별칭)만 받고 나머지(별칭 포함 — `REQUIRED`=trust, `false`·`0`·`DISABLED`=disable, `allow`)는 변수 이름을 대고 기동 거부(C 면 결정된 탈출구 변수까지). D-097 이 B 면 ⑤ 대신 env 예시에 별칭과 의미를 적는다. ⑥~⑨ (3차 리뷰 후속 — D-098): ⑥ prod 프로필 컨텍스트를 띄우는 테스트의 로깅 보호(`LoggingSystem=none`·`BootLogging` 복원)를 공용 테스트 지원 한 곳으로(T05 R1) ⑦ `ProductionLoggingIntegrationTest` 의 정적 초기화 → `@BeforeAll`(T05 R4) ⑧ `DefaultLoggingIntegrationTest#sensitiveValuesNeverReachTheDefaultLog` 에 출력이 비지 않았다는 전제(T05 R5) ⑨ `JsonBodyReadLimitsHttpSecurityTest` 문서 초과 경우 (a) 의 할당 증거가 수정 전후를 가르게(FIX-B3 R2).
+- 목표: ① `TestCertificateAuthority.keytool` 의 60초 타임아웃이 듣게 한다 — 지금은 `readAllBytes()` 가 `waitFor(60 s)` 보다 먼저라 keytool 이 멈추면 Gradle 이 끝없이 기다린다(stdin 을 닫거나 `/dev/null` 로, 출력은 파일·다른 스레드로, 시간 초과면 `destroyForcibly`) ② `ProductionDatabaseUrl` 의 쓰이지 않는 `withoutOptions`·`withHost` 를 지우거나 쓴다 ③ 두 TLS 통합 테스트 클래스 주석에 testing-strategy E-1/E-7 예외(공용 싱글턴을 쓰지 않는 이유·컨텍스트를 직접 만드는 이유)를 적는다 ④ `RejectedPathErrorPageValve.normalise()` 의 `Accept-Language` 제거 줄을 단독으로 지키는 단위 테스트(엔진 밸브 없이 — 로캘 11개·두 줄 → 다음 밸브가 헤더를 보지 않고 `getLocale()` 이 던지지 않는다) ⑤ **D-097 이 A 또는 C 일 때만**: `ProductionSettingsInitializer` 가 prod 의 `TASKFLOW_DB_SSL_MODE` 를 검증 모드(`verify-full`·`verify-ca` 와 같은 의미의 별칭)만 받고 나머지(별칭 포함 — `REQUIRED`=trust, `false`·`0`·`DISABLED`=disable, `allow`)는 변수 이름을 대고 기동 거부(C 면 결정된 탈출구 변수까지). D-097 이 B 면 ⑤ 대신 env 예시에 별칭과 의미를 적는다. ⑥~⑨ (3차 리뷰 후속 — D-098): ⑥ prod 프로필 컨텍스트를 띄우는 테스트의 로깅 보호(`LoggingSystem=none`·`BootLogging` 복원)를 공용 테스트 지원 한 곳으로(T05 R1) ⑦ `ProductionLoggingIntegrationTest` 의 정적 초기화 → `@BeforeAll`(T05 R4) ⑧ `DefaultLoggingIntegrationTest#sensitiveValuesNeverReachTheDefaultLog` 에 출력이 비지 않았다는 전제(T05 R5) ⑨ `JsonBodyReadLimitsHttpSecurityTest` 문서 초과 경우 (a) 의 할당 증거가 수정 전후를 가르게(FIX-B3 R2). ⑩~⑪ (4차 리뷰 후속 — D-099): ⑩ **D-097 과 무관하게** `ProductionSettingsInitializer` 가 `TASKFLOW_TRUSTED_PROXIES` 의 항목마다 `/` 가 있는지(없으면 Tomcat 이 정규식으로 받는다)와 접두사 길이 0(`0.0.0.0/0`·`::/0`)을 거부 — `.*`·`0.0.0.0/0`·`::/0` 부정 테스트(T25 R1) ⑪ 주석 어긋남 고치기 — `BE/identity/application/RateLimitKey.java`·`BE/shared/application/RequestOrigin.java`("소켓 피어" → "컨테이너가 정한 클라이언트 IP — prod 는 신뢰 프록시의 XFF") · `apps/api/Dockerfile` 머리의 prod 필수 변수 목록에 `TASKFLOW_TRUSTED_PROXIES`(T25 R2 — 주석만).
 - 선행: 없음(①~④) · ⑤ 는 D-097 결정
 - 담당: backend-engineer
-- 수정 가능 파일: `BT/shared/infrastructure/persistence/{TestCertificateAuthority,ProductionDatabaseUrl,ProductionDatabaseTlsSupport,ProductionDatabaseTlsIntegrationTest,ProductionDatabaseTlsPlaintextServerIntegrationTest}.java` · `BT/security/RejectedPathErrorPageValveTest.java`(또는 같은 패키지의 새 테스트) · `BT/shared/infrastructure/logging/**`(⑥~⑧) · `BT/security/JsonBodyReadLimitsHttpSecurityTest.java`(⑨) · ⑤ 일 때 `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트·`deploy/env/taskflow.env.example`
+- 수정 가능 파일: `BT/shared/infrastructure/persistence/{TestCertificateAuthority,ProductionDatabaseUrl,ProductionDatabaseTlsSupport,ProductionDatabaseTlsIntegrationTest,ProductionDatabaseTlsPlaintextServerIntegrationTest}.java` · `BT/security/RejectedPathErrorPageValveTest.java`(또는 같은 패키지의 새 테스트) · `BT/shared/infrastructure/logging/**`(⑥~⑧) · `BT/security/JsonBodyReadLimitsHttpSecurityTest.java`(⑨) · ⑤·⑩ 의 `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트·`deploy/env/taskflow.env.example` · ⑪ 의 `BE/identity/application/RateLimitKey.java`·`BE/shared/application/RequestOrigin.java`·`apps/api/Dockerfile`(주석만)
 - 수정 금지 파일: C-1 · `RES/application-prod.yml`(C-8 — T05·T25) · `RejectedPathErrorPageValve`·`AcceptLanguageRemovalValve` 의 동작
 - 입력: D-096·D-097 · `JF/runtime/reports/T-20261108-082433-2d57/artifacts/review-c1-*.json`(M1·M2·L1·L3) · `JF/runtime/reports/T-20261108-082433-a3ab/artifacts/review-c1-*.json`(R1)
 - 산출물: 테스트 정리 + (⑤) 검사·부정 테스트(거부 값마다) + 가드(검사 빼기 → 빨강, `normalise()` 줄 빼기 → 새 테스트 빨강)
@@ -823,6 +827,20 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 JSON 요청) · 병렬: C-8 yml 밖 · E2E 게이트만
 - 결과(D-098): ✅ 3차 완료 — main `7f726ca`·`1751b3b`·`4eded07`. 차이: nginx `/api/` 는 1m 이 아니라 **2m**(카드의 가장 큰 요청 가정이 사용자 정의 필드 50개를 빠뜨림 — Queen 정정), 상한 = 문서 2 MiB·문자열 65,536·깊이 32·토큰 100,000.
 
+**P8-T26— 운영 쿠키 `__Host-` 접두사** ⏸ 결정 대기(D-100) (4차 P8-T06 리뷰 R2·R8 — D-099)
+- 작업 ID: P8-T26
+- 목표: D-100 이 A 일 때만 — prod 프로필의 세션·CSRF 쿠키 이름을 `__Host-` 접두사로(개발·테스트 이름 불변 — 프로필별), `DuplicateCookieFilter` 가 프로필의 실제 이름을 쓰는지 확인, 프런트가 CSRF 쿠키 이름을 하드코딩하지 않게(또는 두 이름을 안다), 계약·README 설명 갱신(승인 순서), 실제 HTTP 테스트(prod 이름 + `Secure`·`Path=/`·Domain 없음 단언, 형제 도메인 모양의 `__Host-` 쿠키는 브라우저가 거부한다는 전제는 문서로), T06 선택 테스트 R4(a) ERROR 디스패치·R4(c) 빈/따옴표 중복 값.
+- 선행: D-100 = A · P8-T06(완료) · P8-T21 과 순차(`SecurityConfiguration` — C-8)
+- 담당: backend-engineer (+ frontend-engineer — `csrf.ts`)
+- 수정 가능 파일: `RES/application-prod.yml`(쿠키 이름 — C-8) · `BE/identity/infrastructure/security/{SecurityConfiguration,SessionCookieConfiguration,DuplicateCookieFilter}.java` · `WEB/src/api/csrf.ts`·`WEB/tests/api/client.test.ts`·`WEB/tests/support/fake-api.ts` · 계약 `securitySchemes`·`csrfHeader` 설명(Queen 승인 뒤) · `docs/api/README.md`(쿠키 이름 줄) · `deploy/env/taskflow.env.example` · 해당 테스트
+- 수정 금지 파일: C-1 · 다른 계약 부분 · `RES/application.yml`(개발 이름 불변)
+- 입력: D-012·D-012a·D-099·D-100 · T06 진행 메모 §5(영향 조사)·리뷰 R2·R8(`JF/runtime/reports/T-20261108-161533-bb24/`)
+- 산출물: 프로필별 쿠키 이름 + 테스트 + 문서
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 녹색 · prod 이름·속성 단언 · 개발 이름 불변 · E2E 30/30 · 가드(prod 이름 되돌리기 → 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(인증 — 배포 때 전체 로그아웃) · 병렬: C-8 prod yml·`SecurityConfiguration` 묶음 제외 · E2E 게이트
+
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
 | 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
@@ -831,9 +849,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **1차** ✅ | **P8-T07 ∥ P8-T11 ∥ P8-T14** | 각 카드의 팩토리 게이트(직렬) | 2026-11-08 완료 — main `906db1a`(D-095) |
 | **2차** ✅ | **P8-FIX-B1** ∥ P8-T10 ∥ P8-T04 | T10(`e2e:render`) · 각 카드 게이트(직렬) | 2026-11-08 완료 — main `570d34e`(D-096). 새로 연 것: D-097(Proposed)·P8-FIX-B2 |
 | **3차** ✅ | **P8-T05** ∥ P8-T08 ∥ P8-T20 1단계 (+ 차수 중 **P8-FIX-B3** — HIGH) | 각 카드 게이트(직렬) | 2026-11-08 완료 — main `f5f4865`(D-098) |
-| 4차(제안) | **P8-T25** ∥ P8-T09 1단계(측정 창) ∥ P8-T06 | — | T25 ← T05(완료 — prod yml 순차) · T09 1단계는 다른 측정·E2E 와 겹치지 않게(D-098 이 넘긴 Q12·D-087 문구·토큰 상한 측정 포함) |
-| 5차 | P8-T15 ∥ P8-T23 | T15(풀스택) | **T15 ← T14·T25**(nginx 뒤 IP 리밋 공유가 풀스택 E2E 를 깨지 않게) |
-| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · **P8-FIX-B2**(⑤ ← D-097 — 결정이 늦으면 ①~④ 만 빈 자리에 먼저) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
+| **4차** ✅ | **P8-T25** ∥ P8-T09 1단계(측정 창) ∥ P8-T06 | 각 카드 게이트(직렬) | 2026-11-08 완료 — main `1302297`(D-099). 새로 연 것: D-100(Proposed)·P8-T26 |
+| 5차(제안) | **P8-T15** ∥ P8-T23 | T15(풀스택) | **T15 ← T14·T25(완료)** — D-099 의 배포 입력(API 포트 비공개·nginx /32·`TASKFLOW_TRUSTED_PROXIES` 전달) · T23 은 문서·점검이라 겹쳐도 된다 |
+| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · **P8-FIX-B2**(⑤ ← D-097 — 결정이 늦으면 ①~④·⑥~⑪ 만 빈 자리에 먼저) · **P8-T26**(← D-100, T21 과 순차) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
 

@@ -96,7 +96,7 @@
 - 계정 키는 **정규화된 이메일**(trim + `toLowerCase(Locale.ROOT)`) — 대소문자·공백만 바꾼 우회를 막는다. `Locale.ROOT` 를 쓰지 않으면 터키어 로캘의 `I` 같은 변환 함정이 있다.
 - **`reset:account` 는 가입 여부와 관계없이 제출된 이메일로 센다**(D-049): 가입된 계정만 세면 같은 이메일로 4번째 요청에 429 가 나오는지로 가입 여부를 알아낼 수 있다 — 재설정 요청이 항상 202 인 것(D-012)과 같은 이유다.
 - **메모리 상한 [Proposed]**: 공격자가 무작위 이메일·IP 로 키를 무한히 만들 수 있다 → 만료된 창은 주기적으로 지우고, 키 수 상한을 넘으면 가장 오래된 것부터 버린다.
-- **클라이언트 IP [Proposed]**: 앱 코드에서 `X-Forwarded-For` 를 직접 읽지 않는다. 운영(nginx 뒤)에서만 `server.forward-headers-strategy=native` + 신뢰 프록시 대역으로 컨테이너가 `getRemoteAddr()` 를 바로잡게 한다. 헤더를 그대로 믿으면 요청마다 IP 를 바꿔 한도를 무력화할 수 있다.
+- **클라이언트 IP [Accepted — P8-T25, D-099]**: 앱 코드에서 `X-Forwarded-For` 를 직접 읽지 않는다. 운영(nginx 뒤)에서만 `server.forward-headers-strategy=native` + 신뢰 프록시 대역으로 컨테이너가 `getRemoteAddr()` 를 바로잡게 한다. 헤더를 그대로 믿으면 요청마다 IP 를 바꿔 한도를 무력화할 수 있다. 구현: prod 프로필 `server.forward-headers-strategy: native` + `server.tomcat.remoteip.internal-proxies: ${TASKFLOW_TRUSTED_PROXIES}`(기본값 없는 필수 CIDR 목록 — nginx 의 /32 권장, API 포트는 게시하지 않는다) + `remote-ip-header: X-Forwarded-For`, `framework` 전략은 쓰지 않는다(`Forwarded` 위조). nginx 는 XFF 를 `$remote_addr` 로 덮어쓰고 `Forwarded`·`X-Forwarded-Host/-Port/-Prefix`·`X-Real-IP` 를 지운다. 신뢰 대역 밖의 XFF·`Forwarded` 는 무시된다(`security.ForwardedClientIpHttpSecurityTest`). 개발은 직접 접속이라 그대로 소켓 피어.
 - **한계**: 인스턴스마다 카운터가 따로라 N 개 인스턴스면 한도가 N 배. 재기동하면 초기화. 계정 키 한도는 피해자 계정 로그인을 일시적으로 막는 데 악용될 수 있다 → 창을 짧게(분 단위), 영구 잠금은 하지 않는다.
 
 ### 3.7 계정 열거 — 단계별 트레이드오프 (D-012)

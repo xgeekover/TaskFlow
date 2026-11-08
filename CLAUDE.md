@@ -37,12 +37,12 @@
 | 목적 | 명령 | 상태 |
 |---|---|---|
 | DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
-| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2138 테스트(Phase 7) |
-| 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 19개(Phase 7 — 대표 규모 시드 `database/seed/`·NFR-122·123) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2217 테스트(Phase 8 4차 — main `1302297`, 2026-11-08) |
+| 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 21개(Phase 8 4차 — P8-T09 1단계가 V10·토큰 상한 기록 추가, 대표 규모 시드 `database/seed/`·NFR-122·123) |
 | 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
 | 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
 | 프런트 개발 서버 | `cd apps/web && npm run dev` (5173, `/api` → 8090) | 검증됨 |
-| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 857 테스트(Phase 7) |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 876 테스트(Phase 8 4차) |
 | E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 30개(ko 23 + `@en` 7), axe serious/critical 0. 대량 렌더 기록은 `npm run e2e:render`(게이트 아님) |
 | E2E (빌드 산출물) | `cd apps/web && npm run e2e:preview` — 빌드 → API(8091·`taskflow_e2e`) → `vite preview`(별도 포트, `/api` → 8091) → 전체 E2E → 종료 | 검증됨 — 30개(Phase 7) |
 
