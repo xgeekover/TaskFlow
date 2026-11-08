@@ -1835,6 +1835,70 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | `RATE_LIMITED` | 429 | `login`, `register`, `requestPasswordReset`, `changePassword`, `addWorkspaceMember` | R-01 ~ R-11 | 2 |
 | `INTERNAL_ERROR` | 500 | 모든 오퍼레이션(`default`) | V-09, E-17 실패 주입 | 2 |
 
+**2026-11-08 관측 기록 (P-21 — P8-T23, base `0d10b94`, §13.9 #9)** — 위 표 (계약에서 생성) 는 고치지 않았다. 아래는 실행 결과다.
+- 실행: `cd apps/api && ./gradlew clean build` (worktree `jf/T-20261108-205807-de9c`, 2026-11-08 21:00:35 ~ 21:03:29 KST, exit 0 — 2,217 테스트·실패 0·건너뜀 0). 보고서 `apps/api/build/reports/contract/observed-error-codes.txt` (21:03 작성): "계약 ErrorCode 54개 중 통합 테스트 응답에서 관측 53개" — **미관측 1: `METHOD_NOT_ALLOWED`**. 계약에 없는 관측 코드 0. 위 표의 54행은 계약 enum·상태 표와 순서·HTTP 까지 같다 (스크립트 대조).
+- 수집 방식 (코드가 정본 — §7 P-21 행의 위치 `contract.ErrorCodeCoverageReport` 는 없는 이름이다, §13.9.1 T23-G09): `support.contract.ContractValidator#assertConforms` 가 problem 응답의 `code` 를 `support.contract.ObservedErrorCodes.record` 로 모으고, 처음 기록할 때 등록한 JVM 종료 훅이 보고서를 쓴다 (실패시키지 않는 보고용).
+- 보고서 완결성 (여러 JVM 이 덮어쓰는가): `test` 태스크는 테스트 JVM 1개다 — `build.gradle` 의 `tasks.withType(Test)`·`tasks.named('test')` 에 `maxParallelForks`·`forkEvery` 가 없고 (Gradle 기본 1·0), `gradle.properties`·`src/test/resources/junit-platform.properties` 도 없다. 그래서 2,217 테스트의 관측이 한 집합에 모이고 보고서는 한 번 쓰인다. 남은 경우: `perfTest` 는 별도 JVM 이고 `TestApi` (→ `ContractValidator`) 를 쓰므로 problem 응답을 하나라도 보면 같은 경로를 자기 관측으로 덮어쓴다 — 판정에는 `perfTest` 없이 돌린 `build` 직후의 보고서를 쓴다 (이번 실행은 `perfTest` 를 돌리지 않았다).
+- `METHOD_NOT_ALLOWED` 가 미관측인 이유: 실제 앱의 405 는 `workspace.WorkspaceIntegrationTest#deletingAWorkspaceIsNotAnOperation` (AC-002)·`task.TaskAccessIntegrationTest#tasksCannotBeDeleted` (AC-053) 가 상태 405·`Allow` 헤더·`code` 까지 단언하고 이번 실행에서 통과했다 (`team.TeamIntegrationTest#teamsCannotBeDeleted` 는 상태만). 세 테스트 모두 `support.api.Client#performOutsideContract` (그 메서드의 오퍼레이션이 계약에 없어 계약 검증을 하지 않는 경로) 를 써서 `ObservedErrorCodes.record` 를 거치지 않는다. `ProblemResponseTest`·`ProblemContractConformanceTest`·`ResponseSchemaValidatorSelfTest` 의 405 는 테스트 지원 컨트롤러·자기 검증이라 보고서에 들어가지 않는다. 즉 테스트 누락도 죽은 코드도 아닌 **보고서의 사각**이고, 고칠 곳은 테스트 지원이다 (§13.9.1 T23-G08 — 이 카드는 테스트 코드를 고치지 않는다).
+- 아래 표: 코드 · 보고서 관측 · 그 코드를 문자열 `"CODE"` 또는 `ErrorCode.CODE` 로 쓰는 테스트 클래스 중 이번 실행 XML 에 있는 것의 수 (그 클래스들의 케이스·통과 수) · 대표 클래스 (자기 검증 2개 제외). 이름을 쓴 클래스 수이지 모두 그 코드를 단언한다는 뜻은 아니다 — 54 코드 모두 1 클래스 이상. 스크립트·전체 출력 (저장소 밖): 팩토리 `runtime/reports/T-20261108-205807-de9c/scripts/{p21,p21_compact}.py` → `out/p21.{md,json}`.
+
+| 코드 | 관측 | 코드를 쓰는 실행된 테스트 클래스 (케이스·통과) | 대표 클래스 |
+|---|---|---|---|
+| `VALIDATION_FAILED` | 예 | 54 (733·733) | `WorkflowStatusWriteIntegrationTest`, `CustomFieldValueIntegrationTest` |
+| `MALFORMED_REQUEST` | 예 | 23 (237·237) | `ContainerPathRejectionHttpSecurityTest`, `Phase6UploadAttackSecurityTest` |
+| `PASSWORD_POLICY_VIOLATION` | 예 | 5 (39·39) | `RegistrationIntegrationTest`, `PasswordChangeIntegrationTest` |
+| `PASSWORD_RESET_TOKEN_INVALID` | 예 | 1 (11·11) | `PasswordResetIntegrationTest` |
+| `CURRENT_PASSWORD_MISMATCH` | 예 | 1 (5·5) | `PasswordChangeIntegrationTest` |
+| `AUTHENTICATION_REQUIRED` | 예 | 42 (860·860) | `SecurityChainTest`, `AttachmentAccessIntegrationTest` |
+| `INVALID_CREDENTIALS` | 예 | 4 (36·36) | `LoginLogoutIntegrationTest`, `PasswordChangeIntegrationTest` |
+| `ACCESS_DENIED` | 예 | 44 (810·810) | `MilestoneAccessIntegrationTest`, `Phase6AttachmentAccessSecurityTest` |
+| `CSRF_INVALID` | 예 | 25 (198·198) | `SecurityChainTest`, `MilestoneAccessIntegrationTest` |
+| `RESOURCE_NOT_FOUND` | 예 | 64 (986·986) | `ProjectAccessSecurityTest`, `MilestoneAccessIntegrationTest` |
+| `METHOD_NOT_ALLOWED` | **아니오** | 5 (40·40) | `ProblemResponseTest`, `TaskAccessIntegrationTest` |
+| `VERSION_CONFLICT` | 예 | 25 (202·202) | `CustomFieldDefinitionIntegrationTest`, `MilestoneIntegrationTest` |
+| `EMAIL_ALREADY_REGISTERED` | 예 | 1 (10·10) | `RegistrationIntegrationTest` |
+| `MEMBER_ALREADY_EXISTS` | 예 | 4 (35·35) | `ProjectMemberIntegrationTest`, `TeamIntegrationTest` |
+| `DEPENDENCY_ALREADY_EXISTS` | 예 | 2 (17·17) | `TaskDependencyIntegrationTest`, `Phase5PathlessIdorSecurityTest` |
+| `CUSTOM_FIELD_KEY_DUPLICATE` | 예 | 1 (12·12) | `CustomFieldDefinitionIntegrationTest` |
+| `TASK_ALREADY_IN_MILESTONE` | 예 | 3 (21·21) | `MilestoneLinkConcurrencyIntegrationTest`, `Phase5PathlessIdorSecurityTest` |
+| `PROJECT_ARCHIVED` | 예 | 22 (403·403) | `MilestoneIntegrationTest`, `ProjectIntegrationTest` |
+| `TASK_ARCHIVED` | 예 | 21 (233·233) | `CommentArchivedTaskIntegrationTest`, `TaskDependencyIntegrationTest` |
+| `PARENT_ARCHIVED` | 예 | 6 (105·105) | `TaskHierarchyIntegrationTest`, `CollaborationConstraintsTest` |
+| `STATUS_ARCHIVED` | 예 | 5 (48·48) | `TaskActivityListIntegrationTest`, `WorkflowStatusWriteIntegrationTest` |
+| `MILESTONE_ARCHIVED` | 예 | 3 (25·25) | `MilestoneTaskLinkIntegrationTest`, `MilestoneIntegrationTest` |
+| `COMMENT_DELETED` | 예 | 12 (92·92) | `CommentThreadIntegrationTest`, `Phase6CommentAccessSecurityTest` |
+| `PAYLOAD_TOO_LARGE` | 예 | 5 (41·41) | `AttachmentUploadLimitHttpIntegrationTest`, `AttachmentServiceTest` |
+| `UNSUPPORTED_MEDIA_TYPE` | 예 | 7 (70·70) | `AttachmentUploadIntegrationTest`, `AttachmentUploadLimitHttpIntegrationTest` |
+| `FILE_TYPE_NOT_ALLOWED` | 예 | 7 (72·72) | `Phase6UploadAttackSecurityTest`, `AttachmentUploadIntegrationTest` |
+| `USER_NOT_REGISTERED` | 예 | 1 (11·11) | `WorkspaceMemberIntegrationTest` |
+| `NOT_WORKSPACE_MEMBER` | 예 | 4 (201·201) | `ProjectMemberIntegrationTest`, `TeamIntegrationTest` |
+| `LAST_OWNER_REQUIRED` | 예 | 4 (26·26) | `WorkspaceMemberRemovalIntegrationTest`, `LastOwnerConcurrencyIntegrationTest` |
+| `PROJECT_OWNER_NOT_MANAGER` | 예 | 5 (165·165) | `ProjectMemberIntegrationTest`, `ProjectIntegrationTest` |
+| `PERSONAL_WORKSPACE_RESTRICTED` | 예 | 4 (32·32) | `ProjectMemberIntegrationTest`, `WorkspaceMemberIntegrationTest` |
+| `TEAM_NOT_IN_WORKSPACE` | 예 | 3 (157·157) | `ProjectIntegrationTest`, `ProjectAccessSecurityTest` |
+| `LIMIT_EXCEEDED` | 예 | 21 (160·160) | `AttachmentLimitIntegrationTest`, `MilestoneLimitIntegrationTest` |
+| `INVALID_STATUS` | 예 | 12 (194·194) | `WorkflowStatusArchiveIntegrationTest`, `StatusArchiveRaceIntegrationTest` |
+| `INVALID_DEFAULT_STATUS` | 예 | 3 (27·27) | `WorkflowPoliciesTest`, `WorkflowStatusArchiveIntegrationTest` |
+| `STATUS_REPLACEMENT_REQUIRED` | 예 | 1 (11·11) | `WorkflowStatusArchiveIntegrationTest` |
+| `LAST_ACTIVE_STATUS` | 예 | 2 (17·17) | `WorkflowPoliciesTest`, `WorkflowStatusArchiveIntegrationTest` |
+| `TRANSITION_NOT_ALLOWED` | 예 | 2 (17·17) | `TaskStatusChangeIntegrationTest`, `WorkflowTransitionIntegrationTest` |
+| `INVALID_PARENT_TASK` | 예 | 4 (92·92) | `TaskHierarchyIntegrationTest`, `TaskAccessSecurityTest` |
+| `ASSIGNEE_NOT_ALLOWED` | 예 | 4 (97·97) | `TaskAccessSecurityTest`, `TaskCreateIntegrationTest` |
+| `PARTICIPANT_NOT_ALLOWED` | 예 | 3 (86·86) | `TaskAccessSecurityTest`, `TaskCreateIntegrationTest` |
+| `INVALID_SCHEDULE` | 예 | 6 (68·68) | `ProjectIntegrationTest`, `ProjectDomainTest` |
+| `DEPENDENCY_CYCLE` | 예 | 5 (34·34) | `TaskDependencyIntegrationTest`, `TaskDependencyGraphReadIntegrationTest` |
+| `TASK_NOT_IN_PROJECT` | 예 | 4 (37·37) | `MilestoneTaskLinkIntegrationTest`, `Phase5PathlessIdorSecurityTest` |
+| `CUSTOM_FIELD_NOT_IN_PROJECT` | 예 | 4 (108·108) | `CustomFieldValueIntegrationTest`, `TaskCreateIntegrationTest` |
+| `CUSTOM_FIELD_TYPE_MISMATCH` | 예 | 3 (32·32) | `CustomFieldValueAttackSecurityTest`, `CustomFieldDefinitionIntegrationTest` |
+| `CUSTOM_FIELD_OPTION_INVALID` | 예 | 3 (89·89) | `CustomFieldValueAttackSecurityTest`, `CustomFieldValueIntegrationTest` |
+| `CUSTOM_FIELD_ARCHIVED` | 예 | 1 (12·12) | `CustomFieldDefinitionIntegrationTest` |
+| `CUSTOM_FIELD_REQUIRED` | 예 | 4 (35·35) | `CustomFieldValueIntegrationTest`, `DomainExceptionTest` |
+| `CUSTOM_FIELD_VALUE_INVALID` | 예 | 3 (89·89) | `CustomFieldValueAttackSecurityTest`, `CustomFieldValueIntegrationTest` |
+| `INVALID_PARENT_COMMENT` | 예 | 7 (55·55) | `CommentBodyConcealmentIntegrationTest`, `CommentLockIntegrationTest` |
+| `PREVIEW_NOT_SUPPORTED` | 예 | 5 (48·48) | `AttachmentUploadIntegrationTest`, `Phase6UploadAttackSecurityTest` |
+| `RATE_LIMITED` | 예 | 7 (61·61) | `LoginLogoutIntegrationTest`, `PasswordResetIntegrationTest` |
+| `INTERNAL_ERROR` | 예 | 9 (79·79) | `Phase6AttachmentAccessSecurityTest`, `PasswordResetIntegrationTest` |
+
 ## 부록 B. 변경 이력
 
 | 날짜 | 변경 | 작성 |
