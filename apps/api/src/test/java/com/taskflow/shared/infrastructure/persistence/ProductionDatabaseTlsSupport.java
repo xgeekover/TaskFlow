@@ -17,6 +17,7 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.testcontainers.mariadb.MariaDBContainer;
@@ -92,13 +93,24 @@ final class ProductionDatabaseTlsSupport {
         values.put("spring.datasource.hikari.connection-timeout", "10000");
         String[] arguments = values.entrySet().stream().map(e -> "--" + e.getKey() + "=" + e.getValue())
                 .toArray(String[]::new);
-        return new SpringApplicationBuilder(ProductionDatabaseOnly.class)
-                .profiles("prod")
-                .web(WebApplicationType.NONE)
-                .bannerMode(Banner.Mode.OFF)
-                .logStartupInfo(false)
-                .registerShutdownHook(false)
-                .run(arguments);
+        // P8-T05: 이 컨텍스트는 JVM 의 로깅을 건드리지 않는다 — prod 프로필이면 logback-spring.xml 의 prod 절(JSON)이 Logback 을 다시
+        // 구성하고, 닫힌 뒤에도 그 Appender 가 남아 캐시된 다른 컨텍스트의 로그 형식을 바꾼다. 기동이 실패해도(여러 테스트가 기대) 되돌린다.
+        String previousLoggingSystem = System.setProperty(LoggingSystem.SYSTEM_PROPERTY, LoggingSystem.NONE);
+        try {
+            return new SpringApplicationBuilder(ProductionDatabaseOnly.class)
+                    .profiles("prod")
+                    .web(WebApplicationType.NONE)
+                    .bannerMode(Banner.Mode.OFF)
+                    .logStartupInfo(false)
+                    .registerShutdownHook(false)
+                    .run(arguments);
+        } finally {
+            if (previousLoggingSystem == null) {
+                System.clearProperty(LoggingSystem.SYSTEM_PROPERTY);
+            } else {
+                System.setProperty(LoggingSystem.SYSTEM_PROPERTY, previousLoggingSystem);
+            }
+        }
     }
 
     /** 서버가 본 이 세션의 상태 변수(예: {@code Ssl_cipher} — 평문 세션이면 빈 문자열). */
