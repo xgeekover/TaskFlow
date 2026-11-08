@@ -223,6 +223,50 @@ E2E 자동 감시 (위반하면 그 테스트가 실패한다):
 - **UI 단언 + API 단언**: 화면 결과를 본 뒤 같은 상태를 API 로 다시 읽어 확인한다 (화면만 바뀌고 저장이 안 된 결함 방지).
 - **드래그**: 칸반·간트 모두 라이브러리 없는 Pointer Events 구현(D-067)이라 `locator.dragTo()` 한 번으로는 드래그가 시작되지 않는다 — `mouse.down → 여러 단계 move → up` 헬퍼(`ui.ts` `dragWithMouse`)를 쓰고, 키보드 대안 경로 (FR-064, FR-104) 도 따로 검증한다 (§11 K-3·K-4). 적용 내용은 위 "Phase 5 반영" 메모 (E2E-07·08).
 
+#### 3.4.1 compose 풀스택 — 컨테이너 이미지·신규 설치·`E2E_BASE_URL=http://localhost:8088` (P8-T15)
+
+위 표의 **compose 모드**다. 로컬 빌드가 아니라 P8-T14 이미지(`apps/api/Dockerfile`·`apps/web/Dockerfile`)로 web(nginx) → api(**prod 프로필**) → 전용 MariaDB 를 띄워, 빈 DB 신규 설치(NFR-184)와 E2E 전체를 운영과 같은 조건(DB 연결 TLS verify-full, 신뢰 프록시, 운영 쿠키 `Secure`)으로 확인한다. 정의는 `docker-compose.yml` 의 프로필 `fullstack` + `deploy/docker/fullstack/`. **기본 `docker compose up` 은 프로필을 켜지 않으므로 지금처럼 `mariadb`·`mailpit` 만** 다룬다(두 서비스 정의 무변경 — 설정 해시가 실행 중 컨테이너와 같음을 확인).
+
+| 서비스 | 이미지 | 네트워크 | 호스트 포트 | 비고 |
+|---|---|---|---|---|
+| `fullstack-db-tls` | `mariadb:12.3`(openssl) | 없음 | — | 한 번 실행하고 끝남(`service_completed_successfully`). 이 기계에서 만든 일회용 CA 로 서버 인증서(SAN `DNS:fullstack-db`) 서명 → 볼륨 `taskflow-fullstack-db-tls`(서버 인증서·키 — DB 에만) / `taskflow-fullstack-db-ca`(CA 인증서 — api 에만). **CA 개인 키는 남기지 않는다.** 쓸 만한 인증서(서명·이름·키 쌍·30일 넘게)가 있으면 재사용 |
+| `fullstack-db` | `mariadb:12.3` | `fullstack-db`(internal) | 없음 | DB **`taskflow_fullstack`**·계정 `taskflow_fullstack`·볼륨 **`taskflow-fullstack-mariadb-data`** — 개발 `taskflow`(볼륨 `taskflow-mariadb-data`)·E2E `taskflow_e2e`(둘 다 개발 서버 안)와 서버째 분리. 정본 `taskflow.cnf` 를 같은 방식으로 마운트, TLS 는 명령행 `--ssl-cert`·`--ssl-key`·`--require-secure-transport=ON` 만(정본 무변경) |
+| `api` | `taskflow-api:${TASKFLOW_IMAGE_TAG:-local}` | `fullstack-edge` · `fullstack-db` · `default`(mailpit) | **없음**(D-099) | `REQUIRED_IN_PRODUCTION` 13개 전부: `TASKFLOW_DB_SSL_MODE=verify-full`, `TASKFLOW_DB_SSL_CA=/run/taskflow-db-ca/ca.pem`, `TASKFLOW_TRUSTED_PROXIES=172.30.0.10/32`, 메일 `mailpit:1025`, `TASKFLOW_APP_BASE_URL=http://localhost:8088`, 첨부 볼륨 `taskflow-fullstack-attachments`. `read_only` + tmpfs `/tmp` + `cap_drop: ALL` + `no-new-privileges`, `mem_limit 1536m` |
+| `web` | `taskflow-web:${TASKFLOW_IMAGE_TAG:-local}` | `fullstack-edge` 고정 **172.30.0.10** | `127.0.0.1:8088`(D-003·D-037) | `deploy/docker/web/nginx.conf` 그대로. `read_only` + tmpfs `/tmp` + `cap_drop: ALL` |
+
+네트워크 `fullstack-edge` = `172.30.0.0/24`, 게이트웨이 `172.30.0.1`, 동적 대역 `172.30.0.128/25`(web 의 고정 주소는 그 밖이라 다른 컨테이너가 먼저 가져갈 수 없다). 비밀번호는 이 프로필 전용 **로컬 공개 값**(compose 에 고정 — `.env` 의 개발 값과 섞이지 않게). 운영 배포 정의가 아니다(P8-T17).
+
+**명령** (저장소 루트 — main 체크아웃):
+```bash
+docker compose --profile fullstack up -d --wait --build      # 빌드 → TLS 준비 → DB(빈 볼륨이면 신규 설치) → api → web
+curl -fsS http://localhost:8088/ >/dev/null && curl -fsS http://localhost:8088/api/v1/auth/csrf >/dev/null
+# 풀스택 E2E (C-6 — 다른 E2E 와 동시에 돌리지 않는다): opt-in 파일을 덧붙여 api 를 E2E 실행 설정으로 다시 만든 뒤
+docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build
+cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e
+# 정리 — ⚠ `docker compose down` 금지(개발 mariadb·mailpit 컨테이너까지 지운다). 풀스택 것만:
+docker compose --profile fullstack rm --stop --force web api fullstack-db fullstack-db-tls
+docker network rm taskflow_fullstack-edge taskflow_fullstack-db
+docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments taskflow-fullstack-db-tls taskflow-fullstack-db-ca  # 다음 기동을 신규 설치로(선택)
+```
+- ⚠ **git worktree 에서 돌릴 때**: 개발 `mariadb` 의 바인드 경로(`./deploy/docker/mariadb/conf.d`)가 worktree 경로로 풀려 설정 해시가 달라진다 → worktree 에서 그냥 `--profile fullstack up`(또는 기본 `up`) 하면 **개발 mariadb 컨테이너가 다시 만들어진다**. worktree 에서는 서비스 이름을 명시하고(`… up -d --wait fullstack-db api web` — mailpit·mariadb 는 의존이 아니라 건드리지 않는다), 기본 서비스 확인은 `docker compose -f <worktree>/docker-compose.yml --project-directory <main 체크아웃> config --hash '*'` 가 실행 중 컨테이너 라벨 `com.docker.compose.config-hash` 와 같은지 먼저 본다.
+- **DB TLS(D-096)**: api 는 verify-full + 이 CA 만 믿는다(`serverSslCert`, `fallbackToSystemTrustStore=false`) — 그래서 개발 mariadb(자동 자체 서명 인증서)에는 TLS 단계에서 붙지 못한다(잘못 연결해도 개발 DB 에 쓰지 못하는 두 번째 벽). 인증서·키는 Docker 볼륨에만 있어 작업 트리·빌드 컨텍스트에 파일이 생기지 않는다(커밋될 수 없다). 확인: `docker compose exec fullstack-db … -e "SELECT @@ssl_cert, @@require_secure_transport"`, 앱 계정 평문 TCP → `ERROR 3159`, `information_schema.PROCESSLIST` 에서 api 세션의 호스트, `SHOW GLOBAL STATUS LIKE 'Ssl_%accepts'`. 다시 만들기: 내린 뒤 `docker volume rm taskflow-fullstack-db-tls taskflow-fullstack-db-ca`.
+- **신뢰 프록시·클라이언트 IP(D-099)**: api 포트는 게시하지 않고(`docker compose port api 8090` → 바인딩 없음, 호스트 `curl 127.0.0.1:8090` 연결 거부) `TASKFLOW_TRUSTED_PROXIES` 는 nginx 의 `/32` 하나. 클라이언트가 보낸 `X-Forwarded-For`·`X-Real-IP`·`Forwarded` 는 nginx 가 덮어쓰거나 지워 효과가 없고, 신뢰 밖 피어가 api 에 직접 보낸 `X-Forwarded-For` 는 무시된다(감사 IP = 소켓 주소). ⚠ **알려진 한계(Docker Desktop)**: 호스트에서 8088 로 온 연결은 모두 edge 게이트웨이 `172.30.0.1` 로 nginx 에 닿는다 → api 가 보는 클라이언트 IP 가 하나(IP 기준 레이트 리밋 버킷 하나). 실제 클라이언트 IP 가 nginx 에 닿는지는 Linux 호스트(userland-proxy 끔)·운영 앞단에서 다시 본다(P8-T17·P8-T20).
+- **레이트 리밋 opt-in**: 프로필 기본은 운영 한도(D-047 — login-ip 20회/10분, register-ip 10회/1시간 …). 위 게이트웨이 한계 때문에 E2E 한 번(가입 수십 명)은 운영 한도로 429 가 난다 — 그것이 운영 한도가 켜져 있다는 증거다. E2E 실행만 `deploy/docker/fullstack/compose.e2e.yml` 을 `-f` 로 덧붙여 `start-api.ts` 의 `E2E_RATE_LIMITS` 와 같은 7개 키(`TASKFLOW_RATELIMIT_{LOGINIP,LOGINACCOUNT,REGISTERIP,RESETIP,RESETACCOUNT,PASSWORDCHANGEACCOUNT,MEMBERADDACTOR}_LIMIT=100000`)와 `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false`(D-074 — E2E 런처와 같은 실행 설정)를 준다. 두 파일의 값은 함께 바꾼다. 계속 쓸 거면 그 파일 없이 다시 `up` 해 운영 기본값으로 되돌린다(api 재생성 — 카운터도 비워진다).
+- **운영 쿠키 `Secure` over `http://localhost`**: prod 는 세션·CSRF 쿠키가 항상 `Secure` 다. Chromium 과 Playwright 1.64.1 의 요청 컨텍스트(`isLocalHostname` — `localhost`·`*.localhost`·`127.x`·`[::1]`)는 `localhost` 를 안전한 오리진으로 보아 그 쿠키를 저장·전송하므로 이 모드가 성립한다. 다른 호스트 이름의 http 로는 로그인이 유지되지 않는다(그때는 HTTPS 앞단 — P8-T20/T21 후보).
+- **개발 DB 오염 0 의 대체 증거**(`E2E_BASE_URL` 이면 `globalSetup`·`globalTeardown` 의 격리 확인이 건너뛰어진다 — D-058): 실행 ID 를 정해 주고(`E2E_RUN_ID=<소문자·숫자>`) ① 실행 전후로 개발 서버의 `taskflow`·`taskflow_e2e` 모든 기본 테이블의 `COUNT(*)` + 행 다이제스트(모든 열 `HEX()` 를 이은 SHA-256 의 앞 96비트를 32비트씩 `BIT_XOR` — 순서 무관, SELECT 만, 앱 계정)를 비교해 같아야 하고, ② 이번 실행의 계정 수(`users.email` 이 `e2e-%@taskflow.test` 이고 `-<run>-`·`-<run>@` 포함 — `global-teardown.ts` 와 같은 조건)가 `taskflow`·`taskflow_e2e` 에서 0, `taskflow_fullstack` 에서 실행이 만든 수여야 한다. 잘못 연결되면(풀스택이 개발 DB·E2E DB 에 쓰면) ①의 다이제스트와 ②의 0 이 깨지고 `taskflow_fullstack` 이 0 이 된다. 개발 서버에 `taskflow_fullstack` 이 없고 풀스택 서버에 `taskflow`·`taskflow_e2e` 가 없는 것도 본다.
+- **정리 증거**: 개발 `mariadb`·`mailpit` 의 컨테이너 id·`StartedAt` 이 전후 같고, 볼륨 `taskflow-mariadb-data` 가 있고, ①의 다이제스트가 같다.
+- **관찰만(후속 카드 입력)**: nginx `proxy_request_buffering` 기본 on — 본문을 미룬 요청 동안 api 의 :8090 연결 0(양성 대조 1) → 느린 본문(P8-S-02)은 nginx 가 잡고, api 포트는 호스트에서 닿지 않는다. nginx 자체 413(JSON 2 MiB 초과)·400(잘못된 요청 줄)은 `text/html`·보안 헤더 없음 = P8-S-06 그대로(nginx 카드). `proxy_buffer_size` 는 설정이 없어 기본 4k(P8-T06 응답 머리 상한의 근거 불변). `worker_processes auto` → Docker Desktop VM 의 CPU 수(10)만큼 worker.
+- **검증 기록 (2026-11-08, P8-T15 worktree `jf/T-20261108-205807-ac3b` — 이미지 `taskflow-api:p8-t15`·`taskflow-web:p8-t15`, Docker Desktop 29.5.2 arm64·Compose 5.1.3)**:
+  - 빌드 `docker compose --profile fullstack build api` 10 s · `… build web` 18 s(BuildKit 캐시, compileJava·bootJar·`npm run build` 실행). 이미지의 nginx.conf = 저장소 파일(sha256 같음), `nginx -t` 통과.
+  - **신규 설치**(풀스택 볼륨·네트워크 없음): `up -d --wait` exit 0 **12 s** — TLS 준비 0.4 s(새 CA·서버 인증서) → DB 초기화(`Creating database taskflow_fullstack`)·healthy → api `<< Empty Schema >>` → V1~V9 `Successfully applied 9 migrations … v9`(0.115 s)·`Started … in 2.7 s` → web healthy. `flyway_schema_history` 9행 모두 `success=1`. `GET /` 200 `text/html`(SPA, `/projects` 도 200), `GET /api/v1/auth/csrf` 200 + `XSRF-TOKEN … Secure; SameSite=Lax`, `/api/v1/auth/me` 401 problem, `/actuator/health` 404. 기존 볼륨 재기동 11 s(`up to date. No migration necessary`, 인증서 재사용).
+  - TLS: `@@ssl_cert=/run/taskflow-tls/server-cert.pem`, `@@require_secure_transport=1`, api 세션 10개(`taskflow_fullstack@172.21.0.3`)·`Ssl_accepts=12`, 앱 계정 평문 TCP `ERROR 3159`. 독립 클라이언트(`--ssl-verify-server-cert`, CA 볼륨) `-h fullstack-db` → TLSv1.3 `TLS_AES_256_GCM_SHA384`, IP 로 → `Hostname verification failed`. api 음성 기동: CA 를 시스템 묶음으로 → `PKIX path building failed`, 호스트를 IP 로 → `SSL hostname verification failed` — 둘 다 Tomcat 전에 exit 1.
+  - 신뢰 프록시: `docker compose port api 8090` → `invalid IP:0`(바인딩 없음 — compose 의 표시), `PortBindings {}`, 호스트 `curl 127.0.0.1:8090` 연결 거부. 운영 한도로 nginx 경유 로그인 실패 401×20 → 21번째 429, 위조 `X-Forwarded-For`·`X-Real-IP`·`Forwarded` 를 붙인 22번째도 429. 감사 IP·nginx 로그 = `172.30.0.1`(게이트웨이를 적기 전에는 `.128`). api 컨테이너 안(127.0.0.1)에서 보낸 XFF `198.51.100.7` → 무시, 감사 IP 127.0.0.1.
+  - **풀스택 E2E**(opt-in 덧붙인 `up` — api 만 재생성, 6 s): 1회차 `E2E_RUN_ID=t15fs2227` **29 passed · 1 failed**(51.6 s) — E2E-04 의 `checkScreen(page, 'remove member dialog')` 가 axe `color-contrast` serious(`#c2c2c2 on #e5e5e5` 1.41:1 — 대화상자가 페이드 인 중인 색). 2회차 `t15fs2b` **30 passed**(ko 23 + en 7, 48.8 s, 재시도 0). ⚠ 1회차 실패 = 불안정 테스트: `checkScreen` 은 `document.getAnimations()` 가 끝나기를 기다리지만 Mantine `Transition` 이 시작 스타일을 둔 뒤 CSS 전환이 생기기 전 한 프레임은 못 잡는다(빌드 산출물이 빨라 드러남) → E2E 지원 코드 후속(P8-T12/T13 — `apps/web/e2e/**`). 화면 자체의 대비 결함이 아니다(같은 화면이 2회차·dev·preview 실행에서 통과).
+  - **오염 0**: 각 회차 계정 47 — `taskflow_fullstack` 47 / `taskflow` 0 / `taskflow_e2e` 0. 개발 서버 `taskflow`(35 테이블 — users 130 · workspaces 142 · audit_logs 172 …)·`taskflow_e2e`(35 테이블) 다이제스트가 실행 전·두 회차 뒤·정리 뒤 모두 같다(`taskflow` 는 작업 시작 기준선과도 같다). 개발 서버에 `taskflow_fullstack` 없음, 풀스택 서버의 스키마 = `taskflow_fullstack` 뿐. 마감 알림 실행 로그 0줄. api ERROR 로그 0.
+  - **정리**: `rm --stop --force` 4개·`docker network rm` 2개·`docker volume rm` 4개 모두 exit 0. 개발 `taskflow-mariadb-1`(`069f396b…`)·`taskflow-mailpit-1`(`2b7ed433…`) id·`StartedAt`(2026-10-31) 그대로, `taskflow-mariadb-data` 있음. 기본 `docker compose up -d --wait`(main 디렉터리 기준, 해시 같음 확인 뒤) exit 0 — 재생성 없음.
+  - 자원: api 376 MiB / 1.5 GiB, fullstack-db 152 MiB, web 10 MiB(E2E 뒤).
+- **검증하지 않은 것**: Linux 호스트에서의 실제 클라이언트 IP, amd64 이미지, HTTPS 앞단, 운영 SMTP·운영 CA 교체 절차(옛+새 CA 이어 붙이기 — P8-T17), Firefox·WebKit(NFR-142).
+
 ### 3.5 프런트 단위·컴포넌트 환경
 
 현재 실제 구조 (P0-T08 시점 확인함):
