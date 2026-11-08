@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  TaskFlow API 로깅 (P8-T05 — D-033, P7-S-01 후속). 콘솔(stdout)만 쓴다 — 파일·회전·보존·수집은 실행 환경의 몫이다(정책: 운영 문서 P8-T17).
+
+  prod 프로필: 이벤트 하나 = JSON 한 줄(Spring Boot 4.1.2 내장 구조화 형식 ECS — StructuredLogEncoder). 메시지·예외 메시지·스택의
+    CR/LF·제어 문자는 JSON 문자열 안에서 이스케이프되므로, 공격자가 넣은 값이 새 로그 줄을 만들 수 없다(CWE-117). MDC 의 traceId
+    (TraceIdFilter — 서버 생성)는 최상위 "traceId" 필드다. 예외는 error.type·error.message·error.stack_trace(같은 줄 안).
+  그 밖(개발·테스트): Boot 기본 패턴 그대로(application.yml 의 logging.pattern.correlation 으로 [traceId] 포함, 스택은 여러 줄) —
+    로컬 콘솔 전용이라 읽기 쉬움을 남긴다. 이 형식은 CR/LF 를 이스케이프하지 않는다 → 수집하는 로그에는 쓰지 않는다.
+
+  왜 application-prod.yml 의 logging.structured.format.console 이 아니라 이 파일인가: Boot 는 그 속성을 JVM 시스템 속성
+  CONSOLE_LOG_STRUCTURED_FORMAT 으로 "없을 때만" 옮겨 적고(LoggingSystemProperties — 4.1.2 바이트코드), 기본 설정은 그 시스템 속성을
+  다시 읽는다. 그래서 prod 프로필로 한 번 시작한 JVM 에서는 나중의 다른 프로필 시작도 JSON 이 된다(테스트 JVM 에서 실측 — 운영 프로필을
+  띄우는 TLS 통합 테스트 뒤의 모든 테스트 로그가 JSON 으로 바뀐다). 프로필 절은 시작할 때마다 그 시작의 프로필로 판정한다.
+
+  수준: 루트 INFO(운영 정책 — application-prod.yml 이 명시), D-080 고정 로거는 application.yml 의 logging.level 이 모든 프로필에 적용한다.
+  logging.pattern.*·logging.charset.console·logging.threshold.console 은 Boot 가 그대로 반영한다. logging.file.* 는 쓰지 않는다.
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProfile name="prod">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+                <level>${CONSOLE_LOG_THRESHOLD}</level>
+            </filter>
+            <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+                <format>ecs</format>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <springProfile name="!prod">
+        <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    </springProfile>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

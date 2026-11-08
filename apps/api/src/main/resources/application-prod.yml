@@ -30,6 +30,14 @@ server:
         # 운영은 항상 Secure (D-012). TASKFLOW_COOKIE_SECURE 로 끌 수 없다.
         secure: true
 
+logging:
+  # 운영 로그 형식은 logback-spring.xml 의 prod 절이 정한다 — 이벤트 하나 = ECS JSON 한 줄(CR/LF 이스케이프, traceId 필드, P8-T05).
+  # 여기에 logging.structured.format.console 을 쓰지 않는다: Boot 가 그 값을 JVM 시스템 속성으로 남겨 같은 JVM 의 다른 프로필 시작까지 바꾼다.
+  level:
+    # 운영 수준 정책 = INFO(Boot 기본과 같은 값을 명시 — DEBUG 는 거부된 입력값·요청 세부를 남길 수 있다, D-080 P6-S-05).
+    # application.yml 의 D-080 고정 로거(INFO)는 프로필과 무관하게 그대로 적용된다.
+    root: INFO
+
 taskflow:
   app:
     base-url: ${TASKFLOW_APP_BASE_URL}
