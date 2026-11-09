@@ -33,8 +33,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       (조인 1회) 단언을 "같다"로 뒤집는다. 경로에 프로젝트가 있는 읽기는 이미 같다(대조군).</li>
  *   <li><b>P8-S-03</b>(JSON 중복 키): 같은 키가 두 번 오면 400 {@code MALFORMED_REQUEST} 다(P8-T21 ③ 으로 고침 — 전에는 마지막 값이
  *       이겼다).</li>
- *   <li><b>P8-S-04</b>(P6-3 관찰 9 — {@code Cross-Origin-Resource-Policy}): API·첨부 미리보기·다운로드 응답에 없다(현재 동작). 같은 응답의
- *       {@code nosniff} 는 있다(대조).</li>
+ *   <li><b>P8-S-04</b>(P6-3 관찰 9 — {@code Cross-Origin-Resource-Policy}): API·첨부 미리보기·다운로드 응답이 {@code same-origin} 을 단다
+ *       (P8-T21 ② 로 고침 — 전에는 없었다). 같은 응답의 {@code nosniff} 도 그대로다(대조).</li>
  * </ul>
  * 결함 재현은 <b>현재 동작을 단언한 녹색</b>이다(Phase 5~7 관례 — 이름에 ID). 고치는 카드가 단언을 뒤집는다. 같은 단계에서 찾은
  * P8-S-01(JSON 요청 본문 상한 없음 — HIGH)의 회귀 테스트는 수정 카드 P8-FIX-B3 가 가진다(여기에 두지 않는다).
@@ -134,12 +134,12 @@ class Phase8DeferredItemsSecurityTest extends IntegrationTest {
     // ── P8-S-04: Cross-Origin-Resource-Policy ────────────────────────────────────────
 
     /**
-     * P8-S-04(P6-3 관찰 9, 현재 동작) — API JSON·첨부 미리보기·다운로드 응답에 {@code Cross-Origin-Resource-Policy} 가 없다. 교차 사이트
-     * 하위 요청에는 {@code SameSite=Lax} 세션 쿠키가 실리지 않아(401) 지금은 방어된다 — 같은 사이트(형제 서브도메인) 대비 강화 후보. 같은
-     * 응답의 {@code nosniff} 는 있다(대조 — 헤더를 읽는 방식이 맞다).
+     * P8-S-04(P6-3 관찰 9 — P8-T21 ② 로 고침) — API JSON·첨부 미리보기·다운로드 응답이 {@code Cross-Origin-Resource-Policy: same-origin}
+     * 을 단다 — 같은 사이트(형제 서브도메인)도 응답을 하위 리소스로 끌어 쓰지 못한다(전에는 없었고 {@code SameSite=Lax} 만 교차 사이트를
+     * 막았다). 같은 응답의 {@code nosniff} 도 그대로다(대조 — 헤더를 읽는 방식이 맞다).
      */
     @Test
-    void p8s04CrossOriginResourcePolicyIsAbsentOnApiAndAttachmentResponses() {
+    void p8s04ApiAndAttachmentResponsesAreSameOriginResources() {
         Client client = user.browser();
         ApiResponse me = client.get("/api/v1/auth/me");
         AttachmentApi.Binary preview = AttachmentApi.preview(client, ownAttachment);
@@ -148,9 +148,9 @@ class Phase8DeferredItemsSecurityTest extends IntegrationTest {
         softly.assertThat(me.status()).isEqualTo(200);
         softly.assertThat(preview.status()).isEqualTo(200);
         softly.assertThat(download.status()).isEqualTo(200);
-        softly.assertThat(me.header(CORP)).as("/auth/me").isNull();
-        softly.assertThat(preview.raw().getHeader(CORP)).as("미리보기").isNull();
-        softly.assertThat(download.raw().getHeader(CORP)).as("다운로드").isNull();
+        softly.assertThat(me.header(CORP)).as("/auth/me").isEqualTo("same-origin");
+        softly.assertThat(preview.raw().getHeaders(CORP)).as("미리보기").containsExactly("same-origin");
+        softly.assertThat(download.raw().getHeaders(CORP)).as("다운로드").containsExactly("same-origin");
         softly.assertThat(me.header("X-Content-Type-Options")).as("대조").isEqualTo("nosniff");
         softly.assertThat(preview.raw().getHeader("X-Content-Type-Options")).as("대조").isEqualTo("nosniff");
         softly.assertAll();

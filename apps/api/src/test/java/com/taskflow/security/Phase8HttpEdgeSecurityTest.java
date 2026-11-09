@@ -44,8 +44,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       8192)이고, 머리를 끝내지 않은 연결은 요청 스레드를 쥐지 않지만(NIO 폴러가 기다린다) 머리를 끝내고 본문을 흘리는 연결은 본문을
  *       읽는 동안 요청 스레드 하나를 쥔다 — 현재 동작. 앞단 nginx 는 요청 본문을 기본으로 버퍼링해 API 까지 느린 본문이 오지 않는다(설정
  *       읽기 — 측정은 P8-T15 풀스택).</li>
- *   <li><b>D-095 입력</b>: 방화벽이 거부한 요청(이중 슬래시)의 400 problem 에는 보통 API 응답이 가진 보안 헤더(캐시 금지·nosniff·
- *       프레임 금지)가 없다(현재 동작 — 본문은 {@code application/problem+json}). 같은 거부는 세션 쿠키가 있으면 세션의 마지막 접근 시각을
+ *   <li><b>D-095 입력</b>: 방화벽이 거부한 요청(이중 슬래시)의 400 problem 도 보통 API 응답과 같은 보안 헤더(캐시 금지·nosniff·
+ *       프레임 금지·CORP)를 단다(P8-S-05 — P8-T21 ⑤ 로 고침, 전에는 없었다). 같은 거부는 세션 쿠키가 있으면 세션의 마지막 접근 시각을
  *       바꾼다 — 받아들여진 요청과 같다(현재 동작), 쿠키가 없으면 세션을 만들지 않는다.</li>
  * </ul>
  * 재현은 <b>현재 동작을 단언한 녹색</b>이다 — 고치는 카드가 단언을 뒤집는다.
@@ -58,9 +58,9 @@ class Phase8HttpEdgeSecurityTest extends IntegrationTest {
     private static final String ME = "/api/v1/auth/me";
     /** Spring Security 방화벽이 거부하는 경로(이중 슬래시) — D-095 의 "방화벽 400". */
     private static final String FIREWALL_REJECTED = "/api/v1//auth/me";
-    /** 보안 체인이 보통 응답에 붙이는 헤더(HTTPS 에서만 붙는 HSTS 제외). */
+    /** 보안 체인이 보통 응답에 붙이는 헤더(HTTPS 에서만 붙는 HSTS 제외 — P8-T21 ② 의 CORP 포함). */
     private static final List<String> SECURITY_HEADERS = List.of("Cache-Control", "Pragma", "Expires",
-            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection");
+            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Cross-Origin-Resource-Policy");
     /** 느린 연결 수 — 스레드 수 차이가 다른 요청의 잡음보다 확실히 크게. */
     private static final int SLOW_CONNECTIONS = 3;
 
@@ -182,12 +182,12 @@ class Phase8HttpEdgeSecurityTest extends IntegrationTest {
     // ── D-095: 방화벽 거부 400 의 헤더·세션 ───────────────────────────────────────────────
 
     /**
-     * D-095(현재 동작) — 방화벽이 거부한 이중 슬래시 요청의 400 {@code MALFORMED_REQUEST} problem 에는 보안 헤더가 하나도 없다(비로그인·
-     * 로그인 모두). 대조: 같은 클라이언트의 401·404 problem 은 전부 가진다(헤더를 읽는 방식이 맞다). 본문은 {@code application/problem+json}
-     * 이라 브라우저가 HTML 로 해석하지 않고, 400 은 기본 캐시 대상 상태가 아니다 — 강화 후보(LOW).
+     * P8-S-05(D-095 — P8-T21 ⑤ 로 고침) — 방화벽이 거부한 이중 슬래시 요청의 400 {@code MALFORMED_REQUEST} problem 도 401·404 와 같은 보안
+     * 헤더를 단다(비로그인·로그인 모두 — 그 ERROR 디스패치에서 보안 체인의 헤더 작성기가 일한다). 고치기 전에는 하나도 없었다(이 테스트가 그
+     * 현재 동작을 고정했다). 대조: 같은 클라이언트의 401·404 problem 은 전부 가진다(헤더를 읽는 방식이 맞다).
      */
     @Test
-    void d095FirewallRejectionsCarryNoneOfTheSecurityHeadersOtherApiResponsesHave() {
+    void p8s05FirewallRejectionsCarryTheSecurityHeadersOtherApiResponsesHave() {
         RealHttpBrowser anonymous = RealHttpBrowser.anonymous(port);
         RealHttpBrowser session = RealHttpBrowser.sameSessionAs(port, member.browser());
         Map<String, Response> controls = new LinkedHashMap<>();
@@ -212,7 +212,8 @@ class Phase8HttpEdgeSecurityTest extends IntegrationTest {
             softly.assertThat(response.code()).as(label).isEqualTo("MALFORMED_REQUEST");
             softly.assertThat(response.first("Content-Type")).as(label).startsWith("application/problem+json");
             for (String header : SECURITY_HEADERS) {
-                softly.assertThat(response.all(header)).as("%s — %s 없음(D-095 현재 동작)", label, header).isEmpty();
+                softly.assertThat(response.all(header)).as("%s — %s 는 401 과 같다(P8-S-05)", label, header).isNotEmpty()
+                        .isEqualTo(controls.get("비로그인 401").all(header));
             }
         });
         softly.assertAll();

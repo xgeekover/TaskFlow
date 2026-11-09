@@ -83,9 +83,13 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
     /** 응답마다 달라도 되는 헤더(전송·시각·요청마다 새 traceId) — 나머지 헤더는 이름과 값이 방화벽 거부와 같아야 한다. */
     private static final Set<String> PER_RESPONSE_HEADERS = Set.of("date", "connection", "keep-alive",
             "transfer-encoding", "content-length", "x-trace-id");
-    /** 보안 체인이 붙이는 헤더 — 방화벽 거부와 같아야 한다(MalformedQueryHttpSecurityTest 와 같은 목록). */
+    /**
+     * 보안 체인이 붙이는 헤더 — 방화벽 거부와 같아야 하고, 방화벽 거부는 401 과 같다(P8-T21 ⑤ — P8-S-05: ERROR 디스패치도 보안 헤더를 쓴다,
+     * ② 의 {@code Cross-Origin-Resource-Policy} 포함).
+     */
     private static final List<String> SECURITY_HEADERS = List.of("Cache-Control", "Pragma", "Expires",
-            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Strict-Transport-Security");
+            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Strict-Transport-Security",
+            "Cross-Origin-Resource-Policy");
     /** 전역 예외 처리기의 로거 — multipart 해석 실패를 DEBUG 한 줄로 남긴다. */
     private static final String EXCEPTION_HANDLER_LOGGER = "com.taskflow.shared.presentation.rest.GlobalExceptionHandler";
     private static final String MULTIPART_REJECTED = "Malformed multipart request rejected";
@@ -135,6 +139,14 @@ class ContainerPathRejectionHttpSecurityTest extends IntegrationTest {
         softly.assertThat(sessionFirewall.code()).as("기준 — 방화벽 // (로그인) %s", sessionFirewall)
                 .isEqualTo("MALFORMED_REQUEST");
         softly.assertThat(Answer.of(session.get(ME)).status()).as("기준 — 세션이 유효하다").isEqualTo(200);
+        Answer unauthorized = Answer.of(anonymous.get(ME));
+        softly.assertThat(unauthorized.all("X-Content-Type-Options")).as("기준 — 401 은 보안 헤더를 가진다").containsExactly("nosniff");
+        for (String header : SECURITY_HEADERS) {
+            softly.assertThat(anonymousFirewall.all(header)).as("기준 — 방화벽 // (비로그인)의 %s 는 401 과 같다(P8-S-05)", header)
+                    .isEqualTo(unauthorized.all(header));
+            softly.assertThat(sessionFirewall.all(header)).as("기준 — 방화벽 // (로그인)의 %s 는 401 과 같다(P8-S-05)", header)
+                    .isEqualTo(unauthorized.all(header));
+        }
 
         for (Variant variant : containerRejected()) {
             Answer anonymousAnswer = Answer.of(anonymous.get(variant.target()));

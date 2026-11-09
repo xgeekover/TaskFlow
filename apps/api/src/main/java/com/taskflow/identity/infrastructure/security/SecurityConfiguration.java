@@ -22,6 +22,16 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfLogoutHandler;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.HeaderWriterFilter;
+import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
+import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
+import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter.CrossOriginResourcePolicy;
+import org.springframework.security.web.header.writers.HstsHeaderWriter;
+import org.springframework.security.web.header.writers.XContentTypeOptionsHeaderWriter;
+import org.springframework.security.web.header.writers.XXssProtectionHeaderWriter;
+import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
+import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter.XFrameOptionsMode;
 
 /**
  * 보안 체인 (D-012, D-012a, D-033, ADR-005). 세션은 Spring Session JDBC(쿠키 {@code TASKFLOW_SESSION} — 이름·HttpOnly·SameSite·
@@ -72,6 +82,9 @@ public class SecurityConfiguration {
             .csrf(csrf -> csrf
                 .csrfTokenRepository(csrfTokenRepository)
                 .csrfTokenRequestHandler(new HeaderOnlyCsrfTokenRequestHandler()))
+            // 보안 헤더(P8-T21 ②·⑤): 기본 헤더 + CORP same-origin 을 ERROR 디스패치까지 모든 응답에 — securityHeaderWriters().
+            .headers(AbstractHttpConfigurer::disable)
+            .addFilterAt(new AllDispatchHeaderWriterFilter(securityHeaderWriters()), HeaderWriterFilter.class)
             // 컨트롤러가 저장한 인증을 다음 요청에서 같은 저장소로 읽는다.
             .securityContext(context -> context.securityContextRepository(securityContextRepository))
             // 로그인 시 세션 ID 교체(고정 공격 방지) — Spring Security 기본값을 명시. 컨트롤러 로그인은 아래
@@ -92,6 +105,39 @@ public class SecurityConfiguration {
                 .requestMatchers("/api/v1/**").authenticated()
                 .anyRequest().denyAll());
         return http.build();
+    }
+
+    /**
+     * 보안 헤더 작성기(P8-T21 ②·⑤) — Spring Security 7.1.2 {@code HeadersConfigurer} 의 기본 작성기 다섯(같은 순서·같은 설정 — 각 설정
+     * 클래스가 이 생성자를 부른다: {@code nosniff}, {@code X-XSS-Protection: 0}, 캐시 금지 3종, HSTS(보안 연결에서만 — 1년·하위 도메인),
+     * {@code X-Frame-Options: DENY}) + {@code Cross-Origin-Resource-Policy: same-origin}(P8-S-04 — SPA 와 API 는 같은 출처: 개발 Vite 프록시·
+     * E2E·풀스택 nginx, 프런트는 상대 경로 {@code /api/v1} 만 — 다른 출처는 응답을 하위 리소스로 끌어 쓰지 못한다). 작성기마다 응답에 이미
+     * 있는 헤더는 쓰지 않는다(첨부 응답이 직접 쓰는 헤더 — {@code AttachmentContentResponses}). 이 목록이 하나뿐인 정본이다.
+     */
+    static List<HeaderWriter> securityHeaderWriters() {
+        CrossOriginResourcePolicyHeaderWriter crossOriginResourcePolicy = new CrossOriginResourcePolicyHeaderWriter();
+        crossOriginResourcePolicy.setPolicy(CrossOriginResourcePolicy.SAME_ORIGIN);
+        return List.of(new XContentTypeOptionsHeaderWriter(), new XXssProtectionHeaderWriter(), new CacheControlHeadersWriter(),
+                new HstsHeaderWriter(), new XFrameOptionsHeaderWriter(XFrameOptionsMode.DENY), crossOriginResourcePolicy);
+    }
+
+    /**
+     * ERROR 디스패치에서도 일하는 {@link HeaderWriterFilter}(P8-T21 ⑤ — P8-S-05). Spring Security 의 것은 {@code OncePerRequestFilter} 의
+     * 기본값({@code shouldNotFilterErrorDispatch()} = true — 7.1.2 바이트코드)대로 컨테이너 ERROR 디스패치를 건너뛴다 — 그래서 방화벽 거부
+     * ({@code FilterChainProxy} 가 이 필터보다 먼저 {@code sendError(400)})와 컨테이너 경로 거부({@code RejectedPathErrorPageValve})의
+     * {@code /error} 응답에는 보안 헤더가 하나도 없었다. 보안 체인은 ERROR 디스패치에도 돈다({@code dispatcherTypeMatchers(ERROR)}). REQUEST
+     * 디스패치에서 이미 쓴 헤더는 작성기가 다시 쓰지 않는다. 비동기 디스패치는 기본값 그대로 건너뛴다(첫 디스패치가 응답을 감쌌다).
+     */
+    static final class AllDispatchHeaderWriterFilter extends HeaderWriterFilter {
+
+        AllDispatchHeaderWriterFilter(List<HeaderWriter> headerWriters) {
+            super(headerWriters);
+        }
+
+        @Override
+        protected boolean shouldNotFilterErrorDispatch() {
+            return false;
+        }
     }
 
     /** CSRF 토큰 저장소 — 쿠키 {@code XSRF-TOKEN}(JS 가 읽음), 헤더 {@code X-XSRF-TOKEN}, SameSite=Lax, 운영 Secure. */
