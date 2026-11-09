@@ -38,7 +38,7 @@
 |---|---|---|
 | DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
 | compose 풀스택(이미지 — api·web·전용 DB) | `docker compose --profile fullstack up -d --wait --build` → http://localhost:8088 · E2E: `-f deploy/docker/fullstack/compose.e2e.yml` 을 덧붙여 다시 `up` 뒤 `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e` · 정리: `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` (⚠ 풀스택에는 `docker compose down` 금지 — 개발 DB 컨테이너까지 지운다, worktree 에서 `up` 금지 — testing-strategy §3.4.1) | 검증됨 — 신규 설치·E2E 30/30 (P8-T15, Queen main `832bd2a`, 2026-11-09) |
-| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2217 테스트(Phase 8 4차 — main `1302297`, 2026-11-08) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2234 테스트(Phase 8 6차 — main `65c3b59`, 2026-11-09) |
 | 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 21개(Phase 8 4차 — P8-T09 1단계가 V10·토큰 상한 기록 추가, 대표 규모 시드 `database/seed/`·NFR-122·123) |
 | 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
 | 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
