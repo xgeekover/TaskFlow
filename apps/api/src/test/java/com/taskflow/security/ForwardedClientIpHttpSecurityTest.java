@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
 import com.taskflow.shared.infrastructure.config.ProductionSettingsInitializer;
+import com.taskflow.shared.infrastructure.logging.ProductionContextLogging;
 import com.taskflow.shared.presentation.web.TraceIdFilter;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.Client;
@@ -19,12 +20,11 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.env.YamlPropertySourceLoader;
-import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -51,11 +51,11 @@ import org.springframework.test.context.TestPropertySource;
  *
  * <p>DB 연결은 공용 테스트 컨테이너(URL = application.yml 의 개발 URL — 운영 TLS 는 {@code ProductionDatabaseTls*IntegrationTest} 가
  * 증명한다), 그 밖의 prod 필수 변수는 쓰이지 않는 자리 값이다. 이 prod 컨텍스트는 JVM 의 로깅을 건드리지 않는다
- * ({@link LoggingSystem#NONE} — {@code ProductionDatabaseTlsSupport} 와 같은 이유: prod 절이 Logback 을 JSON 으로 다시 구성하면 캐시된
- * 다른 컨텍스트의 로그 형식이 바뀐다).
+ * (공용 보호 {@link ProductionContextLogging} — prod 절이 Logback 을 JSON 으로 다시 구성하면 캐시된 다른 컨텍스트의 로그 형식이 바뀐다).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(ProductionSettingsInitializer.PRODUCTION_PROFILE)
+@ExtendWith(ProductionContextLogging.Extension.class)
 class ForwardedClientIpHttpSecurityTest extends IntegrationTest {
 
     static final String TRUSTED_PROXIES = "TASKFLOW_TRUSTED_PROXIES";
@@ -63,22 +63,6 @@ class ForwardedClientIpHttpSecurityTest extends IntegrationTest {
     static final String PEER = "127.0.0.1";
     /** {@code login:ip} 한도 — D-047 기본값(테스트는 한도를 바꾸지 않는다, IntegrationTest). */
     private static final int LOGIN_IP_LIMIT = 20;
-
-    private static final String PREVIOUS_LOGGING_SYSTEM;
-
-    static {
-        // 클래스 초기화 = 이 클래스(와 @Nested)의 컨텍스트가 뜨기 전.
-        PREVIOUS_LOGGING_SYSTEM = System.setProperty(LoggingSystem.SYSTEM_PROPERTY, LoggingSystem.NONE);
-    }
-
-    @AfterAll
-    static void restoreTheLoggingSystem() {
-        if (PREVIOUS_LOGGING_SYSTEM == null) {
-            System.clearProperty(LoggingSystem.SYSTEM_PROPERTY);
-        } else {
-            System.setProperty(LoggingSystem.SYSTEM_PROPERTY, PREVIOUS_LOGGING_SYSTEM);
-        }
-    }
 
     /** prod 필수 변수의 자리 값 — 신뢰 대역은 @Nested 마다, DB 접속 변수는 IntegrationTest 가 공용 컨테이너 값으로 넣는다. */
     @DynamicPropertySource

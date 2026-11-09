@@ -1,5 +1,7 @@
 package com.taskflow.shared.infrastructure.logging;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.taskflow.support.web.TestSupportController;
 import java.util.List;
 import java.util.UUID;
@@ -53,6 +55,9 @@ class DefaultLoggingIntegrationTest extends LogSafetyScenario {
         List<String> secrets = driveSensitiveFlows(UUID.randomUUID().toString().substring(0, 8));
 
         String logged = output.getAll().substring(start);
+        // P8-FIX-B2 ⑧(T05 리뷰 R5): 전제 — 흐름 동안 기본 형식의 로그가 실제로 잡혔다(비었으면 "민감 값 없음"이 공허하게 통과한다).
+        assertThat(logged.lines().filter(line -> line.contains(" INFO ") || line.contains(" WARN ")))
+                .as("전제 — 흐름 동안 기본 형식의 로그 줄이 있다(출력 캡처가 동작한다)").isNotEmpty();
         SoftAssertions softly = new SoftAssertions();
         for (String secret : secrets) {
             softly.assertThat(logged).as("기본 로그에 민감 값").doesNotContain(secret);

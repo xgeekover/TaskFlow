@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -38,12 +39,16 @@ import tools.jackson.databind.json.JsonMapper;
 @ExtendWith(OutputCaptureExtension.class)
 class ProductionLoggingIntegrationTest extends LogSafetyScenario {
 
-    static {
-        // 클래스 초기화 = 테스트 인스턴스를 만들 때 — SpringExtension 이 이 클래스의 컨텍스트를 띄우기 전이다.
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /**
+     * 컨텍스트가 뜨기 전에 "구성됨" 표시를 지운다(P8-FIX-B2 ⑦ — 정적 초기화 대신, T05 리뷰 R4). 클래스의 {@code @BeforeAll} 은 테스트
+     * 인스턴스(PER_METHOD 수명)를 만들기 전이고, SpringExtension 은 인스턴스를 준비할 때 컨텍스트를 띄우므로 순서가 보장된다.
+     */
+    @BeforeAll
+    static void forgetTheLoggingInitialization() {
         BootLogging.forgetInitialization();
     }
-
-    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @DynamicPropertySource
     static void production(DynamicPropertyRegistry registry) {
