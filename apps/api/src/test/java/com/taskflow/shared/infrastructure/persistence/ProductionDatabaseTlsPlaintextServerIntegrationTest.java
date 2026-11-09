@@ -24,6 +24,15 @@ import org.testcontainers.mariadb.MariaDBContainer;
  * P8-T04 AC2 — TLS 를 끈 서버(mariadb:12.3 {@code --skip-ssl}, 이 클래스만 쓰는 컨테이너)에는 운영 프로필이 연결하지 않는다(fail closed —
  * 평문으로 내려가지 않는다). mariadb 12.3 은 옵션이 없으면 자체 서명 인증서로 TLS 를 켜므로(공용 싱글턴·compose DB 도 그렇다) 평문 서버는
  * 따로 띄운다. 대조: 같은 서버·같은 운영 URL 에서 sslMode 만 disable 이면 연결된다 → 거부의 원인은 TLS 요구뿐이다.
+ *
+ * <p><b>testing-strategy 예외(P8-FIX-B2 ③)</b>:
+ * <ul>
+ *   <li><b>E-1</b> — {@code IntegrationTest} 를 상속하지 않고 공용 싱글턴({@code MariaDbTestContainer})을 쓰지 않는다. TLS 를 끈 서버가
+ *       필요한데 공용 싱글턴은 TLS 를 켠 채 모든 테스트가 쓴다. 이 컨테이너는 이 클래스 안에서 시작·정지하고 캐시된 Spring 컨텍스트가
+ *       가리키지 않으므로 E-1 의 이유가 생기지 않는다.</li>
+ *   <li><b>E-7</b> — prod 프로필 컨텍스트를 테스트에서 직접 만들고({@link ProductionDatabaseTlsSupport#startProductionProfile}) 닫는다.
+ *       검사 대상이 운영 프로필의 기동 실패(fail closed)와 대조 기동이라 공용 컨텍스트로는 볼 수 없고, 컨텍스트 캐시에 들어가지 않는다.</li>
+ * </ul>
  */
 @Tag("P8-T04")
 class ProductionDatabaseTlsPlaintextServerIntegrationTest {

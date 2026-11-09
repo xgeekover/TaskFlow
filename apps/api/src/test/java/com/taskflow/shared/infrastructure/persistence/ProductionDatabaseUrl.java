@@ -2,7 +2,6 @@ package com.taskflow.shared.infrastructure.persistence;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,24 +66,6 @@ final class ProductionDatabaseUrl {
         }
         options.put(name, value);
         return url.substring(0, url.indexOf('?') + 1) + join(options);
-    }
-
-    /** URL 에서 옵션들을 뺀다(없으면 예외). */
-    static String withoutOptions(String url, String... names) {
-        Map<String, String> options = options(url);
-        for (String name : names) {
-            if (options.remove(name) == null) {
-                throw new IllegalStateException("URL 에 " + name + " 옵션이 없다: " + url);
-            }
-        }
-        return url.substring(0, url.indexOf('?') + 1) + join(options);
-    }
-
-    /** URL 의 호스트만 바꾼다(포트·데이터베이스·옵션 그대로). */
-    static String withHost(String url, String host) {
-        List<String> parts = Arrays.asList(url.split("/", 4)); // jdbc:mariadb: | "" | host:port | db?options
-        int colon = parts.get(2).lastIndexOf(':');
-        return parts.get(0) + "//" + host + parts.get(2).substring(colon) + "/" + parts.get(3);
     }
 
     private static String join(Map<String, String> options) {

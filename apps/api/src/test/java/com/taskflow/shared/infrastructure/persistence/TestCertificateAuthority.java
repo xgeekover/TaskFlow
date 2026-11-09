@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyStore;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -25,7 +26,9 @@ final class TestCertificateAuthority {
 
     private static final String CA_ALIAS = "ca";
     private static final String SERVER_ALIAS = "server";
-    private static final long KEYTOOL_TIMEOUT_SECONDS = 60;
+    private static final Duration KEYTOOL_TIMEOUT = Duration.ofSeconds(60);
+    /** 강제 종료(SIGKILL) 뒤 회수를 기다리는 한도. */
+    private static final Duration KILL_GRACE = Duration.ofSeconds(10);
 
     private final Path directory;
     private final String name;
@@ -138,18 +141,75 @@ final class TestCertificateAuthority {
         command.add(Path.of(System.getProperty("java.home"), "bin", "keytool").toString());
         command.addAll(List.of(arguments));
         command.add("-noprompt");
+        int exitCode = runBounded(command, directory.resolve(name + "-keytool.log"), KEYTOOL_TIMEOUT);
+        if (exitCode != 0) {
+            throw new IllegalStateException("keytool " + arguments[0] + " 실패(exit " + exitCode + "): "
+                    + readOutput(directory.resolve(name + "-keytool.log")));
+        }
+    }
+
+    /**
+     * 자식 프로세스를 {@code timeout} 안에 끝낸다(P8-FIX-B2 ①) — stdin 은 시작 직후 닫고(프롬프트가 있어도 EOF 를 받아 멈추지 않는다),
+     * stdout·stderr 는 파이프 대신 {@code output} 파일로 보낸다(파이프를 끝까지 읽느라 시간 제한 전에 막히지 않게). 시간을 넘기면
+     * {@code destroyForcibly} 로 죽이고 회수까지 기다린 뒤 {@link TimedOut} 을 던진다 — 떠도는 자식 프로세스를 남기지 않는다.
+     *
+     * @return 자식의 종료 코드
+     */
+    static int runBounded(List<String> command, Path output, Duration timeout) {
+        Process process;
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!process.waitFor(KEYTOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                process.destroyForcibly();
-                throw new IllegalStateException("keytool " + arguments[0] + " 실패: " + output);
-            }
+            process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile()).start();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
+        try {
+            process.getOutputStream().close();
+            if (process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                return process.exitValue();
+            }
+            killAndReap(process);
+            throw new TimedOut(command.get(0), timeout, process.pid(), readOutput(output));
+        } catch (IOException e) {
+            killAndReap(process);
+            throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
+            killAndReap(process);
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static void killAndReap(Process process) {
+        process.destroyForcibly();
+        try {
+            if (!process.waitFor(KILL_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("강제 종료한 자식 프로세스가 끝나지 않았다: pid " + process.pid());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String readOutput(Path output) {
+        try {
+            return Files.exists(output) ? Files.readString(output, StandardCharsets.UTF_8) : "";
+        } catch (IOException e) {
+            return "(출력을 읽지 못했다: " + e.getMessage() + ")";
+        }
+    }
+
+    /** 시간 제한을 넘겨 강제 종료한 자식 — {@link #pid()} 는 죽인 프로세스(테스트가 살아 있지 않음을 확인한다). */
+    static final class TimedOut extends IllegalStateException {
+
+        private final long pid;
+
+        TimedOut(String program, Duration timeout, long pid, String output) {
+            super(program + " 이(가) " + timeout.toMillis() + " ms 안에 끝나지 않아 강제 종료했다(pid " + pid + "): " + output);
+            this.pid = pid;
+        }
+
+        long pid() {
+            return pid;
         }
     }
 }

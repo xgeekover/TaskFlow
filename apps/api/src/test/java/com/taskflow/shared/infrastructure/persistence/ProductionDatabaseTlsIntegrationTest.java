@@ -39,6 +39,16 @@ import org.testcontainers.mariadb.MariaDBContainer;
  *       verify-full 만 한다(verify-ca 대조는 연결된다).</li>
  * </ul>
  * 평문 서버 거부는 {@link ProductionDatabaseTlsPlaintextServerIntegrationTest}.
+ *
+ * <p><b>testing-strategy 예외(P8-FIX-B2 ③)</b>:
+ * <ul>
+ *   <li><b>E-1</b> — {@code IntegrationTest} 를 상속하지 않고 공용 싱글턴({@code MariaDbTestContainer})을 쓰지 않는다. 서버 인증서·키를
+ *       테스트 시점에 만들어 넣은 TLS 서버가 필요하고(AC1 — 공용 싱글턴은 자체 서명 인증서뿐이고 바꾸면 다른 모든 테스트에 번진다), 이
+ *       컨테이너는 이 클래스 안에서 시작·정지한다. 캐시된 Spring 컨텍스트가 이 컨테이너를 가리키지 않으므로 E-1 의 이유(죽은 컨테이너를
+ *       가리키는 캐시 컨텍스트)가 생기지 않는다.</li>
+ *   <li><b>E-7</b> — 공용 컨텍스트 대신 prod 프로필 컨텍스트를 테스트마다 직접 만들고({@link ProductionDatabaseTlsSupport#startProductionProfile})
+ *       곧바로 닫는다. 검사 대상이 운영 프로필의 기동 자체(성공과 fail-closed 실패)라서 공유할 수 없고, 컨텍스트 캐시에 들어가지 않는다.</li>
+ * </ul>
  */
 @Tag("P8-T04")
 class ProductionDatabaseTlsIntegrationTest {
