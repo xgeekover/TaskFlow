@@ -29,7 +29,7 @@
 |---|---|---|---|
 | Docker Engine + Compose v2 | Engine 25 이상(헬스 체크 `start_interval`) | Docker Desktop 29.5.2(linux/arm64) · Compose v5.1.3 | 이미지 빌드·풀스택 실행 — 운영에 필요한 것은 이것뿐 |
 | JDK | 17 이상(Gradle 실행용 — Java 21 은 toolchain 이 내려받는다) | OpenJDK 17.0.19 | 개발·테스트만. 이미지 빌드는 컨테이너 안 JDK 21 을 쓴다 |
-| Node.js / npm | Node 22.22 이상(`apps/web/package.json` `engines`) | 24.16.0 / 11.17.0 | 개발·테스트만. 이미지 빌드는 컨테이너 안 Node 24 를 쓴다 |
+| Node.js / npm | `apps/web/package.json` `engines` 그대로 `"node": "^22.22.0 \|\| ^24.0.0 \|\| >=26.0.0"` — 22.22 이상의 22.x, 24.x, 26 이상(23·25 는 범위 밖) | 24.16.0 / 11.17.0 | 개발·테스트만. 이미지 빌드는 컨테이너 안 Node 24 를 쓴다 |
 | Git | — | 2.54.0 | 소스 받기 |
 
 - 이미지 기반은 태그 + 다이제스트로 고정돼 있다(`eclipse-temurin:21.0.13_9-*-resolute`, `node:24.22.2-trixie-slim`, `nginx:1.30.6-alpine3.24-slim` — 각 Dockerfile 머리 주석). 둘 다 OCI index(amd64·arm64)지만 **amd64 이미지는 빌드·실행해 보지 않았다(미검증)**.
@@ -108,7 +108,7 @@ docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB
 | `TASKFLOW_MAIL_HOST` · `TASKFLOW_MAIL_PORT` · `TASKFLOW_MAIL_FROM` | 실제 SMTP(예: 587)·SPF/DKIM 이 설정된 도메인 주소 | `mailpit` · `1025` · `no-reply@taskflow.local` |
 | `TASKFLOW_APP_BASE_URL` | 사용자가 접속하는 `https://…` 주소(재설정 메일 링크) | `http://localhost:8088` |
 | `TASKFLOW_STORAGE_DIR` | 영속·백업되는 첨부 볼륨 경로 | `/var/lib/taskflow/attachments` |
-| `TASKFLOW_TRUSTED_PROXIES` | 바로 앞 nginx 의 주소 `/32`(또는 고정 서브넷) — operations §6 | `172.30.0.10/32` |
+| `TASKFLOW_TRUSTED_PROXIES` | 바로 앞 nginx 의 주소 `/32` 를 권한다 — operations §6. env 예시 파일의 값 `172.30.0.0/24` 는 **더 넓은 쪽**(서브넷 전체 — 게이트웨이 `.1` 도 신뢰)이다 | `172.30.0.10/32` |
 
 - 그 밖의 선택 변수(`TASKFLOW_SESSION_TIMEOUT` 기본 60m, `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` 기본 20MB, 레이트 리밋 `TASKFLOW_RATELIMIT_<키>_LIMIT`,
   `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED`)는 operations.md 의 해당 절.
@@ -130,13 +130,22 @@ docker build -f apps/web/Dockerfile -t taskflow-web:<태그> .
 
 ## 6. 내리기 · 지우기
 
+**내리기** — 컨테이너·네트워크만 지운다. 볼륨(DB·첨부)은 남아 다음 `up` 이 같은 데이터로 뜬다.
+
 ```bash
 docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls   # 풀스택 컨테이너만(-v: 익명 볼륨도)
 docker network rm taskflow_fullstack-edge taskflow_fullstack-db
-docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments taskflow-fullstack-db-tls taskflow-fullstack-db-ca   # ⚠ 데이터 삭제
 ```
 
-- 기록(2026-11-09 21:05:56, worktree): 세 줄 모두 exit 0. 뒤에 볼륨 목록·dangling 볼륨 목록·네트워크 목록이 시작 전 기준선과 같다(`diff` exit 0),
-  개발 컨테이너 id·`StartedAt` 같음, 8088 비어 있음.
+- 기록(2026-11-09 21:05:56, worktree): 두 줄 모두 exit 0(아래 볼륨 삭제와 이어서 실행 — 기록은 그 뒤에 함께).
 - ⚠ 풀스택을 내릴 때 **`docker compose down` 을 쓰지 않는다** — 프로필과 상관없이 개발 `mariadb`·`mailpit` 컨테이너까지 지운다.
-- 셋째 줄(볼륨 삭제)은 DB·첨부를 지운다. 다음 기동을 신규 설치로 만들 때만 쓰고, 지우기 전에 backup-recovery.md 의 백업을 받는다.
+
+**⚠ 데이터 삭제 — 볼륨 지우기.** 아래 줄은 풀스택의 DB·첨부·TLS 볼륨을 **지운다**(되돌릴 수 없다). 다음 기동을 신규 설치로 만들 때만 쓰고,
+지우기 전에 [`backup-recovery.md`](backup-recovery.md) §2 의 백업을 받는다. 위의 "내리기" 를 먼저 해야 지워진다(쓰는 컨테이너가 있으면 거부).
+
+```bash
+docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments taskflow-fullstack-db-tls taskflow-fullstack-db-ca
+```
+
+- 기록(2026-11-09 21:05:56, worktree): exit 0. 내리기 두 줄 + 이 줄 뒤에 볼륨 목록·dangling 볼륨 목록·네트워크 목록이 시작 전 기준선과 같다(`diff` exit 0),
+  개발 컨테이너 id·`StartedAt` 같음, 8088 비어 있음. (cycle 2 리허설의 정리 기록은 backup-recovery §6.)

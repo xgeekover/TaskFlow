@@ -69,9 +69,10 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   CA `subject=CN = TaskFlow fullstack local-only DB CA 20261109T114314Z`, `notAfter=Feb 11 11:43:14 2029 GMT`.
   (셋째 줄은 이 카드에서 `--tmpfs` 를 이미지 이름 **뒤에** 잘못 둔 채 실행됐다 — 출력은 같고, 그때 생긴 익명 볼륨은 `--rm` 으로 지워졌다(정리 뒤 dangling 목록 = 기준선).
   위 명령은 올바른 순서로 고친 것이고 그 형태로는 실행하지 않았다 — 미검증.)
-- 앞선 기록(D-101 Queen main): api 를 시스템 CA 묶음으로 띄우면 exit 1 `PKIX path building failed`, 호스트를 IP 로 → `SSL hostname verification failed`(P8-T15).
+- 앞선 기록(이 카드에서 다시 하지 않음): api 를 시스템 CA 묶음으로 띄우면 exit 1 `PKIX path building failed` — P8-T15 작업자 기록 + Queen main 재실행(D-101, 2026-11-09).
+  호스트를 IP 로 주면 exit 1 `SSL hostname verification failed` — **P8-T15 작업자 기록**(testing-strategy §3.4.1, 2026-11-08 — Queen 재실행은 이 음성 기동을 다시 하지 않았다).
 - **풀스택 CA**: `fullstack-db-tls` 가 기동마다 확인해 쓸 만한 인증서(서명·이름·키 쌍·30일 넘게 남음)가 있으면 재사용하고, 없으면 일회용 CA 로 새로 서명한다
-  (CA 개인 키는 남기지 않는다 — tmpfs `/tmp` 에서만). 기록: 복구 연습의 재기동은 인증서를 재사용했다(backup-recovery §3.2 ①).
+  (CA 개인 키는 남기지 않는다 — tmpfs `/tmp` 에서만). 기록: 복구 연습의 재기동은 인증서를 재사용했다(backup-recovery §3.2 ③).
   **다시 만들기**: 내린 뒤 `docker volume rm taskflow-fullstack-db-tls taskflow-fullstack-db-ca` → 다음 `up` 이 새 CA·인증서를 만든다(정리 기록 installation §6 + D-101 의 "매번 새 CA").
 - **운영 CA 교체 절차: 미검증**(이 저장소에 운영 CA·PKI 가 없다). 확인해야 할 순서(제안): ① 새 CA 를 옛 CA 뒤에 이어 붙인 파일을 `TASKFLOW_DB_SSL_CA` 로 마운트하고 api 재기동
   (env 예시가 말하는 "옛+새 이어 붙이기") → ② DB 서버 인증서를 새 CA 가 서명한 것으로 바꾸고 DB 재시작 → ③ api 가 새 인증서로 붙는지 확인 → ④ 옛 CA 를 빼고 api 재기동.
@@ -138,7 +139,8 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   SameSite=Lax · prod 는 항상 `Secure`) + CSRF 쿠키 `XSRF-TOKEN`(헤더 `X-XSRF-TOKEN` 로 되돌려 보냄).
 - 유휴 만료 `TASKFLOW_SESSION_TIMEOUT`(기본 60m). 로그아웃은 세션을 무효화한다(`LoginLogoutIntegrationTest` 가 다룬다 — 이 카드에서는 실행하지 않음).
   만료된 행을 지우는 Spring Session JDBC 의 정리 작업 주기는 **미검증**(설정하지 않아 라이브러리 기본값).
-- 모든 사용자를 강제로 로그아웃시키려면 `DELETE FROM SPRING_SESSION` — 복구 연습에서 실행(backup-recovery §3.2 ③, 0 · 0 확인 → 다음 요청 401 → 다시 로그인 정상).
+- 모든 사용자를 강제로 로그아웃시키려면 `DELETE FROM SPRING_SESSION` — 복구 연습에서 실행(backup-recovery §3.2 ⑥, 0 · 0 확인 → 다음 요청 401 → 다시 로그인 정상).
+- 세션 행은 살아 있는 로그인과 같은 값이다(쿠키는 세션 ID 에서 나온다). 그래서 백업 덤프는 두 세션 테이블의 **데이터를 넣지 않는다**(구조만 — backup-recovery §2.1).
 - 같은 이름 쿠키가 두 개 이상 오면 그 이름의 값을 모두 버린다(P8-T06 `DuplicateCookieFilter` — D-099). 중복이 생기지 않는 쿠키 심기(형제 서브도메인·같은 호스트 다른 포트)는
   남은 위험이다 — `__Host-` 접두사 채택 여부는 **D-100 사용자 결정 대기**(§10).
 
@@ -146,10 +148,14 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 
 1. **백업 먼저** — backup-recovery §2(DB 덤프 → 첨부 tar). 2. 새 소스(태그)로 이미지 빌드 — `docker compose --profile fullstack up -d --wait --build`(또는 미리 만든 태그를
 `TASKFLOW_IMAGE_TAG` 로). 3. api 가 기동할 때 Flyway 가 새 마이그레이션만 적용한다(커밋된 마이그레이션은 바꾸지 않는다 — CLAUDE.md §6). 4. 확인 — installation §3.1·§3.2, 로그의
-`Successfully applied N migrations` 또는 `No migration necessary`, 화면 로그인. 5. 실패하면 이전 이미지 태그로 되돌리고, 마이그레이션이 이미 적용됐으면 백업으로 복원한다(Flyway 되돌리기 없음).
+`Successfully applied N migrations` 또는 `No migration necessary`, 화면 로그인. 5. 실패하면 api·web 을 멈추고 이전 이미지 태그로 되돌린다. 마이그레이션이 이미
+적용됐으면 1 의 백업을 **빈 데이터베이스에** 복원한 뒤 이전 태그로 띄운다(Flyway 되돌리기 없음) — 빈 DB = 새 볼륨, 또는 `DROP DATABASE`·`CREATE DATABASE`
+(backup-recovery §3.3). ⚠ 업그레이드된 DB 위에 그대로 덮어 복원하지 않는다 — 덤프는 자기가 가진 테이블만 지우고 다시 만들므로 새 마이그레이션이 만든 테이블·열이
+남고 `flyway_schema_history` 만 옛 버전으로 돌아가 다음 기동이 어긋난다. 복원 전에 대상의 테이블 수가 0 인지 확인한다(backup-recovery §3.2 ④).
 
-- 기록: 다시 빌드한 이미지로 기존 DB(복원본)에 기동 → `Successfully validated 9 migrations` · `No migration necessary`(backup-recovery §3.2 ⑤). **새 마이그레이션이 있는 업그레이드는
-  미검증**(이 base 에는 V1~V9 뿐 — 다음 마이그레이션이 생기면 그 카드에서 백업 → 업그레이드 → 복원 되돌리기를 함께 잰다).
+- 기록: 다시 빌드한 이미지로 기존 DB(복원본)에 기동 → `Successfully validated 9 migrations` · `No migration necessary`(backup-recovery §3.2 ⑧). **새 마이그레이션이 있는 업그레이드와
+  5 의 되돌리기 전체는 미검증**(이 base 에는 V1~V9 뿐 — 다음 마이그레이션이 생기면 그 카드에서 백업 → 업그레이드 → 빈 DB 복원 되돌리기를 함께 잰다).
+  되돌리기의 부분 — 비어 있지 않은 대상을 `DROP`/`CREATE DATABASE` 로 비우고 다시 복원하는 것 — 의 실행 기록은 backup-recovery §3.3(일회용 대상).
 - MariaDB 이미지 버전을 올리면 `MARIADB_AUTO_UPGRADE=1` 이 기존 볼륨에 `mariadb-upgrade` 를 돌린다(compose 주석) — **미검증**.
 - api 는 한 번에 하나만 띄운다(아래 "단일 인스턴스"). 무중단 배포는 없다 — 업그레이드 동안 서비스가 잠깐 멈춘다(재생성 → healthy 까지 실측 약 7 s).
 
