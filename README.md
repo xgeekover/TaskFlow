@@ -106,7 +106,7 @@ docker compose --profile fullstack up -d --wait --build      # → http://localh
 docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls   # 풀스택만 내린다 (검증됨)
 ```
 
-- 검증: 신규 설치(V1~V9)·풀스택 E2E 30/30(P8-T15, Queen main `832bd2a`, 2026-11-09 — D-101), 복구 리허설(P8-T17, 2026-11-09 — 백업·복원 후 행 수·다이제스트·첨부 해시 같음).
+- 검증: 신규 설치(V1~V9)·풀스택 E2E 30/30(P8-T15, Queen main `832bd2a`, 2026-11-09 — D-101), 복구 리허설(P8-T17 — 1차 2026-11-09, 고친 명령으로 2차 2026-11-10: 백업 파일 0600·세션 데이터 제외, 복원 후 행 수·다이제스트·첨부 해시 같음).
 - ⚠ 풀스택을 내릴 때 `docker compose down` 을 쓰지 않는다 — 개발 `mariadb`·`mailpit` 컨테이너까지 지운다. ⚠ git worktree 에서는 서비스 이름을 적는다(`… up -d --wait --build fullstack-db api web`) —
   그냥 `up` 하면 개발 mariadb 컨테이너가 다시 만들어진다([`docs/development/testing-strategy.md`](docs/development/testing-strategy.md) §3.4.1).
 - 설치·운영·백업/복구: [`docs/operations/installation.md`](docs/operations/installation.md) · [`operations.md`](docs/operations/operations.md) · [`backup-recovery.md`](docs/operations/backup-recovery.md).

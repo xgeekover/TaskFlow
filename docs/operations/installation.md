@@ -91,7 +91,7 @@ docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB
   서버 `12.3.3-MariaDB-ubu2404` · `utf8mb4` · `utf8mb4_uca1400_ai_ci` · `+00:00` · `require_secure_transport=1` · `READ-COMMITTED`.
 - 비밀번호는 명령에 쓰지 않는다 — 컨테이너 안 환경 변수(`$MARIADB_USER`·`$MARIADB_PASSWORD`, 작은따옴표로 컨테이너 셸이 펼친다)를 쓴다.
   풀스택 프로필의 DB 계정 값은 `docker-compose.yml` 의 `fullstack-db` 서비스에 고정된 **로컬 검증 전용 공개 값**이다(운영 값이 아니다).
-- 기존 볼륨으로 다시 뜨면 `Schema … is up to date. No migration necessary.`(backup-recovery §4 의 복구 연습에서 기록).
+- 기존 볼륨으로 다시 뜨면 `Schema … is up to date. No migration necessary.`(backup-recovery §3.2 ⑧ 의 복구 연습에서 기록).
 
 ## 4. 환경 변수
 

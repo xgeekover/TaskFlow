@@ -5,7 +5,8 @@
 > **표기 규칙** — 명령 블록 아래에 실행 기록(종료 코드·짧은 결과)을 둔다. 기록이 없으면 **미검증** 과 이유를 적는다.
 > 아래 기록은 이 머신(macOS 27.2 arm64, **Docker Desktop** 29.5.2 / Compose v5.1.3)의 **compose 풀스택 프로필**(DB `taskflow_fullstack`)에서 실제로 실행한
 > **복구 리허설**이다(P8-T17 작업자, worktree `jf/T-20261109-203817-a9ce`, base `b874d10`). 1차 리허설(2026-11-09 20:42~21:06 KST)의 리뷰 뒤
-> 명령을 고쳤다(권한·세션 제외·stdin/stdout tar·0 테이블 확인·리허설 블록 분리). **고친 명령은 2차 리허설에서 글자 그대로 실행한다 — ⏳ 표시는 그 기록 대기(아직 미검증)**.
+> 명령을 고쳤다(권한·세션 제외·stdin/stdout tar·0 테이블 확인·리허설 블록 분리). **고친 명령은 2차 리허설(2026-11-10 06:04~06:42 KST)에서 글자 그대로 실행했다**
+> (`$BACKUP_DIR` 의 값만 리허설 경로) — 아래 기록은 2차 것이고, 단계별 출력은 증거 디렉터리 `evidence/c2/`(`step-backup`·`step-target`·`step-recovery`·`step-cleanup` `.log`)에 있다.
 > 개발 DB(`taskflow`, 볼륨 `taskflow-mariadb-data`)에는 접속하지 않았다 — §6 의 "개발 DB 무변경 증거".
 > worktree 에서 실행했으므로 `up` 은 서비스 이름을 적은 형태다(installation §3 — main 체크아웃의 운영자 형태는 이름 없이 `--profile fullstack up`).
 > 명령의 `$PWD` 는 저장소 루트, `$BACKUP_DIR` 은 백업 파일을 두는 디렉터리(리허설: 팩토리 증거 디렉터리 `runtime/reports/T-20261109-203817-a9ce/evidence/c2/backup/` —
@@ -46,10 +47,14 @@ docker compose exec -T fullstack-db sh -c 'exec mariadb-dump -u"$MARIADB_USER" -
   "$MARIADB_DATABASE"' > "$BACKUP_DIR/taskflow-db.sql"
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
+- 기록(2026-11-10 06:37:23): 네 줄 모두 **exit 0**, 덤프 1 s 미만 · 81,176 B · stderr 없음. 권한(`stat`): 디렉터리 `drwx------`(0700), 덤프 `-rw-------`(0600), 소유 = 실행한 사용자.
+  덤프 내용: `CREATE TABLE` 35 · `DROP TABLE IF EXISTS` 35 · `ENGINE=InnoDB` 35 · `INSERT INTO` 20 · `CREATE DATABASE`·`USE` 0 · `FOREIGN_KEY_CHECKS=0` 1 · `SET NAMES utf8mb4` 1.
 - 옵션 — 추측이 아니라 결과로 확인한 것:
-  - `--ignore-table-data=<DB>.<테이블>`: 그 테이블의 `CREATE TABLE` 은 쓰고 행은 쓰지 않는다(mariadb:12.3 의 `mariadb-dump --help` 에 있는 옵션 — 2026-11-09 확인). ⏳ 기록 대기.
-  - `--single-transaction`: InnoDB 일관 스냅숏으로 읽는다(덤프 중 테이블 잠금 없음 — 35 테이블 모두 InnoDB). ⏳ 기록 대기(덤프 안의 `LOCK TABLES … WRITE`·`UNLOCK TABLES` 수).
+  - `--ignore-table-data=<DB>.<테이블>`: 그 테이블의 `CREATE TABLE` 은 쓰고 행은 쓰지 않는다(mariadb:12.3 의 `mariadb-dump --help` 에 있는 옵션). 기록: 원본의 `SPRING_SESSION` 3행 ·
+    `SPRING_SESSION_ATTRIBUTES` 3행이 덤프에 없다(두 테이블의 `INSERT` 0 · `CREATE TABLE` 2) → 복원본은 두 테이블이 있고 0 · 0 행, 스키마 지문은 원본과 같다(§5).
+    이 옵션을 빼고 받은 덤프(1차 리허설)는 살아 있는 세션을 담는다 — 그런 덤프는 세션 쿠키와 같은 값으로 다룬다.
+  - `--single-transaction`: InnoDB 일관 스냅숏으로 읽는다(덤프 중 테이블 잠금 없음 — 35 테이블 모두 InnoDB). 덤프 파일 안의 `LOCK TABLES … WRITE`·`UNLOCK TABLES` 는
+    데이터를 쓴 33 테이블에 하나씩(33 · 33 — 데이터를 뺀 세션 두 테이블에는 없다)이고 **복원할 때** 쓰인다 → 복원 계정에 `LOCK TABLES` 권한이 필요하다(앱 계정의 DB 전체 권한으로 충분했다).
   - `--routines --triggers --events`: 지금은 0·0·0 이다(마이그레이션에 없음 — 스키마 지문 §5). 나중에 생겨도 조용히 빠지지 않게 넣어 둔다. 앱 계정으로 경고 없이 실행됐다.
   - `--hex-blob`: `binary(32)`(토큰 해시) 2열·`blob`(세션 속성) 1열을 16진 리터럴로 쓴다 — 바이트가 문자셋 변환을 타지 않는다.
   - `--default-character-set=utf8mb4`: 덤프가 `SET NAMES utf8mb4` 로 시작한다. 4바이트 문자(🧪 = `F09FA7AA`)가 복원 뒤 그대로였다(행 다이제스트 §5).
@@ -68,7 +73,8 @@ docker run --rm --network none --entrypoint tar -v taskflow-fullstack-attachment
 ls -ln "$BACKUP_DIR"
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
+- 기록(2026-11-10 06:37:24): tar **exit 0 · 1 s**, 10,240 B, `-rw-------`(0600). `shasum` exit 0 — `29e12ed4…`(덤프)·`e48433dc…`(tar), `SHA256SUMS` 도 0600. `ls -ln` exit 0.
+  목록(`tar -tvf`): 파일 3개(97·1,350·178 B) + 디렉터리(`./` 0750, 나머지 0700), 모두 `taskflow:taskflow`. 경로 = ID 끝 4글자(`…-ab07058eef1f` → `ef/1f/`, `…-5e45a5bc43b8` → `43/b8/`, `…-ac715e885917` → `59/17/`).
 - tar 는 컨테이너 안에서 표준 출력으로 쓰고, 파일은 **호스트 셸이 만든다** — 그래서 위의 `umask 077`(0600)과 운영자 소유를 따른다. 컨테이너가 호스트 디렉터리에 쓰지 않으므로
   호스트 디렉터리 권한·uid 10001 과 상관없다(1차 리허설의 바인드 마운트 방식은 Linux 에서 uid 10001 이 호스트 디렉터리에 못 쓸 수 있어 바꿨다).
 - api 이미지를 쓰는 이유: 첨부 파일의 소유자(10001)로 그대로 돌아(이미지 `USER 10001`) root 없이 읽고, `VOLUME` 선언이 없어 익명 볼륨이 생기지 않는다.
@@ -96,8 +102,10 @@ docker exec taskflow-restore-target sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MA
 docker exec -i taskflow-restore-target sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' < "$BACKUP_DIR/taskflow-db.sql"
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
-- 대기 줄은 60번(약 60 s)에서 멈춘다 — `--rm` 대상이 기동 중 끝나면(`docker exec` 이 계속 실패) 끝없이 돌지 않는다. 메시지가 나오면 다음 줄로 넘어가지 않는다.
+- 기록(2026-11-10 06:39:03~06:39:07): `run` exit 0 → 대기 줄 3번 만에 healthy(약 4 s) → 0 확인 `0`(exit 0) → 복원 **exit 0 · 1 s 미만**.
+  대상의 마운트 = `conf.d` 바인드 하나(리허설은 worktree 의 같은 파일) + tmpfs `/var/lib/mysql`, 네트워크 `none` — 익명 볼륨 없음.
+- 대기 줄은 60번(약 60 s)에서 멈춘다 — `--rm` 대상이 기동 중 끝나면(`docker exec` 이 계속 실패) 끝없이 돌지 않는다. 기록(음성): 대상이 없을 때 이 두 줄을 그대로 돌리면
+  60번 뒤 메시지를 내고 멈췄다(61 s). 반복문은 멈출 뿐 다음 줄을 막지 않는다 — 메시지가 나오면 이어지는 줄을 실행하지 않는다.
 - 대상은 서버째 다른 컨테이너·네트워크 없음(`--network none`)·DB 이름도 다르다(`taskflow_restore`) — 개발 서버·풀스택 서버와 섞일 수 없다. 데이터는 tmpfs 라 남지 않는다.
 - 첨부는 같은 방식으로 tmpfs 에 풀어 확인한다(tar 는 표준 입력으로):
 
@@ -108,7 +116,8 @@ docker run --rm -i --network none --tmpfs /restore:rw,mode=1777,size=64m --entry
 docker stop taskflow-restore-target                                   # --rm 이라 컨테이너도 지워진다(tmpfs 라 데이터도 남지 않는다)
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
+- 기록(2026-11-10 06:39:09): 풀기·목록·해시 **exit 0 · 1 s** — 원본 볼륨의 목록·권한·소유·sha256 과 같다(`diff` exit 0, §5). `stop` exit 0 → `taskflow-restore-target` 컨테이너 0개.
+  (리허설은 `stop` 전에 §3.3 을 이 대상에서 실행했다.)
 - tmpfs 루트에 바로 풀면(`tar -C /restore`) **exit 2**(`Cannot change mode to rwxr-x---` — 비루트가 root 소유 tmpfs 루트의 권한을 못 바꿈, 1차 리허설) → 하위 디렉터리에 푼다.
 
 ### 3.2 서비스 복구 — 데이터를 잃은 풀스택에 복원하고 api 다시 기동
@@ -134,7 +143,11 @@ docker compose --profile fullstack run --rm -T --no-deps --entrypoint tar api -C
 docker compose --profile fullstack up -d --wait fullstack-db api web
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
+- 기록(2026-11-10 06:39:43~06:39:55 — 리허설 순서 ① → 아래 리허설 블록 → ③ … ⑧ → §4): ① **exit 0** · 1 s 미만(api·web `exited`, fullstack-db `running`).
+  ③ exit 0 · 3 s(새 DB 볼륨, TLS 인증서 재사용 — CA `…20261109T210411Z` 그대로). ④ `0`(exit 0). ⑤ **exit 0 · 1 s**. ⑥ exit 0 — 뒤에 `SPRING_SESSION` 0 · `SPRING_SESSION_ATTRIBUTES` 0.
+  ⑦ **exit 0 · 1 s** — compose 가 첨부 볼륨을 만들고(라벨 `com.docker.compose.volume` 있음) 이미지의 `/var/lib/taskflow/attachments`(10001, 0750)를 물려받는다. 복원 뒤
+  목록·권한(`drwxr-x---`·`drwx------`·`-rw-------`)·소유 `10001:10001`·sha256 = 원본(`diff` exit 0), 남은 `taskflow-api-run-*` 컨테이너 0. ⑧ exit 0 · 6 s — api 로그
+  `Successfully validated 9 migrations` · `Current version of schema \`taskflow_fullstack\`: 9` · `Schema … is up to date. No migration necessary.` · `Started TaskflowApplication in 2.391 seconds`.
 - ② **보존**: DB 볼륨이 남아 있지만 손상됐다면 그것을 지워 "빈 대상"을 만들지 말고, 먼저 복사(호스트 디스크 스냅숏·볼륨 복사)해 두거나 그 볼륨은 그대로 둔 채 §3.3 으로
   빈 데이터베이스를 만든다. 첨부 볼륨도 같다 — ⑦ 은 같은 이름 파일을 덮어쓰고 tar 에 없는 파일은 남긴다. 손상본은 §4 확인이 끝난 뒤에만 지운다.
   **보존 단계는 미검증**(리허설은 손실을 볼륨 삭제로 만들어 보존할 손상본이 없었다 — 볼륨 복사 방법·시간은 운영 환경에서 잴 것).
@@ -149,7 +162,7 @@ docker compose --profile fullstack rm --stop --force -v web api fullstack-db ful
 docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기. TLS 볼륨은 남겨 인증서를 재사용했다.
+- 기록(2026-11-10 06:39:44): `rm` **exit 0** · 1 s(컨테이너 4개 제거), `volume rm` **exit 0**(두 이름 출력). TLS 볼륨은 남겨 인증서를 재사용했다.
 
 ### 3.3 비어 있지 않은 대상 비우기 — `DROP DATABASE` · `CREATE DATABASE`
 
@@ -160,7 +173,8 @@ docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments
 docker exec taskflow-restore-target sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "DROP DATABASE $MARIADB_DATABASE; CREATE DATABASE $MARIADB_DATABASE"'
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
+- 기록(2026-11-10 06:39:08, 일회용 대상 — §3.1 복원 뒤 0 확인이 `35` 인 상태): **exit 0** → 0 확인 `0` → §3.1 의 복원 줄 다시 exit 0 → 다이제스트 = 원본(`diff` exit 0),
+  DB 콜레이션 `utf8mb4_uca1400_ai_ci`(다시 만든 DB 는 서버 기본 — `taskflow.cnf`). 앱 계정(MariaDB 이미지가 그 DB 에 준 권한)으로 됐다.
 - 풀스택·운영 DB 에서는 `docker exec taskflow-restore-target` 대신 `docker compose exec -T fullstack-db`(또는 운영 DB 의 클라이언트) — **그 형태는 미검증**(일회용 대상에서만 실행).
 
 ## 4. 복원 확인 (앱 기동 뒤)
@@ -169,8 +183,10 @@ docker exec taskflow-restore-target sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MA
 python3 -I verify_restore.py http://localhost:8088 "$SEED_RESULT"   # 시드 계정으로 nginx 경유 로그인 → Task·댓글·첨부 다운로드 sha256
 ```
 
-- 기록: ⏳ 2차 리허설 기록 대기.
-- `$SEED_RESULT` 는 시드 스크립트가 만든 **0600 임시 파일**(리허설용 일회 계정의 비밀번호가 들어 있다)이다 — 증거 디렉터리에 두지 않고, 리허설이 끝나면 지운다.
+- 기록(2026-11-10 06:39:56, **exit 0** · 1 s — 출력 `evidence/c2/step-recovery.log`): `me_before_login_401` true(세션을 비운 결과) → 시드 소유자 로그인 → `me_after_login` true,
+  Task 제목 `백업 대상 정리 — 한글·이모지 🧪`, 사용자 정의 필드 값 4, 댓글 스레드 1, 첨부 다운로드 3개 모두 `OK`(97·1,350·178 B — sha256 = 업로드한 바이트).
+- `$SEED_RESULT` 는 시드 스크립트가 만든 **0600 임시 파일**(리허설용 일회 계정의 비밀번호가 들어 있다)이다 — 증거 디렉터리에 두지 않고, 리허설이 끝나면 지운다
+  (2차 리허설: 정리 뒤 `rm -f` exit 0. 1차 리허설이 증거 디렉터리에 남긴 같은 파일도 함께 지웠다).
 - 시드·확인 스크립트(`seed.py`·`verify_restore.py`·`db_digest.py`)는 **저장소 밖**(팩토리 증거 디렉터리 `runtime/reports/T-20261109-203817-a9ce/scripts/`)에 있다.
   저장소에 운영 도구로 넣을지는 후속 결정이다(이 카드는 문서만 바꾼다). 운영자는 같은 확인을 화면(로그인 → Task → 첨부 내려받기)으로 할 수 있다.
 
@@ -179,13 +195,46 @@ python3 -I verify_restore.py http://localhost:8088 "$SEED_RESULT"   # 시드 계
 **DB** — 테이블마다 `COUNT(*)` + 행 다이제스트(모든 열을 `|` 로 이은 SHA-256 — 숫자·시간·UUID 는 `CAST(… AS CHAR)`(소수·마이크로초 그대로),
 문자열·바이너리는 `HEX()`, NULL 은 `~` — 의 앞 96비트를 32비트씩 `BIT_XOR`, 행 순서 무관 — testing-strategy §3.4.1 과 같은 방법)
 + 스키마 지문(`information_schema` 의 열 정의·문자셋·콜레이션·NULL·기본값, 인덱스, 제약, FK 규칙, 테이블 엔진·콜레이션, CHECK 의 SHA-256).
-SELECT 만, 컨테이너 안 계정으로.
+SELECT 만, 컨테이너 안 계정으로. 세션 두 테이블은 덤프에서 데이터를 뺐으므로(§2.1) 따로 본다 — 원본은 행이 있고 복원본은 0 이어야 한다.
 
-⏳ 2차 리허설 기록 대기.
+| 비교(2차 리허설, 2026-11-10) | 결과 |
+|---|---|
+| 원본 `taskflow_fullstack` ↔ 일회용 대상 `taskflow_restore`(§3.1) | **35 테이블 — 세션 두 테이블 밖 33 테이블의 수·다이제스트 같음, 스키마 지문 `eff184f7e394…` 같음**(`diff` exit 0). 세션: 원본 3 · 3 → 대상 0 · 0. 원본 86행 = 대상 80행 + 세션 6행. 루틴·트리거·이벤트 0·0·0, DB 콜레이션 `utf8mb4_uca1400_ai_ci` |
+| 0 테이블 확인(§3.1·§3.2 ④·§3.3) | 빈 대상 `0` · 복원한 대상 `35`(비어 있지 않음을 잡는다) · `DROP`/`CREATE` 뒤 `0` · 복구 ③ 뒤 `0` |
+| 음성 대조 — 일회용 대상에서 `tasks` 한 행의 제목을 바꾼 뒤 | `tasks 3 …` 줄만 달라짐(`diff` exit 1) — 비교가 변경을 잡는다 |
+| `DROP`/`CREATE DATABASE` 뒤 다시 복원(§3.3) | 같음(`diff` exit 0), 세션 0 · 0 |
+| 원본 ↔ 복구한 풀스택 `taskflow_fullstack`(§3.2 ⑤ 직후) | 같음(`diff` exit 0), 세션 0 · 0 |
+| 콜레이션 표본(1차 리허설에서 조회 — 2차는 스키마 지문이 같음) | `users.email`·`password_hash`·`locale`·`time_zone` = `utf8mb4_nopad_bin`, `display_name` = `utf8mb4_uca1400_ai_ci`(D-035·D-041 그대로) |
+
+행이 있던 테이블(원본 = 복원, 2차): `users` 2 · `workspaces` 3(개인 2 + 팀 1) · `workspace_members` 4 · `projects` 3 · `project_members` 4 · `project_settings` 3 ·
+`workflow_statuses` 12 · `custom_field_definitions` 4 · `custom_field_options` 3 · `tasks` 3 · `task_field_{text,number,date,option}_values` 각 3 ·
+`task_activities` 6 · `task_comments` 2 · `attachments` 3 · `notifications` 4 · `audit_logs` 3 · `flyway_schema_history` 9 = 80행. 원본에만: `SPRING_SESSION` 3 · `SPRING_SESSION_ATTRIBUTES` 3.
+나머지 13 테이블은 0행(마일스톤·의존성·팀·참여자·불리언/일시/다중 선택/사용자 필드 값·워크플로 전이·뷰·재설정 토큰).
+
+**첨부** — `find -printf "%M %U:%G %p"`(권한·소유·경로) + `sha256sum`(파일마다):
+
+| 비교 | 결과 |
+|---|---|
+| 원본 볼륨 ↔ 일회용 tmpfs 에 푼 것(§3.1 — 표준 입력) | 디렉터리·파일 목록·권한·소유·sha256 모두 같음(`diff` exit 0) |
+| 원본 볼륨 ↔ 복구한 볼륨(§3.2 ⑦ — 표준 입력) | 같음(`diff` exit 0) — 소유 `10001:10001`, 디렉터리 0750/0700, 파일 0600 |
+| 업로드한 바이트(시드가 계산) ↔ 볼륨의 파일 ↔ 복구 뒤 API 다운로드 | 3개 모두 같음: `a0ccb9ae…`(97 B PNG) · `4d06a27c…`(1,350 B 텍스트) · `f6aebc5a…`(178 B PNG, 댓글 첨부) |
+
+**시드**(복원할 데이터): 공개 API(nginx `http://localhost:8088`)로 만들었다 — 가입 2(소유자·구성원, 운영 한도 register-ip 10/시간 안), 팀 워크스페이스 1 + 구성원,
+프로젝트 1 + 구성원, 사용자 정의 필드 4(TEXT·NUMBER·DATE·SINGLE_SELECT 옵션 3), Task 3(한글·이모지·따옴표·백슬래시·`0.000000001` 같은 소수 포함),
+댓글 2(답글 1), 첨부 3(Task 2·댓글 1), 소유자 재로그인 1. 기록 2026-11-10 06:04:40 exit 0 · 1 s(계정 비밀번호는 0600 임시 파일에만 — §4). E2E 레이트 리밋 완화 파일(`compose.e2e.yml`)은 쓰지 않았다.
 
 ## 6. 개발 DB·개발 스택 무변경 증거
 
-⏳ 2차 리허설 기록 대기.
+- 개발 DB 에는 어떤 쿼리도 보내지 않았다(SELECT 포함). 풀스택 프로필은 서버·볼륨째 분리된 `fullstack-db` 를 쓴다.
+- 개발 `taskflow-mariadb-1` `069f396b217a…` · `taskflow-mailpit-1` `2b7ed43328fc…` — id·`StartedAt`(2026-10-31T10:06:31Z)·`healthy`·설정 해시 라벨(`b068eb4e…`·`cfc8fa7f…`
+  = main 기준 렌더링)이 기준선(2026-11-09 23:11:04)·풀스택 기동 뒤(06:04)·복구 뒤(06:39:56)·정리 뒤(06:42:29) 모두 같다. 볼륨 `taskflow-mariadb-data`(생성 2026-10-24) 그대로.
+- 정리(installation §6 의 내리기 두 줄 + 볼륨 삭제 줄 — 모두 exit 0) 뒤:
+  - `docker volume ls -q -f dangling=true` = 기준선 = 기동 직후 스냅숏(`diff` exit 0 둘) — 리허설이 남긴 익명 볼륨 0. 기존 dangling 볼륨(D-101 의 `b0fba58c…`·`b7e52614…`·`210b984f…`·`750b2222…` 포함)은 건드리지 않았다.
+  - `docker network ls` = 기준선(`diff` exit 0).
+  - `docker volume ls -q` = 기동 직후 스냅숏에서 `taskflow-fullstack-*` 넷을 뺀 것(`diff` exit 0). 23:11 기준선과는 한 줄 다르다(`diff` exit 1): 기준선에 있던 볼륨
+    `aadb5418…` 이 06:04 스냅숏(이 리허설이 아무것도 만들기 전)에 이미 없었다 — 다른 세션의 볼륨이고 이 리허설은 건드리지 않았다(그 사이 다른 세션의 Testcontainers 가 돌았다).
+  - 컨테이너 이름·id = 기동 직후 스냅숏에서 풀스택 넷을 뺀 것(`diff` exit 0). `taskflow-restore-target`·`taskflow-api-run-*` 0개, 8088 듣는 프로세스 0.
+- 남은 것: 이미지 `taskflow-api:local`·`taskflow-web:local` 이 `--build` 로 새 id 가 됐다(api `5f9a03fcd784`·web `997b138ce34e` — installation §3). 백업 파일은 팩토리 증거 디렉터리에만(저장소 밖, 0700/0600).
 
 ## 7. 검증하지 않은 것 · 결정 대기
 
