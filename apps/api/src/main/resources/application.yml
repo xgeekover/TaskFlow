@@ -89,6 +89,12 @@ server:
     # multipart 파트 헤더 상한 — Boot 4.1.2 기본 512B 는 3바이트 한글 파일명 약 140자부터 413 으로 거부했다(P6-T01 실측).
     # 계약은 파일명을 255자까지 받고 넘으면 잘라야 하므로 4KB 로 올린다(Queen 승인 — D-076).
     max-part-header-size: 4KB
+    # 컨테이너가 파라미터로 읽는 폼 본문(application/x-www-form-urlencoded)과 multipart 의 파일 아닌 파트의 상한(P8-T21 ⑥ — FIX-B3 리뷰 R6).
+    # 계약의 요청 본문은 JSON·multipart(파일 파트 하나 — SPA 도 file 하나만)뿐이라 폼 파라미터를 받는 오퍼레이션이 없다. Tomcat 기본 2MB 는
+    # 로그인한 사용자의 폼 POST 를 요청 스레드에서 끝까지 읽어 해석했다(경로 변수 바인더의 @InitBinder 가 파라미터를 읽는다 — 1.5 MiB 본문
+    # 하나에 16.9 MB 할당 뒤 415, 실측). 8KB = 요청 머리 상한(Boot 기본 8KB)이 쿼리 문자열에 주는 것과 같은 예산. 넘으면 Tomcat 이 본문을
+    # 읽지 않고 버리고(max-swallow-size 2MB 안) 400 MALFORMED_REQUEST 다(2MB 초과와 같은 처리 — D-086).
+    max-http-form-post-size: 8KB
   servlet:
     session:
       timeout: ${TASKFLOW_SESSION_TIMEOUT:60m}
