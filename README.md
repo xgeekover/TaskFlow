@@ -96,6 +96,22 @@ cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값�
 
 API 타입은 `contracts/openapi.yaml` 에서 생성한다(`gen:api` 가 위 명령 전에 자동 실행 — D-028). 생성물(`src/api/generated/`)은 커밋하지 않는다.
 
+### 5. compose 풀스택 — 컨테이너 이미지로 web(nginx) · api(prod 프로필) · 전용 DB — 검증됨
+
+로컬 빌드 없이 P8-T14 이미지로 운영과 같은 조건(DB 연결 TLS verify-full, 신뢰 프록시, 운영 레이트 리밋, `Secure` 쿠키)을 띄운다. 개발 DB 와 서버·볼륨째
+분리된 전용 DB(`taskflow_fullstack`)를 쓴다. 저장소 루트(main 체크아웃)에서:
+
+```bash
+docker compose --profile fullstack up -d --wait --build      # → http://localhost:8088 (검증됨)
+docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls   # 풀스택만 내린다 (검증됨)
+```
+
+- 검증: 신규 설치(V1~V9)·풀스택 E2E 30/30(P8-T15, Queen main `832bd2a`, 2026-11-09 — D-101), 복구 리허설(P8-T17, 2026-11-09 — 백업·복원 후 행 수·다이제스트·첨부 해시 같음).
+- ⚠ 풀스택을 내릴 때 `docker compose down` 을 쓰지 않는다 — 개발 `mariadb`·`mailpit` 컨테이너까지 지운다. ⚠ git worktree 에서는 서비스 이름을 적는다(`… up -d --wait --build fullstack-db api web`) —
+  그냥 `up` 하면 개발 mariadb 컨테이너가 다시 만들어진다([`docs/development/testing-strategy.md`](docs/development/testing-strategy.md) §3.4.1).
+- 설치·운영·백업/복구: [`docs/operations/installation.md`](docs/operations/installation.md) · [`operations.md`](docs/operations/operations.md) · [`backup-recovery.md`](docs/operations/backup-recovery.md).
+  운영 서버(Linux)·HTTPS 앞단·실제 SMTP·운영 CA 교체는 아직 미검증이다(각 문서의 미검증 표).
+
 ## 포트 (D-003)
 
 | 서비스 | 포트 | 비고 |
@@ -105,7 +121,7 @@ API 타입은 `contracts/openapi.yaml` 에서 생성한다(`gen:api` 가 위 명
 | MariaDB | 3306 | `127.0.0.1` 에만 연다. `TASKFLOW_DB_PORT` 로 변경 |
 | Mailpit SMTP / 웹 UI | 1025 / 8025 | `127.0.0.1` 에만 연다. SMTP 는 `TASKFLOW_MAIL_PORT` 로 변경 |
 | E2E 전용 API / Vite | 8091 / 5174 | `npm run e2e` 가 띄우고 내린다. DB `taskflow_e2e`(D-058) |
-| Web (compose 풀스택, nginx) | 8088 | Phase 8 |
+| Web (compose 풀스택, nginx) | 8088 | `127.0.0.1` 에만 연다. 프로필 `fullstack`(P8-T15) — api 포트는 호스트에 게시하지 않는다 |
 
 ## 디렉터리 구조
 
@@ -118,16 +134,20 @@ TaskFlow/
 │   └── openapi.yaml         # API 계약 (정본)
 ├── database/seed/           # 시드 데이터
 ├── deploy/
-│   └── docker/mariadb/conf.d/   # compose MariaDB 설정 (문자셋·콜레이션·시간대)
+│   ├── docker/mariadb/conf.d/   # compose MariaDB 설정 (문자셋·콜레이션·시간대)
+│   ├── docker/web/              # web 이미지의 nginx 설정
+│   ├── docker/fullstack/        # 풀스택 프로필 — DB TLS 준비 스크립트·E2E 실행 설정
+│   └── env/taskflow.env.example # 환경 변수 예시 (D-036)
 ├── docs/
 │   ├── requirements/        # 요구사항·스토리·수용 기준
 │   ├── architecture/        # 아키텍처 개요·ADR (decisions/)
 │   ├── database/            # ERD·스키마 명세
 │   ├── api/                 # API 문서
-│   └── development/         # 결정 로그·구현 계획·현재 상태·테스트 전략
+│   ├── development/         # 결정 로그·구현 계획·현재 상태·테스트 전략
+│   └── operations/          # 설치·운영·백업/복구
 ├── .github/workflows/ci.yml # CI (web · api · contract) — GitHub 에서 아직 미실행
-├── docker-compose.yml       # 개발용 MariaDB · Mailpit
-├── .env.example             # 환경 변수 예시 (D-036)
+├── docker-compose.yml       # 개발용 MariaDB · Mailpit + 프로필 fullstack (web · api · 전용 DB)
+├── (.env.example)           # 선택 — 템플릿 정본은 deploy/env/taskflow.env.example (D-056, 빠른 시작 2.)
 └── CLAUDE.md                # 개발 지침
 ```
 
@@ -148,6 +168,9 @@ Phase 0 문서는 작성 중이며 일부 링크는 아직 비어 있을 수 있
 - [`docs/development/current-status.md`](docs/development/current-status.md) — 현재 진행 상태·재개 방법
 - [`docs/development/repository-assessment.md`](docs/development/repository-assessment.md) — 실행 환경 실측
 - [`docs/development/testing-strategy.md`](docs/development/testing-strategy.md) — 테스트 전략
+- [`docs/operations/installation.md`](docs/operations/installation.md) — 설치(compose 풀스택 첫 기동·신규 설치 확인·prod 필수 환경 변수)
+- [`docs/operations/operations.md`](docs/operations/operations.md) — 운영(로그·DB TLS·레이트 리밋·신뢰 프록시·첨부·세션·업그레이드·알려진 한계)
+- [`docs/operations/backup-recovery.md`](docs/operations/backup-recovery.md) — 백업·복구(덤프·첨부·복원·비교 — 복구 리허설 기록)
 - [`docs/requirements/`](docs/requirements/) — 요구사항
 - [`docs/architecture/`](docs/architecture/) — 아키텍처·ADR
 - [`docs/database/`](docs/database/) — ERD·스키마
