@@ -31,7 +31,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *   <li><b>P3-S-02</b>(D-059·D-063 수용 — 응답 시간 존재 오라클): 경로에 프로젝트가 없는 읽기는 "있지만 읽을 수 없는" ID 에서 없는 ID 보다
  *       SQL 을 <b>더</b> 실행한다(소속 프로젝트 조회 → 접근 판정). 응답 시간은 기계에 달려 재지 않고 문장 수·순서로 구조를 고정한다 — 고치면
  *       (조인 1회) 단언을 "같다"로 뒤집는다. 경로에 프로젝트가 있는 읽기는 이미 같다(대조군).</li>
- *   <li><b>P8-S-03</b>(JSON 중복 키): 같은 키가 두 번 오면 마지막 값이 이긴다(현재 동작 — {@code STRICT_DUPLICATE_DETECTION} 꺼짐).</li>
+ *   <li><b>P8-S-03</b>(JSON 중복 키): 같은 키가 두 번 오면 400 {@code MALFORMED_REQUEST} 다(P8-T21 ③ 으로 고침 — 전에는 마지막 값이
+ *       이겼다).</li>
  *   <li><b>P8-S-04</b>(P6-3 관찰 9 — {@code Cross-Origin-Resource-Policy}): API·첨부 미리보기·다운로드 응답에 없다(현재 동작). 같은 응답의
  *       {@code nosniff} 는 있다(대조).</li>
  * </ul>
@@ -119,15 +120,15 @@ class Phase8DeferredItemsSecurityTest extends IntegrationTest {
     // ── P8-S-03: JSON 중복 키 ──────────────────────────────────────────────────────────
 
     /**
-     * P8-S-03(P6-9.4 #2, 현재 동작) — 요청 본문의 같은 키는 마지막 값이 이긴다. 앞단(nginx)은 JSON 을 해석하지 않아 해석기 차이로 판정을
-     * 우회할 중간 계층은 지금 없다. 엄격화하면 400 으로 뒤집는다.
+     * P8-S-03(P6-9.4 #2 — P8-T21 ③ 으로 고침) — 요청 본문의 같은 키는 400 {@code MALFORMED_REQUEST} 다(전에는 마지막 값이 이겼다). 앞단에
+     * JSON 을 해석하는 계층(감사·WAF)을 두어도 해석기 차이로 판정을 우회할 본문이 들어오지 않는다.
      */
     @Test
-    void p8s03DuplicateJsonKeysAreAcceptedAndTheLastValueWins() {
+    void p8s03DuplicateJsonKeysAreRejectedAsMalformedRequests() {
         ApiResponse created = user.browser().post(TaskApi.tasksPath(project),
                 "{\"title\":\"p8t20-first\",\"title\":\"p8t20-second\"}");
-        assertThat(created.status()).isEqualTo(201);
-        assertThat(created.<String>json("$.title")).isEqualTo("p8t20-second");
+        assertThat(created.status()).isEqualTo(400);
+        assertThat(created.code()).isEqualTo("MALFORMED_REQUEST");
     }
 
     // ── P8-S-04: Cross-Origin-Resource-Policy ────────────────────────────────────────

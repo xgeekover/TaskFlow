@@ -207,26 +207,31 @@ class Phase6CommentInputSecurityTest extends IntegrationTest {
     }
 
     /**
-     * 관찰(결함 아님 — 전역): JSON 의 같은 키가 두 번 오면 <b>마지막 값</b>을 쓴다(Jackson 기본 — {@code STRICT_DUPLICATE_DETECTION} 꺼짐).
-     * 판정과 사용이 같은 해석 결과라 앱 안의 우회는 없지만, 앞단(WAF·감사 프록시)이 첫 값을 본다면 둘이 어긋난다 — 다른 Task 의 부모를
-     * 보낸 뒤 {@code null} 로 덮으면 최상위 댓글이 된다. 엄격 JSON(D-063)과 같은 강화 후보(Phase 8). 현재 동작을 고정한다(고치면 400 으로 바꾼다).
+     * JSON 의 같은 키가 두 번 오면 400 {@code MALFORMED_REQUEST} 이고 아무것도 만들거나 바꾸지 않는다(P8-T21 ③ — D-063 엄격 JSON 계열,
+     * {@code StreamReadFeature.STRICT_DUPLICATE_DETECTION}). 고치기 전에는 마지막 값을 썼다(P6-9.4 #2 관찰 — 다른 Task 의 부모를 보낸 뒤
+     * {@code null} 로 덮으면 최상위 댓글이 됐고, {@code version} 을 두 번 보내면 마지막 값으로 판정했다) — 앞단(WAF·감사 프록시)이 첫 값을
+     * 본다면 둘이 어긋날 본문이 이제 들어오지 않는다.
      */
     @Test
-    void observationDuplicateJsonKeysTakeTheLastValue() {
+    void duplicateJsonKeysAreRejectedAsMalformedRequests() {
         String task = TaskApi.createTask(world.member, world.project, "중복 키");
         String foreign = CommentApi.createComment(world.member, TaskApi.createTask(world.member, world.project, "남의"),
                 "남의 부모");
+        String comment = CommentApi.createComment(world.member, task, "중복 키 원래 본문");
+        Map<String, Object> before = state(task, comment);
         Client member = world.member.browser();
         ApiResponse body = member.perform(HttpMethod.POST, commentsPath(task), "{\"body\":\"첫 값\",\"body\":\"둘째 값\"}");
-        assertThat(body.status()).isEqualTo(201);
-        assertThat(body.<String>json("$.body")).isEqualTo("둘째 값");
+        assertThat(body.status()).isEqualTo(400);
+        assertThat(body.code()).isEqualTo("MALFORMED_REQUEST");
         ApiResponse parent = member.perform(HttpMethod.POST, commentsPath(task),
                 "{\"body\":\"x\",\"parentCommentId\":\"" + foreign + "\",\"parentCommentId\":null}");
-        assertThat(parent.status()).isEqualTo(201);
-        assertThat(parent.<String>json("$.parentCommentId")).isNull();
-        ApiResponse version = member.perform(HttpMethod.PATCH, commentPath(body.json("$.id")),
+        assertThat(parent.status()).isEqualTo(400);
+        assertThat(parent.code()).isEqualTo("MALFORMED_REQUEST");
+        ApiResponse version = member.perform(HttpMethod.PATCH, commentPath(comment),
                 "{\"version\":5,\"version\":0,\"body\":\"고침\"}");
-        assertThat(version.status()).as("마지막 version(0)으로 판정").isEqualTo(200);
+        assertThat(version.status()).as("version 두 번 — 판정하지 않는다").isEqualTo(400);
+        assertThat(version.code()).isEqualTo("MALFORMED_REQUEST");
+        assertThat(state(task, comment)).as("거부된 요청은 아무것도 바꾸지 않는다").isEqualTo(before);
     }
 
     // ── 본문 경계 ─────────────────────────────────────────────────────────────────────

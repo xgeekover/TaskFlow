@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.BeanProperty;
@@ -86,12 +87,24 @@ import tools.jackson.databind.type.LogicalType;
  *       2자). 그 위 ~ 상한까지는 지금처럼 필드의 {@code TOO_LONG}, 상한을 넘으면 읽지 않는다.</li>
  *   <li>중첩 깊이 {@value #MAX_NESTING_DEPTH}: 가장 깊은 요청은 4단(Task → {@code customFieldValues} → 항목 → {@code MULTI_SELECT}
  *       값 배열). Jackson 기본 500.</li>
- *   <li>토큰 {@value #MAX_TOKENS} 개: 가장 많은 요청은 전환 규칙 1,000개 ≈ 6,008 토큰(Task 의 MULTI_SELECT 50 × 50 ≈ 3,100). JSON 트리로
- *       받는 값(사용자 정의 필드 값)에 작은 값을 2 MiB 까지 채워 노드를 수십만 개 만드는 것을 막는다.</li>
+ *   <li>토큰 {@value #MAX_TOKENS} 개(P8-T21 ⑦ — 100,000 에서 낮춤, D-099): Jackson 은 속성 이름·객체/배열의 시작과 끝·값을 각각 한
+ *       토큰으로 센다(jackson-core 3.1.7 {@code ParserMinimalBase._updateToken} — 상한을 넘는 토큰에서 거부). 토큰이 가장 많은 정상 요청은
+ *       전환 규칙 교체 1,000개(계약 {@code maxItems}) = 봉투 9 + 1,000 × 6 = <b>6,009</b>, 그다음 Task 생성 — 참여자 50 + MULTI_SELECT 필드
+ *       50개 × 옵션 50 + 나머지 속성 전부 = 3,024(수정 2,973), 사용자 정의 필드 생성 — 옵션 100 = 822(모두 실측). 20,000 은 가장 큰 정상
+ *       요청의 3.3배다. 이 상한은 JSON 트리로 받는 값(사용자 정의 필드 값)에 작은 값을 채워 노드를 만드는 것을 묶는다 — 요청 하나가 붙잡는
+ *       힙이 100,000 에서 최대 8.43 MB, 20,000 에서 1.68 MB(P8-T09 실측 — testing-strategy §12). 운영 힙(컨테이너 {@code mem_limit} 1536m
+ *       × {@code MaxRAMPercentage} 75 = 1,152 MiB)에서 Tomcat 요청 스레드 200개가 모두 최대 요청을 붙잡으면 100,000 은 200 × 8.43 =
+ *       1,686 MB(힙보다 크다 — 동시 약 137개면 찬다), 20,000 은 200 × 1.68 = 336 MB(힙의 29%)다.</li>
  * </ul>
  * 숫자 길이(1,000자)·속성 이름(50,000자)은 Jackson 기본값 그대로다. 이 빈은 순서가 없어 Boot 의 표준 팩토리 customizer(순서 0 —
  * {@code spring.jackson.factory.constraints.read.*})보다 뒤에 적용되고 읽기 제약 전체를 정한다({@code application.yml} 은 그 속성을
  * 쓰지 않는다). 같은 JsonMapper 로 읽는 저장된 JSON(사용자 정의 필드 설정·활동 이력)은 앱이 쓴 작은 값이다.
+ *
+ * <p><b>중복 키</b>(P8-T21 ③ — P8-S-03, D-063 엄격 JSON 계열): 같은 JSON 객체 안에 같은 키가 두 번 오면 파서가 그 자리에서 거부한다
+ * ({@code StreamReadFeature.STRICT_DUPLICATE_DETECTION} — 같은 팩토리 customizer). Jackson 기본값은 마지막 값을 썼다 — 앱 안의 판정·사용은
+ * 같은 해석 결과라 우회는 없었지만, 앞단(감사·WAF)이 첫 값을 보면 어긋난다. 요청 DTO 의 모든 깊이와 JSON 트리로 받는 값 안의 객체까지
+ * 덮는다. 그 {@code StreamReadException}(특정 필드의 Databind 오류가 아니다)은 {@code RequestErrors} 의 기본 분기로 계약의 400
+ * {@code MALFORMED_REQUEST} 다. 같은 JsonMapper 로 읽는 저장된 JSON 은 앱이 쓴 값이라 중복 키가 없다.
  */
 @Configuration(proxyBeanMethods = false)
 public class JsonInputConfiguration {
@@ -103,15 +116,17 @@ public class JsonInputConfiguration {
     /** 최대 중첩 깊이(최상위 객체 = 1) — 근거는 클래스 설명. */
     static final int MAX_NESTING_DEPTH = 32;
     /** 문서 하나의 최대 토큰 수(속성 이름 포함) — 근거는 클래스 설명. */
-    static final long MAX_TOKENS = 100_000;
+    static final long MAX_TOKENS = 20_000;
 
     /**
-     * Boot 가 자동 구성된 JsonMapper(Spring MVC 의 JSON 변환기가 쓰는 것)의 {@code JsonFactory} 를 만들 때 읽기 상한을 건다
-     * (P8-FIX-B3).
+     * Boot 가 자동 구성된 JsonMapper(Spring MVC 의 JSON 변환기가 쓰는 것)의 {@code JsonFactory} 를 만들 때 읽기 상한을 걸고(P8-FIX-B3)
+     * 중복 키를 거부한다(P8-T21 ③). JsonMapper 빌더는 팩토리의 스트림 읽기 기능을 물려받는다(jackson-databind 3.1.7 {@code MapperBuilder}
+     * 생성자).
      */
     @Bean
     public JsonFactoryBuilderCustomizer requestBodyReadLimitsCustomizer() {
-        return builder -> builder.streamReadConstraints(StreamReadConstraints.builder()
+        return builder -> builder.enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .streamReadConstraints(StreamReadConstraints.builder()
                 .maxDocumentLength(MAX_DOCUMENT_BYTES)
                 .maxStringLength(MAX_STRING_CHARS)
                 .maxNestingDepth(MAX_NESTING_DEPTH)

@@ -34,6 +34,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.core.JsonParser;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -60,12 +61,21 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
     static final int MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
     static final int MAX_STRING_CHARS = 64 * 1024;
     static final int MAX_NESTING_DEPTH = 32;
-    static final int MAX_TOKENS = 100_000;
+    /** 토큰 수 상한(P8-T21 ⑦ — 100,000 → 20,000, 근거는 {@code JsonInputConfiguration}). */
+    static final int MAX_TOKENS = 20_000;
     /**
      * 상한을 넘는 본문 하나가 (작은 깨진 본문보다) 요청 스레드에 더 할당해도 되는 양 — 문자열 상한 × 32 = 2 MiB. 고치기 전에는 1.5 MiB
      * 문자열 하나가 수십 MB 를 할당했다(P8-T20 실측 19.1배).
      */
     static final long ALLOCATION_ALLOWANCE = 32L * MAX_STRING_CHARS;
+    /**
+     * (a) 문서 바이트 상한 초과에만 쓰는 더 좁은 허용량 512 KiB(P8-T21 ⑧ — FIX-B3 리뷰 R2). 상한 뒤의 값은 읽히면 1 MiB 넘게 할당한다(로그인 후
+     * 쓰기 — JSON 트리로 받는 값에 32,000자 문자열 32개), 상한에서 멈추면 공백만 지나가 약 0.1 MB 다(FIX-B3 실측 108 KB). 그래서 이 허용량은
+     * 고친 동작만 지나가고 상한을 빼면 빨강이다 — {@link #ALLOCATION_ALLOWANCE}(2 MiB)는 고치기 전에도 (a) 를 지나갔다.
+     */
+    static final long DOCUMENT_ALLOCATION_ALLOWANCE = 512L * 1024;
+    /** 읽기 상한이 없는 매퍼(Jackson 기본값) — 본문의 토큰 수를 센다. */
+    private static final JsonMapper UNLIMITED = JsonMapper.builder().build();
     /** 공격 본문의 문자열 값 — 응답·로그에 나오면 값이 샌 것이다. */
     private static final String CANARY = "p8b3canary";
     private static final Pattern REQUEST_THREAD_WARN_OR_ERROR = Pattern.compile("(?m)^.*\\s(WARN|ERROR)\\s.*-exec-.*$");
@@ -157,7 +167,7 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
                 if (!kind.startsWith("(d)")) {
                     softly.assertThat(measured.allocated() - baseline.allocated())
                             .as("%s — 요청 스레드 추가 할당(B), 기준 %,d B", label, baseline.allocated())
-                            .isLessThanOrEqualTo(ALLOCATION_ALLOWANCE);
+                            .isLessThanOrEqualTo(kind.startsWith("(a)") ? DOCUMENT_ALLOCATION_ALLOWANCE : ALLOCATION_ALLOWANCE);
                 }
             }
         }
@@ -172,8 +182,8 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
 
     /**
      * 경계 — 상한과 같으면 JSON 으로 읽혀 평소 판정(400 {@code VALIDATION_FAILED})을 받고, 하나 넘으면 400 {@code MALFORMED_REQUEST}.
-     * 문서 바이트·문자열 문자는 비로그인 로그인 본문(이메일 형식·길이 위반), 중첩 깊이는 로그인 후 Task 수정의 사용자 정의 필드 값(JSON
-     * 트리 — TEXT 필드에 배열이라 형식 위반).
+     * 문서 바이트·문자열 문자는 비로그인 로그인 본문(이메일 형식·길이 위반), 중첩 깊이·토큰 수는 로그인 후 Task 수정의 사용자 정의 필드
+     * 값(JSON 트리 — TEXT 필드에 배열이라 형식 위반). 토큰 수 경계는 P8-T21 ⑦(20,000 — 옛 상한 100,000 이면 상한 + 1 이 읽혀 빨강).
      */
     @Test
     void limitsAreExactAtTheBoundary() {
@@ -190,7 +200,11 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
                 new Boundary("문자열 문자", anonymous, login, stringOf(login, MAX_STRING_CHARS),
                         stringOf(login, MAX_STRING_CHARS + 1)),
                 new Boundary("중첩 깊이", signedIn, patch, nested(patch, MAX_NESTING_DEPTH),
-                        nested(patch, MAX_NESTING_DEPTH + 1)));
+                        nested(patch, MAX_NESTING_DEPTH + 1)),
+                new Boundary("토큰 수", signedIn, patch, tokensOfExactly(patch, MAX_TOKENS),
+                        tokensOfExactly(patch, MAX_TOKENS + 1)));
+        assertThat(tokens(cases.getLast().atLimit())).as("전제 — 상한과 같은 토큰 수").isEqualTo(MAX_TOKENS);
+        assertThat(tokens(cases.getLast().overLimit())).as("전제 — 상한 + 1 토큰").isEqualTo(MAX_TOKENS + 1);
         for (Boundary c : cases) {
             RealHttpBrowser.Response atLimit = send(c.browser(), c.target(), c.atLimit());
             softly.assertThat(atLimit.status()).as("%s 상한과 같음 — %s", c.kind(), atLimit.abbreviated()).isEqualTo(400);
@@ -207,6 +221,7 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
      * (2) 계약의 가장 큰 JSON 문서 — 제목 200자 + 설명 20,000자 + TEXT 사용자 정의 필드 50개 × 5,000자(모두 이모지) Task 생성 201
      * (1 MiB 를 넘는다), (3) 전환 규칙 1,000개(계약 maxItems) 교체는 JSON 으로 읽혀 평소 판정을 받는다 — 활성 상태가 최대 30개라 서로 다른
      * 전환은 870개가 최대여서 1,000개가 모두 유효할 수는 없다(여기서는 프로젝트에 없는 상태 ID → 고치기 전과 같은 422 INVALID_STATUS).
+     * 전환 1,000개는 계약에서 <b>토큰이 가장 많은</b> 요청이다 — 봉투 9 + 1,000 × 6 = 6,009 토큰(P8-T21 ⑦ — 토큰 상한 20,000 은 그 3.3배).
      */
     @Test
     void theContractsLargestRequestsStillSucceed() {
@@ -239,8 +254,11 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
             transitions.append(i == 0 ? "" : ",").append("{\"fromStatusId\":\"").append(UUID.randomUUID())
                     .append("\",\"toStatusId\":\"").append(toStatus).append("\"}");
         }
+        String transitionsBody = transitions.append("]}").toString();
+        assertThat(tokens(transitionsBody)).as("계약에서 토큰이 가장 많은 요청 — 전환 1,000개").isEqualTo(6_009)
+                .isLessThanOrEqualTo(MAX_TOKENS / 3);
         RealHttpBrowser.Response replaced = browser.send("PUT", WorkflowApi.transitionsPath(project), json(),
-                utf8(transitions.append("]}").toString()), true);
+                utf8(transitionsBody), true);
         assertThat(replaced.status()).as("전환 1,000개 — %s", replaced.abbreviated()).isEqualTo(422);
         assertThat(replaced.code()).as("전환 1,000개 — JSON 으로 읽혀 평소 판정").isEqualTo("INVALID_STATUS");
     }
@@ -258,17 +276,25 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
     // ── 본문 ───────────────────────────────────────────────────────────────────────
 
     /**
-     * (a) 문서 바이트 상한 초과 — 앞부분은 상한까지 공백(파서가 할당 없이 지나간다), 상한 뒤에 같은 필드의 32,000자 값 32개(1 MiB — 각각은
-     * 문자열 상한 안). 고치기 전에는 끝까지 읽어 값마다 문자열을 만들었다. 이제 상한에서 멈추고 뒤의 값은 읽지 않는다.
+     * (a) 문서 바이트 상한 초과 — 앞부분은 상한까지 공백(파서가 할당 없이 지나간다), 그 뒤에 읽히면 판정·할당이 달라지는 값(P8-T21 ⑧ — FIX-B3
+     * 리뷰 R2: 전에는 같은 필드의 32,000자 값 32개였는데 고치기 전에도 할당이 허용량 안이었고, ③ 뒤로는 둘째 값에서 중복 키로 멈춰 상한을
+     * 빼도 가르지 못한다). 로그인 후 쓰기는 JSON 트리로 받는 사용자 정의 필드 값에 32,000자 문자열 32개(1 MiB — 각각은 문자열 상한 안, 키
+     * 중복 없음): 읽히면 요청 스레드가 1 MiB 넘게 할당해 {@link #DOCUMENT_ALLOCATION_ALLOWANCE} 를 넘고 형식 판정(400
+     * {@code VALIDATION_FAILED})이 나온다. 비로그인 본문은 필드가 모두 알려진 문자열이라 값 하나만 실을 수 있다 — 32,000자 값 하나: 읽히면
+     * 형식·길이 판정이 나와 응답이 상한을 가른다(할당은 작아 가르지 못한다). 이제 상한에서 멈추고 뒤의 값은 읽지 않는다.
      */
-    private static String overLongDocument(Target target) {
+    private String overLongDocument(Target target) {
         StringBuilder body = new StringBuilder(MAX_DOCUMENT_BYTES + 1_100_000).append('{').append(target.prefix())
                 .append(" ".repeat(MAX_DOCUMENT_BYTES));
-        for (int i = 0; i < 32; i++) {
-            body.append(i == 0 ? "" : ",").append('"').append(target.field()).append("\":\"").append(text(32_000))
-                    .append('"');
+        if (!target.signedIn()) {
+            return body.append('"').append(target.field()).append("\":\"").append(text(32_000)).append("\"}").toString();
         }
-        return body.append('}').toString();
+        body.append("\"customFieldValues\":[{\"fieldId\":\"").append(textFields.getFirst())
+                .append("\",\"fieldType\":\"TEXT\",\"value\":[");
+        for (int i = 0; i < 32; i++) {
+            body.append(i == 0 ? "" : ",").append('"').append(text(32_000)).append('"');
+        }
+        return body.append("]}]}").toString();
     }
 
     /** (b) 문자열 하나가 1.5 MiB(문자 상한의 24배) — P8-T20 의 공격 본문과 같은 모양. */
@@ -294,14 +320,39 @@ class JsonBodyReadLimitsHttpSecurityTest extends IntegrationTest {
         return "{" + target.prefix() + "\"" + target.field() + "\":" + "[".repeat(arrays) + "]".repeat(arrays) + "}";
     }
 
-    /** (d) 같은 필드의 빈 문자열을 토큰 상한보다 많이 — 문서는 1 MiB 안쪽. */
-    private static String manyTokens(Target target) {
+    /**
+     * (d) 토큰 상한보다 많은 토큰 — 로그인 후 쓰기는 JSON 트리로 받는 사용자 정의 필드 값에 빈 문자열 {@link #MAX_TOKENS} + 1 개(키 중복
+     * 없음 — 토큰 상한이 멈춘다). 비로그인 본문은 필드가 모두 알려진 문자열이라 같은 키를 되풀이하지 않고는 토큰을 늘릴 수 없다 — 그 본문(같은
+     * 필드의 빈 문자열 반복)은 이제 둘째 키에서 중복 키로 멈춘다(P8-T21 ③ — 같은 400 {@code MALFORMED_REQUEST}, 토큰 상한까지 가지 않는다).
+     */
+    private String manyTokens(Target target) {
+        if (target.signedIn()) {
+            return "{" + target.prefix() + "\"customFieldValues\":[{\"fieldId\":\"" + textFields.getFirst()
+                    + "\",\"fieldType\":\"TEXT\",\"value\":[" + "\"\",".repeat(MAX_TOKENS) + "\"\"]}]}";
+        }
         String pair = "\"" + target.field() + "\":\"\"";
         StringBuilder body = new StringBuilder("{").append(target.prefix()).append(pair);
         for (int i = 0; i <= MAX_TOKENS / 2; i++) {
             body.append(',').append(pair);
         }
         return body.append('}').toString();
+    }
+
+    /** 토큰이 정확히 {@code tokens} 개인 로그인 후 Task 수정 본문 — 봉투 16 토큰 + 사용자 정의 필드 값(정수 배열)의 원소. */
+    private String tokensOfExactly(Target target, int tokens) {
+        return "{" + target.prefix() + "\"customFieldValues\":[{\"fieldId\":\"" + textFields.getFirst()
+                + "\",\"fieldType\":\"TEXT\",\"value\":[" + "0,".repeat(tokens - 17) + "0]}]}";
+    }
+
+    /** Jackson 이 세는 토큰 수(속성 이름 포함 — 상한이 넘는 토큰에서 거부하는 것과 같은 수) — 읽기 상한 없는 매퍼로 끝까지 센다. */
+    private static long tokens(String json) {
+        long count = 0;
+        try (JsonParser parser = UNLIMITED.createParser(json)) {
+            while (parser.nextToken() != null) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /** 정확히 {@code bytes} 바이트 — 공백을 채운 로그인 본문(이메일 형식 위반). */
