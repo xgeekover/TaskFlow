@@ -1,0 +1,171 @@
+# TaskFlow 운영 안내 (P8-T17)
+
+기동·중지·상태, 로그, DB TLS, 레이트 리밋, 신뢰 프록시, 첨부 저장소, 마감 알림 작업, 세션, 업그레이드, 알려진 한계.
+설치는 [`installation.md`](installation.md), 백업·복구는 [`backup-recovery.md`](backup-recovery.md).
+
+> **표기 규칙** — 명령 블록 아래에 실행 기록을 둔다. 기록이 없으면 **미검증**. 결정이 필요한 것은 **결정 대기**.
+> 기록은 2026-11-09 20:43~21:06 KST compose 풀스택 프로필(이 머신 — macOS 27.2 arm64, Docker Desktop 29.5.2 / Compose v5.1.3, worktree
+> `jf/T-20261109-203817-a9ce` 에서 서비스 이름을 적은 형태 — installation §3)과, 출처를 적은 앞선 카드 기록(D-101 = Queen 의 main 재실행)이다.
+> 운영 서버(Linux)·HTTPS 앞단·실제 SMTP·운영 CA 에서는 아무것도 실행하지 않았다.
+
+## 1. 기동 · 중지 · 상태
+
+| 하려는 것 | 명령(main 체크아웃 루트) | 상태 |
+|---|---|---|
+| 기동(처음·다시) | `docker compose --profile fullstack up -d --wait --build` | 검증됨 — D-101(Queen main, exit 0 · 13 s). worktree 형태(서비스 이름 명시)로 이 카드에서 exit 0 · 13 s / 기존 볼륨 재기동 exit 0 · 7 s |
+| 상태 | `docker compose --profile fullstack ps` | 검증됨 — `(healthy)` 3개(api·fullstack-db·web). `fullstack-db-tls` 는 한 번 돌고 Exited(0) 가 정상 |
+| 내리기 | `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` | 검증됨 — exit 0(installation §6) |
+| api 만 재시작 | `docker compose --profile fullstack restart api` | **미검증**(실행하지 않음). 설정을 바꾼 재시작은 `up -d --wait …` 로 컨테이너를 다시 만든다(검증된 형태) |
+
+- 헬스 체크: `fullstack-db` = 이미지의 `healthcheck.sh --connect --innodb_initialized`, `api` = 컨테이너 안 `/actuator/health`(DB 포함 — D-033, `UP` 일 때만),
+  `web` = nginx `/healthz`. `depends_on: service_healthy` 로 DB → api → web 순서로만 뜬다(기록: `up` 출력의 Healthy 순서).
+- **nginx 로 바깥에 열리는 것**: SPA(`/`·`/assets/`), `/api/`(→ api:8090), `/healthz`. **열리지 않는 것**: `/actuator/**`(nginx 가 404 — 기록 2026-11-09 `GET /actuator/health` → 404),
+  api 포트 8090(호스트에 게시하지 않음 — `docker compose port api 8090` → `invalid IP:0`, `PortBindings {}`, 호스트 `curl 127.0.0.1:8090` exit 7).
+  바깥 감시는 `/healthz`(nginx 만 확인)와 컨테이너 헬스 상태로 한다 — api·DB 까지 보는 바깥 헬스 경로는 없다(필요하면 후속 카드).
+- ⚠ **`docker compose down` 금지** — 프로필과 상관없이 개발 `mariadb`·`mailpit` 컨테이너까지 지운다. ⚠ git worktree 에서는 서비스 이름을 적는다(installation §3).
+
+## 2. 로그
+
+```bash
+docker compose logs --no-log-prefix api | grep -iE 'due-reminder'      # api: 이벤트마다 JSON 한 줄(prod)
+docker compose logs --no-log-prefix web | grep -m1 'GET /api'          # nginx: access log(combined) stdout, error log stderr
+docker inspect -f '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.HostConfig.LogConfig.Config}}' taskflow-api-1 taskflow-web-1 taskflow-fullstack-db-1
+```
+
+- 기록(20:48, exit 0): api 로그 35줄 중 34줄이 JSON(ECS — Boot 4.1.2 `StructuredLogEncoder`, P8-T05·D-098). 최상위 필드
+  `@timestamp`·`ecs`·`log`(`level`·`logger`)·`message`·`process`·`service` + 요청 중이면 `traceId`. 수준 INFO 31 · WARN 3
+  (Flyway `Using MariaDB 12.3 which is newer than the version Flyway has been verified with` 1, 신규 설치 때 `Name 'SPRING_SESSION…_PK' ignored for PRIMARY key` 2 — 알려진 무해 경고).
+  JSON 이 아닌 한 줄 = 첫 줄 `NOTE: Picked up JDK_JAVA_OPTIONS: -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError`(java 런처가 stderr 에 쓴다 — 이미지의
+  `JDK_JAVA_OPTIONS`) → **수집기는 JSON 이 아닌 줄을 버리거나 평문으로 받게 한다**. 마감 알림 줄 예: `due-reminder run <id>: 34 ms, chunks=0, candidates=0, created=0, failedChunks=0`.
+  nginx access 줄의 클라이언트 주소는 Docker Desktop 에서 게이트웨이 `172.30.0.1`(§6).
+- 로그 드라이버: 세 컨테이너 모두 `json-file` · `max-size 10m` · `max-file 3`(compose `x-logging` — 컨테이너마다 최대 약 30 MB, 재생성하면 지워진다).
+- **남기지 않는 것**(CLAUDE.md §5, D-098 확인): 비밀번호·재설정 토큰/링크·세션 ID·세션/CSRF 쿠키·파일 내용. 이번 로그에서 `password` 가 들어간 줄은 하나 —
+  Flyway 의 JDBC URL 이고 `password=********` 로 가려져 있다. 첨부는 저장 키만 남는다(파일명·내용 없음 — ADR-008 §6).
+- 수준: 운영 루트 INFO(`application-prod.yml`). DEBUG 로 올리지 않는다(거부된 입력값·요청 세부가 남을 수 있다 — D-080). `logging.file.*`·`LOGGING_STRUCTURED_FORMAT_*` 는 효과가 없다(stdout 만 — D-098).
+- CR/LF 를 넣은 입력은 JSON 문자열 안에서 이스케이프된다 — 줄 위조 불가(D-098, 이 카드에서 다시 시험하지 않음).
+- **보존 기간: 결정 대기**(사용자 — D-098 "보존 기간은 사용자 결정"). 수집·중앙 보관(어디로, 며칠, 누가 볼 수 있는지)도 실행 환경에서 정한다 — **미검증**.
+  지금 확정된 것은 위의 회전(json-file 10m × 3)뿐이고, 이것은 보존 정책이 아니라 디스크 보호다.
+
+## 3. 상태 확인용 DB 조회 (SELECT 만)
+
+```bash
+docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" -N -e "SELECT version, success FROM flyway_schema_history ORDER BY installed_rank"'
+```
+
+- 기록: installation §3.2(9행 모두 성공). 비밀번호는 컨테이너 환경 변수로만 쓴다. 쓰기 쿼리는 백업·복구 절차(backup-recovery §3) 밖에서 하지 않는다.
+
+## 4. DB 연결 TLS (D-096)
+
+api 는 prod 에서 `sslMode=verify-full` + `serverSslCert=TASKFLOW_DB_SSL_CA` + `fallbackToSystemTrustStore=false` 로만 연결한다 — 서버 인증서가 그 CA 로
+서명됐고 이름이 `TASKFLOW_DB_HOST` 와 같아야 하며, 아니면 Flyway 가 연결하지 못해 **기동하지 않는다**. DB 는 `--require-secure-transport=ON`(평문 TCP 거부).
+
+```bash
+docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -N -e "SELECT @@ssl_cert, @@require_secure_transport; SHOW GLOBAL STATUS LIKE \"Ssl_accepts\";"'
+docker compose exec -T fullstack-db sh -c 'mariadb -h 127.0.0.1 --protocol tcp --skip-ssl -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "SELECT 1"'   # 평문 → 거부되어야 한다
+docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-ca:/ca:ro --entrypoint sh mariadb:12.3 -c 'openssl x509 -in /ca/ca.pem -noout -subject -enddate'
+```
+
+- 기록(20:48): `/run/taskflow-tls/server-cert.pem` · `1` · `Ssl_accepts 16`(exit 0). 평문 TCP → `ERROR 3159 (08004): Connections using insecure transport are prohibited`.
+  CA `subject=CN = TaskFlow fullstack local-only DB CA 20261109T114314Z`, `notAfter=Feb 11 11:43:14 2029 GMT`.
+  (셋째 줄은 이 카드에서 `--tmpfs` 를 이미지 이름 **뒤에** 잘못 둔 채 실행됐다 — 출력은 같고, 그때 생긴 익명 볼륨은 `--rm` 으로 지워졌다(정리 뒤 dangling 목록 = 기준선).
+  위 명령은 올바른 순서로 고친 것이고 그 형태로는 실행하지 않았다 — 미검증.)
+- 앞선 기록(D-101 Queen main): api 를 시스템 CA 묶음으로 띄우면 exit 1 `PKIX path building failed`, 호스트를 IP 로 → `SSL hostname verification failed`(P8-T15).
+- **풀스택 CA**: `fullstack-db-tls` 가 기동마다 확인해 쓸 만한 인증서(서명·이름·키 쌍·30일 넘게 남음)가 있으면 재사용하고, 없으면 일회용 CA 로 새로 서명한다
+  (CA 개인 키는 남기지 않는다 — tmpfs `/tmp` 에서만). 기록: 복구 연습의 재기동은 인증서를 재사용했다(backup-recovery §3.2 ①).
+  **다시 만들기**: 내린 뒤 `docker volume rm taskflow-fullstack-db-tls taskflow-fullstack-db-ca` → 다음 `up` 이 새 CA·인증서를 만든다(정리 기록 installation §6 + D-101 의 "매번 새 CA").
+- **운영 CA 교체 절차: 미검증**(이 저장소에 운영 CA·PKI 가 없다). 확인해야 할 순서(제안): ① 새 CA 를 옛 CA 뒤에 이어 붙인 파일을 `TASKFLOW_DB_SSL_CA` 로 마운트하고 api 재기동
+  (env 예시가 말하는 "옛+새 이어 붙이기") → ② DB 서버 인증서를 새 CA 가 서명한 것으로 바꾸고 DB 재시작 → ③ api 가 새 인증서로 붙는지 확인 → ④ 옛 CA 를 빼고 api 재기동.
+  각 단계에서 api 가 실제로 붙는지(`information_schema.PROCESSLIST`·`Ssl_accepts`)와 실패 시 되돌리기를 운영 환경에서 시험해야 한다.
+- `TASKFLOW_DB_SSL_MODE` 약한 값의 기동 거부 여부는 **D-097 사용자 결정 대기**.
+
+## 5. 레이트 리밋 (D-047 — 현재 값)
+
+`application.yml` 의 `taskflow.rate-limit.*`(운영 기본값 — prod·풀스택이 그대로 쓴다):
+
+| 키 | 한도 / 창 | 무엇을 센다 |
+|---|---|---|
+| `login-ip` | 20 / 10분 | 클라이언트 IP 의 로그인 시도 |
+| `login-account` | 5 / 15분 | 계정(정규화한 이메일)별 로그인 시도 |
+| `register-ip` | 10 / 1시간 | 클라이언트 IP 의 가입 |
+| `reset-ip` · `reset-account` | 10 / 1시간 · 3 / 1시간 | 비밀번호 재설정 요청(IP · 계정) |
+| `password-change-account` | 5 / 15분 | 비밀번호 변경(사용자) |
+| `member-add-actor` | 30 / 10분 | 구성원 추가(행위자) |
+| `max-tracked-keys` | 100,000 | 기억하는 키 수 상한 |
+
+- 한도는 환경 변수 `TASKFLOW_RATELIMIT_<키에서 '-' 를 뺀 대문자>_LIMIT` 로 바꾼다(예: `TASKFLOW_RATELIMIT_REGISTERIP_LIMIT`) — `compose.e2e.yml` 이 7개 키를 이 형태로
+  준 실행이 검증됐다(D-101). 창(`window`)을 환경 변수로 바꾸는 형태는 **미검증**.
+- 초과 = 429 `RATE_LIMITED`(D-101 기록 — 로그인 실패 401 × 20 → 21번째 429). 이 카드는 리밋을 다시 시험하지 않았다(시드가 운영 한도 안: 가입 2·로그인 2).
+- 카운터는 **api 메모리에만** 있다 — 재시작·재생성하면 비워지고, 인스턴스를 여러 개 띄우면 인스턴스마다 따로 센다(§10).
+- 🔧 **P8-T02 뒤 보완**: 쓰기·업로드 레이트 리밋과 첨부 용량 할당량(D-093 — 사용자 결정 대기)은 P8-T02 가 더한다. 이 절은 그 카드가 끝난 뒤 키·값을 갱신한다.
+
+## 6. 신뢰 프록시 · 클라이언트 IP (D-099)
+
+- IP 기준 리밋(login-ip·register-ip·reset-ip)과 감사 IP 는 api 가 보는 클라이언트 IP 를 쓴다. api 는 prod 에서 Tomcat `RemoteIpValve`
+  (`server.forward-headers-strategy: native` + `server.tomcat.remoteip.internal-proxies: ${TASKFLOW_TRUSTED_PROXIES}` + `remote-ip-header: X-Forwarded-For`)로,
+  **TCP 상대가 신뢰 대역일 때만** `X-Forwarded-For` 를 믿는다. nginx 는 그 헤더를 `$remote_addr` 하나로 덮어쓰고 `Forwarded`·`X-Real-IP`·`X-Forwarded-Host/Port/Prefix` 를 지운다.
+- `TASKFLOW_TRUSTED_PROXIES` = **nginx 의 주소 `/32` 하나**(풀스택 `172.30.0.10/32` — web 의 고정 주소, 동적 대역 `.128/25` 밖). 서브넷 전체를 넣으면 게이트웨이(`.1`)도
+  신뢰된다. `0.0.0.0/0`·사설 대역 전부처럼 넓게 잡지 않는다. "/" 가 없는 값은 정규식으로 읽힌다(주소 하나도 `/32`).
+- **api 포트를 게시하지 않는다** — 게시 포트로 들어온 연결은 그 네트워크의 게이트웨이 주소로 보여(신뢰 대역 안일 수 있다) `X-Forwarded-For` 위조로 리밋을 피할 수 있다.
+  기록: `PortBindings {}`, 호스트 `curl 127.0.0.1:8090` exit 7(§1).
+- ⚠ `server.forward-headers-strategy: none` 한 줄로는 밸브가 꺼지지 않는다 — `remote-ip-header` 등 `server.tomcat.remoteip.*` 가 하나라도 있으면 Boot 가 밸브를 붙인다
+  (P8-T25 리뷰 R3, `application-prod.yml` 주석). 끄려면 그 속성들까지 함께 뺀다(미검증 — 설정을 바꿔 보지 않았다).
+- ⚠ **Docker Desktop 의 한계**: 호스트에서 8088 로 온 연결은 모두 edge 게이트웨이 `172.30.0.1` 로 nginx 에 닿는다 → api 가 보는 클라이언트 IP 가 하나(IP 버킷 하나).
+  기록: 이번 nginx access 로그·D-101 감사 IP 모두 `172.30.0.1`. **Linux 호스트에서 실제 클라이언트 IP 가 nginx 에 닿는지는 미검증** — 확인할 것: userland-proxy 를 끈
+  Docker(iptables DNAT)에서 다른 기계의 요청이 nginx access 로그·`audit_logs.ip_address` 에 그 기계의 주소로 남는지, 앞에 로드 밸런서·HTTPS 종단이 있으면 그것이 원래 IP 를
+  어떻게 넘기는지(그때는 nginx 의 `set_real_ip_from`/`real_ip_header` 와 `TASKFLOW_TRUSTED_PROXIES` 를 함께 바꾼다 — P8-T20).
+
+## 7. 첨부 저장소 (D-025·D-078)
+
+- 위치: `TASKFLOW_STORAGE_DIR`(풀스택 볼륨 `taskflow-fullstack-attachments` → `/var/lib/taskflow/attachments`). 이미지가 그 경로를 10001:10001 · 0750 으로 만들어 두고, 새 볼륨은
+  처음 마운트될 때 그 소유·권한을 물려받는다. 그 아래 디렉터리 0700 · 파일 0600(기록 — backup-recovery §2.2 의 `tar -tvf`·`find -printf`). `.staging/` = 업로드 임시 영역(같은 파일 시스템 — 원자적 이동).
+- api 컨테이너는 `read_only` 루트 + tmpfs `/tmp`(256m — multipart 임시) + 첨부 볼륨만 쓴다.
+- 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 경로(`/api/v1/{tasks|comments}/<id>/attachments`) `client_max_body_size 21m`,
+  그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
+- 사용자·워크스페이스별 용량 할당량은 **없다**(D-093 사용자 결정 대기). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
+- 백업 대상이다(backup-recovery §1).
+
+## 8. 마감 알림 작업 (D-073·D-074)
+
+- `taskflow.notification.due-reminder.enabled`(기본 `true`) · `initial-delay 1m` · `fixed-delay 15m` — 기동 1분 뒤부터 15분 간격(앞 실행이 끝난 뒤부터 잼)으로
+  마감 임박(`taskflow.task.due-soon-days` 3일)·지연 알림을 만든다.
+- 기록: 기동 약 1분 뒤 첫 실행 줄 `due-reminder run …: 34 ms, chunks=0, candidates=0, created=0, failedChunks=0`(§2).
+- **끄기**: `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false` — `compose.e2e.yml` 이 이 값으로 띄운 실행에서 마감 알림 실행 로그 0줄(P8-T15 기록, D-101). 이 카드에서는 다시 시험하지 않았다.
+- 인스턴스를 여러 개 띄우면 인스턴스마다 돈다 — 단일 인스턴스 전제(§10).
+
+## 9. 세션 (Spring Session JDBC — D-012)
+
+- 세션은 DB 테이블 `SPRING_SESSION`(+ `SPRING_SESSION_ATTRIBUTES`, FK `ON DELETE CASCADE`)에 있다 — api 를 재시작해도 로그인이 유지된다. 쿠키 `TASKFLOW_SESSION`(HttpOnly ·
+  SameSite=Lax · prod 는 항상 `Secure`) + CSRF 쿠키 `XSRF-TOKEN`(헤더 `X-XSRF-TOKEN` 로 되돌려 보냄).
+- 유휴 만료 `TASKFLOW_SESSION_TIMEOUT`(기본 60m). 로그아웃은 세션을 무효화한다(`LoginLogoutIntegrationTest` 가 다룬다 — 이 카드에서는 실행하지 않음).
+  만료된 행을 지우는 Spring Session JDBC 의 정리 작업 주기는 **미검증**(설정하지 않아 라이브러리 기본값).
+- 모든 사용자를 강제로 로그아웃시키려면 `DELETE FROM SPRING_SESSION` — 복구 연습에서 실행(backup-recovery §3.2 ③, 0 · 0 확인 → 다음 요청 401 → 다시 로그인 정상).
+- 같은 이름 쿠키가 두 개 이상 오면 그 이름의 값을 모두 버린다(P8-T06 `DuplicateCookieFilter` — D-099). 중복이 생기지 않는 쿠키 심기(형제 서브도메인·같은 호스트 다른 포트)는
+  남은 위험이다 — `__Host-` 접두사 채택 여부는 **D-100 사용자 결정 대기**(§10).
+
+## 10. 업그레이드 절차
+
+1. **백업 먼저** — backup-recovery §2(DB 덤프 → 첨부 tar). 2. 새 소스(태그)로 이미지 빌드 — `docker compose --profile fullstack up -d --wait --build`(또는 미리 만든 태그를
+`TASKFLOW_IMAGE_TAG` 로). 3. api 가 기동할 때 Flyway 가 새 마이그레이션만 적용한다(커밋된 마이그레이션은 바꾸지 않는다 — CLAUDE.md §6). 4. 확인 — installation §3.1·§3.2, 로그의
+`Successfully applied N migrations` 또는 `No migration necessary`, 화면 로그인. 5. 실패하면 이전 이미지 태그로 되돌리고, 마이그레이션이 이미 적용됐으면 백업으로 복원한다(Flyway 되돌리기 없음).
+
+- 기록: 다시 빌드한 이미지로 기존 DB(복원본)에 기동 → `Successfully validated 9 migrations` · `No migration necessary`(backup-recovery §3.2 ⑤). **새 마이그레이션이 있는 업그레이드는
+  미검증**(이 base 에는 V1~V9 뿐 — 다음 마이그레이션이 생기면 그 카드에서 백업 → 업그레이드 → 복원 되돌리기를 함께 잰다).
+- MariaDB 이미지 버전을 올리면 `MARIADB_AUTO_UPGRADE=1` 이 기존 볼륨에 `mariadb-upgrade` 를 돌린다(compose 주석) — **미검증**.
+- api 는 한 번에 하나만 띄운다(아래 "단일 인스턴스"). 무중단 배포는 없다 — 업그레이드 동안 서비스가 잠깐 멈춘다(재생성 → healthy 까지 실측 약 7 s).
+
+## 11. 알려진 한계
+
+| 한계 | 영향 | 출처 |
+|---|---|---|
+| **단일 인스턴스 전제** — 레이트 리밋 카운터가 메모리에만 있다 | 재시작·재생성하면 비워진다. 여러 인스턴스면 한도가 인스턴스 수만큼 늘고 마감 알림이 중복 실행된다 | D-047·§5·§8 |
+| nginx 자체 오류(400·413·502)는 nginx 고정 HTML, **보안 헤더 없음** | JSON 2 MiB·업로드 21 MiB 초과(413)·잘못된 요청 줄(400)·api 없음(502)이 `text/html` 로 온다(입력 반사 없음) | P8-S-06(LOW) — nginx 카드 |
+| 느린 연결(slowloris) 대응 | nginx 가 본문을 버퍼링해 api 스레드는 쥐지 못한다. nginx 쪽 `limit_conn`·짧은 시간 제한은 없다(연결 고갈 미측정) | P8-S-02(LOW) |
+| 쿠키 심기 남은 위험 | 중복이 생기지 않는 심기(형제 서브도메인·같은 호스트 다른 포트)는 못 막는다 — 계정 혼동 | D-099 · **D-100 결정 대기**(`__Host-` 접두사) |
+| 메일 네트워크 | 풀스택의 api 는 mailpit 때문에 개발 mariadb 와 같은 `default` 네트워크에도 붙는다(잘못된 DB 쓰기는 호스트 이름·verify-full·계정이 막는다). **운영 구성에서는 메일(SMTP)로 가는 길을 따로 두고 api 가 다른 DB 와 같은 네트워크에 있지 않게 한다** | D-101(P8-T15 리뷰 R5) |
+| Docker Desktop 의 클라이언트 IP | 모든 연결이 게이트웨이 주소 하나 → IP 기준 리밋 버킷 하나 | §6 — Linux 호스트 미검증 |
+| `docker compose down` | 풀스택에 쓰면 개발 `mariadb`·`mailpit` 까지 지운다 | installation §6 |
+| worktree 의 바인드 경로 함정(개발자) | worktree 에서 서비스 이름 없이 `up` 하면 개발 mariadb 컨테이너가 다시 만들어진다 | testing-strategy §3.4.1 · installation §3 |
+| HTTPS 앞단 없음 | prod 쿠키가 `Secure` 라 `localhost` 밖의 http 로는 로그인이 유지되지 않는다. 운영 HTTPS 종단 정의·검증 없음 | 미검증 — P8-T20/T21 후보 |
+| 운영 SMTP | 실제 SMTP(인증·TLS·SPF/DKIM)로 보낸 적이 없다 | 미검증 |
+| 백업 보관 | 오프호스트·암호화·주기·보존이 정해지지 않았다 | backup-recovery §7 — 결정 대기 |
+| 로그 보존 기간 | 회전(10m × 3)만 있다 | §2 — **결정 대기** |
