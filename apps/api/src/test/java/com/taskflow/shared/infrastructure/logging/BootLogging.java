@@ -51,7 +51,8 @@ final class BootLogging {
 
     /**
      * prod 필수 변수(D-036 — {@link ProductionSettingsInitializer#REQUIRED_IN_PRODUCTION})의 자리 값. 로깅 검증에는 쓰이지 않는다
-     * (빈 없는 시작은 어디에도 연결하지 않는다). 포트는 숫자여야 바인딩되므로 숫자로 둔다.
+     * (빈 없는 시작은 어디에도 연결하지 않는다). 포트는 숫자여야 바인딩되므로 숫자로 둔다. 신뢰 프록시 대역은 값의 모양도 검사하므로
+     * (P8-FIX-B2 ⑩ — CIDR 목록) 아무도 믿지 않는 TEST-NET-1 의 /32 다.
      */
     static Map<String, String> productionPlaceholders() {
         Map<String, String> values = new LinkedHashMap<>();
@@ -60,6 +61,7 @@ final class BootLogging {
         }
         values.put("TASKFLOW_APP_BASE_URL", "https://taskflow.test");
         values.put("TASKFLOW_MAIL_FROM", "no-reply@taskflow.test");
+        values.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "192.0.2.1/32");
         return values;
     }
 

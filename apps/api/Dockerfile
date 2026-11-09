@@ -5,8 +5,9 @@
 #
 # - 설정은 실행할 때 환경 변수로만 준다(D-036). 이미지에는 비밀·접속 정보가 없고, 비밀이 아닌 기본값
 #   SPRING_PROFILES_ACTIVE=prod 와 JVM 메모리 옵션만 있다. prod 프로필에서는 ProductionSettingsInitializer 가
-#   TASKFLOW_DB_*·TASKFLOW_MAIL_*·TASKFLOW_APP_BASE_URL·TASKFLOW_STORAGE_DIR 이 빠지면 이름을 모두 알려 주고
-#   기동을 거부한다 — 개발 기본값(공개된 개발 비밀번호, Secure 꺼진 쿠키)으로 뜨는 일이 없다.
+#   TASKFLOW_DB_*(DB TLS 의 TASKFLOW_DB_SSL_MODE·TASKFLOW_DB_SSL_CA 포함)·TASKFLOW_MAIL_*·TASKFLOW_APP_BASE_URL·
+#   TASKFLOW_STORAGE_DIR·TASKFLOW_TRUSTED_PROXIES 가 빠지거나 비면 이름을 모두 알려 주고 기동을 거부한다(신뢰 프록시
+#   대역은 CIDR 목록이 아니어도 거부 — P8-FIX-B2) — 개발 기본값(공개된 개발 비밀번호, Secure 꺼진 쿠키)으로 뜨는 일이 없다.
 # - 기반 이미지는 정확한 태그 + 다이제스트(OCI index — amd64·arm64)로 고정한다(D-002 원칙). 태그만 바꾸지 말고
 #   레지스트리에서 다이제스트를 다시 조회해 둘을 함께 바꾼다(`docker buildx imagetools inspect <이미지>:<태그>`).
 # =============================================================================

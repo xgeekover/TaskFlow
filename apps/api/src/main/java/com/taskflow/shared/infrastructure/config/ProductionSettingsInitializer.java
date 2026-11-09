@@ -1,6 +1,10 @@
 package com.taskflow.shared.infrastructure.config;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -23,17 +27,32 @@ import org.springframework.util.StringUtils;
  * <p>신뢰 프록시 대역 {@code TASKFLOW_TRUSTED_PROXIES}(P8-T25 — {@code server.tomcat.remoteip.internal-proxies})는 배포 망에 따라
  * 다르므로 기본값을 두지 않는다. 빈 값이면 Tomcat 은 아무도 믿지 않아 안전하지만 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 되므로
  * 역시 거부한다.
+ *
+ * <p>그 값은 <b>CIDR 목록</b>이어야 한다(P8-FIX-B2 ⑩ — P8-T25 리뷰 R1): 쉼표로 나눈 항목마다(앞뒤 공백은 무시) IPv4·IPv6 리터럴
+ * {@code 주소/접두사 길이}, 길이는 1 이상이고 주소 길이(32·128) 이하. Tomcat 11.0.27 {@code RemoteIpValve.setInternalProxies} 는 값에
+ * {@code /} 가 하나도 없으면 값 전체를 <b>정규식</b>으로 받으므로({@code .*} = 누구나 믿음) {@code /} 없는 항목을 거부하고, 접두사 길이
+ * 0({@code 0.0.0.0/0}·{@code ::/0} = 모든 주소)도 거부한다 — 둘 다 Tomcat 은 오류 없이 받아 누구나 {@code X-Forwarded-For} 로 IP 를
+ * 위조하게 된다. 빈 항목·주소가 아닌 것(호스트 이름 포함 — Tomcat 의 {@code NetMask} 는 이름을 DNS 로 풀지만 여기서는 풀지 않는다)도
+ * 거부한다. 오류에는 변수 이름·항목 번호·이유만 적는다(값은 적지 않는다).
  */
 public class ProductionSettingsInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
     public static final String PRODUCTION_PROFILE = "prod";
+
+    public static final String TRUSTED_PROXIES = "TASKFLOW_TRUSTED_PROXIES";
 
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
             "TASKFLOW_DB_SSL_MODE", "TASKFLOW_DB_SSL_CA",
             "TASKFLOW_MAIL_HOST", "TASKFLOW_MAIL_PORT", "TASKFLOW_MAIL_FROM",
             "TASKFLOW_APP_BASE_URL", "TASKFLOW_STORAGE_DIR",
-            "TASKFLOW_TRUSTED_PROXIES");
+            TRUSTED_PROXIES);
+
+    private static final Pattern IPV4 = Pattern.compile(
+            "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}");
+    /** IPv6 리터럴에 올 수 있는 글자만(끝의 IPv4 표기 포함) — 이 글자와 {@code :} 로는 {@link InetAddress} 가 DNS 를 찾지 않는다. */
+    private static final Pattern IPV6_CHARACTERS = Pattern.compile("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*");
+    private static final Pattern PREFIX = Pattern.compile("\\d+");
 
     @Override
     public void initialize(ConfigurableApplicationContext context) {
@@ -47,6 +66,64 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
         if (!missing.isEmpty()) {
             throw new IllegalStateException(
                     "prod 프로필에 필요한 환경 변수가 없거나 비어 있다 (D-036): " + String.join(", ", missing));
+        }
+        trustedProxiesProblem(environment.getProperty(TRUSTED_PROXIES)).ifPresent(problem -> {
+            throw new IllegalStateException(TRUSTED_PROXIES + " 는 쉼표로 구분한 CIDR 목록이어야 한다(항목마다 주소/접두사 길이 — "
+                    + "IPv4 1~32·IPv6 1~128, 예: 172.30.0.10/32) (P8-FIX-B2): " + problem);
+        });
+    }
+
+    /** {@code TASKFLOW_TRUSTED_PROXIES} 값의 첫 문제(항목 번호와 이유 — 값은 넣지 않는다), 문제가 없으면 빈 값. */
+    static Optional<String> trustedProxiesProblem(String value) {
+        String[] items = value.split(",", -1);
+        for (int i = 0; i < items.length; i++) {
+            Optional<String> problem = cidrProblem(items[i].trim());
+            if (problem.isPresent()) {
+                return Optional.of((i + 1) + "번째 항목 — " + problem.get());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<String> cidrProblem(String item) {
+        if (item.isEmpty()) {
+            return Optional.of("빈 항목");
+        }
+        int slash = item.indexOf('/');
+        if (slash < 0) {
+            return Optional.of("'/접두사 길이' 가 없다(Tomcat 은 '/' 없는 값을 정규식으로 읽는다 — 주소 하나도 /32·/128)");
+        }
+        int addressBits = addressBits(item.substring(0, slash));
+        if (addressBits == 0) {
+            return Optional.of("IPv4·IPv6 주소 리터럴이 아니다");
+        }
+        String prefix = item.substring(slash + 1);
+        if (!PREFIX.matcher(prefix).matches()) {
+            return Optional.of("접두사 길이가 0 이상의 정수가 아니다");
+        }
+        String digits = prefix.replaceFirst("^0+(?=\\d)", "");
+        int length = digits.length() > 3 ? Integer.MAX_VALUE : Integer.parseInt(digits);
+        if (length == 0) {
+            return Optional.of("접두사 길이 0 — 모든 주소를 믿게 된다");
+        }
+        if (length > addressBits) {
+            return Optional.of("접두사 길이가 주소 길이(" + addressBits + ")보다 크다");
+        }
+        return Optional.empty();
+    }
+
+    /** 주소 리터럴의 비트 수(IPv4 32·IPv6 128 — IPv4 대응 IPv6 는 Tomcat 처럼 32), 리터럴이 아니면 0. 이름을 풀지 않는다. */
+    private static int addressBits(String address) {
+        if (IPV4.matcher(address).matches()) {
+            return 32;
+        }
+        if (!IPV6_CHARACTERS.matcher(address).matches()) {
+            return 0;
+        }
+        try {
+            return InetAddress.getByName(address).getAddress().length * 8;
+        } catch (UnknownHostException | IllegalArgumentException e) {
+            return 0;
         }
     }
 }
