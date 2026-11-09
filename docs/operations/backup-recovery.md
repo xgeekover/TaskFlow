@@ -35,6 +35,11 @@
 아래 블록은 같은 셸에서 차례로 실행한다 — 첫 줄 `umask 077` 때문에 이 셸이 만드는 디렉터리는 0700, 파일은 0600 이다(기본 umask 로 받으면 0644 — 1차 리허설의 덤프가 그랬다).
 암호화·오프호스트 보관은 **미검증**(§7).
 
+> ⚠ **이 문서의 블록을 표준 입력으로 셸에 넘기지 않는다**(`bash -s <<'EOF' … EOF`, `ssh 호스트 bash -s < 스크립트`, `… | bash` 등). 입력 리다이렉트(`<`)가 없는
+> `docker compose exec -T` 줄(§2.1 덤프, §3.2 ④·⑥ 같은 형태)은 셸의 표준 입력을 물려받아 읽으므로 **뒤 줄들을 삼킨다** — 남은 단계가 실행되지 않은 채 exit 0 으로 끝난다.
+> 기록: 2차 리허설의 첫 백업 시도(heredoc 으로 넘김)에서 덤프만 되고 뒤 줄이 실행되지 않았다 → 결과를 지우고 같은 명령을 스크립트 파일로 다시 실행했다(§2.1·§2.2 의 기록은 그 재실행 것).
+> 스크립트 파일로 실행하거나 명령을 하나씩 붙여 넣는다. 입력이 필요 없는 줄 끝에 `</dev/null` 을 붙이는 형태는 실행하지 않았다 — **미검증**.
+
 ### 2.1 DB 덤프 — `mariadb-dump`(mariadb:12.3 이미지의 12.3.3)
 
 ```bash
@@ -54,7 +59,7 @@ docker compose exec -T fullstack-db sh -c 'exec mariadb-dump -u"$MARIADB_USER" -
     `SPRING_SESSION_ATTRIBUTES` 3행이 덤프에 없다(두 테이블의 `INSERT` 0 · `CREATE TABLE` 2) → 복원본은 두 테이블이 있고 0 · 0 행, 스키마 지문은 원본과 같다(§5).
     이 옵션을 빼고 받은 덤프(1차 리허설)는 살아 있는 세션을 담는다 — 그런 덤프는 세션 쿠키와 같은 값으로 다룬다.
   - `--single-transaction`: InnoDB 일관 스냅숏으로 읽는다(덤프 중 테이블 잠금 없음 — 35 테이블 모두 InnoDB). 덤프 파일 안의 `LOCK TABLES … WRITE`·`UNLOCK TABLES` 는
-    데이터를 쓴 33 테이블에 하나씩(33 · 33 — 데이터를 뺀 세션 두 테이블에는 없다)이고 **복원할 때** 쓰인다 → 복원 계정에 `LOCK TABLES` 권한이 필요하다(앱 계정의 DB 전체 권한으로 충분했다).
+    데이터 구간을 쓴 33 테이블(행 있는 20 + 빈 13)에 하나씩(33 · 33 — 데이터를 뺀 세션 두 테이블에는 없다)이고 **복원할 때** 쓰인다 → 복원 계정에 `LOCK TABLES` 권한이 필요하다(앱 계정의 DB 전체 권한으로 충분했다).
   - `--routines --triggers --events`: 지금은 0·0·0 이다(마이그레이션에 없음 — 스키마 지문 §5). 나중에 생겨도 조용히 빠지지 않게 넣어 둔다. 앱 계정으로 경고 없이 실행됐다.
   - `--hex-blob`: `binary(32)`(토큰 해시) 2열·`blob`(세션 속성) 1열을 16진 리터럴로 쓴다 — 바이트가 문자셋 변환을 타지 않는다.
   - `--default-character-set=utf8mb4`: 덤프가 `SET NAMES utf8mb4` 로 시작한다. 4바이트 문자(🧪 = `F09FA7AA`)가 복원 뒤 그대로였다(행 다이제스트 §5).
@@ -83,7 +88,7 @@ ls -ln "$BACKUP_DIR"
 ## 3. 복원
 
 **3.1** = 서비스와 떨어진 일회용 대상에 복원해 백업이 쓸 만한지 확인(정기 점검용), **3.2** = 데이터를 잃은 풀스택에 복원하고 api 를 다시 띄우는 실제 복구,
-**3.3** = 비어 있지 않은 대상을 비우는 방법. 복원 명령도 `$BACKUP_DIR` 을 쓴다.
+**3.3** = 비어 있지 않은 대상을 비우는 방법. 복원 명령도 `$BACKUP_DIR` 을 쓰고, 표준 입력으로 넘기지 않는다(§2 의 ⚠).
 
 ### 3.1 별도 대상에 복원 — 일회용 MariaDB 컨테이너
 
@@ -122,17 +127,24 @@ docker stop taskflow-restore-target                                   # --rm 이
 
 ### 3.2 서비스 복구 — 데이터를 잃은 풀스택에 복원하고 api 다시 기동
 
-원칙: **쓰기를 먼저 멈추고, 남은(손상된) 데이터는 복원이 확인될 때까지 지우지 않으며, 빈 대상에만 복원한다.**
+원칙: **쓰기를 먼저 멈추고, 남은(손상된) 데이터는 사본을 만들기 전에는 지우지 않으며(사본도 복원이 확인될 때까지 둔다), 빈 대상에만 복원한다.**
+명령은 두 블록이다 — **①–④ 를 실행하고 ④ 의 결과를 본 뒤에** ⑤–⑧ 로 넘어간다.
 
 ```bash
 # ① 쓰기 멈춤 — api·web 을 먼저 멈춘다(복원하는 동안 api 가 쓰면 — 요청·세션·마감 알림 작업 — 복원본과 섞인다)
 docker compose --profile fullstack stop web api
-# ② 남은 데이터 보존 — 손상된 볼륨·데이터베이스를 지우지 않는다. 복원과 §4 확인이 끝날 때까지 그대로 두거나 복사해 둔다(아래 설명)
+# ② 남은 데이터 보존 — 손상된 볼륨·데이터베이스를 지우지 않는다. 남아 있으면 비우기(§3.3) 전에 반드시 사본을 만든다 — 사본 없이 §3.3 을 하면 손상된 데이터가 지워진다(아래 "② 보존")
 # ③ DB 서버만 기동 — DB 볼륨을 잃었으면 compose 가 빈 볼륨을 새로 만들고 MariaDB 이미지가 빈 데이터베이스·계정을 만든다
 docker compose --profile fullstack up -d --wait fullstack-db
-# ④ 대상이 비었는지 — 0 이 아니면 여기서 멈춘다(덤프는 같은 이름 테이블을 경고 없이 바꾼다 — §2.1). 비우는 방법은 §3.3
+# ④ 대상이 비었는지 — 이 블록은 여기서 끝난다. 결과가 0 일 때만 다음 블록으로(덤프는 같은 이름 테이블을 경고 없이 바꾼다 — §2.1)
 docker compose exec -T fullstack-db sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -N \
   -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()" "$MARIADB_DATABASE"'
+```
+
+**④ 의 결과가 `0` 일 때만 아래 블록을 실행한다.** 0 이 아니면 ⑤ 로 가지 않는다 — 먼저 ② 의 사본을 만들고(아래 "② 보존", 종료 코드 확인), 그다음 §3.3 으로 비우고,
+④ 를 다시 실행해 `0` 을 본 뒤에 아래 블록으로 온다.
+
+```bash
 # ⑤ 덤프 복원
 docker compose exec -T fullstack-db sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' < "$BACKUP_DIR/taskflow-db.sql"
 # ⑥ 세션 비우기 — 덤프에 세션 행이 없으므로 0행이어야 한다(세션을 넣었던 예전 덤프로 복원할 때를 위한 안전 줄)
@@ -143,17 +155,35 @@ docker compose --profile fullstack run --rm -T --no-deps --entrypoint tar api -C
 docker compose --profile fullstack up -d --wait fullstack-db api web
 ```
 
+- 블록 나눔: 2차 리허설 뒤 이 절차를 ①–④ / ⑤–⑧ 두 블록으로 나누고 주석만 고쳤다 — **명령 줄은 아래 기록 때와 글자 그대로다**(리허설의 ④ 는 `0` 이었다).
 - 기록(2026-11-10 06:39:43~06:39:55 — 리허설 순서 ① → 아래 리허설 블록 → ③ … ⑧ → §4): ① **exit 0** · 1 s 미만(api·web `exited`, fullstack-db `running`).
   ③ exit 0 · 3 s(새 DB 볼륨, TLS 인증서 재사용 — CA `…20261109T210411Z` 그대로). ④ `0`(exit 0). ⑤ **exit 0 · 1 s**. ⑥ exit 0 — 뒤에 `SPRING_SESSION` 0 · `SPRING_SESSION_ATTRIBUTES` 0.
   ⑦ **exit 0 · 1 s** — compose 가 첨부 볼륨을 만들고(라벨 `com.docker.compose.volume` 있음) 이미지의 `/var/lib/taskflow/attachments`(10001, 0750)를 물려받는다. 복원 뒤
   목록·권한(`drwxr-x---`·`drwx------`·`-rw-------`)·소유 `10001:10001`·sha256 = 원본(`diff` exit 0), 남은 `taskflow-api-run-*` 컨테이너 0. ⑧ exit 0 · 6 s — api 로그
   `Successfully validated 9 migrations` · `Current version of schema \`taskflow_fullstack\`: 9` · `Schema … is up to date. No migration necessary.` · `Started TaskflowApplication in 2.391 seconds`.
-- ② **보존**: DB 볼륨이 남아 있지만 손상됐다면 그것을 지워 "빈 대상"을 만들지 말고, 먼저 복사(호스트 디스크 스냅숏·볼륨 복사)해 두거나 그 볼륨은 그대로 둔 채 §3.3 으로
-  빈 데이터베이스를 만든다. 첨부 볼륨도 같다 — ⑦ 은 같은 이름 파일을 덮어쓰고 tar 에 없는 파일은 남긴다. 손상본은 §4 확인이 끝난 뒤에만 지운다.
-  **보존 단계는 미검증**(리허설은 손실을 볼륨 삭제로 만들어 보존할 손상본이 없었다 — 볼륨 복사 방법·시간은 운영 환경에서 잴 것).
+- ② **보존(필수)**: 손상된 DB·첨부가 남아 있으면 비우거나 덮기 전에 **반드시 사본을 만든다**. §3.3 은 `DROP DATABASE` 라 **사본 없이 하면 손상된 데이터가 지워진다**(되돌릴 수 없다).
+  손상된 볼륨을 지워 "빈 대상"을 만들지도 않는다. 첨부 볼륨도 같다 — ⑦ 은 같은 이름 파일을 덮어쓰고 tar 에 없는 파일은 남긴다. 보존하는 방법:
+  - 손상된 DB 서버가 뜨면(③ exit 0) — §2.1·§2.2 의 명령을 **다른 파일 이름**으로 받는다(원래 백업 `taskflow-db.sql`·`attachments.tar` 를 덮어쓰지 않게). 아래 블록은 **미검증**이다
+    (이 형태는 실행하지 않았다 — 리허설은 손실을 볼륨 삭제로 만들어 보존할 손상본이 없었다). 덤프가 exit 0 이 아니면 그 사본은 불완전하다 — 볼륨 복사로 간다.
+    tar 줄은 첨부 볼륨이 남아 있을 때만 실행한다(없는 볼륨 이름을 주면 `docker run -v` 가 빈 볼륨을 새로 만든다 — 미검증).
+  - 서버가 뜨지 않거나 덤프가 실패하면 — 볼륨째 복사(호스트 디스크 스냅숏·볼륨 복사) — **미검증**(방법·시간은 운영 환경에서 잴 것).
+  - 사본은 백업 파일과 같은 비밀이다(§2). 손상본과 사본은 §4 확인이 끝난 뒤에만 지운다.
+
+```bash
+# 미검증 — ② 보존(다른 파일 이름). ④ 가 0 이 아닐 때 §3.3 전에. $BACKUP_DIR = 복원할 백업이 있는 디렉터리
+umask 077
+docker compose exec -T fullstack-db sh -c 'exec mariadb-dump -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" \
+  --single-transaction --routines --triggers --events --hex-blob --default-character-set=utf8mb4 \
+  --ignore-table-data="$MARIADB_DATABASE.SPRING_SESSION" --ignore-table-data="$MARIADB_DATABASE.SPRING_SESSION_ATTRIBUTES" \
+  "$MARIADB_DATABASE"' > "$BACKUP_DIR/damaged-db.sql"
+docker run --rm --network none --entrypoint tar -v taskflow-fullstack-attachments:/data:ro \
+  "taskflow-api:${TASKFLOW_IMAGE_TAG:-local}" -C /data -cf - . > "$BACKUP_DIR/damaged-attachments.tar"
+```
+
+- 기록: 없음 — **미검증**(위 이유). 명령 줄은 §2.1·§2.2 에서 실행한 것과 출력 파일 이름만 다르다.
 - ③ 에서 api 를 같이 띄우지 않는 이유: api 가 먼저 뜨면 Flyway 가 빈 DB 에 V1~V9 를 만들어 ④ 의 0 확인이 깨지고, 복원 전후로 api 의 쓰기가 섞인다.
 - ⑦ 의 `docker compose run` 은 서비스의 네트워크에도 붙지만 `--no-deps` 라 다른 서비스를 건드리지 않는다.
-- 운영(풀스택이 아닌 배포)에서는 같은 순서를 운영 정의로 바꿔 쓴다: 쓰기 멈춤 → 보존 → DB 만 기동 → 0 확인 → 복원 → 세션 비우기 → 첨부 복원 → api 기동 → §4 확인. **운영 호스트에서는 미검증**.
+- 운영(풀스택이 아닌 배포)에서는 같은 순서를 운영 정의로 바꿔 쓴다: 쓰기 멈춤 → 보존 → DB 만 기동 → 0 확인(0 이 아니면 사본 → 비우기 → 다시 0 확인) → 복원 → 세션 비우기 → 첨부 복원 → api 기동 → §4 확인. **운영 호스트에서는 미검증**.
 
 **리허설 전용 — 손실 만들기.** ⚠ **사고 중·운영에서는 절대 실행하지 않는다** — 남은 DB·첨부 데이터를 지운다. 리허설은 ① 뒤에 이 블록으로 손실을 만들고 ③ 부터 이어 갔다.
 
@@ -166,8 +196,9 @@ docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments
 
 ### 3.3 비어 있지 않은 대상 비우기 — `DROP DATABASE` · `CREATE DATABASE`
 
-④ 가 0 이 아닐 때(손상된 DB 가 남아 있을 때, 업그레이드 되돌리기 — operations §10) 데이터베이스를 지우고 같은 이름으로 다시 만든다. **② 의 보존을 먼저 한다.**
-일회용 대상(§3.1)에서 실행한 형태:
+④ 가 0 이 아닐 때(손상된 DB 가 남아 있을 때, 업그레이드 되돌리기 — operations §10) 데이터베이스를 지우고 같은 이름으로 다시 만든다.
+⚠ **이 명령은 그 데이터베이스의 모든 것을 지운다.** 손상된 DB·업그레이드된 DB 를 비울 때는 §3.2 ② 의 사본(다른 이름 덤프 또는 볼륨 복사)을 만들고
+그 종료 코드를 확인한 **뒤에만** 실행한다 — 사본 없이 실행하면 손상된 데이터가 지워진다. 일회용 대상(§3.1)에서 실행한 형태:
 
 ```bash
 docker exec taskflow-restore-target sh -c 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" -e "DROP DATABASE $MARIADB_DATABASE; CREATE DATABASE $MARIADB_DATABASE"'
@@ -234,7 +265,8 @@ SELECT 만, 컨테이너 안 계정으로. 세션 두 테이블은 덤프에서 
   - `docker volume ls -q` = 기동 직후 스냅숏에서 `taskflow-fullstack-*` 넷을 뺀 것(`diff` exit 0). 23:11 기준선과는 한 줄 다르다(`diff` exit 1): 기준선에 있던 볼륨
     `aadb5418…` 이 06:04 스냅숏(이 리허설이 아무것도 만들기 전)에 이미 없었다 — 다른 세션의 볼륨이고 이 리허설은 건드리지 않았다(그 사이 다른 세션의 Testcontainers 가 돌았다).
   - 컨테이너 이름·id = 기동 직후 스냅숏에서 풀스택 넷을 뺀 것(`diff` exit 0). `taskflow-restore-target`·`taskflow-api-run-*` 0개, 8088 듣는 프로세스 0.
-- 남은 것: 이미지 `taskflow-api:local`·`taskflow-web:local` 이 `--build` 로 새 id 가 됐다(api `5f9a03fcd784`·web `997b138ce34e` — installation §3). 백업 파일은 팩토리 증거 디렉터리에만(저장소 밖, 0700/0600).
+- 남은 것: 이미지 `taskflow-api:local`·`taskflow-web:local` 이 `--build` 로 새 id 가 됐다(api `5f9a03fcd784`·web `997b138ce34e` — installation §3). 2차 리허설 백업(`evidence/c2/backup/`)은 팩토리 증거 디렉터리에만 있다(저장소 밖, 디렉터리 0700 · 파일 0600 — §2.1·§2.2 기록).
+  1차 리허설 백업 파일(`evidence/backup/` — `umask 077` 전에 0755/0644 로 받았고 세션 행이 든 덤프, §2.1): Queen 이 2026-11-10 권한을 제한했다(0700/0600).
 
 ## 7. 검증하지 않은 것 · 결정 대기
 
@@ -243,7 +275,7 @@ SELECT 만, 컨테이너 안 계정으로. 세션 두 테이블은 덤프에서 
 | 백업 주기·보존 기간·보관 위치(오프호스트) | **결정 대기**(사용자) · 미검증 | 하루 몇 번, 며칠치, 어느 저장소(다른 호스트·객체 저장소), 복원 연습 주기 |
 | 백업 파일 암호화·키 관리 | 미검증 | 덤프에 비밀번호 해시·개인정보, tar 에 올린 파일 — 저장 시 암호화, 키 관리. 지금 명령이 보장하는 것은 파일 0600·디렉터리 0700(§2)뿐 |
 | Linux 호스트(Docker Engine)에서 같은 명령 | 미검증 | stdin/stdout tar(§2.2·§3.2 ⑦)는 호스트 디렉터리 uid 와 무관하게 설계했지만 Docker Desktop 에서만 실행했다 |
-| 손상본 보존(§3.2 ②) | 미검증 | 볼륨 복사·스냅숏 방법과 시간 |
+| 손상본 보존(§3.2 ②) | 미검증 | 다른 이름 덤프·tar 블록(§3.2 ②) 실행, 손상된 DB 에서 덤프가 끝까지 되는지, 볼륨 복사·스냅숏 방법과 시간 |
 | 시점 복구(binlog) | 미검증 · 설정 없음 | `log_bin` 을 켜지 않았다 — 지금은 마지막 덤프 시점까지만 되돌린다 |
 | 큰 데이터의 덤프·복원 시간 | 미검증 | 리허설 데이터는 수십 행·수십 KB. 대표 규모 시드(`database/seed/`, Task 2만)로 다시 잴 것 |
 | 운영 DB(관리형 등)에서의 같은 절차 | 미검증 | 관리형 DB 면 앱 계정 권한(`LOCK TABLES`·`EVENT`·`TRIGGER`·`DROP`/`CREATE DATABASE`)과 스냅숏 기능 |

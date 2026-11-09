@@ -149,8 +149,10 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 1. **백업 먼저** — backup-recovery §2(DB 덤프 → 첨부 tar). 2. 새 소스(태그)로 이미지 빌드 — `docker compose --profile fullstack up -d --wait --build`(또는 미리 만든 태그를
 `TASKFLOW_IMAGE_TAG` 로). 3. api 가 기동할 때 Flyway 가 새 마이그레이션만 적용한다(커밋된 마이그레이션은 바꾸지 않는다 — CLAUDE.md §6). 4. 확인 — installation §3.1·§3.2, 로그의
 `Successfully applied N migrations` 또는 `No migration necessary`, 화면 로그인. 5. 실패하면 api·web 을 멈추고 이전 이미지 태그로 되돌린다. 마이그레이션이 이미
-적용됐으면 1 의 백업을 **빈 데이터베이스에** 복원한 뒤 이전 태그로 띄운다(Flyway 되돌리기 없음) — 빈 DB = 새 볼륨, 또는 `DROP DATABASE`·`CREATE DATABASE`
-(backup-recovery §3.3). ⚠ 업그레이드된 DB 위에 그대로 덮어 복원하지 않는다 — 덤프는 자기가 가진 테이블만 지우고 다시 만들므로 새 마이그레이션이 만든 테이블·열이
+적용됐으면 1 의 백업을 **빈 데이터베이스에** 복원한 뒤 이전 태그로 띄운다(Flyway 되돌리기 없음). 빈 DB 를 만들기 전에 **업그레이드된 DB 를 남기거나 사본부터 만든다**
+(backup-recovery §3.2 ② — 다른 이름 덤프 또는 볼륨 복사, 미검증): 새 볼륨은 볼륨 이름이 고정(`taskflow-fullstack-mariadb-data`)이라 기존 볼륨을 지워야 하고
+`DROP DATABASE` 는 그 자리에서 지우므로, 사본 없이 하면 업그레이드 뒤에 쓰인 데이터와 실패 원인을 볼 자료가 함께 사라진다. 그다음 빈 DB = 새 볼륨,
+또는 `DROP DATABASE`·`CREATE DATABASE`(backup-recovery §3.3). ⚠ 업그레이드된 DB 위에 그대로 덮어 복원하지 않는다 — 덤프는 자기가 가진 테이블만 지우고 다시 만들므로 새 마이그레이션이 만든 테이블·열이
 남고 `flyway_schema_history` 만 옛 버전으로 돌아가 다음 기동이 어긋난다. 복원 전에 대상의 테이블 수가 0 인지 확인한다(backup-recovery §3.2 ④).
 
 - 기록: 다시 빌드한 이미지로 기존 DB(복원본)에 기동 → `Successfully validated 9 migrations` · `No migration necessary`(backup-recovery §3.2 ⑧). **새 마이그레이션이 있는 업그레이드와
