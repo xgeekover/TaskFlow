@@ -28,6 +28,12 @@ const ALWAYS_ALLOWED: readonly AllowedApiError[] = [{ method: 'GET', path: /^\/a
 
 const FAILED_LOAD = /^Failed to load resource: the server responded with a status of \d{3}/;
 
+/**
+ * The header of an answer the test made itself with `page.route` (support/screens.ts `failWithServerError` — a
+ * screen's "server error" state). The API never sends it, so a 5xx without it is always the API's own and always fails.
+ */
+export const STUB_HEADER = 'x-e2e-stub';
+
 export class PageWatch {
   private readonly problems: string[] = [];
   private readonly allowed: AllowedApiError[] = [...ALWAYS_ALLOWED];
@@ -37,7 +43,10 @@ export class PageWatch {
     this.origin = new URL(baseURL).origin;
   }
 
-  /** Declares a 4xx answer the test provokes on purpose (its browser console line is then expected too). */
+  /**
+   * Declares a 4xx answer the test provokes on purpose (its browser console line is then expected too) — or a 5xx the
+   * test answers itself with {@link STUB_HEADER}.
+   */
   allowApiError(method: string, path: RegExp, status: number): void {
     this.allowed.push({ method, path, status });
   }
@@ -70,7 +79,11 @@ export class PageWatch {
       const method = response.request().method();
       const path = new URL(response.url()).pathname;
       if (status >= 500) {
-        this.problems.push(`API ${status}: ${method} ${path}`);
+        // Only a 5xx the test stubbed itself and declared may pass (P8-T12 error states); the API's own never does.
+        const stubbed = response.headers()[STUB_HEADER] !== undefined;
+        if (!stubbed || !this.allowed.some((a) => a.method === method && a.path.test(path) && a.status === status)) {
+          this.problems.push(`API ${status}: ${method} ${path}`);
+        }
       } else if (
         status >= 400 &&
         !this.allowed.some((a) => a.method === method && a.path.test(path) && a.status === status)
@@ -147,7 +160,19 @@ function describeViolation(violation: AxeViolation): string {
  *
  * Both checks are soft: the test still fails, but the flow goes on, so one finding does not hide the next screen's.
  */
-export async function checkScreen(page: Page, screen: string): Promise<void> {
+/**
+ * A serious/critical axe finding already recorded as a defect (testing-strategy §11 Phase 8 DEF list, §14.1): the rule
+ * and the exact element (axe `target`). Only the Phase 8 sweep passes these, one per screen state it knows of; the
+ * finding is then reported as an annotation instead of failing — and its absence fails ("fixed — remove it"), so the
+ * FIX card has to take it out of the list and the screen is held to 0 again.
+ */
+export interface KnownDefect {
+  id: string;
+  rule: string;
+  target: string;
+}
+
+export async function checkScreen(page: Page, screen: string, knownDefects: readonly KnownDefect[] = []): Promise<void> {
   const testInfo = base.info();
   // Mantine fades dialogs and toasts in: contrast must not be judged halfway through a transition, nor in the frames
   // before the transition starts (SCREEN_IS_STILL).
@@ -161,7 +186,22 @@ export async function checkScreen(page: Page, screen: string): Promise<void> {
     body: JSON.stringify(results.violations, null, 2),
     contentType: 'application/json',
   });
-  const blocking = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  const seen = new Set<KnownDefect>();
+  const isKnown = (rule: string, target: unknown) => {
+    const known = knownDefects.find((d) => d.rule === rule && JSON.stringify([d.target]) === JSON.stringify(target));
+    if (known) {
+      seen.add(known);
+    }
+    return known !== undefined;
+  };
+  const blocking = results.violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => ({ ...v, nodes: v.nodes.filter((node) => !isKnown(v.id, node.target)) }))
+    .filter((v) => v.nodes.length > 0);
+  for (const known of knownDefects) {
+    testInfo.annotations.push({ type: 'defect', description: `${known.id} ${known.rule} ${known.target} on "${screen}"` });
+    expect.soft(seen.has(known), `${known.id} (${known.rule}) no longer on "${screen}" — fixed? remove it`).toBe(true);
+  }
   const other = results.violations.filter((v) => !blocking.includes(v));
   const otherIds = other.map((v) => `${v.id}:${v.impact ?? '?'}`).join(', ');
   testInfo.annotations.push({

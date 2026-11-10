@@ -12,7 +12,9 @@
  * shown in English, a status change on the board, a comment, the dashboard — and back to Korean. Every screen: no
  * Hangul in the chrome (headings, buttons, labels, navigation — the seed data is ASCII; the default project's name was
  * stored in Korean at sign-up and is the one exception, D-043), dates in the en-US format, status names = `nameEn`,
- * and the API's codes stay codes.
+ * and the API's codes stay codes. The Hangul scan (support/screens.ts `hangulInChrome`) covers the whole chrome — dialogs,
+ * alerts, toasts, status texts and accessible names too (T13 review R1, P8-T12), and runs right after each switch, before
+ * any reload (AC-321 "at once" — R2).
  */
 import type { Page } from '@playwright/test';
 
@@ -28,6 +30,7 @@ import {
 } from './support/api';
 import { checkScreen, expect, test } from './support/fixtures';
 import { type MessageKey, type MessageValues, translate } from './support/i18n';
+import { hangulInChrome } from './support/screens';
 import { addDays, apiResponseTo, containing, shownDate, shownDateTime, statusNameIn } from './support/ui';
 
 const en = (key: MessageKey, values?: MessageValues) => translate('en', key, values);
@@ -35,31 +38,6 @@ const ko = (key: MessageKey, values?: MessageValues) => translate('ko', key, val
 
 /** A fixed far date (testing-strategy §3.2) — never overdue, never due soon. */
 const DUE_DATE = '2099-06-15';
-
-/**
- * The texts of the screen chrome that contain Hangul (§10 I-8): the header, the navigation and the main area's headings,
- * buttons and labels. `allowed` is user data stored in Korean (the default project's name, D-043).
- */
-async function hangulInChrome(page: Page, allowed: readonly string[]): Promise<string[]> {
-  const main = page.getByRole('main');
-  const parts = [
-    page.getByRole('banner'),
-    page.getByRole('navigation'),
-    main.getByRole('heading'),
-    main.getByRole('button'),
-    main.locator('label'),
-  ];
-  const found: string[] = [];
-  for (const part of parts) {
-    for (const text of await part.allInnerTexts()) {
-      const rest = allowed.reduce((remaining, name) => remaining.split(name).join(''), text);
-      if (/[가-힣]/.test(rest)) {
-        found.push(text.replace(/\s+/g, ' ').trim());
-      }
-    }
-  }
-  return found;
-}
 
 /** A marker on the page's window: still there afterwards means the page was not reloaded. */
 async function markWindow(page: Page): Promise<void> {
@@ -76,7 +54,7 @@ test.describe('E2E-13 English main flow', () => {
 
   test(
     'E2E-13 switches to English, keeps it after a reload and a new sign-in, runs the main flow in English and returns to Korean',
-    { tag: ['@E2E-13', '@AC-321', '@AC-324', '@AC-327', '@AC-328'] },
+    { tag: ['@E2E-13', '@TS-15', '@AC-321', '@AC-324', '@AC-327', '@AC-328'] },
     async ({ page, openPage, newApi, watch }, testInfo) => {
       const timeZone = testInfo.project.use.timezoneId ?? 'America/New_York';
       const account = newAccount('13', testInfo, 'Robin');
@@ -106,6 +84,8 @@ test.describe('E2E-13 English main flow', () => {
         await expect(page.locator('html')).toHaveAttribute('lang', 'en');
         await expect(page.getByRole('textbox', { name: en('auth:fields.email'), exact: true })).toBeVisible();
         expect(await stillSamePage(page), 'switched without a reload').toBe(true);
+        // AC-321: every text English at once — the whole chrome, before the reload (T13 review R2).
+        await expectNoHangul(page, 'login (en, before the reload)');
         await page.reload();
         await expect(page.getByRole('heading', { level: 1, name: en('pages:login.title') })).toBeVisible();
         await expect(page.locator('html')).toHaveAttribute('lang', 'en');
