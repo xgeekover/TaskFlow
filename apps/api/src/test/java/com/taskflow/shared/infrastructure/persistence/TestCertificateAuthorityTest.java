@@ -4,12 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +34,39 @@ class TestCertificateAuthorityTest {
 
     @TempDir
     Path temp;
+
+    /**
+     * P8-FIX-B5 ⑥ (P8-FIX-B2 리뷰 R6) — 실패 뒤의 강제 종료·회수가 다시 실패해도(자식이 끝나지 않음 — 진짜 프로세스로는 만들 수 없어 가짜)
+     * 원래 실패가 던져지고 회수 실패는 {@code getSuppressed()} 에 남는다: stdin 닫기 실패(IOException)·인터럽트·시간 초과 모두.
+     */
+    @Test
+    void aReapFailureIsKeptAsSuppressedAndDoesNotHideTheOriginalFailure() {
+        UnreapableProcess stdinFails = new UnreapableProcess(new IOException("stdin 닫기 실패(흉내)"), null);
+        RuntimeException io = catchThrowableOfType(RuntimeException.class, () -> TestCertificateAuthority.awaitBounded(
+                stdinFails, "fake", temp.resolve("io.log"), Duration.ofSeconds(1)));
+        assertThat(io).isInstanceOf(UncheckedIOException.class).hasRootCauseMessage("stdin 닫기 실패(흉내)");
+        assertReapFailureSuppressed(io, stdinFails);
+
+        UnreapableProcess interrupted = new UnreapableProcess(null, new InterruptedException("흉내"));
+        RuntimeException interruption = catchThrowableOfType(RuntimeException.class, () -> TestCertificateAuthority.awaitBounded(
+                interrupted, "fake", temp.resolve("interrupt.log"), Duration.ofSeconds(1)));
+        assertThat(Thread.interrupted()).as("인터럽트 표시를 되살린다(여기서 지운다)").isTrue();
+        assertThat(interruption).isExactlyInstanceOf(IllegalStateException.class).hasCauseInstanceOf(InterruptedException.class);
+        assertReapFailureSuppressed(interruption, interrupted);
+
+        UnreapableProcess hung = new UnreapableProcess(null, null);
+        RuntimeException timedOut = catchThrowableOfType(RuntimeException.class, () -> TestCertificateAuthority.awaitBounded(
+                hung, "fake", temp.resolve("hung.log"), Duration.ofMillis(1)));
+        assertThat(timedOut).isInstanceOf(TestCertificateAuthority.TimedOut.class).hasMessageContaining("pid 4242");
+        assertReapFailureSuppressed(timedOut, hung);
+    }
+
+    private static void assertReapFailureSuppressed(RuntimeException thrown, UnreapableProcess process) {
+        assertThat(process.destroyed).as("강제 종료는 시도했다").isTrue();
+        assertThat(thrown.getSuppressed()).as("회수 실패는 덧붙는다").singleElement()
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(reap -> assertThat(reap).hasMessageContaining("끝나지 않았다").hasMessageContaining("pid 4242"));
+    }
 
     @Test
     void aChildThatNeverExitsIsKilledWithinTheBound() {
@@ -86,6 +123,81 @@ class TestCertificateAuthorityTest {
         public static void main(String[] arguments) throws IOException {
             System.in.readAllBytes();
             System.out.println("stdin-eof");
+        }
+    }
+
+    /** {@code destroyForcibly} 뒤에도 끝나지 않는 가짜 자식 — stdin 닫기·첫 기다림의 실패를 정할 수 있다. */
+    private static final class UnreapableProcess extends Process {
+
+        private final IOException stdinFailure;
+        private final InterruptedException firstWaitFailure;
+        private int waits;
+        boolean destroyed;
+
+        UnreapableProcess(IOException stdinFailure, InterruptedException firstWaitFailure) {
+            this.stdinFailure = stdinFailure;
+            this.firstWaitFailure = firstWaitFailure;
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return new OutputStream() {
+                @Override
+                public void write(int b) {
+                }
+
+                @Override
+                public void close() throws IOException {
+                    if (stdinFailure != null) {
+                        throw stdinFailure;
+                    }
+                }
+            };
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public int waitFor() {
+            throw new UnsupportedOperationException("끝나지 않는다");
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            waits++;
+            if (waits == 1 && firstWaitFailure != null) {
+                throw firstWaitFailure;
+            }
+            return false;
+        }
+
+        @Override
+        public int exitValue() {
+            throw new IllegalThreadStateException("끝나지 않았다");
+        }
+
+        @Override
+        public void destroy() {
+            destroyed = true;
+        }
+
+        @Override
+        public Process destroyForcibly() {
+            destroyed = true;
+            return this;
+        }
+
+        @Override
+        public long pid() {
+            return 4242;
         }
     }
 }

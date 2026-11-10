@@ -162,21 +162,46 @@ final class TestCertificateAuthority {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        return awaitBounded(process, command.get(0), output, timeout);
+    }
+
+    /**
+     * {@link #runBounded} 의 기다림과 정리 — 시작한 자식 하나를 받는다(테스트가 회수되지 않는 가짜 {@link Process} 를 넣을 수 있게 나눴다).
+     * 실패(시간 초과·stdin 닫기 실패·인터럽트) 뒤의 강제 종료·회수가 다시 실패해도 <b>원래 실패</b>를 던지고, 회수 실패는 그 예외의
+     * {@code getSuppressed()} 에 남긴다(P8-FIX-B5 ⑥ — P8-FIX-B2 리뷰 R6: 고치기 전에는 회수 실패가 원래 예외를 덮었다).
+     */
+    static int awaitBounded(Process process, String program, Path output, Duration timeout) {
         try {
             process.getOutputStream().close();
             if (process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 return process.exitValue();
             }
-            killAndReap(process);
-            throw new TimedOut(command.get(0), timeout, process.pid(), readOutput(output));
+            RuntimeException reapFailure = tryKillAndReap(process);
+            throw withSuppressed(new TimedOut(program, timeout, process.pid(), readOutput(output)), reapFailure);
         } catch (IOException e) {
-            killAndReap(process);
-            throw new UncheckedIOException(e);
+            throw withSuppressed(new UncheckedIOException(e), tryKillAndReap(process));
         } catch (InterruptedException e) {
-            killAndReap(process);
+            RuntimeException reapFailure = tryKillAndReap(process); // 인터럽트 표시를 되살리기 전에 — 회수의 waitFor 가 바로 끝나지 않게
             Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
+            throw withSuppressed(new IllegalStateException(e), reapFailure);
         }
+    }
+
+    /** 강제 종료·회수 — 실패하면 그 예외를 돌려준다(던지지 않는다), 성공하면 {@code null}. */
+    private static RuntimeException tryKillAndReap(Process process) {
+        try {
+            killAndReap(process);
+            return null;
+        } catch (RuntimeException reapFailure) {
+            return reapFailure;
+        }
+    }
+
+    private static RuntimeException withSuppressed(RuntimeException original, RuntimeException reapFailure) {
+        if (reapFailure != null) {
+            original.addSuppressed(reapFailure);
+        }
+        return original;
     }
 
     private static void killAndReap(Process process) {

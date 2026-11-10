@@ -16,10 +16,15 @@ import java.util.stream.Collectors;
 import org.apache.catalina.util.NetMaskSet;
 import org.apache.catalina.valves.RemoteIpValve;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.SpringFactoriesLoader;
 import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
 class ProductionSettingsInitializerTest {
@@ -119,6 +124,10 @@ class ProductionSettingsInitializerTest {
         refused.put("localhost/32", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다");
         refused.put("fd00::zz/128", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다");
         refused.put("fe80::1%en0/128", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다");
+        // P8-FIX-B5 ④(P8-FIX-B2 리뷰 R1): '.' 로 시작하는 IPv6 꼴 — InetAddress 가 이름 해석기로 보낼 값은 해석 전에 거부한다.
+        refused.put("..:/8", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다(첫 글자가 16진 숫자나 ':' 가 아니다");
+        refused.put(".1::1/128", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다(첫 글자가 16진 숫자나 ':' 가 아니다");
+        refused.put("172.30.0.10/32, .::/64", "2번째 항목 — IPv4·IPv6 주소 리터럴이 아니다(첫 글자가 16진 숫자나 ':' 가 아니다");
 
         refused.forEach((value, reason) -> {
             MockEnvironment environment = prodEnvironmentWithAllVariables();
@@ -152,6 +161,72 @@ class ProductionSettingsInitializerTest {
                     .doesNotThrowAnyException();
             assertThat(NetMaskSet.parse(value).isEmpty()).as("Tomcat 도 CIDR 로 읽는다: '%s'", value).isFalse();
         }
+    }
+
+    /**
+     * P8-FIX-B5 ④(P8-FIX-B2 리뷰 R3) — Tomcat 이 실제로 받는 속성 {@code server.tomcat.remoteip.internal-proxies} 도 같은 검사다. 변수는 맞는데
+     * 속성을 직접 덮어쓴 값(정규식·/0·빈 값·해석기로 갈 꼴)은 속성 이름·항목 번호·이유로 거부하고(값은 적지 않는다), 다른 CIDR 은 받는다.
+     * 속성이 없으면 Spring Boot 기본값(사설 대역 전부)을 믿게 되므로 거부한다.
+     */
+    @Test
+    void prodProfileAlsoChecksTheEffectiveInternalProxiesProperty() {
+        Map<String, String> refused = new LinkedHashMap<>();
+        refused.put(".*", "1번째 항목 — '/접두사 길이' 가 없다");
+        refused.put("10.11.12.13/32, 0.0.0.0/0", "2번째 항목 — 접두사 길이 0");
+        refused.put("", "1번째 항목 — 빈 항목");
+        refused.put("..:/8", "1번째 항목 — IPv4·IPv6 주소 리터럴이 아니다(첫 글자가 16진 숫자나 ':' 가 아니다");
+        refused.forEach((value, reason) -> {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, value);
+
+            assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                    .as("internal-proxies = '%s'", value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("server.tomcat.remoteip.internal-proxies ")
+                    .hasMessageContaining("(P8-FIX-B2): " + reason)
+                    .hasMessageNotContaining("10.11.12.13");
+        });
+
+        MockEnvironment absent = new MockEnvironment();
+        absent.setActiveProfiles("prod");
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> absent.setProperty(name, "set"));
+        absent.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES, "192.0.2.1/32");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(absent))).as("속성 없음")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("server.tomcat.remoteip.internal-proxies 가 없다");
+
+        MockEnvironment overriddenWithACidr = prodEnvironmentWithAllVariables();
+        overriddenWithACidr.setProperty(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "10.0.0.0/8, fd00::/8");
+        assertThatCode(() -> initializer.initialize(contextWith(overriddenWithACidr))).as("다른 CIDR 목록은 받는다")
+                .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-FIX-B5 ④ — 운영자가 속성을 환경 변수로 덮어쓰는 길(Spring Boot 완화 바인딩 {@code SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES} — prod 의
+     * application-prod.yml 보다 우선)도 기동 전에 보인다: 실제 기동과 같이 {@code ConfigurationPropertySources} 를 붙인 환경.
+     */
+    @Test
+    void anEnvironmentVariableOverrideOfTheInternalProxiesPropertyIsChecked() {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        variables.put("SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES", ".*");
+
+        assertThatThrownBy(() -> initializer.initialize(contextWith(bootEnvironment(variables))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("server.tomcat.remoteip.internal-proxies ")
+                .hasMessageContaining("(P8-FIX-B2): 1번째 항목 — '/접두사 길이' 가 없다");
+
+        variables.remove("SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES");
+        assertThatCode(() -> initializer.initialize(contextWith(bootEnvironment(variables)))).as("덮어쓰지 않으면 변수 값 그대로")
+                .doesNotThrowAnyException();
+    }
+
+    /** 테스트 환경이 흉내 내는 운영 배선 — application-prod.yml 이 속성에 변수를 그대로 넣는다. */
+    @Test
+    void applicationProdYmlFeedsTheVariableIntoTheInternalProxiesProperty() throws IOException {
+        String yaml = new ClassPathResource("application-prod.yml").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(yaml).containsPattern("(?m)^    remoteip:\\n      internal-proxies: \\$\\{TASKFLOW_TRUSTED_PROXIES}$");
     }
 
     @Test
@@ -201,10 +276,25 @@ class ProductionSettingsInitializerTest {
             // P8-FIX-B2 ⑩: 이 변수는 값의 모양도 검사한다 — 받는 값(TEST-NET-1 의 /32, 아무도 믿지 않는다).
             environment.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES, "192.0.2.1/32");
         }
+        // application-prod.yml 과 같은 배선(P8-FIX-B5 ④ — 실제 속성도 검사한다).
+        environment.setProperty(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}");
         return environment;
     }
 
-    private static GenericApplicationContext contextWith(MockEnvironment environment) {
+    /** 실제 기동처럼 환경 변수(완화 바인딩) + application-prod.yml 의 배선 + {@code ConfigurationPropertySources}. */
+    private static ConfigurableEnvironment bootEnvironment(Map<String, Object> variables) {
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));
+        environment.getPropertySources().addLast(new MapPropertySource("application-prod.yml",
+                Map.of(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}")));
+        ConfigurationPropertySources.attach(environment);
+        environment.setActiveProfiles("prod");
+        return environment;
+    }
+
+    private static GenericApplicationContext contextWith(ConfigurableEnvironment environment) {
         GenericApplicationContext context = new GenericApplicationContext();
         context.setEnvironment(environment);
         return context;
