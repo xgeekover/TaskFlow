@@ -94,6 +94,34 @@ export class PageWatch {
   }
 }
 
+/**
+ * How many animation frames in a row the screen must be still before axe measures it. Mantine's `Transition` (dialogs,
+ * menus, popovers) mounts its element, sets the start styles (opacity 0) one frame later and the end styles with the
+ * CSS transition the frame after — so for a frame or two nothing is animating although the element is about to fade
+ * in (D-101: axe measured a dialog mid-fade, #c2c2c2 on #e5e5e5). Three still frames cover that gap.
+ */
+const STILL_FRAMES = 3;
+
+/**
+ * True once the page has been still for {@link STILL_FRAMES} consecutive frames (polled once per frame): no finite
+ * animation running — endless ones (loaders, skeletons) never finish and do not count — and every rendered Mantine
+ * transition element (inline `transition-duration`) fully opaque, i.e. entered rather than about to enter. Toasts are
+ * left out as in axe below. A string, because the E2E sources compile without the DOM library (tsconfig.node.json).
+ */
+const SCREEN_IS_STILL = `(() => {
+  const animating = document
+    .getAnimations()
+    .some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
+  const entering = Array.from(document.querySelectorAll('[style*="transition-duration"]')).some(
+    (element) =>
+      element.getClientRects().length > 0 &&
+      !element.closest('.mantine-Notifications-root') &&
+      getComputedStyle(element).opacity !== '1',
+  );
+  window.__e2eStillFrames = animating || entering ? 0 : (window.__e2eStillFrames ?? 0) + 1;
+  return window.__e2eStillFrames >= ${STILL_FRAMES};
+})()`;
+
 /** A message key in raw form on screen means a missing translation (NFR-062; heuristic from §3.4). */
 const RAW_KEY = /^(?:[a-z]+(?:\.[A-Za-z0-9_]+){2,}|[a-z][A-Za-z]*:[a-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)$/;
 
@@ -121,13 +149,10 @@ function describeViolation(violation: AxeViolation): string {
  */
 export async function checkScreen(page: Page, screen: string): Promise<void> {
   const testInfo = base.info();
-  // Mantine fades dialogs and toasts in: contrast must not be judged halfway through a transition. Endless animations
-  // (loaders, skeletons) never finish and are not waited for.
-  await page.waitForFunction(
-    `document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`,
-    undefined,
-    { timeout: 5_000 },
-  );
+  // Mantine fades dialogs and toasts in: contrast must not be judged halfway through a transition, nor in the frames
+  // before the transition starts (SCREEN_IS_STILL).
+  await page.evaluate('window.__e2eStillFrames = 0');
+  await page.waitForFunction(SCREEN_IS_STILL, undefined, { timeout: 5_000, polling: 'raf' });
   const results = await new AxeBuilder({ page })
     .exclude('.mantine-Notifications-root')
     .exclude('.tsqd-parent-container')
