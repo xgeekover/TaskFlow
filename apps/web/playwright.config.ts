@@ -16,6 +16,12 @@ const BASE_URL = EXTERNAL_BASE_URL ?? E2E_WEB_ORIGIN;
 /** Ready = UP including the database (D-033). */
 const API_HEALTH_URL = `${E2E_API_URL}/actuator/health`;
 const isCI = Boolean(process.env['CI']);
+/**
+ * Firefox and WebKit smoke (NFR-142, testing-strategy §13.9) only on request: `E2E_CROSS_BROWSER=1`. Those browsers are
+ * not installed by default (`npx playwright install firefox webkit` downloads them — a dependency install that needs
+ * the user's approval), so the default run and the factory gate never try to start them.
+ */
+const CROSS_BROWSER = process.env['E2E_CROSS_BROWSER'] === '1';
 
 // One id per run, shared by every worker (they inherit the environment), so the run's data is recognisable (DI-9).
 process.env['E2E_RUN_ID'] ??= Date.now().toString(36);
@@ -66,6 +72,21 @@ export default defineConfig({
         },
       },
     },
+    // The smoke flow (E2E-00) in the other engines, Korean like a first visit — opt-in, see CROSS_BROWSER.
+    ...(CROSS_BROWSER
+      ? [
+          {
+            name: 'firefox-smoke',
+            grep: /@E2E-00\b/,
+            use: { ...devices['Desktop Firefox'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
+          },
+          {
+            name: 'webkit-smoke',
+            grep: /@E2E-00\b/,
+            use: { ...devices['Desktop Safari'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
+          },
+        ]
+      : []),
   ],
   // The database and Mailpit come from `docker compose up -d --wait` (repository root) before the run. Locally a server
   // that already answers on the E2E ports is reused (e.g. `npm run e2e:api` kept running in another terminal — only the
