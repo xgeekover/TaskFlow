@@ -5,14 +5,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.List;
 import java.util.Locale;
 import org.springframework.security.web.header.HeaderWriter;
-import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
-import org.springframework.security.web.header.writers.HstsHeaderWriter;
-import org.springframework.security.web.header.writers.XContentTypeOptionsHeaderWriter;
-import org.springframework.security.web.header.writers.XXssProtectionHeaderWriter;
-import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
@@ -37,19 +31,20 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * </ol>
  * 응답은 보안 체인의 401·403 처럼 MVC 예외 처리기에 맡긴다({@code identity.infrastructure.security.ProblemSecurityHandler} 와 같은 방식 —
  * problem 형식은 한 곳에서만 만든다, 로그 한 줄도 거기서). 보안 체인을 지나지 않으므로 체인이 붙였을 보안 헤더(캐시 금지·{@code nosniff}·
- * 프레임 금지 등 — Spring Security 기본값과 같은 작성기)를 여기서 붙인다.
+ * 프레임 금지·{@code Cross-Origin-Resource-Policy} 등)를 여기서 붙인다 — 체인과 <b>같은 작성기</b>(정본
+ * {@code identity.infrastructure.security.SecurityConfiguration#securityHeaderWriters()} 를 묶은 빈 — 주입은
+ * {@link WebFilterConfiguration}). 자기 사본을 두지 않는다: 사본은 체인에 CORP 가 더해질 때 따라가지 못했다(P8-FIX-B5 ① — P8-T21 리뷰 R1).
  */
 public final class QueryDecodingFilter extends OncePerRequestFilter {
 
-    /** 보안 체인의 기본 헤더({@code HeadersConfigurer} 기본값)와 같은 작성기 — HSTS 는 보안 연결에서만 쓴다(작성기 기본 규칙). */
-    private static final List<HeaderWriter> SECURITY_HEADERS = List.of(new CacheControlHeadersWriter(),
-            new XContentTypeOptionsHeaderWriter(), new XXssProtectionHeaderWriter(), new XFrameOptionsHeaderWriter(),
-            new HstsHeaderWriter());
-
     private final HandlerExceptionResolver handlerExceptionResolver;
 
-    public QueryDecodingFilter(HandlerExceptionResolver handlerExceptionResolver) {
+    /** 보안 체인이 쓰는 보안 헤더 작성기 그대로(HSTS 는 보안 연결에서만 — 작성기 기본 규칙). */
+    private final HeaderWriter securityHeaders;
+
+    public QueryDecodingFilter(HandlerExceptionResolver handlerExceptionResolver, HeaderWriter securityHeaders) {
         this.handlerExceptionResolver = handlerExceptionResolver;
+        this.securityHeaders = securityHeaders;
     }
 
     @Override
@@ -89,9 +84,7 @@ public final class QueryDecodingFilter extends OncePerRequestFilter {
         if (response.isCommitted()) {
             return;
         }
-        for (HeaderWriter writer : SECURITY_HEADERS) {
-            writer.writeHeaders(request, response);
-        }
+        securityHeaders.writeHeaders(request, response);
         if (handlerExceptionResolver.resolveException(request, response, null, new MalformedQueryException()) == null) {
             response.sendError(HttpServletResponse.SC_BAD_REQUEST); // ERROR 디스패치 → ProblemErrorController(400 → MALFORMED_REQUEST)
         }

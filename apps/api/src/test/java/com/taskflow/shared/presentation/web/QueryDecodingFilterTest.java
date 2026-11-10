@@ -2,6 +2,7 @@ package com.taskflow.shared.presentation.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.taskflow.identity.infrastructure.security.SecurityConfiguration;
 import jakarta.servlet.FilterChain;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +12,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.writers.CompositeHeaderWriter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 
@@ -20,6 +23,9 @@ import org.springframework.web.servlet.ModelAndView;
  * {@code security.MalformedQueryHttpSecurityTest}, 필터 순서·SQL 은 {@code QueryDecodingFilterOrderTest}.
  */
 class QueryDecodingFilterTest {
+
+    /** 운영 배선과 같은 작성기 — 보안 체인의 정본 목록을 묶은 것(P8-FIX-B5 ① — {@code SecurityConfiguration#securityHeaderWriter}). */
+    private static final HeaderWriter CHAIN_HEADERS = new CompositeHeaderWriter(SecurityConfiguration.securityHeaderWriters());
 
     @Test
     void aDecodableQueryPassesAfterTheContainerDecodedIt() throws Exception {
@@ -72,7 +78,7 @@ class QueryDecodingFilterTest {
         assertThat(request.parameterMapCalls).as(contentType).isEqualTo(1);
     }
 
-    /** 보안 체인을 지나지 않으므로 체인의 기본 보안 헤더를 직접 단다(Spring Security 기본 작성기 — 같은 값). */
+    /** 보안 체인을 지나지 않으므로 체인의 보안 헤더를 직접 단다 — 체인과 같은 작성기(CORP 포함 — P8-FIX-B5 ①). */
     @Test
     void theRejectionCarriesTheSecurityChainsDefaultHeaders() throws Exception {
         Outcome outcome = filter(new RecordingRequest("=1", null));
@@ -84,6 +90,19 @@ class QueryDecodingFilterTest {
         assertThat(response.getHeader("X-Frame-Options")).isEqualTo("DENY");
         assertThat(response.getHeader("X-XSS-Protection")).isEqualTo("0");
         assertThat(response.getHeader("Strict-Transport-Security")).as("보안 연결이 아니면 HSTS 없음").isNull();
+        assertThat(response.getHeader("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
+    }
+
+    /** 헤더는 주입받은 작성기만 쓴다 — 거부할 때 한 번, 통과시킬 때는 쓰지 않는다(체인이 쓴다). */
+    @Test
+    void theInjectedWriterIsUsedOnlyForTheRejection() throws Exception {
+        List<String> written = new ArrayList<>();
+        HeaderWriter recording = (req, res) -> written.add(req.getQueryString());
+        HandlerExceptionResolver resolver = (req, res, handler, ex) -> new ModelAndView();
+        FilterChain chain = (req, res) -> { };
+        new QueryDecodingFilter(resolver, recording).doFilter(new RecordingRequest("=1", null), new MockHttpServletResponse(), chain);
+        new QueryDecodingFilter(resolver, recording).doFilter(new RecordingRequest("x=1", null), new MockHttpServletResponse(), chain);
+        assertThat(written).containsExactly("=1");
     }
 
     /** 처리기가 응답을 만들지 못하면(일어나지 않아야 한다) 컨테이너 오류 디스패치로 400 — 그래도 체인으로 보내지 않는다. */
@@ -93,7 +112,7 @@ class QueryDecodingFilterTest {
         List<Boolean> passed = new ArrayList<>();
         FilterChain chain = (req, res) -> passed.add(true);
         HandlerExceptionResolver nothing = (req, res, handler, ex) -> null;
-        new QueryDecodingFilter(nothing).doFilter(new RecordingRequest("x=%", null), response, chain);
+        new QueryDecodingFilter(nothing, CHAIN_HEADERS).doFilter(new RecordingRequest("x=%", null), response, chain);
         assertThat(passed).isEmpty();
         assertThat(response.getStatus()).isEqualTo(400);
     }
@@ -119,7 +138,7 @@ class QueryDecodingFilterTest {
             return new ModelAndView();
         };
         FilterChain chain = (req, res) -> passed.add(true);
-        new QueryDecodingFilter(resolver).doFilter(request, response, chain);
+        new QueryDecodingFilter(resolver, CHAIN_HEADERS).doFilter(request, response, chain);
         return new Outcome(!passed.isEmpty(), resolved, response);
     }
 

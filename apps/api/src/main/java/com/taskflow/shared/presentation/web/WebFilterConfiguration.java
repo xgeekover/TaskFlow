@@ -6,6 +6,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration(proxyBeanMethods = false)
@@ -35,12 +36,17 @@ public class WebFilterConfiguration {
      * 앱보다 먼저 거부해 {@code shared.infrastructure.config.RejectedPathErrorPageValve} 가 앱의 오류 페이지로 보낸 요청은 ERROR 디스패치만
      * 타고 REQUEST 디스패치 필터를 한 번도 지나지 않는다 — 이 필터의 쿼리 판정도 받지 않는다. 오류 페이지는 파라미터를 읽지 않으므로
      * 해석할 수 없는 쿼리가 붙어도 같은 400 {@code MALFORMED_REQUEST} problem 이다({@code ContainerPathRejectionHttpSecurityTest}).
+     *
+     * <p>거부 응답의 보안 헤더는 보안 체인과 같은 작성기다 — 빈 {@code securityHeaderWriter}
+     * ({@code identity.infrastructure.security.SecurityConfiguration} — 정본 목록을 묶은 것, P8-FIX-B5 ①). 클래스를 직접 부르지 않고 빈 이름으로
+     * 받는다(shared → identity 의존 금지 — AR-07).
      */
     @Bean
     public FilterRegistrationBean<QueryDecodingFilter> queryDecodingFilter(
-            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver handlerExceptionResolver) {
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver handlerExceptionResolver,
+            @Qualifier("securityHeaderWriter") HeaderWriter securityHeaderWriter) {
         FilterRegistrationBean<QueryDecodingFilter> registration =
-                new FilterRegistrationBean<>(new QueryDecodingFilter(handlerExceptionResolver));
+                new FilterRegistrationBean<>(new QueryDecodingFilter(handlerExceptionResolver, securityHeaderWriter));
         registration.setOrder(QUERY_DECODING_FILTER_ORDER);
         registration.setDispatcherTypes(DispatcherType.REQUEST);
         registration.addUrlPatterns("/*");

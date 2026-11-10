@@ -25,6 +25,7 @@ import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.HeaderWriterFilter;
 import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
+import org.springframework.security.web.header.writers.CompositeHeaderWriter;
 import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
 import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter.CrossOriginResourcePolicy;
 import org.springframework.security.web.header.writers.HstsHeaderWriter;
@@ -72,6 +73,9 @@ public class SecurityConfiguration {
      */
     static final String CSRF_COOKIE_NAME = "XSRF-TOKEN";
 
+    /** {@link #securityHeaderWriter()} 빈 이름 — 체인 밖의 응답(체인 앞 이른 400)이 같은 보안 헤더를 쓰게 주입받는 이름(P8-FIX-B5 ①). */
+    static final String SECURITY_HEADER_WRITER = "securityHeaderWriter";
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemSecurityHandler problemSecurityHandler,
             CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository)
@@ -112,13 +116,28 @@ public class SecurityConfiguration {
      * 클래스가 이 생성자를 부른다: {@code nosniff}, {@code X-XSS-Protection: 0}, 캐시 금지 3종, HSTS(보안 연결에서만 — 1년·하위 도메인),
      * {@code X-Frame-Options: DENY}) + {@code Cross-Origin-Resource-Policy: same-origin}(P8-S-04 — SPA 와 API 는 같은 출처: 개발 Vite 프록시·
      * E2E·풀스택 nginx, 프런트는 상대 경로 {@code /api/v1} 만 — 다른 출처는 응답을 하위 리소스로 끌어 쓰지 못한다). 작성기마다 응답에 이미
-     * 있는 헤더는 쓰지 않는다(첨부 응답이 직접 쓰는 헤더 — {@code AttachmentContentResponses}). 이 목록이 하나뿐인 정본이다.
+     * 있는 헤더는 쓰지 않는다(첨부 응답이 직접 쓰는 헤더 — {@code AttachmentContentResponses}). 이 목록이 하나뿐인 정본이다 — 보안 체인의
+     * 필터({@link AllDispatchHeaderWriterFilter})와 체인 앞의 이른 400(쿼리 해석 실패 — {@link #securityHeaderWriter()} 빈을 받는
+     * {@code shared.presentation.web.QueryDecodingFilter}) 이 함께 쓴다(P8-FIX-B5 ① — P8-T21 리뷰 R1·R2: 그 필터의 작성기 사본에는 CORP 가
+     * 없었다).
      */
-    static List<HeaderWriter> securityHeaderWriters() {
+    public static List<HeaderWriter> securityHeaderWriters() {
         CrossOriginResourcePolicyHeaderWriter crossOriginResourcePolicy = new CrossOriginResourcePolicyHeaderWriter();
         crossOriginResourcePolicy.setPolicy(CrossOriginResourcePolicy.SAME_ORIGIN);
         return List.of(new XContentTypeOptionsHeaderWriter(), new XXssProtectionHeaderWriter(), new CacheControlHeadersWriter(),
                 new HstsHeaderWriter(), new XFrameOptionsHeaderWriter(XFrameOptionsMode.DENY), crossOriginResourcePolicy);
+    }
+
+    /**
+     * 보안 체인을 지나지 않고 끝나는 응답의 보안 헤더(P8-FIX-B5 ①) — {@link #securityHeaderWriters()} 를 그대로 묶은 작성기 하나. 체인 앞에서
+     * 400 을 내는 {@code shared.presentation.web.QueryDecodingFilter} 가 받는다({@code WebFilterConfiguration} 이 이 빈 이름으로 주입).
+     * 메서드를 직접 부르지 않고 Spring Security 형식({@link HeaderWriter})의 빈으로 넘기는 것은 모듈·계층 규칙 때문이다 — shared 는 identity 에
+     * 의존하지 않고(AR-07), presentation 은 infrastructure 를 부르지 않는다(AR-03). problem 응답을 {@code HandlerExceptionResolver} 로 넘기는
+     * 것과 같은 방식이다.
+     */
+    @Bean(SECURITY_HEADER_WRITER)
+    HeaderWriter securityHeaderWriter() {
+        return new CompositeHeaderWriter(securityHeaderWriters());
     }
 
     /**

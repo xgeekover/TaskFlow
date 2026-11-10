@@ -66,9 +66,13 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
     /** 거부의 로그 한 줄(GlobalExceptionHandler — INFO, 메서드·경로만). */
     private static final String REJECTED = "Rejected a request whose parameters cannot be decoded: ";
     private static final String UNHANDLED = "Unhandled exception";
-    /** 보안 체인이 붙이는 헤더 — 체인 앞의 거부도 같아야 한다(HSTS 는 보안 연결에서만 — 여기서는 둘 다 없다). */
+    /**
+     * 보안 체인이 붙이는 헤더 — 체인 앞의 거부도 같아야 한다(HSTS 는 보안 연결에서만 — 여기서는 둘 다 없다). CORP 포함(P8-FIX-B5 ① — P8-T21
+     * 리뷰 R1: 체인 앞 필터의 작성기 사본에는 없었다 — 이제 체인과 같은 작성기).
+     */
     private static final List<String> SECURITY_HEADERS = List.of("Cache-Control", "Pragma", "Expires",
-            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Strict-Transport-Security");
+            "X-Content-Type-Options", "X-Frame-Options", "X-XSS-Protection", "Strict-Transport-Security",
+            "Cross-Origin-Resource-Policy");
     /** 문법은 올바른 이스케이프지만 UTF-8 이 아니다 — 짝 없는 서로게이트(CESU 꼴)·잘못된 바이트·초과 길이·끊김·U+10FFFF 초과. */
     private static final List<String> MALFORMED_UTF8 = List.of("%ED%A0%80", "%ED%B0%80", "%ED%BF%BF", "%FF", "%80",
             "%C0%AF", "%C1%BF", "%E0%80%AF", "%F0%80%80%AF", "%E2%82", "%F4%90%80%80", "%F5%80%80%80", "%D8%00");
@@ -338,7 +342,8 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
 
     /**
      * 보안 체인 앞의 거부도 체인을 지난 응답과 같은 보안 헤더를 단다(캐시 금지·{@code nosniff}·프레임 금지·XSS 보호 끔 — Spring Security
-     * 기본값): 로그인한 사용자의 앞단 400 ↔ 체인 안의 400({@code sort=bogus}), 비로그인의 앞단 400 ↔ 체인의 401.
+     * 기본값, {@code Cross-Origin-Resource-Policy: same-origin} — P8-FIX-B5 ①): 로그인한 사용자의 앞단 400 ↔ 체인 안의 400
+     * ({@code sort=bogus})·404, 비로그인의 앞단 400 ↔ 체인의 401.
      */
     @Test
     void theEarlyRejectionCarriesTheSameSecurityHeadersAsTheSecurityChain() {
@@ -348,6 +353,7 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
         RealHttpBrowser.Response chain = browser.get(MY_TASKS + "?sort=bogus");
         RealHttpBrowser.Response anonymousEarly = anonymous.get(MY_TASKS + "?x=%FF");
         RealHttpBrowser.Response anonymousChain = anonymous.get(MY_TASKS);
+        RealHttpBrowser.Response notFound = browser.get("/api/v1/p8-fix-b5-no-such-resource");
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(early.code()).isEqualTo("MALFORMED_REQUEST");
         softly.assertThat(chain.code()).isEqualTo("VALIDATION_FAILED");
@@ -356,9 +362,13 @@ class MalformedQueryHttpSecurityTest extends IntegrationTest {
         for (String header : SECURITY_HEADERS) {
             softly.assertThat(early.all(header)).as("로그인 — %s", header).isEqualTo(chain.all(header));
             softly.assertThat(anonymousEarly.all(header)).as("비로그인 — %s", header).isEqualTo(anonymousChain.all(header));
+            softly.assertThat(early.all(header)).as("404 와 — %s", header).isEqualTo(notFound.all(header));
         }
+        softly.assertThat(notFound.status()).isEqualTo(404);
         softly.assertThat(early.first("X-Content-Type-Options")).isEqualTo("nosniff");
         softly.assertThat(early.first("Cache-Control")).contains("no-store");
+        softly.assertThat(early.first("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
+        softly.assertThat(anonymousEarly.first("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
         softly.assertAll();
     }
 
