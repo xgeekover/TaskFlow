@@ -40,9 +40,23 @@ import org.springframework.util.StringUtils;
  * {@code :} 일 때만 리터럴로 읽고(실패하면 {@code UnknownHostException} — 해석기를 부르지 않는다), 그 밖의 값은 플랫폼 해석기
  * ({@code getaddrinfo})로 보낸다. 그래서 IPv6 꼴 항목은 첫 글자부터 검사해 {@code ..:/8}·{@code .1::1/128} 같은 값을 해석 전에 거부한다.
  *
- * <p>검사하는 값은 둘이다(P8-FIX-B5 ④ — P8-FIX-B2 리뷰 R3): 변수 {@code TASKFLOW_TRUSTED_PROXIES} 와, Tomcat 이 실제로 받는 속성
+ * <p>CIDR 검사를 받는 값은 둘이다(P8-FIX-B5 ④ — P8-FIX-B2 리뷰 R3): 변수 {@code TASKFLOW_TRUSTED_PROXIES} 와, Tomcat 이 실제로 받는 속성
  * {@code server.tomcat.remoteip.internal-proxies}(application-prod.yml 이 변수를 넣는다 — 운영자가 속성을 직접 덮어쓰면 다른 값이 된다).
- * 속성이 없으면 Spring Boot 4.1.2 기본값(사설·루프백·링크 로컬 대역 전부)을 믿게 되므로 그것도 거부한다.
+ * 속성이 없으면 Spring Boot 4.1.2 기본값(사설·루프백·링크 로컬 대역 전부)을 믿게 되므로 그것도 거부한다. 신뢰 대역에 닿는 세 번째 길인 형제 속성
+ * {@code trusted-proxies} 는 아래처럼 두지 못하게 한다.
+ *
+ * <p>형제 속성 {@code server.tomcat.remoteip.trusted-proxies} 는 prod 에서 <b>있기만 해도</b>(빈 값 포함) 거부한다(P8-FIX-B6 ① — P8-FIX-B5
+ * 리뷰 R1). 쓰임(javap 로 확인): Boot 4.1.2 {@code TomcatWebServerFactoryCustomizer.customizeRemoteIpValve} 는 밸브를 붙일 때 이 값을 조건
+ * 없이 {@code RemoteIpValve.setTrustedProxies} 에 넘긴다(Boot 기본값 없음 = null). Tomcat 11.0.27 {@code setTrustedProxies} 는
+ * {@code setInternalProxies} 와 같은 규칙으로 읽고(null·빈 값 = 없음, {@code indexOf('/') > 0} 이면 CIDR, 아니면 <b>정규식</b>),
+ * {@code RemoteIpValve.invoke} 는 TCP 상대 주소가 {@code isInternalProxy || isTrustedProxy} 이면 {@code X-Forwarded-For} 를 읽고 그 헤더를
+ * 오른쪽부터 읽으며 두 목록의 주소를 모두 건너뛴다. 곧 이 속성은 {@code internal-proxies} 와 같은 힘의 두 번째 신뢰 대역이다(다른 점은 건너뛴 주소가
+ * {@code X-Forwarded-By} 에 남는 것뿐) — 운영자가 {@code SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES=.*} 처럼 덮으면 위 검사를 거치지 않고 누구나 IP 를
+ * 위조한다. 같은 CIDR 검사가 아니라 거부를 고른 이유: 배포는 nginx 한 단이라 신뢰 대역은 하나({@code TASKFLOW_TRUSTED_PROXIES})이고
+ * application-prod.yml(주석 "trusted-proxies 는 두지 않는다")·compose 풀스택·env 예시 어디에도 이 속성이 없다 — 받을 정당한 값이 없는데 모양만
+ * 검사하면 검사를 통과한 CIDR 이 검토 없이 신뢰 대역을 넓힌다. 빈 값은 Tomcat 에는 "없음" 이지만 지울 기본값이 없으니 둘 이유도 없다.
+ * 있는지만 보므로({@code containsProperty} — 실제 기동의 완화 바인딩 이름, 예: 환경 변수 {@code SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES} 도 같다)
+ * 값을 풀지 않고, 오류에는 속성 이름과 이유만 적는다(값은 적지 않는다).
  */
 public class ProductionSettingsInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
@@ -52,6 +66,9 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
 
     /** Tomcat {@code RemoteIpValve} 가 실제로 받는 신뢰 대역 속성(application-prod.yml = {@code ${TASKFLOW_TRUSTED_PROXIES}}). */
     public static final String INTERNAL_PROXIES_PROPERTY = "server.tomcat.remoteip.internal-proxies";
+
+    /** {@code RemoteIpValve.setTrustedProxies} 로 가는 두 번째 신뢰 대역 — prod 에서는 두지 않는다(P8-FIX-B6). */
+    public static final String TRUSTED_PROXIES_PROPERTY = "server.tomcat.remoteip.trusted-proxies";
 
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
@@ -97,6 +114,11 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             trustedProxiesProblem(internalProxies).ifPresent(problem -> {
                 throw notACidrList(INTERNAL_PROXIES_PROPERTY, problem);
             });
+        }
+        if (environment.containsProperty(TRUSTED_PROXIES_PROPERTY)) {
+            throw new IllegalStateException(TRUSTED_PROXIES_PROPERTY + " 는 prod 에서 두지 않는다(빈 값 포함) — Tomcat RemoteIpValve 는 "
+                    + "상대 주소가 " + INTERNAL_PROXIES_PROPERTY + " 나 이 목록에 들면 X-Forwarded-For 를 믿는다('/' 없는 값은 정규식). "
+                    + "신뢰 대역은 " + TRUSTED_PROXIES + "(" + INTERNAL_PROXIES_PROPERTY + ") 하나로 정한다 (P8-FIX-B6)");
         }
     }
 

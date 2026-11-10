@@ -17,6 +17,7 @@ import org.apache.catalina.util.NetMaskSet;
 import org.apache.catalina.valves.RemoteIpValve;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.tomcat.autoconfigure.TomcatServerProperties;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.SpringFactoriesLoader;
@@ -220,6 +221,69 @@ class ProductionSettingsInitializerTest {
         variables.remove("SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES");
         assertThatCode(() -> initializer.initialize(contextWith(bootEnvironment(variables)))).as("덮어쓰지 않으면 변수 값 그대로")
                 .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-FIX-B6 ①(P8-FIX-B5 리뷰 R1) — 형제 속성 {@code server.tomcat.remoteip.trusted-proxies} 는 prod 에서 있기만 해도(CIDR·정규식·빈 값
+     * 모두) 거부한다 — 속성 이름과 이유만, 값은 적지 않는다. 전제: Tomcat 11.0.27 은 {@code /} 없는 값을 오류 없이 정규식으로 받고, Boot 4.1.2 에는
+     * 이 속성의 기본값이 없다(그래서 "있다" = 누군가 넣었다).
+     */
+    @Test
+    void prodProfileRefusesTheTrustedProxiesSiblingPropertyWhenItIsSetAtAll() {
+        assertThatCode(() -> new RemoteIpValve().setTrustedProxies(".*")).as("전제 — Tomcat 은 '.*' 를 정규식으로 받는다")
+                .doesNotThrowAnyException();
+        assertThat(new TomcatServerProperties().getRemoteip().getTrustedProxies()).as("전제 — Boot 기본값 없음").isNull();
+
+        for (String value : List.of(".*", "10.11.12.13/32", "10.11.12.13/32, fd00::/8", "", "  ")) {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES_PROPERTY, value);
+
+            assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                    .as("trusted-proxies = '%s'", value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("server.tomcat.remoteip.trusted-proxies 는 prod 에서 두지 않는다")
+                    .hasMessageEndingWith("(P8-FIX-B6)")
+                    .hasMessageNotContaining("10.11.12.13")
+                    .hasMessageNotContaining("fd00")
+                    .hasMessageNotContaining(".*");
+        }
+
+        MockEnvironment development = new MockEnvironment();
+        development.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES_PROPERTY, ".*");
+        assertThatCode(() -> initializer.initialize(contextWith(development))).as("prod 가 아니면 보지 않는다")
+                .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-FIX-B6 ① — 운영자가 덮는 길(실제 기동과 같은 {@code ConfigurationPropertySources} 완화 바인딩): 환경 변수
+     * {@code SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES} 와 설정 파일의 다른 표기({@code trustedProxies})도 기동 거부. 대조: 없으면 기동한다.
+     */
+    @Test
+    void anEnvironmentVariableOrRelaxedNameOverrideOfTheTrustedProxiesPropertyIsRefused() {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        assertThatCode(() -> initializer.initialize(contextWith(bootEnvironment(variables)))).as("대조 — 형제 속성이 없으면 기동")
+                .doesNotThrowAnyException();
+
+        for (String value : List.of(".*", "10.11.12.13/32", "")) {
+            variables.put("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES", value);
+
+            assertThatThrownBy(() -> initializer.initialize(contextWith(bootEnvironment(variables))))
+                    .as("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES = '%s'", value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("server.tomcat.remoteip.trusted-proxies 는 prod 에서 두지 않는다")
+                    .hasMessageNotContaining("10.11.12.13")
+                    .hasMessageNotContaining(".*");
+        }
+        variables.remove("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES");
+
+        ConfigurableEnvironment camelCase = bootEnvironment(variables);
+        camelCase.getPropertySources().addLast(new MapPropertySource("operator.yml",
+                Map.of("server.tomcat.remoteip.trustedProxies", ".*")));
+        assertThatThrownBy(() -> initializer.initialize(contextWith(camelCase))).as("설정 파일의 trustedProxies 표기")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("server.tomcat.remoteip.trusted-proxies 는 prod 에서 두지 않는다");
     }
 
     /** 테스트 환경이 흉내 내는 운영 배선 — application-prod.yml 이 속성에 변수를 그대로 넣는다. */
