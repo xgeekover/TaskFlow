@@ -44,8 +44,10 @@ export default defineConfig({
   },
   projects: [
     {
-      // Korean is the default UI language: every flow runs here.
+      // Korean is the default UI language: every flow runs here — except E2E-13, which is the switch to English itself
+      // and runs in the `en` project only (testing-strategy §5.3).
       name: 'ko',
+      testIgnore: /e2e-13-english-main-flow\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
     },
     {
