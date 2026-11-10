@@ -219,8 +219,9 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
 
         world.viewer1().browser().post(taskPath(t1) + "/restore", Map.of("version", 1))
                 .expectProblem(403, "ACCESS_DENIED");
-        world.pmember1().browser().post(taskPath(t1) + "/restore", Map.of("version", 0))
+        ApiResponse staleRestore = world.pmember1().browser().post(taskPath(t1) + "/restore", Map.of("version", 0))
                 .expectProblem(409, "VERSION_CONFLICT");
+        assertThat(staleRestore.<Integer>json("$.currentVersion")).as("AC-346 — 보관으로 version 1").isEqualTo(1);
         ApiResponse restored = world.pmember1().browser().post(taskPath(t1) + "/restore", Map.of("version", 1))
                 .expectStatus(200);
         assertThat(restored.jsonMap()).containsEntry("archived", false).containsEntry("archivedBy", null)
@@ -237,6 +238,40 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
         assertThat(TaskApi.version(world.viewer1(), t1)).isEqualTo(2);
         // 개별 보관된 S2 는 이제 단독 복원 가능
         TaskApi.restore(world.pmember1(), s2).expectStatus(200);
+    }
+
+    /**
+     * AC-346(Task 보관): 활성 T1 을 한 번 고쳐 version 1 — 옛 version 0 으로 보관하면 409 {@code VERSION_CONFLICT} +
+     * {@code currentVersion=1}, 변화 없음(T1·하위 S1 보관 안 됨·version 그대로, 활동 이력 ARCHIVED·감사 TASK_ARCHIVED 없음). 대조:
+     * 최신 version 이면 200 으로 보관된다(P8-FIX-B4 R1).
+     */
+    @Test
+    @Tag("TS-09")
+    @Tag("AC-346")
+    void archivingAnActiveTaskWithAStaleVersionConflictsAndChangesNothing() {
+        ProjectWorld world = ProjectWorld.create(api, "harchstale");
+        String t1 = createTask(world.pmember1(), world.p1(), "T1");
+        String s1 = createSubtask(world.pmember1(), world.p1(), t1, "S1");
+        TaskApi.patch(world.pmember1(), t1, Map.of("title", "T1 고침")).expectStatus(200);
+        assertThat(TaskApi.version(world.pmember1(), t1)).as("전제 — 한 번 바뀜").isEqualTo(1);
+
+        ApiResponse stale = world.pmember1().browser().post(taskPath(t1) + "/archive", Map.of("version", 0))
+                .expectProblem(409, "VERSION_CONFLICT");
+        assertThat(stale.<Integer>json("$.currentVersion")).isEqualTo(1);
+        assertThat(TaskApi.get(world.viewer1(), t1).jsonMap()).containsEntry("archived", false)
+                .containsEntry("archivedBy", null).containsEntry("title", "T1 고침").containsEntry("version", 1);
+        assertThat(TaskApi.get(world.viewer1(), s1).jsonMap()).containsEntry("archived", false)
+                .containsEntry("archivedViaParent", false).containsEntry("version", 0);
+        assertThat(activityCount(t1, "ARCHIVED")).isZero();
+        assertThat(activityCount(s1, "ARCHIVED")).isZero();
+        assertThat(auditCount("TASK_ARCHIVED", t1)).isZero();
+        assertThat(world.viewer1().browser().get(tasksPath(world.p1()) + "?archived=true").expectStatus(200)
+                .<List<String>>json("$.items[*].id")).doesNotContain(t1, s1);
+
+        // 대조: 최신 version 이면 보관된다
+        world.pmember1().browser().post(taskPath(t1) + "/archive", Map.of("version", 1)).expectStatus(200);
+        assertThat(TaskApi.get(world.viewer1(), t1).jsonMap()).containsEntry("archived", true).containsEntry("version", 2);
+        assertThat(auditCount("TASK_ARCHIVED", t1)).isEqualTo(1);
     }
 
     /**
@@ -339,6 +374,11 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
     private Map<String, Object> activity(String taskId, String type) {
         return jdbc.sql("SELECT cause, actor_id FROM task_activities WHERE task_id = :t AND type = :type")
                 .param("t", UUID.fromString(taskId)).param("type", type).query().singleRow();
+    }
+
+    private long activityCount(String taskId, String type) {
+        return jdbc.sql("SELECT COUNT(*) FROM task_activities WHERE task_id = :t AND type = :type")
+                .param("t", UUID.fromString(taskId)).param("type", type).query(Long.class).single();
     }
 
     private long auditCount(String eventType, String taskId) {
