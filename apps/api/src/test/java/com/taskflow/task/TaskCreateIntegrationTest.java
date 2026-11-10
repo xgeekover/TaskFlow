@@ -222,6 +222,7 @@ class TaskCreateIntegrationTest extends IntegrationTest {
 
     /** AC-182: VIEWER·같은 워크스페이스 비구성원·암묵적 MANAGER·다른 워크스페이스 사용자 모두 422 — 구분하지 않는다. */
     @Test
+    @Tag("TS-02")
     @Tag("AC-182")
     void onlyExplicitManagersAndMembersCanBeAssignees() {
         ProjectWorld world = ProjectWorld.create(api, "tassign");
@@ -243,6 +244,7 @@ class TaskCreateIntegrationTest extends IntegrationTest {
 
     /** AC-184(생성 쪽): 참여자는 프로젝트 구성원(역할 무관) — 비구성원 422, VIEWER 가능, 51명 400, 목록 안 중복 400. */
     @Test
+    @Tag("TS-03")
     @Tag("AC-184")
     void participantsMustBeProjectMembersAndTheListIsBounded() {
         ProjectWorld world = ProjectWorld.create(api, "tpart");

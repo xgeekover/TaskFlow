@@ -165,6 +165,7 @@ class TaskUpdateIntegrationTest extends IntegrationTest {
 
     /** AC-181: 담당자는 단일 값 — 바꾸면 이전 담당자는 담당이 아니다, 배열은 400, null 은 미배정. */
     @Test
+    @Tag("TS-02")
     @Tag("AC-181")
     void theAssigneeIsASingleValue() {
         ProjectWorld world = ProjectWorld.create(api, "tsingle");
@@ -189,6 +190,7 @@ class TaskUpdateIntegrationTest extends IntegrationTest {
 
     /** AC-182(수정 쪽): 넷 모두 422, 변화 없음. */
     @Test
+    @Tag("TS-02")
     @Tag("AC-182")
     void assigneesMustBeExplicitManagersOrMembers() {
         ProjectWorld world = ProjectWorld.create(api, "tassign2");

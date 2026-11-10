@@ -249,6 +249,7 @@ class MilestoneIntegrationTest extends IntegrationTest {
     /** 오래된 version — 수정·보관·복원 모두 409 VERSION_CONFLICT + currentVersion, 조용히 덮어쓰지 않는다(D-009). */
     @Test
     @Tag("TS-09")
+    @Tag("AC-346")
     void aStaleVersionIsAConflict() {
         ProjectWorld world = ProjectWorld.create(api, "msstale");
         String milestone = createMilestone(world.manager1(), world.p1(), "이름", "2026-12-01");

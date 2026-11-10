@@ -412,6 +412,7 @@ class CustomFieldValueIntegrationTest extends IntegrationTest {
      * 필수가 아니다.
      */
     @Test
+    @Tag("TS-06")
     @Tag("AC-170")
     void creatingWithoutActiveRequiredFieldsIsRejected() {
         ProjectWorld world = ProjectWorld.create(api, "cvreq");
@@ -439,6 +440,7 @@ class CustomFieldValueIntegrationTest extends IntegrationTest {
      * 필수 값 없음) (c) 필수 값을 보낸 수정은 200 (d) 필수 값을 null 로 → 422. 빈 배열도 "보냄"이라 검사한다.
      */
     @Test
+    @Tag("TS-06")
     @Tag("AC-171")
     void updatesAreCheckedForRequiredFieldsOnlyWhenTheySubmitValues() {
         ProjectWorld world = ProjectWorld.create(api, "cvreq2");

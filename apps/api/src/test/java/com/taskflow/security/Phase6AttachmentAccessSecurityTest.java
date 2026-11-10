@@ -282,6 +282,7 @@ class Phase6AttachmentAccessSecurityTest extends IntegrationTest {
      */
     @Test
     @Tag("TS-10")
+    @Tag("AC-232")
     void revokedAccessHidesEveryAttachmentStateExactlyLikeARandomIdUntilAccessReturns() {
         RegisteredUser formerUploader = joinProject("former", "MEMBER");
         RegisteredUser formerAdmin = api.register("p6att-former-admin");

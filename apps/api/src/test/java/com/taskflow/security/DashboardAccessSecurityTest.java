@@ -300,6 +300,7 @@ class DashboardAccessSecurityTest extends IntegrationTest {
      */
     @Test
     @Tag("TS-14")
+    @Tag("AC-245")
     void revokedAccessDisappearsFromTheVeryNextDashboardRequest() {
         Ts14 s = ts14("p7ts14d");
         Client u = s.viewer().browser();
@@ -489,6 +490,7 @@ class DashboardAccessSecurityTest extends IntegrationTest {
      */
     @Test
     @Tag("TS-14")
+    @Tag("AC-244")
     void ts14InaccessibleAndArchivedDataReachNoDashboardResponse() {
         Ts14 s = ts14("p7ts14a");
         Client u = s.viewer().browser();

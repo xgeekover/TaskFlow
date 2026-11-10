@@ -62,6 +62,7 @@ class TeamIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    @Tag("AC-346")
     void adminsCreateAndRenameTeamsAndEveryMemberCanList() {
         ProjectWorld world = ProjectWorld.create(api, "team");
         String base = "/api/v1/workspaces/" + world.w1() + "/teams";

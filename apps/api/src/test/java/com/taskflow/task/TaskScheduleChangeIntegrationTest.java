@@ -180,6 +180,7 @@ class TaskScheduleChangeIntegrationTest extends IntegrationTest {
     /** TS-09: 오래된 {@code version} 409 + {@code currentVersion}. TS-12: 보관 Task 409, 보관 프로젝트 409 {@code PROJECT_ARCHIVED}. */
     @Test
     @Tag("TS-12")
+    @Tag("AC-346")
     void staleVersionsAndArchivedTasksAreRejected() {
         ProjectWorld world = ProjectWorld.create(api, "scconflict");
         RegisteredUser actor = world.pmember1();

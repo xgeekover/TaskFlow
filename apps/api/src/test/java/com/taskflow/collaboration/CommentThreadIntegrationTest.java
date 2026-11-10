@@ -292,6 +292,7 @@ class CommentThreadIntegrationTest extends IntegrationTest {
     @Test
     @Tag("AC-205")
     @Tag("TS-09")
+    @Tag("AC-346")
     void onlyTheAuthorEditsAndStaleVersionsConflict() {
         String task = task("수정");
         String c1 = createComment(world.pmember1(), task, "원래 본문");
@@ -448,6 +449,7 @@ class CommentThreadIntegrationTest extends IntegrationTest {
      */
     @Test
     @Tag("TS-09")
+    @Tag("AC-346")
     void deleteTakesTheVersionFromTheQuery() {
         String task = task("삭제 version");
         String c1 = createComment(world.pmember1(), task, "version 시험");

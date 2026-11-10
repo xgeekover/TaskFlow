@@ -448,6 +448,7 @@ class CustomFieldDefinitionIntegrationTest extends IntegrationTest {
      */
     @Test
     @Tag("TS-09")
+    @Tag("AC-346")
     void staleVersionsAreRejectedByEveryVersionedWrite() {
         ProjectWorld world = ProjectWorld.create(api, "cfstale");
         ApiResponse stage = createSelectField(world.manager1(), world.p1(), "stage", "SINGLE_SELECT",

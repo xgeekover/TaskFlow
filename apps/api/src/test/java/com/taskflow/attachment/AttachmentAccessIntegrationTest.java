@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -149,6 +150,7 @@ class AttachmentAccessIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    @Tag("AC-232")
     void anUploaderDemotedToViewerStillDeletesTheirOwnButARemovedOneCannot() {
         String target = TaskApi.createTask(world.pmember1(), world.p1(), "본인 삭제");
         RegisteredUser demoted = projectMember("강등될 멤버", "MEMBER");

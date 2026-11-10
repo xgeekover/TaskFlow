@@ -49,6 +49,7 @@ class TaskParticipantsIntegrationTest extends IntegrationTest {
 
     /** AC-183: 목록 안 중복 400(DUPLICATE, 변화 없음) · 같은 집합을 두 번 — 둘 다 200, 두 번째는 변경 없음(version 유지). */
     @Test
+    @Tag("TS-03")
     @Tag("AC-183")
     void duplicatesAreRejectedAndReplacingIsIdempotent() {
         ProjectWorld world = ProjectWorld.create(api, "pdup");
@@ -86,6 +87,7 @@ class TaskParticipantsIntegrationTest extends IntegrationTest {
      * 요청은 모두 변화 없음. 50명 경계 픽스처는 SQL 로 준비한다(DI-4 예외).
      */
     @Test
+    @Tag("TS-03")
     @Tag("AC-184")
     void participantsMustBeMembersAndAtMostFifty() {
         ProjectWorld world = ProjectWorld.create(api, "pfifty");
@@ -161,6 +163,7 @@ class TaskParticipantsIntegrationTest extends IntegrationTest {
     /** AC-347 · AC-052: version 없으면 400, 오래된 version 409, 보관된 Task 409, VIEWER 403, 비구성원 404. */
     @Test
     @Tag("AC-347")
+    @Tag("AC-346")
     void replacingRequiresTheVersionAndAWritableTask() {
         ProjectWorld world = ProjectWorld.create(api, "pguard");
         String t1 = TaskApi.createTask(world.pmember1(), world.p1(), "T1");

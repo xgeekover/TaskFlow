@@ -178,6 +178,7 @@ class ProjectMemberIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    @Tag("AC-346")
     void roleChangeRequiresTheMemberRowVersion() {
         ProjectWorld world = ProjectWorld.create(api, "pversion");
         String path = members(world) + "/" + world.pmember1().id();

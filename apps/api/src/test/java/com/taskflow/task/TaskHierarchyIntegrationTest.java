@@ -148,6 +148,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
      */
     @Test
     @Tag("AC-048")
+    @Tag("AC-049")
     void archivingAParentArchivesItsActiveSubtasks() {
         ProjectWorld world = ProjectWorld.create(api, "harch");
         String t1 = createTask(world.pmember1(), world.p1(), "T1");
@@ -193,6 +194,8 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
      */
     @Test
     @Tag("AC-050")
+    @Tag("AC-051")
+    @Tag("AC-346")
     void restoringAParentRestoresTheSubtasksArchivedWithIt() {
         ProjectWorld world = ProjectWorld.create(api, "hrestore");
         String t1 = createTask(world.pmember1(), world.p1(), "T1");

@@ -35,6 +35,7 @@ class CurrentUserIntegrationTest extends IntegrationTest {
 
     @Test
     @Tag("AC-312")
+    @Tag("AC-346")
     void updateCurrentUserAppliesOnlySentFieldsWithOptimisticLocking() {
         RegisteredUser user = api.register("settings");
         int version = user.browser().get("/api/v1/auth/me").json("$.version");

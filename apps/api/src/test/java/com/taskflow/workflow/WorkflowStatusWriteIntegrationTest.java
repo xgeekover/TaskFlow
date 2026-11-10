@@ -259,6 +259,7 @@ class WorkflowStatusWriteIntegrationTest extends IntegrationTest {
     @Test
     @Tag("TS-09")
     @Tag("AC-143")
+    @Tag("AC-346")
     void staleVersionsConflictAndArchivedStatusesCannotBeEdited() {
         String project = freshProject("충돌");
         String review = createStatus(world.manager1(), project, "IN_PROGRESS", "검토");

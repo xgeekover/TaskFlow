@@ -271,6 +271,7 @@ class ProjectIntegrationTest extends IntegrationTest {
     // ── 수정·소유권 이전 ───────────────────────────────────────────────────────────
 
     @Test
+    @Tag("AC-346")
     void updateChangesOnlySentFieldsAndRejectsStaleVersions() {
         ProjectWorld world = ProjectWorld.create(api, "update");
         RegisteredUser manager = world.manager1();

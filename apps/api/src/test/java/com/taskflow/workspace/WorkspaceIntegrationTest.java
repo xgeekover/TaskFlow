@@ -119,6 +119,7 @@ class WorkspaceIntegrationTest extends IntegrationTest {
 
     @Test
     @Tag("AC-014")
+    @Tag("AC-346")
     void updateUsesOptimisticLockingAndNeverSilentlyOverwrites() {
         RegisteredUser owner = api.register("wsupdate");
         String team = createTeam(owner, "디자인");

@@ -233,6 +233,7 @@ class TaskStatusChangeIntegrationTest extends IntegrationTest {
     /** TS-09: 오래된 {@code version} 은 409 {@code VERSION_CONFLICT} + {@code currentVersion}, 아무것도 바꾸지 않는다. */
     @Test
     @Tag("TS-09")
+    @Tag("AC-346")
     void aStaleVersionConflicts() throws Exception {
         ProjectWorld world = ProjectWorld.create(api, "stversion");
         String t1 = createTask(world.pmember1(), world.p1(), "T1");

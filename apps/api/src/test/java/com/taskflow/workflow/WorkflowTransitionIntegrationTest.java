@@ -85,6 +85,7 @@ class WorkflowTransitionIntegrationTest extends IntegrationTest {
     @Test
     @Tag("AC-149")
     @Tag("TS-09")
+    @Tag("AC-346")
     void enforcedTransitionsAllowOnlyRegisteredMovesAndTheConfigIsVersioned() {
         String project = freshProject("AC-149");
         String toDo = statusId(world.viewer1(), project, "To Do");

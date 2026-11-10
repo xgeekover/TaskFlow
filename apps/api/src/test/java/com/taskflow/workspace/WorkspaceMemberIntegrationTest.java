@@ -228,6 +228,7 @@ class WorkspaceMemberIntegrationTest extends IntegrationTest {
      */
     @Test
     @Tag("AC-007")
+    @Tag("AC-346")
     void roleChangesFollowOwnerRulesAndOptimisticLocking() {
         RegisteredUser owner = api.register("rowner");
         String team = createTeam(owner, "역할");
