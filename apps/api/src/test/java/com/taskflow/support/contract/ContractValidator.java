@@ -66,6 +66,8 @@ public final class ContractValidator {
     private final Set<String> errorCodes;
     /** 코드 → "주요 발생" 열에 적힌 오퍼레이션 ID(비면 공통 — 어느 오퍼레이션에서나). */
     private final Map<String, Set<String>> codeOccurrences;
+    /** 코드 → "HTTP" 열의 상태(코드마다 하나로 고정 — 계약 ErrorCode 설명). */
+    private final Map<String, Integer> codeStatuses;
     private final SchemaRegistry registry;
     private final Map<String, Schema> schemas = new ConcurrentHashMap<>();
     private final JsonMapper json = JsonMapper.builder().build();
@@ -83,9 +85,10 @@ public final class ContractValidator {
                 .forEach(code -> errorCodes.add(code.asString()));
         Set<String> operationIds = new LinkedHashSet<>();
         operations.forEach(operation -> operationIds.add(operation.operationId()));
-        this.codeOccurrences = parseOccurrences(
-                root.path("components").path("schemas").path("ErrorCode").path("description").asString(""),
-                operationIds);
+        String errorCodeTable = root.path("components").path("schemas").path("ErrorCode").path("description")
+                .asString("");
+        this.codeOccurrences = parseOccurrences(errorCodeTable, operationIds);
+        this.codeStatuses = parseStatuses(errorCodeTable);
         this.registry = SchemaRegistry.withDefaultDialect(Dialects.getOpenApi31(), builder -> builder
                 .schemas(Map.of(CONTRACT_IRI, yaml))
                 .schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()));
@@ -214,7 +217,8 @@ public final class ContractValidator {
     /**
      * 계약에 오퍼레이션이 <b>없는</b> 요청(경로는 있고 메서드가 없는 405 등 — {@code support.api.Client#performOutsideContract})의
      * problem 응답 위반 목록. 오퍼레이션이 없으니 응답 정의·P-20 은 볼 수 없고, 계약 {@code Problem} 스키마({@code code} 는
-     * {@code ErrorCode} enum)와 본문 {@code status} = 응답 상태만 본다. problem 이 아니거나 본문이 없으면(HEAD) 빈 목록.
+     * {@code ErrorCode} enum)와 본문 {@code status} = 응답 상태 = 그 코드의 계약 표 HTTP 열만 본다. problem 이 아니거나 본문이
+     * 없으면(HEAD) 빈 목록.
      */
     public List<String> problemViolations(int status, String contentType, String body) {
         List<String> violations = new ArrayList<>();
@@ -222,9 +226,15 @@ public final class ContractValidator {
             return violations;
         }
         schemaViolations("Problem", body).forEach(violation -> violations.add("Problem 스키마 위반 " + violation));
-        JsonNode bodyStatus = json.readTree(body).path("status");
+        JsonNode problem = json.readTree(body);
+        JsonNode bodyStatus = problem.path("status");
         if (!bodyStatus.isNumber() || bodyStatus.asInt() != status) {
             violations.add("problem 본문 status " + bodyStatus + " 가 응답 상태 " + status + " 와 다르다");
+        }
+        String code = problem.path("code").asString(null);
+        Integer documented = code == null ? null : codeStatuses.get(code);
+        if (documented != null && documented != status) {
+            violations.add("코드 " + code + " 는 계약 ErrorCode 표에서 HTTP " + documented + " 인데 응답 상태는 " + status);
         }
         return violations;
     }
@@ -371,6 +381,23 @@ public final class ContractValidator {
             occurrences.put(codeCell.group(1), ids);
         }
         return occurrences;
+    }
+
+    /** ErrorCode 설명 표 {@code | `CODE` | HTTP | 의미 | 주요 발생 |} 의 HTTP 열(세 자리 숫자)을 모은다. */
+    private static Map<String, Integer> parseStatuses(String table) {
+        Map<String, Integer> statuses = new LinkedHashMap<>();
+        for (String line : table.split("\n")) {
+            String[] cells = line.split("\\|", -1);
+            if (cells.length < 6) {
+                continue;
+            }
+            Matcher codeCell = BACKTICK.matcher(cells[1]);
+            String http = cells[2].strip();
+            if (codeCell.find() && CODE_NAME.matcher(codeCell.group(1)).matches() && http.matches("[1-5][0-9]{2}")) {
+                statuses.put(codeCell.group(1), Integer.valueOf(http));
+            }
+        }
+        return statuses;
     }
 
     // ── 계약 해석 ─────────────────────────────────────────────────────────────────

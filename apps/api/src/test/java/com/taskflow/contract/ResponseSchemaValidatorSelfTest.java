@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.taskflow.support.contract.ContractValidator;
+import com.taskflow.support.contract.ObservedErrorCodes;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -158,10 +159,15 @@ class ResponseSchemaValidatorSelfTest {
                 .as("본문 status ≠ 응답 상태").anyMatch(violation -> violation.contains("응답 상태 404"));
         assertThat(contract.problemViolations(200, JSON, "{\"anything\":1}")).as("problem 이 아니면 보지 않는다").isEmpty();
         assertThat(contract.problemViolations(404, PROBLEM, "")).as("본문 없는 HEAD").isEmpty();
+        assertThat(contract.problemViolations(400, PROBLEM, problem(400, "METHOD_NOT_ALLOWED")))
+                .as("코드의 HTTP 는 계약 ErrorCode 표의 하나").anyMatch(violation -> violation.contains("HTTP 405"));
+        assertThat(ObservedErrorCodes.observed()).as("전제").doesNotContain("NOT_A_CONTRACT_CODE");
         assertThatThrownBy(() -> contract.assertProblemConforms("DELETE", "/api/v1/workspaces/x?y=1", 405, PROBLEM,
                 problem(405, "NOT_A_CONTRACT_CODE")))
                 .isInstanceOf(AssertionError.class)
                 .hasMessageContaining("DELETE /api/v1/workspaces/x → 405");
+        assertThat(ObservedErrorCodes.observed()).as("위반한 응답의 코드는 P-21 보고서에 넣지 않는다")
+                .doesNotContain("NOT_A_CONTRACT_CODE");
     }
 
     @Test
