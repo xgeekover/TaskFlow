@@ -194,6 +194,31 @@ class ProblemResponseTest extends IntegrationTest {
                 .isEqualTo(firstTraceId);
     }
 
+    /**
+     * V-10 (D-033, NFR-182): 수신 W3C {@code traceparent} 의 trace-id 는 서버 traceId 와 <b>같은 형식</b>(소문자 hex 32자)이라 그대로
+     * 받아 쓰기 쉽다 — 그래도 응답 헤더·본문 {@code traceId} 와 그 요청의 로그 줄은 서버가 만든 값이다(수신 {@code X-Trace-Id} 도 함께
+     * 보내 둘 다 무시됨을 본다). 같은 {@code traceparent} 를 다시 보내도 traceId 는 요청마다 새로 만든다.
+     */
+    @Test
+    void anIncomingTraceparentIsIgnoredAndTheServerTraceIdIsLogged(CapturedOutput output) throws Exception {
+        String incomingTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String traceparent = "00-" + incomingTraceId + "-00f067aa0ba902b7-01";
+        MvcResult first = mockMvc.perform(get(BASE + "/boom").header("traceparent", traceparent)
+                .header("X-Trace-Id", "attacker-chosen-id")).andReturn();
+        MvcResult second = mockMvc.perform(get(BASE + "/boom").header("traceparent", traceparent)).andReturn();
+
+        String header = first.getResponse().getHeader("X-Trace-Id");
+        String body = first.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(first.getResponse().getStatus()).isEqualTo(500);
+        assertThat(header).matches("[0-9a-f]{32}").isNotEqualTo(incomingTraceId).isNotEqualTo("attacker-chosen-id");
+        assertThat(header).doesNotContain(incomingTraceId).isNotEqualTo(traceparent);
+        assertThat((String) JsonPath.read(body, "$.traceId")).isEqualTo(header);
+        assertThat(second.getResponse().getHeader("X-Trace-Id")).matches("[0-9a-f]{32}")
+                .isNotEqualTo(incomingTraceId).isNotEqualTo(header);
+        assertThat(output.getOut()).as("그 요청의 로그 줄은 서버 traceId 로 남는다").contains("[" + header + "]")
+                .doesNotContain("[" + incomingTraceId + "]").doesNotContain("[attacker-chosen-id]");
+    }
+
     /** problem+json 의 공통 형태를 검사하고 본문을 돌려준다. */
     private String assertProblem(ResultActions actions, int status, String code, String instance) throws Exception {
         MvcResult result = actions
