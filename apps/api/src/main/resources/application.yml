@@ -92,8 +92,12 @@ server:
     # 컨테이너가 파라미터로 읽는 폼 본문(application/x-www-form-urlencoded)과 multipart 의 파일 아닌 파트의 상한(P8-T21 ⑥ — FIX-B3 리뷰 R6).
     # 계약의 요청 본문은 JSON·multipart(파일 파트 하나 — SPA 도 file 하나만)뿐이라 폼 파라미터를 받는 오퍼레이션이 없다. Tomcat 기본 2MB 는
     # 로그인한 사용자의 폼 POST 를 요청 스레드에서 끝까지 읽어 해석했다(경로 변수 바인더의 @InitBinder 가 파라미터를 읽는다 — 1.5 MiB 본문
-    # 하나에 16.9 MB 할당 뒤 415, 실측). 8KB = 요청 머리 상한(Boot 기본 8KB)이 쿼리 문자열에 주는 것과 같은 예산. 넘으면 Tomcat 이 본문을
-    # 읽지 않고 버리고(max-swallow-size 2MB 안) 400 MALFORMED_REQUEST 다(2MB 초과와 같은 처리 — D-086).
+    # 하나에 16.9 MB 할당 뒤 415, 실측). 8KB = 요청 머리 상한(Boot 기본 8KB)이 쿼리 문자열에 주는 것과 같은 예산. 넘으면(P8-FIX-B5 ②③ —
+    # FormPostSizeHttpSecurityTest 가 고정):
+    #  - urlencoded 폼 본문: Tomcat 이 Content-Length 본문은 읽지 않고, 청크 본문은 상한까지만 읽고 멈춘 뒤 나머지를 버리며(max-swallow-size
+    #    2MB 안) 400 MALFORMED_REQUEST 다(2MB 초과와 같은 처리 — D-086).
+    #  - multipart 의 파일 아닌 파트: Tomcat 이 본문을 다 읽은 뒤에 합계를 세므로 읽기는 막지 못하고(본문 크기는 multipart 상한이 정한다)
+    #    413 PAYLOAD_TOO_LARGE 다.
     max-http-form-post-size: 8KB
   servlet:
     session:

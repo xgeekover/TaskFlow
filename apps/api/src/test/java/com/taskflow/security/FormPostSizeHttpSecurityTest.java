@@ -1,20 +1,34 @@
 package com.taskflow.security;
 
+import static com.taskflow.security.RealHttpBrowser.closing;
+import static com.taskflow.security.RealHttpBrowser.filePartHead;
+import static com.taskflow.security.RealHttpBrowser.partEnd;
+import static com.taskflow.security.RealHttpBrowser.partHead;
 import static com.taskflow.support.api.ProjectWorld.createProject;
 import static com.taskflow.support.api.ProjectWorld.createWorkspace;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.management.ThreadMXBean;
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.AttachmentApi;
+import com.taskflow.support.api.AttachmentApi.Samples;
+import com.taskflow.support.api.Client;
 import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
 import com.taskflow.support.web.TestSupportController;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.function.Supplier;
 import org.apache.catalina.connector.Connector;
 import org.assertj.core.api.SoftAssertions;
@@ -37,6 +51,9 @@ import org.springframework.test.web.servlet.MockMvc;
  * 끝까지 읽어 해석한다 — Tomcat 기본 2MB 면 로그인한 사용자의 1.5 MiB 폼 POST 하나가 본문 바이트 배열 + 파라미터 문자열을 만든 뒤 415 였다.
  * 이제 상한을 넘으면 Tomcat 이 본문을 읽지 않고 버리고({@code max-swallow-size} 2MB 안 — 연결 유지) 그 파라미터 해석 실패가 고치기 전 2MB 초과와
  * 같은 400 {@code MALFORMED_REQUEST}(D-086 — 전역 예외 처리기)다. 실제 HTTP(실제 Tomcat 커넥터)로만 증명된다.
+ *
+ * <p>P8-FIX-B5 ②③ (P8-T21 리뷰 R3·R4): 청크 전송({@code Transfer-Encoding: chunked}) 폼 본문도 상한을 넘으면 같은 400 이고, multipart 의
+ * 파일 아닌 파트는 다르다 — 본문을 다 읽은 뒤 413 {@code PAYLOAD_TOO_LARGE}(아래 각 테스트).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(TestSupportController.PROFILE)
@@ -105,6 +122,61 @@ class FormPostSizeHttpSecurityTest extends IntegrationTest {
         softly.assertAll();
     }
 
+    /**
+     * P8-FIX-B5 ③ (P8-T21 리뷰 R4) — 길이 없이 청크로 보낸 폼 본문. Tomcat 은 청크 본문을 상한까지 모아 읽다가 넘는 순간 멈추고
+     * ({@code Request.readChunkedPostBody}) 파라미터 해석 실패로 둔다 — {@code Content-Length} 본문과 같은 400 {@code MALFORMED_REQUEST}
+     * problem 이다(관찰 값 그대로 고정). 상한 안의 청크 본문은 평소 판정(415)이라 청크 경로 자체는 열려 있다.
+     */
+    @Test
+    void chunkedFormBodiesOverTheLimitAreRejectedLikeContentLengthOnes() {
+        Map<String, ChunkedResponse> answers = new LinkedHashMap<>();
+        answers.put("작은 청크 본문", sendChunked(form(64), 16));
+        answers.put("상한 + 1", sendChunked(form(MAX_FORM_POST_BYTES + 1), 1000));
+        answers.put("64 KiB", sendChunked(form(64 * 1024), 4096));
+        System.out.printf("P8-FIX-B5 ③ 청크 폼 POST — %s%n", answers);
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(answers.get("작은 청크 본문").status()).as("작은 청크 본문 — %s", answers.get("작은 청크 본문"))
+                .isEqualTo(415);
+        for (String over : List.of("상한 + 1", "64 KiB")) {
+            ChunkedResponse response = answers.get(over);
+            softly.assertThat(response.status()).as("%s — %s", over, response).isEqualTo(400);
+            softly.assertThat(response.head()).as("%s — problem+json", over)
+                    .containsIgnoringCase("Content-Type: application/problem+json");
+            softly.assertThat(response.body()).as(over).contains("\"code\":\"MALFORMED_REQUEST\"");
+        }
+        softly.assertAll();
+    }
+
+    /**
+     * P8-FIX-B5 ② (P8-T21 리뷰 R3) — multipart 의 파일 아닌 파트({@code filename} 없는 파트 — Tomcat 은 폼 파라미터로 센다)도 같은 8KB 를
+     * 쓰지만 urlencoded 와 달리 <b>본문을 다 읽은 뒤</b> 413 {@code PAYLOAD_TOO_LARGE} 다: Tomcat 은 파트를 모두 읽고 나서
+     * ({@code Request.parseParts}) 파일 아닌 파트의 합계를 세고, 그 실패 메시지를 Spring 이 {@code MaxUploadSizeExceededException} 으로 바꾼다.
+     * 증거 — 같은 큰 파트 뒤에 닫는 경계가 없으면 본문 구조 오류(400 {@code MALFORMED_REQUEST})가 이긴다: 크기를 세기 전에 끝까지 읽었다.
+     * 그런 파트를 보내는 클라이언트는 없다(SPA 는 file 파트 하나) — 동작 기록으로 고정한다. 작은 파일 아닌 파트는 무시되고 업로드는 201.
+     */
+    @Test
+    void aMultipartNonFilePartOverTheLimitIs413AfterTheWholeBodyIsRead() {
+        RealHttpBrowser browser = RealHttpBrowser.sameSessionAs(port, member.browser());
+        String path = AttachmentApi.taskAttachmentsPath(task);
+        byte[] png = Samples.png();
+        byte[] overLimit = "a".repeat(MAX_FORM_POST_BYTES + 1).getBytes(StandardCharsets.US_ASCII);
+        RealHttpBrowser.Response small = browser.postMultipart(path, filePartHead("b5-small.png"), png, partEnd(),
+                partHead("name=\"note\"", "text/plain"), "a".repeat(64).getBytes(StandardCharsets.US_ASCII), closing());
+        RealHttpBrowser.Response over = browser.postMultipart(path, partHead("name=\"note\"", "text/plain"), overLimit,
+                partEnd(), filePartHead("b5-over.png"), png, closing());
+        RealHttpBrowser.Response overAndTruncated = browser.postMultipart(path, partHead("name=\"note\"", "text/plain"),
+                overLimit, partEnd(), filePartHead("b5-cut.png"), png);
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(small.status()).as("작은 파일 아닌 파트 — %s", small.abbreviated()).isEqualTo(201);
+        softly.assertThat(over.status()).as("상한 + 1 파일 아닌 파트 — %s", over.abbreviated()).isEqualTo(413);
+        softly.assertThat(over.isProblem()).isTrue();
+        softly.assertThat(over.code()).isEqualTo("PAYLOAD_TOO_LARGE");
+        softly.assertThat(overAndTruncated.status()).as("상한 + 1 + 닫는 경계 없음 — %s", overAndTruncated.abbreviated())
+                .isEqualTo(400);
+        softly.assertThat(overAndTruncated.code()).isEqualTo("MALFORMED_REQUEST");
+        softly.assertAll();
+    }
+
     private RealHttpBrowser.Response send(RealHttpBrowser browser, byte[] body) {
         return browser.send("POST", CommentApi.commentsPath(task), Map.of("Content-Type", FORM), body, true);
     }
@@ -115,6 +187,52 @@ class FormPostSizeHttpSecurityTest extends IntegrationTest {
     }
 
     private record Measured(RealHttpBrowser.Response response, long allocated) {
+    }
+
+    private record ChunkedResponse(int status, String head, String body) {
+
+        @Override
+        public String toString() {
+            return status + " " + (body.length() <= 300 ? body : body.substring(0, 300) + "…");
+        }
+    }
+
+    /**
+     * 같은 세션·CSRF 헤더로 댓글 작성 경로에 {@code Transfer-Encoding: chunked} 폼 본문을 원시 HTTP/1.1 로 보낸다(JDK {@code HttpClient} 는
+     * 길이를 아는 본문에 청크를 쓰지 않는다). {@code Connection: close} — 응답은 연결이 닫힐 때까지 읽는다.
+     */
+    private ChunkedResponse sendChunked(byte[] body, int chunkSize) {
+        Client client = member.browser();
+        String csrf = client.csrfToken();
+        StringJoiner cookies = new StringJoiner("; ");
+        client.cookies().forEach((name, value) -> cookies.add(name + "=" + value));
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(30_000);
+            String head = "POST " + CommentApi.commentsPath(task) + " HTTP/1.1\r\n"
+                    + "Host: localhost:" + port + "\r\n"
+                    + "Content-Type: " + FORM + "\r\n"
+                    + "Transfer-Encoding: chunked\r\n"
+                    + "Cookie: " + cookies + "\r\n"
+                    + Client.CSRF_HEADER + ": " + csrf + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = socket.getOutputStream();
+            out.write(head.getBytes(StandardCharsets.US_ASCII));
+            for (int from = 0; from < body.length; from += chunkSize) {
+                int length = Math.min(chunkSize, body.length - from);
+                out.write((Integer.toHexString(length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+                out.write(body, from, length);
+                out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+            }
+            out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            String text = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int split = text.indexOf("\r\n\r\n");
+            String responseHead = split < 0 ? text : text.substring(0, split);
+            int status = Integer.parseInt(responseHead.substring(9, 12));
+            return new ChunkedResponse(status, responseHead, split < 0 ? "" : text.substring(split + 4));
+        } catch (IOException e) {
+            throw new UncheckedIOException("chunked POST " + body.length + " B", e);
+        }
     }
 
     /** 요청을 보내고 Tomcat 요청 스레드({@code -exec-})들의 할당이 멈출 때까지 기다려 그 차이를 잰다(JsonBodyReadLimitsHttpSecurityTest 와 같은 방식). */
