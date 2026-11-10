@@ -10,6 +10,18 @@
 #   대역은 CIDR 목록이 아니어도 거부 — P8-FIX-B2) — 개발 기본값(공개된 개발 비밀번호, Secure 꺼진 쿠키)으로 뜨는 일이 없다.
 # - 기반 이미지는 정확한 태그 + 다이제스트(OCI index — amd64·arm64)로 고정한다(D-002 원칙). 태그만 바꾸지 말고
 #   레지스트리에서 다이제스트를 다시 조회해 둘을 함께 바꾼다(`docker buildx imagetools inspect <이미지>:<태그>`).
+# - JVM 옵션(P8-FIX-B5 ⑦)은 인자 파일 /opt/taskflow/jvm.options 에 있고 ENTRYPOINT 가 `java @/opt/taskflow/jvm.options` 로 읽는다.
+#   환경 변수로 주지 않는 이유: java 런처는 JDK_JAVA_OPTIONS 가 있으면(빈 값이어도) 표준 오류에 "NOTE: Picked up JDK_JAVA_OPTIONS: …",
+#   JVM 은 JAVA_TOOL_OPTIONS 가 있으면 "Picked up JAVA_TOOL_OPTIONS: …" 를 먼저 찍어 로그 첫 줄이 JSON 이 아니게 된다(21.0.13 확인).
+#   바꾸는 법(운영자):
+#     ① 파일째 바꾼다 — `docker run -v /경로/jvm.options:/opt/taskflow/jvm.options:ro …`(compose 는 같은 자리에 읽기 전용 바인드).
+#        한 줄에 옵션 하나, 기본 내용은 아래 RUN 줄의 두 옵션이다.
+#     ② 옵션을 더하기만 할 때는 JDK_JAVA_OPTIONS 도 된다 — 단 NOTE 한 줄이 다시 생기고, 같은 옵션은 뒤에 오는 인자 파일이 이긴다
+#        (JDK_JAVA_OPTIONS=-XX:MaxRAMPercentage=50 이어도 75 — 확인). 값을 바꾸려면 ①.
+#     ③ 명령 전체는 `docker run --entrypoint …`(그때는 /__cacert_entrypoint.sh 를 앞에 두어야 USE_SYSTEM_CA_CERTS 가 동작한다).
+#   USE_SYSTEM_CA_CERTS 를 켜면 기반 이미지 진입점이 자기 안내 줄("Using a temporary truststore …"·keytool 출력)을 찍고
+#   JAVA_TOOL_OPTIONS(신뢰 저장소)를 내보내 JVM 의 "Picked up JAVA_TOOL_OPTIONS" 줄도 생긴다 — 그때는 첫 줄들이 JSON 이 아니다
+#   (기반 이미지 동작, 확인. 이 이미지의 기본 실행·compose 는 켜지 않는다).
 # =============================================================================
 
 # --- 빌드: JDK 21 + Gradle 래퍼 ----------------------------------------------------------
@@ -49,17 +61,20 @@ RUN groupadd --gid 10001 taskflow \
 
 WORKDIR /opt/taskflow
 
+# JVM 옵션 인자 파일(P8-FIX-B5 ⑦ — 머리 주석: 왜 환경 변수가 아닌가·바꾸는 법). root 소유 0644 — 앱 사용자는 읽기만 한다.
+#  -XX:MaxRAMPercentage=75.0   : 힙 상한 = 컨테이너 메모리 한도의 75 %
+#  -XX:+ExitOnOutOfMemoryError : 메모리 부족이면 멈춘 채 남지 않고 종료(재시작은 오케스트레이터)
+RUN printf '%s\n' '-XX:MaxRAMPercentage=75.0' '-XX:+ExitOnOutOfMemoryError' > /opt/taskflow/jvm.options \
+ && chmod 0644 /opt/taskflow/jvm.options
+
 # jar 는 root 소유(0644) — 앱 사용자는 읽기만 한다.
 COPY --from=build /workspace/taskflow-api.jar /opt/taskflow/taskflow-api.jar
 
 USER 10001:10001
 
-# 비밀이 아닌 기본값만(Queen 결정 A1). 둘 다 실행할 때 덮어쓸 수 있다.
+# 비밀이 아닌 기본값만(Queen 결정 A1) — 실행할 때 덮어쓸 수 있다. JVM 옵션은 환경 변수가 아니라 인자 파일이다(머리 주석 — P8-FIX-B5 ⑦).
 #  - SPRING_PROFILES_ACTIVE=prod : 운영 프로필 — 필수 변수 검사, 세션 쿠키 항상 Secure(application-prod.yml)
-#  - JDK_JAVA_OPTIONS            : java 런처만 읽는다(JAVA_TOOL_OPTIONS 는 기반 이미지 진입점이 CA 인증서용으로 쓴다).
-#                                  힙 상한 = 컨테이너 메모리 한도의 75 %, 메모리 부족이면 멈춘 채 남지 않고 종료(재시작은 오케스트레이터)
-ENV SPRING_PROFILES_ACTIVE=prod \
-    JDK_JAVA_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
+ENV SPRING_PROFILES_ACTIVE=prod
 
 # SERVER_PORT 기본값(application.yml) — 바꾸면 헬스체크도 같은 변수를 따른다.
 EXPOSE 8090
@@ -70,5 +85,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --start-interval=3s 
     CMD curl -fsS --max-time 4 "http://127.0.0.1:${SERVER_PORT:-8090}/actuator/health" | grep -q '"status":"UP"'
 
 # exec 형식 — 기반 이미지 진입점(USE_SYSTEM_CA_CERTS 를 주면 /certificates 의 CA 를 JVM 신뢰 저장소에 더한다 — 비루트는
-# 임시 저장소)이 마지막에 exec 하므로 java 가 PID 1 이 되어 SIGTERM 을 직접 받는다(Spring Boot 정상 종료).
-ENTRYPOINT ["/__cacert_entrypoint.sh", "java", "-jar", "/opt/taskflow/taskflow-api.jar"]
+# 임시 저장소)이 마지막에 exec 하므로 java 가 PID 1 이 되어 SIGTERM 을 직접 받는다(Spring Boot 정상 종료). JVM 옵션은 인자 파일(@).
+ENTRYPOINT ["/__cacert_entrypoint.sh", "java", "@/opt/taskflow/jvm.options", "-jar", "/opt/taskflow/taskflow-api.jar"]
