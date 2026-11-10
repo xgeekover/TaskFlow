@@ -35,8 +35,14 @@ docker inspect -f '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.HostConfig.LogCon
 - 기록(20:48, exit 0): api 로그 35줄 중 34줄이 JSON(ECS — Boot 4.1.2 `StructuredLogEncoder`, P8-T05·D-098). 최상위 필드
   `@timestamp`·`ecs`·`log`(`level`·`logger`)·`message`·`process`·`service` + 요청 중이면 `traceId`. 수준 INFO 31 · WARN 3
   (Flyway `Using MariaDB 12.3 which is newer than the version Flyway has been verified with` 1, 신규 설치 때 `Name 'SPRING_SESSION…_PK' ignored for PRIMARY key` 2 — 알려진 무해 경고).
-  JSON 이 아닌 한 줄 = 첫 줄 `NOTE: Picked up JDK_JAVA_OPTIONS: -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError`(java 런처가 stderr 에 쓴다 — 이미지의
-  `JDK_JAVA_OPTIONS`) → **수집기는 JSON 이 아닌 줄을 버리거나 평문으로 받게 한다**. 마감 알림 줄 예: `due-reminder run <id>: 34 ms, chunks=0, candidates=0, created=0, failedChunks=0`.
+  그때 JSON 이 아닌 한 줄 = 첫 줄 `NOTE: Picked up JDK_JAVA_OPTIONS: …`(java 런처 — 이미지가 JVM 옵션을 `JDK_JAVA_OPTIONS` 로 주었다).
+  **P8-FIX-B5 ⑦ 뒤**: JVM 옵션은 인자 파일 `/opt/taskflow/jvm.options`(`-XX:MaxRAMPercentage=75.0`·`-XX:+ExitOnOutOfMemoryError`)에 있고
+  진입점이 `java @/opt/taskflow/jvm.options -jar …` 로 읽어 런처가 아무것도 알리지 않는다 — Queen 재기동 기록(2026-11-10, main `593ad15`, 신규 설치,
+  `up -d --wait --build` exit 0 · 30 s): api 로그 33줄 **모두 JSON**(INFO 30 · WARN 3), 첫 줄 = `{"@timestamp":…,"log":{"level":"INFO","logger":"com.taskflow.TaskflowApplication"}…`.
+  옵션을 바꾸는 법(Dockerfile 머리 주석): ① 파일째 읽기 전용 바인드(`-v /경로/jvm.options:/opt/taskflow/jvm.options:ro`) ② 더하기만은 `JDK_JAVA_OPTIONS` 도 되지만
+  NOTE 줄이 다시 생기고 같은 옵션은 인자 파일이 이긴다 ③ `--entrypoint`(그때는 `/__cacert_entrypoint.sh` 를 앞에). `USE_SYSTEM_CA_CERTS` 를 켜면 기반 이미지의
+  안내 줄·`Picked up JAVA_TOOL_OPTIONS` 가 앞에 생긴다 → 그런 설정이라면 **수집기는 JSON 이 아닌 줄을 버리거나 평문으로 받게 한다**.
+  마감 알림 줄 예: `due-reminder run <id>: 34 ms, chunks=0, candidates=0, created=0, failedChunks=0`.
   nginx access 줄의 클라이언트 주소는 Docker Desktop 에서 게이트웨이 `172.30.0.1`(§6).
 - 로그 드라이버: 세 컨테이너 모두 `json-file` · `max-size 10m` · `max-file 3`(compose `x-logging` — 컨테이너마다 최대 약 30 MB, 재생성하면 지워진다).
 - **남기지 않는 것**(CLAUDE.md §5, D-098 확인): 비밀번호·재설정 토큰/링크·세션 ID·세션/CSRF 쿠키·파일 내용. 이번 로그에서 `password` 가 들어간 줄은 하나 —

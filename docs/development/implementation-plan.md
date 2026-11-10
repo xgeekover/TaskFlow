@@ -409,7 +409,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T10 | 보드 2,000 카드 렌더(F-1 — 메뉴 지연 생성) | frontend-engineer | — | 중간 | 가능 | **독점(`e2e:render`)** |
 | P8-T11 | 프런트 정리(`PagePlaceholder`·`placeholder.*`·`isIsoDate`·파일명 말줄임) | frontend-engineer | — | 낮음 | 가능 | 게이트만 |
 | P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** |
-| P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** |
+| P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** · ✅ 7차 1단계 완료(D-103 — 스모크 실행 미검증, 2단계 남음) |
 | P8-T14 | 컨테이너 이미지(api·web) | devops-engineer | — | 중간 | 가능(C-7 Docker) | 없음 |
 | P8-T15 | compose 풀스택 + 신규 설치·마이그레이션 검증 | devops-engineer (+ qa 실행) | T14 | 중간 | 가능 | **독점(풀스택)** · ✅ 5차 완료(D-101) |
 | P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 |
@@ -426,8 +426,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 · ✅ 6차 완료(①~④·⑥~⑧·⑩·⑪ — D-102, ⑤ 는 D-097 대기) |
 | P8-FIX-B3 | JSON 요청 본문 상한 없음 → 비로그인 OOM·프로세스 종료 (3차 P8-T20 1단계 P8-S-01 — HIGH) | backend-engineer (+ devops) | — | 중간(모든 JSON 요청) | 가능(C-8 yml 밖) | 게이트만 · ✅ 3차 완료(D-098) |
 | P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ⏸ 결정 대기 |
-| P8-FIX-B4 | 테스트 위생 — P-21 보고 사각(`METHOD_NOT_ALLOWED`)·perf 보고서 덮어쓰기·TS/AC 태그·V-10 `traceparent` (5차 T23 빈칸) | backend-engineer (+ qa) | — | 낮음 | 가능 | 게이트만 |
-| P8-FIX-B5 | 6차 리뷰 후속 — 이른 400 의 CORP(`QueryDecodingFilter`)·폼 상한 주석/테스트·신뢰 대역 값 검사 보강·스캔 테스트·prod 로그 첫 줄 | backend-engineer (+ devops) | T21·FIX-B2(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만 |
+| P8-FIX-B4 | 테스트 위생 — P-21 보고 사각(`METHOD_NOT_ALLOWED`)·perf 보고서 덮어쓰기·TS/AC 태그·V-10 `traceparent` (5차 T23 빈칸) | backend-engineer (+ qa) | — | 낮음 | 가능 | 게이트만 · ✅ 7차 완료(D-103) |
+| P8-FIX-B5 | 6차 리뷰 후속 — 이른 400 의 CORP(`QueryDecodingFilter`)·폼 상한 주석/테스트·신뢰 대역 값 검사 보강·스캔 테스트·prod 로그 첫 줄 | backend-engineer (+ devops) | T21·FIX-B2(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 7차 완료(D-103) |
+| P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -594,9 +595,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 목표: testing-strategy §13.9 — 17개 화면 ko/en 점검표(NFR-064), 긴 영어 문구 360px(NFR-065), 뷰포트 스모크 1024×768·360×740 + 가로 스크롤 없음 + 터치 대상 44px(NFR-102~104), 키보드 흐름 K-1~K-8, 전 화면 axe critical·serious 0(D-045 P-11), 그리고 원본 §11 의 **오류·빈 상태 점검**(화면마다 로딩·빈·오류·권한 없음·없는 ID 상태). 결함은 DEF 로 기록 → P8-FIX-F<n>.
 - 선행: P8-T10·T11 병합(가능하면 T02 2단계 UI 도) · P8-T13 1단계 뒤(같은 파일 — C-8)
 - 담당: qa-engineer
-- 수정 가능 파일: `WEB/e2e/**`(새 spec — 이름 작업자 확정) · `WEB/playwright.config.ts`(뷰포트 프로젝트가 필요할 때) · testing-strategy §11·§13.9 실행 결과
+- 수정 가능 파일: `WEB/e2e/**`(새 spec — 이름 작업자 확정, 기존 spec 은 단언 추가·태그만 — 완화 금지) · `WEB/playwright.config.ts`(뷰포트 프로젝트가 필요할 때) · `WEB/tests/**`(AC-243 태그 줄만 — D-103) · testing-strategy §11·§13.9 실행 결과·§16.3 태그 기록
 - 수정 금지 파일: C-1 · `WEB/src/**`(결함은 보고 — 고치는 것은 FIX 카드) · `apps/api/**` · 계약 · `WEB/e2e/support/start-api.ts` 의 격리 동작(D-058)
-- 입력: testing-strategy §5.3·§10·§11·§13.9 · requirements NFR-064·065·102~104 · D-045 P-11·D-043(i18n) · **D-101**: 불안정 1건 — 풀스택 E2E(빌드 산출물) 1회차에서 E2E-04 `checkScreen(page, 'remove member dialog')` 의 axe `color-contrast` 가 페이드 인 중인 색을 잼(`checkScreen` 이 `document.getAnimations()` 만 기다려 Mantine `Transition` 의 첫 프레임을 못 잡는다) — `WEB/e2e/support` 의 대기를 고친다(T13 과 순차·같은 qa 줄) · T23 §13.9.1 12행·T23-G04
+- 입력: testing-strategy §5.3·§10·§11·§13.9 · requirements NFR-064·065·102~104 · D-045 P-11·D-043(i18n) · **D-101**: 불안정 1건 — 풀스택 E2E(빌드 산출물) 1회차에서 E2E-04 `checkScreen(page, 'remove member dialog')` 의 axe `color-contrast` 가 페이드 인 중인 색을 잼(`checkScreen` 이 `document.getAnimations()` 만 기다려 Mantine `Transition` 의 첫 프레임을 못 잡는다) — `WEB/e2e/support` 의 대기를 고친다(T13 과 순차·같은 qa 줄) · T23 §13.9.1 12행·T23-G04 — **P8-T13 ① 에서 고쳐 끝남(D-103)** · **D-103 (7차 리뷰)**: T13 R1 medium — `hangulInChrome` 이 배너·내비게이션·main 의 제목/버튼/라벨만 본다(Mantine Modal 포털·Alert/토스트 오류 문구·빈 상태 설명도 §10 I-8 의 화면 크롬 — 점검표의 오류·빈 상태 칸에서 함께 본다) · R2(AC-321 전환 직후 — 새로고침 전 전체 검사) · R4(AC-144 `completedAt` 절·AC-244 비구성원 프로젝트·404 절을 E2E 로 단언하면 태그) · R5(계정 시간대 ≠ 브라우저 시간대로 댓글 시각 확인) · R6(47 테스트 고부하 — E2E-02 `toHaveURL` 5 s 초과 1회, load 77) · R7(콘솔 휴리스틱 Chromium 기준) · FIX-B4 cycle 1 R7(AC-243 화면 절 '38%'·'—' — FE 테스트 태그, `WEB/tests/**` 태그 줄만 허용) · **TS-15 태그**(E2E-13 spec 에 `@TS-15` — Queen P-12 재집계(D-103)에서 TS 태그 없는 마지막 TS, 그 AC 넷은 이미 태그됨)
 - 산출물: 점검표(화면 × 언어 × 상태), 새 spec, DEF 목록
 - 테스트 명령: `cd apps/web && npm run e2e`(C-6) · 기준선 `npm run lint && npm run typecheck && npm run test && npm run build`
 - 완료 조건: 점검표 전 칸 결과 · axe serious/critical 0(또는 DEF) · 단언 완화 0 · flaky 0
@@ -616,6 +617,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: E2E-13 녹색 · en 전체 녹색(retries 0, flaky 0) · 가드(E2E-13 단언 하나 깨뜨려 빨강) · 실행 시간 기록(팩토리 게이트 명령 제한 900 s 대비)
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(실행 시간 증가) · 병렬: C-8 T12 제외 · **E2E 독점**
+- 결과(D-103): ✅ 7차 1단계 완료 — main `be6c5fc`·`41a053f`·`0c4ee69`·`863458f`·`b5912ff`. ① `checkScreen` 이 Mantine `Transition` 불투명 3 프레임까지 기다림(E2E-04 axe 불안정 해소) ② `en` grep 해제 — 흐름마다 계정 로케일·시간대·상태 이름을 실행 언어로 ③ E2E-13(en 전용, 가드 빨강→원복) ④ `firefox-smoke`·`webkit-smoke` 는 `E2E_CROSS_BROWSER=1` 일 때만 — **브라우저 내려받기 승인 없음 → 실행 미검증** ⑤ E2E-09 en axe 결함(마일스톤 버튼 접근 이름) → Queen 범위 확장으로 en 문구 두 값. 전체 47(ko 23 + en 24). 리뷰 R1·R2·R4~R7 → P8-T12 입력, R3 → Queen 문서 정리. **2단계(게이트 직전 재실행)와 Firefox·WebKit 실행은 남음.**
 
 **P8-T14 — 컨테이너 이미지**
 - 작업 ID: P8-T14
@@ -861,6 +863,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 미관측 0 · TS 태그 없는 TS 는 TS-15(E2E-13 — P8-T13) 하나 · 가드(① 기록 줄 빼기 → 보고서에 `METHOD_NOT_ALLOWED` 다시 미관측)
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(테스트만) · 병렬 가능 · E2E 게이트만
+- 결과(D-103): ✅ 7차 완료 — main `b28d7c3`·`f30fda8`·`a26e2ed`·`a202524`·`b4a49e6`·`56af7ee`·`b87b1a2`. ① 계약 밖 요청의 problem 도 `Problem` 스키마·코드→HTTP 표로 검증한 뒤 기록 → P-21 **54/54** ② `test`·`perfTest` 보고서 분리 ③ TS-02·03·06 태그 + AC 태그, 수용 기준 테스트 `DashboardAcceptanceIntegrationTest`·`TaskArchiveAcceptanceIntegrationTest`(AC-049 여섯 요청) ④ V-10. 리뷰 2회 — cycle 1 R1 high(옛 version 보관 테스트 없음 — AC-346) → 새 테스트·가드 → cycle 2 APPROVE. 남은 C2-R1·C2-R2 → P8-FIX-B6, AC-243 화면 절 → P8-T12.
 
 **P8-FIX-B5 — 6차 리뷰 후속: 이른 400 의 CORP·신뢰 대역 값 검사 보강·prod 로그 첫 줄** (6차 P8-T21 리뷰 R1~R4 · P8-FIX-B2 리뷰 R1·R3·R5·R6 · P8-T17 관찰 — D-102)
 - 작업 ID: P8-FIX-B5
@@ -875,6 +878,21 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 항목마다 가드 · 기존 단언 완화 없음
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(① 은 헤더만, ⑦ 은 이미지) · 병렬: C-8 `SecurityConfiguration` 은 T26 과 순차 · E2E 게이트만
+- 결과(D-103): ✅ 7차 완료 — main `dfb3f6c`·`3f12674`·`7a80298`·`800fc55`·`593ad15`. ① 공유 빈 `securityHeaderWriter` 로 이른 400 도 CORP 포함 같은 헤더 ②③ multipart 파일 아닌 파트 초과 413·chunked 초과 400 고정 ④ 첫 글자 검사·실제 속성 `internal-proxies` 검사 ⑤ prod 프로필 테스트 소스 검사 ⑥ `addSuppressed` ⑦ JVM 옵션 인자 파일 → **prod 로그 첫 줄부터 JSON**(Queen 풀스택 확인 — 33/33). 차이(Queen 수락): `WebFilterConfiguration.java`·`QueryDecodingFilterTest.java`·`TestCertificateAuthorityTest.java`. 리뷰 R1 medium(형제 속성 `trusted-proxies` 미검사)·R3·R4 → **P8-FIX-B6**, R2 → Queen 문서 정리.
+
+**P8-FIX-B6 — 7차 리뷰 후속: 신뢰 대역 형제 속성·공유 빈 이름·prod 스캔 사각·테스트 대조군** (7차 P8-FIX-B5 리뷰 R1·R3·R4 · P8-FIX-B4 cycle 2 리뷰 C2-R1·C2-R2 — D-103)
+- 작업 ID: P8-FIX-B6
+- 목표: ① prod 에서 `server.tomcat.remoteip.trusted-proxies` 도 검사 — 실제 속성 값이 있으면 `internal-proxies` 와 같은 CIDR 검사(또는 prod 에서는 설정 자체를 거부 — 작업자가 Boot 4.1.2 `TomcatWebServerFactoryCustomizer`·Tomcat 11.0.27 `RemoteIpValve` 의 쓰임을 확인하고 고른다; 오류에 값은 내보내지 않는다) + 부정 테스트(환경 변수로 직접 덮기 → 기동 거부)(FIX-B5 R1 medium) ② `@Qualifier("securityHeaderWriter")` 문자열 대신 한 곳의 상수(또는 타입으로 구분되는 보유자)로 — `shared` → `identity.infrastructure` 런타임 의존을 Javadoc·ArchUnit 예외 목록에 드러낸다(R3) ③ `ProductionProfileTestsAreProtectedTest` 스캔이 `SpringApplication#setAdditionalProfiles(…)`·상수로 이어 붙인 프로필 문자열(`"spring.profiles.active=" + PRODUCTION_PROFILE`·`System.setProperty(…)`)도 잡게, 또는 못 잡는 꼴을 Javadoc 한계로 적고 영구 가드 하나(R4) ④ `TaskHierarchyIntegrationTest` 옛 version 보관 테스트의 성공 대조군에 활동 수(`ARCHIVED` 1 — T1·S1) 단언(C2-R1) ⑤ `ContractValidator#parseStatuses` 가 만든 상태 표가 `ErrorCode` enum 의 모든 값을 덮는지 자기 검증(`ResponseSchemaValidatorSelfTest`) — 형식이 바뀌면 크게 실패(C2-R2).
+- 선행: P8-FIX-B5·P8-FIX-B4(완료)
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트 · `BE/identity/infrastructure/security/SecurityConfiguration.java`(상수·Javadoc만) · `BE/shared/presentation/web/WebFilterConfiguration.java`(한정자만) · `BT/architecture/**`(예외 목록·주석만 — 규칙 완화 금지) · `BT/shared/infrastructure/logging/ProductionProfileTestsAreProtectedTest.java` · `BT/task/TaskHierarchyIntegrationTest.java`(단언 추가만) · `BT/contract/ResponseSchemaValidatorSelfTest.java` · `BT/support/contract/ContractValidator.java`(노출만)
+- 수정 금지 파일: C-1 · 계약 · `WEB/**` · `RES/application-prod.yml`(① 이 속성 검사만이면 불필요) · 기존 단언(완화 금지)
+- 입력: D-102·D-103 · 7차 리뷰 산출물(`JF/runtime/reports/T-20261110-085758-0ef7/review-c1-handback.json`, `JF/runtime/reports/T-20261110-085758-7046/artifacts/review-c2-*.json`)
+- 산출물: 항목마다 고침 + 부정 테스트·가드
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 항목마다 가드(① 검사 호출 빼기 → 새 부정 테스트 빨강, ④ 대조군 활동 수 기대 바꾸기 → 빨강, ⑤ 상태 표에서 한 행 빼기 → 빨강) · 기존 단언 완화 없음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(① 은 prod 기동 검사를 더 엄격하게 — 기존 prod 프로필 테스트·compose 풀스택이 그대로 떠야 한다) · 병렬: C-8 `SecurityConfiguration` 은 T26 과 순차 · E2E 게이트만
 
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
@@ -887,8 +905,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **4차** ✅ | **P8-T25** ∥ P8-T09 1단계(측정 창) ∥ P8-T06 | 각 카드 게이트(직렬) | 2026-11-08 완료 — main `1302297`(D-099). 새로 연 것: D-100(Proposed)·P8-T26 |
 | **5차** ✅ | **P8-T15** ∥ P8-T23 | T15(풀스택) · 각 카드 게이트(직렬) | 2026-11-09 완료 — main `832bd2a`(D-101). 새로 연 것: P8-FIX-B4 |
 | **6차** ✅ | **P8-T21** ∥ P8-FIX-B2(①~④·⑥~⑧·⑩·⑪) ∥ P8-T17 | 각 카드 게이트(직렬) | 2026-11-10 완료 — main `8c48a31`(D-102). 새로 연 것: P8-FIX-B5 |
-| 7차(제안) | **P8-T13 1단계** ∥ P8-FIX-B4 ∥ P8-FIX-B5 | T13(E2E 독점 — 다른 둘은 게이트만) | T13 의 Firefox·WebKit 내려받기는 사용자 승인 뒤(없으면 "미검증") · E2E-04 axe 불안정(D-101)을 T13 에서 먼저 잡는다 · FIX-B4·FIX-B5 는 파일이 겹치지 않는다 |
-| 8차(후보) | P8-T12 · P8-T16 1단계 · P8-T22 · P8-T01 | T12(E2E) | T12 ← T13 1단계(같은 qa 줄·`WEB/e2e/**`) · T01 은 계약 변경(Queen 승인 순서) |
+| **7차** ✅ | **P8-T13 1단계** ∥ P8-FIX-B4 ∥ P8-FIX-B5 | T13(E2E 독점 — 다른 둘은 게이트만) | 2026-11-10 완료 — main `b87b1a2`(D-103). Firefox·WebKit 내려받기 승인 없음 → 스모크 미검증. 새로 연 것: P8-FIX-B6 |
+| 8차(제안) | **P8-T12** ∥ P8-T16 1단계 ∥ P8-FIX-B6 | T12(E2E 독점 — 다른 둘은 게이트만) | T12 ← T13 1단계(완료 — 같은 qa 줄·`WEB/e2e/**`), 7차 리뷰 입력 포함 · T16 1단계는 `.github/workflows/ci.yml` 만 · FIX-B6 은 신뢰 대역 우회(medium) 먼저 — 파일이 셋 다 겹치지 않는다 |
+| 9차(후보) | P8-T22 · P8-T01 · P8-T18 | — | T01 은 계약 변경(Queen 승인 순서) · T18 ← T17(완료) |
 | 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · P8-FIX-B2 ⑤(← D-097) · **P8-T26**(← D-100, T21 과 순차) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
