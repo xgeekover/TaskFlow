@@ -1,6 +1,6 @@
 /**
  * E2E-03 팀 워크스페이스 생성 (testing-strategy §5.4) — AC-003, with member management (AC-005 screen part, AC-006
- * hidden controls) and FR-011 switching. Korean only (§5.3).
+ * hidden controls) and FR-011 switching. Korean and English (every flow runs in both since P8-T13).
  */
 import type { Page } from '@playwright/test';
 
@@ -17,16 +17,18 @@ test.describe('E2E-03 team workspace', () => {
   test(
     'E2E-03 creates a team workspace, adds a registered member, changes the role, and the member sees it',
     { tag: ['@E2E-03', '@AC-003'] },
-    async ({ page, playwright, baseURL, openPage, t, watch }, testInfo) => {
-      const owner = newAccount('03', testInfo, '소유자');
-      const colleague = newAccount('03', testInfo, '동료');
-      const unregistered = newAccount('03', testInfo, '미가입').email;
-      const teamName = `E2E 디자인팀 ${owner.suffix}`;
+    async ({ page, playwright, baseURL, openPage, lang, t, watch }, testInfo) => {
+      // Accounts in the run's language and browser time zone; names in that language (ASCII in English — §10).
+      const where = { locale: lang, timeZone: testInfo.project.use.timezoneId ?? 'Asia/Seoul' };
+      const owner = newAccount('03', testInfo, lang === 'ko' ? '소유자' : 'Owner');
+      const colleague = newAccount('03', testInfo, lang === 'ko' ? '동료' : 'Colleague');
+      const unregistered = newAccount('03', testInfo, lang === 'ko' ? '미가입' : 'Unregistered').email;
+      const teamName = `${lang === 'ko' ? 'E2E 디자인팀' : 'E2E design team'} ${owner.suffix}`;
       // The owner registers through this browser's own request context, so the browser is signed in as the owner.
-      await register(page.request, owner, { locale: 'ko', timeZone: 'Asia/Seoul' });
+      await register(page.request, owner, where);
       const api = await playwright.request.newContext({ baseURL });
       try {
-        await register(api, colleague, { locale: 'ko', timeZone: 'Asia/Seoul' });
+        await register(api, colleague, where);
       } finally {
         await api.dispose();
       }
@@ -52,7 +54,7 @@ test.describe('E2E-03 team workspace', () => {
           .click();
         const dialog = page.getByRole('dialog', { name: t('workspace:create.title') });
         await dialog.getByRole('textbox', { name: t('workspace:create.name'), exact: true }).fill(teamName);
-        await dialog.getByRole('textbox', { name: t('workspace:create.description') }).fill('E2E-03 팀 워크스페이스');
+        await dialog.getByRole('textbox', { name: t('workspace:create.description') }).fill(lang === 'ko' ? 'E2E-03 팀 워크스페이스' : 'E2E-03 team workspace');
         await checkScreen(page, 'create team workspace dialog');
         await dialog.getByRole('button', { name: t('workspace:create.submit'), exact: true }).click();
 
@@ -184,9 +186,12 @@ test.describe('E2E-03 team workspace', () => {
   test(
     'E2E-03 the personal workspace has no member management',
     { tag: ['@E2E-03'] },
-    async ({ page, t }, testInfo) => {
-      const account = newAccount('03', testInfo, '개인');
-      const me = await register(page.request, account, { locale: 'ko', timeZone: 'Asia/Seoul' });
+    async ({ page, lang, t }, testInfo) => {
+      const account = newAccount('03', testInfo, lang === 'ko' ? '개인' : 'Personal');
+      const me = await register(page.request, account, {
+        locale: lang,
+        timeZone: testInfo.project.use.timezoneId ?? 'Asia/Seoul',
+      });
 
       await page.goto(`/workspaces/${me.personalWorkspaceId}`);
       await expect(page.getByRole('heading', { level: 1, name: t('workspace:personalName') })).toBeVisible();

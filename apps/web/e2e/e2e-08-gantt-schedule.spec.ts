@@ -1,6 +1,7 @@
 /**
  * E2E-08 간트에서 일정 변경 (testing-strategy §5.4) — AC-102 (FR-101~107, FR-348, ADR-007 §3.6, D-022, D-067, D-070).
- * Korean, run twice: in the project's browser time zone (Asia/Seoul) and in America/Los_Angeles.
+ * Korean and English (every flow runs in both since P8-T13), each run twice: in the project's browser time zone
+ * (Asia/Seoul, America/New_York) and in America/Los_Angeles.
  *
  * A project has three scheduled tasks — one waits for another (finish-to-start) — and one without dates. The dates are
  * counted from the server's `today` (the timeline's, in the account's zone — never the browser clock) and lie well away
@@ -40,6 +41,7 @@ import {
   requestsDuring,
   shownDate,
   startingWith,
+  statusNameIn,
   tabTo,
 } from './support/ui';
 
@@ -94,7 +96,7 @@ async function ganttFlow(
   // The screens wait for the spec (finish-to-start, D-022): screens.start ≥ spec.due, so no warning yet.
   const dependency = await addDependency(page.request, screens.id, spec.id);
   expect(dependency.scheduleConflict).toBe(false);
-  const statusName = spec.status.nameKo;
+  const statusName = statusNameIn(lang, spec.status);
 
   const timelinePath = `/api/v1/projects/${project.id}/timeline`;
   const grid = page.getByRole('grid');

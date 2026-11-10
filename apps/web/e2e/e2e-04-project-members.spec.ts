@@ -1,5 +1,6 @@
 /**
- * E2E-04 프로젝트 생성 및 구성원 관리 (testing-strategy §5.4) — AC-021, AC-024 (D-019a, D-019b, FR-347). Korean only.
+ * E2E-04 프로젝트 생성 및 구성원 관리 (testing-strategy §5.4) — AC-021, AC-024 (D-019a, D-019b, FR-347). Korean and English
+ * (every flow runs in both since P8-T13).
  *
  * Three steps of the strategy cannot be taken on screen because the screen never offers them: adding D (a user of
  * another workspace — the picker only finds this workspace's members), demoting the owner A (the owner's row has no
@@ -26,7 +27,7 @@ import {
   workflowStatuses,
 } from './support/api';
 import { checkScreen, expect, test, type Translate } from './support/fixtures';
-import { apiResponseTo } from './support/ui';
+import { apiResponseTo, statusNameIn } from './support/ui';
 
 /** How a person is offered in a member picker (src/features/workspaces/member-label.ts). */
 function optionLabel(account: TestAccount): string {
@@ -55,8 +56,9 @@ test.describe('E2E-04 project and members', () => {
   test(
     'E2E-04 creates a project, manages its members and roles, and hands ownership to another manager',
     { tag: ['@E2E-04', '@AC-021', '@AC-024'] },
-    async ({ page, openPage, newApi, t, watch }, testInfo) => {
-      const ko = { locale: 'ko', timeZone: 'Asia/Seoul' } as const;
+    async ({ page, openPage, newApi, lang, t, watch }, testInfo) => {
+      // Every account in the run's language and browser time zone.
+      const where = { locale: lang, timeZone: testInfo.project.use.timezoneId ?? 'Asia/Seoul' };
       const ownerA = newAccount('04', testInfo, '소유자A');
       const memberB = newAccount('04', testInfo, '구성원B');
       const viewerC = newAccount('04', testInfo, '열람자C');
@@ -64,13 +66,13 @@ test.describe('E2E-04 project and members', () => {
       const managerE = newAccount('04', testInfo, '관리자E');
       const leaverF = newAccount('04', testInfo, '탈퇴F');
       // A uses this browser; B has a browser of their own (to see the project disappear after being removed).
-      const a = await register(page.request, ownerA, ko);
+      const a = await register(page.request, ownerA, where);
       const memberPage = await openPage();
-      const b = await register(memberPage.request, memberB, ko);
-      const c = await register(await newApi(), viewerC, ko);
-      const d = await register(await newApi(), outsiderD, ko);
-      const e = await register(await newApi(), managerE, ko);
-      const f = await register(await newApi(), leaverF, ko);
+      const b = await register(memberPage.request, memberB, where);
+      const c = await register(await newApi(), viewerC, where);
+      const d = await register(await newApi(), outsiderD, where);
+      const e = await register(await newApi(), managerE, where);
+      const f = await register(await newApi(), leaverF, where);
       const workspace = await createTeamWorkspace(page.request, `E2E-04 팀 ${ownerA.suffix}`);
       for (const account of [memberB, viewerC, managerE, leaverF]) {
         await addWorkspaceMember(page.request, workspace.id, account.email);
@@ -124,7 +126,7 @@ test.describe('E2E-04 project and members', () => {
         await page.getByRole('button', { name: t('task:list.create'), exact: true }).click();
         const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
         await dialog.getByRole('combobox', { name: t('task:form.status'), exact: true }).click();
-        await expect(page.getByRole('listbox').getByRole('option')).toHaveText(statuses.map((status) => status.nameKo));
+        await expect(page.getByRole('listbox').getByRole('option')).toHaveText(statuses.map((status) => statusNameIn(lang, status)));
         await page.keyboard.press('Escape');
         await dialog.getByRole('button', { name: t('common:actions.cancel'), exact: true }).click();
         await expect(dialog).toBeHidden();

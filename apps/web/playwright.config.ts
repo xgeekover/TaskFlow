@@ -49,11 +49,11 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
     },
     {
-      // English runs (E2E-13 and any test tagged @en) start with English already chosen, the same way a
-      // returning visitor's stored choice would (src/i18n/config.ts LANGUAGE_STORAGE_KEY). The browser is in another
-      // time zone than the Korean project, so times shown in the account's zone are checked away from Asia/Seoul.
+      // Every flow runs in English too (Phase 8, testing-strategy §5.3 — no grep since P8-T13), starting with English
+      // already chosen, the same way a returning visitor's stored choice would (src/i18n/config.ts
+      // LANGUAGE_STORAGE_KEY). The browser is in another time zone than the Korean project, so times shown in the
+      // account's zone are checked away from Asia/Seoul.
       name: 'en',
-      grep: /@en\b/,
       use: {
         ...devices['Desktop Chrome'],
         locale: 'en-US',

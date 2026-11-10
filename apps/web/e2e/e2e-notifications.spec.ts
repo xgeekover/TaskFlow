@@ -1,6 +1,7 @@
 /**
  * SCR-16 알림 — Phase 6 notification flow (implementation-plan P6-T05; outside the 13 required flows of §5.3):
- * AC-283, AC-284, AC-288 (D-026, D-026a, D-073, D-074, D-075). Korean.
+ * AC-283, AC-284, AC-288 (D-026, D-026a, D-073, D-074, D-075). Korean and English (every flow runs in both since
+ * P8-T13).
  *
  * A (the project's manager) acts through the API only; B (a member) uses the browser. A assigns a task to B → B's header
  * shows one unread notification (the badge is polled every 60 s, so B reloads — ADR-006 §3.3) → the list says who did

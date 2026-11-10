@@ -1,7 +1,8 @@
 /**
  * E2E-11 지연 업무 대시보드 확인 (testing-strategy §5.4) — AC-265 (E2E #11) with AC-266 ("mine only"), AC-264 (overdue
  * and due-soon as text + icon), AC-262 (done, cancelled and archived are never overdue) and AC-246 (the empty
- * dashboard); FR-241~244, FR-261~264, D-015, D-018, D-081, D-082. Korean.
+ * dashboard); FR-241~244, FR-261~264, D-015, D-018, D-081, D-082. Korean and
+ * English (every flow runs in both since P8-T13).
  *
  * Every date is the server's: the account's `today` is read once from `GET /dashboard/overview` and both the seed and
  * the expectations are made from it (the server clock is never touched — §3.2). If midnight passes in the account's
@@ -36,7 +37,7 @@ import {
   workspaceProjects,
 } from './support/api';
 import { checkScreen, expect, test, type Translate } from './support/fixtures';
-import { addDays, escapeRegExp, shownDate, shownPercent } from './support/ui';
+import { addDays, escapeRegExp, shownDate, shownPercent, statusNameIn } from './support/ui';
 
 /** The account's zone (the project's browser zone too): the server's "today" for U is the Seoul calendar day. */
 const ACCOUNT_TIME_ZONE = 'Asia/Seoul';
@@ -383,7 +384,7 @@ test.describe('E2E-11 overdue dashboard', () => {
         const cells = rows.first().getByRole('cell');
         await expect(cells.nth(0)).toHaveText(project.name);
         const inProgress = seeded.statuses.find((status) => status.category === 'IN_PROGRESS');
-        await expect(cells.nth(1)).toHaveText(inProgress?.nameKo ?? '');
+        await expect(cells.nth(1)).toHaveText(statusNameIn(lang, inProgress));
         await expect(cells.nth(1).getByTitle(t('task:categoryLabel', { category: t('task:category.IN_PROGRESS') }))).toBeVisible();
         await expect(cells.nth(2)).toContainText(await shownDue(1));
         await expect(cells.nth(2)).toContainText(t('task:dueSoon'));
@@ -577,7 +578,7 @@ test.describe('E2E-11 overdue dashboard', () => {
         await expect(byStatus.getByRole('listitem')).toHaveText(
           expectedByStatus.map(
             ({ status, count }) =>
-              new RegExp(`^${escapeRegExp(status.nameKo)}\\s*${escapeRegExp(t('dashboard:project.statusCount', { count }))}$`),
+              new RegExp(`^${escapeRegExp(statusNameIn(lang, status))}\\s*${escapeRegExp(t('dashboard:project.statusCount', { count }))}$`),
           ),
         );
 

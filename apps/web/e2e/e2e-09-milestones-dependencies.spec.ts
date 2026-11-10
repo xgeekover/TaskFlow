@@ -1,6 +1,6 @@
 /**
  * E2E-09 마일스톤 및 의존성 관리 (testing-strategy §5.4) — AC-105, AC-121, AC-124 (AC-106) (FR-105, FR-121~126, D-022,
- * D-047, D-064, D-065, D-066, D-070). Korean.
+ * D-047, D-064, D-065, D-066, D-070). Korean and English (every flow runs in both since P8-T13).
  *
  * The project's manager creates milestone M1 on the milestones screen and links two tasks to it. A task X is linked to
  * another milestone M2: choosing it for M1 does not move it — before anything is sent the dialog names X's current

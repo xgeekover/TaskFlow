@@ -1,6 +1,7 @@
 /**
  * E2E-10 댓글 및 파일 첨부 (testing-strategy §5.4) — AC-201, AC-202, AC-203, AC-205, AC-206, AC-221, AC-225, AC-226,
- * AC-228 (D-024, D-025, D-044, D-046, D-050, D-075, D-076, D-077). Korean (§5.3).
+ * AC-228 (D-024, D-025, D-044, D-046, D-050, D-075, D-076, D-077). Korean and English (every flow runs in both since
+ * P8-T13).
  *
  * Three people in three browsers on one task: A (manager — the project's owner), B (member), C (viewer). A comments, B
  * replies by keyboard (a reply offers no reply), A edits ("edited" with the time) and B sees no edit control on it.

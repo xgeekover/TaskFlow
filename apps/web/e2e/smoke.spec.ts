@@ -7,23 +7,30 @@ import { expect, test } from './support/fixtures';
 test(
   'E2E-00 login screen loads and the language can be switched and is remembered',
   { tag: ['@E2E-00'] },
-  async ({ page }) => {
+  async ({ page, lang }) => {
+    // The `ko` project starts with nothing stored (Korean, the default) and switches to English; the `en` project starts
+    // with English stored and switches to Korean. The texts are written out on purpose: a broken catalogue must fail here.
+    const screen = {
+      ko: { heading: '로그인', title: '로그인 · TaskFlow', language: '언어' },
+      en: { heading: 'Sign in', title: 'Sign in · TaskFlow', language: 'Language' },
+    } as const;
+    const other = lang === 'ko' ? 'en' : 'ko';
     await page.goto('/login');
 
-    await expect(page.getByRole('heading', { level: 1, name: '로그인' })).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
-    await expect(page).toHaveTitle('로그인 · TaskFlow');
+    await expect(page.getByRole('heading', { level: 1, name: screen[lang].heading })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', lang);
+    await expect(page).toHaveTitle(screen[lang].title);
 
-    await page.getByRole('combobox', { name: '언어' }).selectOption('en');
+    await page.getByRole('combobox', { name: screen[lang].language }).selectOption(other);
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    await expect(page).toHaveTitle('Sign in · TaskFlow');
+    await expect(page.getByRole('heading', { level: 1, name: screen[other].heading })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', other);
+    await expect(page).toHaveTitle(screen[other].title);
 
     await page.reload();
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+    await expect(page.getByRole('heading', { level: 1, name: screen[other].heading })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: screen[other].language })).toHaveValue(other);
   },
 );
 

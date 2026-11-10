@@ -1,5 +1,6 @@
 /**
- * E2E-05 사용자 정의 필드 생성 (testing-strategy §5.4) — AC-161 (D-021, D-049, D-060, D-062, FR-161~170). Korean only.
+ * E2E-05 사용자 정의 필드 생성 (testing-strategy §5.4) — AC-161 (D-021, D-049, D-060, D-062, FR-161~170). Korean and
+ * English (every flow runs in both since P8-T13).
  *
  * A manager opens the field settings of a new project from its overview and adds the strategy's fields — TEXT
  * (required), NUMBER (AC-161), DATE, SINGLE_SELECT with three options, USER — plus a DATETIME field: its input is in the
@@ -32,7 +33,8 @@ import { checkScreen, expect, test, type Translate } from './support/fixtures';
 import { apiResponseTo, containing, openOptions, requestsDuring } from './support/ui';
 
 /**
- * The account's time zone (D-007): not the browser's (`Asia/Seoul` in the `ko` project) and without daylight saving —
+ * The account's time zone (D-007): not the browser's (`Asia/Seoul` in the `ko` project, `America/New_York` in `en`)
+ * and without daylight saving —
  * 09:30 there is 04:00 UTC, while in Seoul it would be 00:30 UTC.
  */
 const ACCOUNT_TIME_ZONE = 'Asia/Kolkata';
@@ -94,11 +96,14 @@ test.describe('E2E-05 custom fields', () => {
   test(
     'E2E-05 a manager adds custom fields of every kind, orders them, archives an option and a field; tasks follow',
     { tag: ['@E2E-05', '@AC-161'] },
-    async ({ page, newApi, t, watch }, testInfo) => {
+    async ({ page, newApi, lang, t, watch }, testInfo) => {
       const managerA = newAccount('05', testInfo, '관리자A');
       const memberB = newAccount('05', testInfo, '구성원B');
-      await register(page.request, managerA, { locale: 'ko', timeZone: ACCOUNT_TIME_ZONE });
-      const b = await register(await newApi(), memberB, { locale: 'ko', timeZone: 'Asia/Seoul' });
+      await register(page.request, managerA, { locale: lang, timeZone: ACCOUNT_TIME_ZONE });
+      const b = await register(await newApi(), memberB, {
+        locale: lang,
+        timeZone: testInfo.project.use.timezoneId ?? 'Asia/Seoul',
+      });
       const workspace = await createTeamWorkspace(page.request, `E2E-05 팀 ${managerA.suffix}`);
       await addWorkspaceMember(page.request, workspace.id, memberB.email);
       const project = await createProject(page.request, {
