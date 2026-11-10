@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.taskflow.support.contract.ContractValidator;
 import jakarta.servlet.http.Cookie;
 import java.net.HttpCookie;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -99,8 +100,9 @@ public final class Client {
     }
 
     /**
-     * 계약에 <b>없는</b> 메서드·경로를 일부러 보낼 때(예: 경로는 있지만 메서드가 없는 405 확인) — 쿠키·주소·CSRF 는 같지만 계약 검증을
-     * 하지 않는다(오퍼레이션이 없으므로). problem 형태는 호출한 테스트가 직접 단언한다.
+     * 계약에 <b>없는</b> 메서드·경로를 일부러 보낼 때(예: 경로는 있지만 메서드가 없는 405 확인) — 쿠키·주소·CSRF 는 같지만 오퍼레이션
+     * 응답 정의 검증은 하지 않는다(오퍼레이션이 없으므로). 응답이 problem 이면 계약 {@code Problem} 스키마로 검증하고 {@code code} 를
+     * P-21 보고서에 모은다({@link ContractValidator#assertProblemConforms}). 그 밖의 단언은 호출한 테스트가 직접 한다.
      */
     public MvcResult performOutsideContract(HttpMethod method, MockHttpServletRequestBuilder builder) {
         try {
@@ -119,6 +121,9 @@ public final class Client {
             });
             MvcResult result = mockMvc.perform(builder).andReturn();
             absorbCookies(result.getResponse());
+            MockHttpServletResponse raw = result.getResponse();
+            contract.assertProblemConforms(result.getRequest().getMethod(), result.getRequest().getRequestURI(),
+                    raw.getStatus(), raw.getContentType(), raw.getContentAsString(StandardCharsets.UTF_8));
             return result;
         } catch (Exception e) {
             throw e instanceof RuntimeException runtime ? runtime : new IllegalStateException(e);

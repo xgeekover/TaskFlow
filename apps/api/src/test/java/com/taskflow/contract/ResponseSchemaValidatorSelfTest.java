@@ -141,6 +141,29 @@ class ResponseSchemaValidatorSelfTest {
                 Map.of("Retry-After", "30")::get)).isEmpty();
     }
 
+    /**
+     * 계약 밖 요청(405 등 — {@code Client#performOutsideContract})의 problem 은 계약 {@code Problem} 스키마와 상태 일치로 본다
+     * (P8-FIX-B4). 위반이면 {@code assertProblemConforms} 가 실패한다 — 위반한 응답의 코드는 기록하지 않는다.
+     */
+    @Test
+    void problemsOutsideTheContractAreCheckedAgainstTheProblemSchema() {
+        assertThat(contract.problemViolations(405, PROBLEM, problem(405, "METHOD_NOT_ALLOWED"))).isEmpty();
+        assertThat(contract.problemViolations(405, PROBLEM + ";charset=UTF-8", problem(405, "METHOD_NOT_ALLOWED")))
+                .isEmpty();
+        assertThat(contract.problemViolations(405, PROBLEM, problem(405, "NOT_A_CONTRACT_CODE")))
+                .as("code 는 ErrorCode enum").anyMatch(violation -> violation.contains("/code"));
+        assertThat(contract.problemViolations(405, PROBLEM, problem(405, "METHOD_NOT_ALLOWED")
+                .replace("\"traceId\":\"abc\",", ""))).as("필수 traceId 누락").anyMatch(violation -> violation.contains("traceId"));
+        assertThat(contract.problemViolations(404, PROBLEM, problem(405, "METHOD_NOT_ALLOWED")))
+                .as("본문 status ≠ 응답 상태").anyMatch(violation -> violation.contains("응답 상태 404"));
+        assertThat(contract.problemViolations(200, JSON, "{\"anything\":1}")).as("problem 이 아니면 보지 않는다").isEmpty();
+        assertThat(contract.problemViolations(404, PROBLEM, "")).as("본문 없는 HEAD").isEmpty();
+        assertThatThrownBy(() -> contract.assertProblemConforms("DELETE", "/api/v1/workspaces/x?y=1", 405, PROBLEM,
+                problem(405, "NOT_A_CONTRACT_CODE")))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("DELETE /api/v1/workspaces/x → 405");
+    }
+
     @Test
     void assertConformsFailsWithTheViolations() {
         assertThatThrownBy(() -> contract.assertConforms("POST", "/api/v1/auth/logout", 401, PROBLEM,

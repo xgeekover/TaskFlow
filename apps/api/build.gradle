@@ -95,6 +95,7 @@ tasks.named('test') {
     useJUnitPlatform {
         excludeTags 'performance'
     }
+    systemProperty 'taskflow.contract.observed-error-codes-report', layout.buildDirectory.file('reports/contract/observed-error-codes.txt').get().asFile.absolutePath // P-21 보고서 — 태스크마다 다른 파일 (P8-FIX-B4)
 }
 
 // 성능 점검 (테스트 전략 §12, P-14) — `./gradlew perfTest`. `build`·`check` 에 들어가지 않는다. 기록은 build/reports/performance.
@@ -108,6 +109,7 @@ tasks.register('perfTest', Test) {
         includeTags 'performance'
     }
     systemProperty 'taskflow.perf.report-dir', perfReportDir.get().asFile.absolutePath
+    systemProperty 'taskflow.contract.observed-error-codes-report', layout.buildDirectory.file('reports/contract/observed-error-codes-perfTest.txt').get().asFile.absolutePath // test 의 P-21 보고서를 덮어쓰지 않게 (P8-FIX-B4)
     outputs.dir(perfReportDir).withPropertyName('performanceReports')
     // 측정은 매번 새로 한다 — 입력이 같아도 UP-TO-DATE 로 건너뛰지 않는다.
     outputs.upToDateWhen { false }

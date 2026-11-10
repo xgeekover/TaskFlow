@@ -211,6 +211,43 @@ public final class ContractValidator {
         }
     }
 
+    /**
+     * 계약에 오퍼레이션이 <b>없는</b> 요청(경로는 있고 메서드가 없는 405 등 — {@code support.api.Client#performOutsideContract})의
+     * problem 응답 위반 목록. 오퍼레이션이 없으니 응답 정의·P-20 은 볼 수 없고, 계약 {@code Problem} 스키마({@code code} 는
+     * {@code ErrorCode} enum)와 본문 {@code status} = 응답 상태만 본다. problem 이 아니거나 본문이 없으면(HEAD) 빈 목록.
+     */
+    public List<String> problemViolations(int status, String contentType, String body) {
+        List<String> violations = new ArrayList<>();
+        if (!PROBLEM_JSON.equals(mediaType(contentType)) || body.isBlank()) {
+            return violations;
+        }
+        schemaViolations("Problem", body).forEach(violation -> violations.add("Problem 스키마 위반 " + violation));
+        JsonNode bodyStatus = json.readTree(body).path("status");
+        if (!bodyStatus.isNumber() || bodyStatus.asInt() != status) {
+            violations.add("problem 본문 status " + bodyStatus + " 가 응답 상태 " + status + " 와 다르다");
+        }
+        return violations;
+    }
+
+    /**
+     * {@link #problemViolations} 가 있으면 {@link AssertionError}. 없으면 problem {@code code} 를 {@link ObservedErrorCodes} 에 모은다
+     * (P-21 — 계약 밖 요청의 405 {@code METHOD_NOT_ALLOWED} 도 보고서에 들어간다, P8-T23 T23-G08). problem 이 아니거나 본문이 없으면
+     * 아무것도 하지 않는다.
+     */
+    public void assertProblemConforms(String method, String requestPath, int status, String contentType, String body) {
+        List<String> violations = problemViolations(status, contentType, body);
+        if (!violations.isEmpty()) {
+            throw new AssertionError("계약 Problem 위반 (계약 밖 요청 " + method + " " + stripQuery(requestPath) + " → " + status
+                    + "):\n  - " + String.join("\n  - ", violations) + "\n  본문: " + abbreviate(body));
+        }
+        if (PROBLEM_JSON.equals(mediaType(contentType)) && !body.isBlank()) {
+            String code = json.readTree(body).path("code").asString(null);
+            if (code != null) {
+                ObservedErrorCodes.record(code);
+            }
+        }
+    }
+
     // ── 본문 ─────────────────────────────────────────────────────────────────────
 
     private void checkBody(String where, JsonNode response, String responsePointer, String contentType, String body,
