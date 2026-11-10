@@ -3,7 +3,7 @@
 #
 # 서로 독립인 잡 4개가 병렬로 돈다.
 #   web      — apps/web : npm ci → lint → typecheck → test → build (+ npm audit 의존성 점검)
-#   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용)
+#   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용) (+ OSV-Scanner Java 의존성 점검)
 #   contract — contracts/openapi.yaml 린트 (Redocly CLI)
 #   e2e      — 실제 스택 Playwright: compose(MariaDB·Mailpit) + API jar(JDK 21, :8091, DB taskflow_e2e) + Vite dev 서버(:5174)
 #              (testing-strategy §3.4, D-058 — 개발 포트·개발 DB 와 분리)
@@ -100,6 +100,9 @@ jobs:
     name: api (./gradlew build)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Java 의존성 점검 도구(아래 "Java 의존성 취약점 점검" 주석) — 다이제스트가 실제 고정이다.
+      OSV_SCANNER_IMAGE: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
     defaults:
       run:
         working-directory: apps/api
@@ -143,6 +146,140 @@ jobs:
           name: api-test-reports
           path: apps/api/build/reports/tests/
           retention-days: 7
+
+      # ── Java 의존성 취약점 점검 (OSV-Scanner — 무료, Apache-2.0, 계정·키·토큰 불필요) ───────────────
+      # 도구: OSV-Scanner v2.7.1 — https://github.com/google/osv-scanner/releases/tag/v2.7.1
+      #   공식 이미지(저장소 .goreleaser.yml 의 dockers_v2 · docs/usage.md)를 멀티 아키텍처 인덱스 다이제스트로 고정한다
+      #   (잡 env OSV_SCANNER_IMAGE — 태그는 읽기용, 실제 고정은 다이제스트). 2026-11-10 확인: 이미지 안 /osv-scanner 의 sha256 이
+      #   릴리스 osv-scanner_SHA256SUMS 와 같다 — linux_amd64 fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8,
+      #   linux_arm64 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81. 올릴 때는 새 다이제스트를 같은 방법으로 확인한다.
+      # 보내는 것: Maven 좌표(group:artifact + 버전)만 OSV 공개 API(api.osv.dev)로. 소스·비밀은 보내지 않는다.
+      # 입력: build.gradle 을 바꾸지 않는다. init 스크립트가 이번 실행에만 Gradle 의존성 잠금을 켜서 해석된 좌표를
+      #   $RUNNER_TEMP/java-deps 에 gradle.lockfile 형식으로 쓴다(저장소에는 잠금 파일이 없고 만들지도 않는다).
+      #   전체 = 프로젝트의 모든 구성(compile·runtime·test·annotationProcessor·mockitoAgent) + 빌드 스크립트 플러그인 + settings 플러그인.
+      #   런타임 = runtimeClasspath 의 좌표(bootJar 가 담는 productionRuntimeClasspath 를 포함한다).
+      #   보지 않는 것: Gradle 배포판·JDK 자체, 도달 가능성, OSV 에 없는 권고.
+      # 실패 정책 (web 잡 npm audit 과 같은 원칙):
+      #   차단 등급 = CRITICAL·HIGH·UNKNOWN. 등급은 GHSA 등급과 CVSS 최대 점수(≥9 CRITICAL, ≥7 HIGH) 중 높은 쪽이고,
+      #   둘 다 없으면 UNKNOWN 이다(예: 악성 패키지 기록 — 판단할 수 없으면 막는다).
+      #   1) 전체에 차단 등급 → 경고만 남긴다(차단하지 않음). 테스트·빌드 도구는 수정판이 없는 경우가 많아 무관한 변경을 막지 않게 한다.
+      #      도구·네트워크 오류도 경고로 남긴다.
+      #   2) 런타임 의존성(운영 jar 에 들어가는 코드)에 차단 등급 → 잡 실패(차단). osv-scanner exit ≥ 2(127 도구·네트워크 오류,
+      #      128 검사할 패키지 없음)도 실패 — 점검하지 못한 것을 통과로 치지 않는다.
+      #   3) 2) 로 막혔는데 수정판이 없으면: Queen 이 decision-log 에 예외(ID·사유·기한)를 기록한 뒤, 아래 osv-scanner.toml 에
+      #      [[IgnoredVulns]] 로 id = "GHSA-…", effectiveUntil = <기한 날짜>, reason = "D-… <사유>" 를 넣는다. ID 단위로만 거르고
+      #      기한이 지나면 다시 막힌다. 단계를 끄거나 경고로 내리지 않는다(걸러진 ID 는 osv-scanner 가 로그에 남긴다).
+      # 앞 단계가 실패해도 점검 결과는 보이도록 !cancelled() 로 돌린다(의존성 해석만 하므로 테스트 결과와 무관하다).
+      - name: Java 의존성 목록 (Gradle 잠금 — 저장소 밖에 생성)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          deps="$RUNNER_TEMP/java-deps"
+          mkdir -p "$deps/all" "$deps/runtime"
+          cat > "$deps/lock.init.gradle" <<'GRADLE'
+          // 이번 실행에만 의존성 잠금을 켜고 잠금 파일을 저장소 밖(JAVA_DEPS_DIR/all)에 쓴다.
+          def depsDir = System.getenv('JAVA_DEPS_DIR')
+          if (!depsDir) {
+              throw new GradleException('JAVA_DEPS_DIR is not set')
+          }
+          beforeSettings { settings ->
+              settings.buildscript.configurations.classpath { resolutionStrategy.activateDependencyLocking() }
+              settings.buildscript.dependencyLocking { lockFile = new File(depsDir, 'all/settings-gradle.lockfile') }
+          }
+          rootProject {
+              if (!subprojects.isEmpty()) {
+                  throw new GradleException('apps/api now has subprojects - extend the dependency-check init script in ci.yml')
+              }
+              buildscript {
+                  configurations.classpath { resolutionStrategy.activateDependencyLocking() }
+                  dependencyLocking { lockFile = new File(depsDir, 'all/buildscript-gradle.lockfile') }
+              }
+              dependencyLocking {
+                  lockAllConfigurations()
+                  lockFile = new File(depsDir, 'all/gradle.lockfile')
+              }
+          }
+          GRADLE
+          # 예외(실패 정책 3)는 decision-log 에 기록된 것만 여기에 넣는다. 지금은 없음.
+          cat > "$deps/osv-scanner.toml" <<'TOML'
+          # 예외 없음
+          TOML
+          # osv-scanner JSON → 취약점(별칭 묶음)마다 한 행 + 등급별 건수(mode=report), 차단 등급 건수(mode=count).
+          cat > "$deps/policy.jq" <<'JQ'
+          def level($gh; $cvss):
+            if   ($gh | index("CRITICAL")) or $cvss >= 9 then "CRITICAL"
+            elif ($gh | index("HIGH")) or $cvss >= 7 then "HIGH"
+            elif ($gh | index("MODERATE")) or ($gh | index("MEDIUM")) or $cvss >= 4 then "MODERATE"
+            elif ($gh | index("LOW")) or $cvss > 0 then "LOW"
+            else "UNKNOWN" end;
+          def blocking: .level == "CRITICAL" or .level == "HIGH" or .level == "UNKNOWN";
+          def order: {"CRITICAL": 0, "HIGH": 1, "UNKNOWN": 2, "MODERATE": 3, "LOW": 4}[.level];
+          [ .results[]?.packages[]? as $p
+            | $p.groups[]? as $g
+            | [ $p.vulnerabilities[]? | select(.id as $id | $g.ids | index($id)) ] as $v
+            | [ $v[] | .database_specific.severity? | select(type == "string") | ascii_upcase ] as $gh
+            | (($g.max_severity // "" | tonumber?) // null) as $cvss
+            | { level: level($gh; $cvss),
+                pkg: "\($p.package.name)@\($p.package.version)",
+                ids: ([ $g.ids[]?, $g.aliases[]? ] | unique | join(",")),
+                cvss: ($cvss // "-"),
+                fixed: ([ $v[] | .affected[]? | select(.package.name? == $p.package.name)
+                          | .ranges[]?.events[]? | .fixed? // empty ] | unique | join(",")) }
+          ] as $rows
+          | if $mode == "count" then
+              [ $rows[] | select(blocking) ] | length
+            else
+              ( if ($rows | length) > 0 then "등급\t패키지@버전\tID(별칭)\tCVSS\t수정판" else empty end ),
+              ( $rows | sort_by(order, .pkg) | .[]
+                | "\(.level)\t\(.pkg)\t\(.ids)\t\(.cvss)\t\(if .fixed == "" then "없음" else .fixed end)" ),
+              ( "등급별(취약점 묶음 수): " + ([ ("CRITICAL", "HIGH", "UNKNOWN", "MODERATE", "LOW") as $l
+                  | "\($l) \([ $rows[] | select(.level == $l) ] | length)" ] | join(" · ")) )
+            end
+          JQ
+          JAVA_DEPS_DIR="$deps" ./gradlew --init-script "$deps/lock.init.gradle" dependencies --write-locks > "$deps/dependencies.txt"
+          grep -E '^[^#].*[=,]runtimeClasspath(,|$)' "$deps/all/gradle.lockfile" > "$deps/runtime/gradle.lockfile"
+          for f in all/gradle.lockfile all/buildscript-gradle.lockfile all/settings-gradle.lockfile runtime/gradle.lockfile; do
+            echo "$f: $(grep -c -E '^[^#=]+:[^=]+:[^=]+=' "$deps/$f" || true) 좌표"
+          done
+
+      - name: Java 의존성 점검 — 전체 (차단 등급 경고, 차단 안 함)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          deps="$RUNNER_TEMP/java-deps"
+          rc=0
+          docker run --rm -v "$deps:/deps:ro" "$OSV_SCANNER_IMAGE" scan source --config /deps/osv-scanner.toml \
+            -L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile \
+            -L gradle.lockfile:/deps/all/settings-gradle.lockfile \
+            --format json > "$deps/osv-all.json" || rc=$?
+          if [ "$rc" -le 1 ] && jq -r --arg mode report -f "$deps/policy.jq" "$deps/osv-all.json" \
+            && blocking="$(jq --arg mode count -f "$deps/policy.jq" "$deps/osv-all.json")"; then
+            if [ "$blocking" -gt 0 ]; then
+              echo "::warning title=Java 의존성 점검 (전체)::테스트·빌드 도구를 포함해 차단 등급(CRITICAL·HIGH·UNKNOWN) ${blocking}건이 있습니다. 차단하지 않으며 위 로그를 확인해 별도 작업으로 정리합니다."
+            fi
+          else
+            echo "::warning title=Java 의존성 점검 (전체)::점검을 끝내지 못했습니다(osv-scanner exit ${rc}). 차단하지 않습니다 — 런타임 점검 단계가 판정합니다."
+          fi
+
+      - name: Java 의존성 점검 — 런타임 (차단 등급이면 실패)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          deps="$RUNNER_TEMP/java-deps"
+          rc=0
+          docker run --rm -v "$deps:/deps:ro" "$OSV_SCANNER_IMAGE" scan source --config /deps/osv-scanner.toml \
+            -L /deps/runtime/gradle.lockfile \
+            --format json > "$deps/osv-runtime.json" || rc=$?
+          if [ "$rc" -gt 1 ]; then
+            echo "::error title=Java 의존성 점검 (런타임)::osv-scanner 가 exit ${rc} 로 끝났습니다(127 도구·네트워크 오류, 128 검사할 패키지 없음). 점검하지 못했으므로 통과시키지 않습니다."
+            exit "$rc"
+          fi
+          jq -r --arg mode report -f "$deps/policy.jq" "$deps/osv-runtime.json"
+          blocking="$(jq --arg mode count -f "$deps/policy.jq" "$deps/osv-runtime.json")"
+          if [ "$blocking" -gt 0 ]; then
+            echo "::error title=Java 의존성 점검 (런타임)::런타임 의존성에 차단 등급(CRITICAL·HIGH·UNKNOWN) ${blocking}건이 있습니다. 수정판으로 올리고, 수정판이 없으면 실패 정책 3) 의 예외 절차를 따릅니다."
+            exit 1
+          fi
 
   contract:
     name: contract (OpenAPI lint)
