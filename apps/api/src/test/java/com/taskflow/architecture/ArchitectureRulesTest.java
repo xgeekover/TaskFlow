@@ -61,6 +61,13 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
  *       {@code identity.infrastructure.security} 가 정본(Queen 결정 B-26). 이 배치를 막는 규칙은 없다 — 프레임워크 설정은
  *       infrastructure 이고, problem 응답은 presentation 을 직접 부르지 않고 {@code HandlerExceptionResolver} 로 위임한다.</li>
  *   <li>AR-16a·b(스케줄 트리거의 자리·의존 — ADR-012 체크리스트 #10): P6-FIX-B1 에서 더했다, ADR-002 §3.3 에 요약 — D-079.</li>
+ *   <li>문서화된 예외 — 빈 이름 상수 하나(P8-FIX-B6 ② — P8-FIX-B5 리뷰 R3): {@code shared.presentation.web.WebFilterConfiguration} 이
+ *       {@code @Qualifier(SecurityConfiguration.SECURITY_HEADER_WRITER)}({@code identity.infrastructure.security})로 보안 체인의 헤더 작성기 빈을
+ *       받는다(P8-FIX-B5 ① — 체인 앞 이른 400 도 같은 헤더). 아래 AR-07(shared 는 어떤 모듈에도 의존하지 않는다)·AR-03(presentation 은
+ *       infrastructure 를 부르지 않는다)에 걸리는 {@code shared → identity.infrastructure} 소스 의존이고, main 소스에서 shared 가 다른 모듈을
+ *       가져오는 곳은 이것뿐이다(P8-FIX-B6 에서 grep). 컴파일 시간 상수라 javac 가 값을 애너테이션에 복사해 바이트코드에 클래스 참조가 남지
+ *       않으므로 두 규칙이 보지 못한다 — 규칙은 그대로이고 무시 설정도 더하지 않았다. 실행 시 의존(그 빈)은 이름이 어긋나면 기동 실패로
+ *       드러난다. 그 클래스의 메서드·타입을 쓰면 바이트코드에 남아 AR-07 이 실패한다(그래서 빈으로 받는다).</li>
  * </ul>
  * D-029a {@code shared} 예외: 다른 모듈은 shared 의 어느 클래스든 쓸 수 있지만(AR-06 공개 API 에 shared 전부), 계층 방향은
  * shared 에도 적용되고(AR-03 — 예: {@code task.infrastructure → shared.infrastructure} 는 같은 계층이라 허용,

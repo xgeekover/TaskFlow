@@ -26,10 +26,17 @@ import org.junit.jupiter.api.io.TempDir;
  *   <li>{@code @ActiveProfiles(…)} 의 인자에 {@code "prod"} 나 {@code PRODUCTION_PROFILE} → 같은 파일에
  *       {@code @ExtendWith(… ProductionContextLogging.Extension.class …)}.</li>
  *   <li>그 밖의 프로필 스위치 — {@code .profiles(…)}({@code SpringApplicationBuilder})·{@code setActiveProfiles}·
- *       {@code addActiveProfile}·{@code setDefaultProfiles} 의 인자, {@code spring.profiles.active|include|default} 속성 문자열에 prod →
- *       같은 파일이 {@code ProductionContextLogging.withoutTouchingJvmLogging(} 이나 {@code .Extension} 을 쓴다.</li>
+ *       {@code addActiveProfile}·{@code setDefaultProfiles}·{@code setAdditionalProfiles}({@code SpringApplication} — P8-FIX-B6 ③) 의 인자,
+ *       {@code spring.profiles.active|include|default} 속성 문자열에 prod(같은 줄 40자 안의 낱말 {@code prod}), 또는 그 속성 이름 뒤 같은 식
+ *       ({@code ;}·{@code )} 앞 160자 안 — 줄바꿈 포함)의 {@code "prod"}·{@code PRODUCTION_PROFILE}(P8-FIX-B6 ③ — 상수를 이어 붙인
+ *       {@code "spring.profiles.active=" + PRODUCTION_PROFILE}, {@code System.setProperty("spring.profiles.active", PRODUCTION_PROFILE)},
+ *       {@code Map.of("spring.profiles.include", "prod")}) → 같은 파일이 {@code ProductionContextLogging.withoutTouchingJvmLogging(} 이나
+ *       {@code .Extension} 을 쓴다.</li>
  * </ul>
- * 상수 이름이 다르거나 다른 파일의 도우미가 프로필을 켜는 경우는 못 본다(소스 검사의 한계) — 그 도우미 파일 자체가 걸린다.
+ * 못 보는 꼴(소스 검사의 한계 — P8-FIX-B5 리뷰 R4 뒤 정리): 다른 이름의 상수·변수로 값을 넘기는 것({@code String name = "prod";} 뒤
+ * {@code setAdditionalProfiles(name)} — 스크래치 트리 가드가 "못 본다"로 고정한다), 다른 파일의 도우미가 프로필을 켜는 것(그 도우미 파일 자체가
+ * 걸린다), 속성 이름을 쪼개 이어 붙인 것({@code "spring.profiles." + "active"}), 값이 {@code ;}·{@code )} 뒤나 160자 밖에 오는 것, 환경 변수
+ * {@code SPRING_PROFILES_ACTIVE}(테스트 JVM 의 환경 변수는 실행 중에 바꿀 수 없고, 컨테이너에 넘기는 값은 다른 JVM 이라 이 보호의 대상이 아니다).
  */
 class ProductionProfileTestsAreProtectedTest {
 
@@ -52,9 +59,12 @@ class ProductionProfileTestsAreProtectedTest {
     private static final Pattern PROD = Pattern.compile("\"prod\"|\\bPRODUCTION_PROFILE\\b");
     private static final Pattern ACTIVE_PROFILES = Pattern.compile("@ActiveProfiles\\s*\\(([^)]*)\\)");
     private static final Pattern OTHER_SWITCH_CALL = Pattern.compile(
-            "(?:\\.profiles|\\bsetActiveProfiles|\\baddActiveProfile|\\bsetDefaultProfiles)\\s*\\(([^)]*)\\)");
+            "(?:\\.profiles|\\bsetActiveProfiles|\\baddActiveProfile|\\bsetDefaultProfiles|\\bsetAdditionalProfiles)\\s*\\(([^)]*)\\)");
     private static final Pattern PROFILE_PROPERTY = Pattern.compile(
             "spring\\.profiles\\.(?:active|include|default)[^\\n;]{0,40}?\\bprod\\b");
+    /** 속성 이름 뒤 같은 식({@code ;}·{@code )} 앞, 줄바꿈 허용)의 값 {@code "prod"}·{@code PRODUCTION_PROFILE} — 상수 이어 붙이기·별도 인자(P8-FIX-B6 ③). */
+    private static final Pattern PROFILE_PROPERTY_VALUE = Pattern.compile(
+            "spring\\.profiles\\.(?:active|include|default)\\b[^;)]{0,160}?(?:" + PROD.pattern() + ")");
     private static final Pattern EXTENSION = Pattern.compile(
             "@ExtendWith\\s*\\([^)]*\\bProductionContextLogging\\.Extension\\.class");
     private static final Pattern GUARDED_START = Pattern.compile(
@@ -140,6 +150,88 @@ class ProductionProfileTestsAreProtectedTest {
         assertThat(prodProfileUsers(scratch)).doesNotContainKey("x/OnlyMentionedInComments.java");
     }
 
+    /**
+     * 가드(P8-FIX-B6 ③ — P8-FIX-B5 리뷰 R4) — {@code SpringApplication#setAdditionalProfiles(…)}·상수를 이어 붙인 프로필 속성·
+     * {@code System.setProperty(…)} 의 별도 인자(줄바꿈 포함)도 걸린다. 같은 꼴이라도 prod 가 아니거나 식이 끝난 뒤({@code ;}·{@code )})에 나온 상수는
+     * 걸리지 않고, Javadoc 의 한계(다른 이름의 상수)는 못 보는 것으로 고정한다.
+     */
+    @Test
+    void theScanAlsoFlagsAdditionalProfilesAndProfilePropertiesBuiltFromTheConstant(@TempDir Path scratch) throws IOException {
+        write(scratch, "x/UnprotectedAdditionalProfiles.java", """
+                class UnprotectedAdditionalProfiles {
+                    Object start() {
+                        SpringApplication application = new SpringApplication(Object.class);
+                        application.setAdditionalProfiles("prod");
+                        return application.run();
+                    }
+                }
+                """);
+        write(scratch, "x/UnprotectedAdditionalProfilesFromConstant.java", """
+                class UnprotectedAdditionalProfilesFromConstant {
+                    void configure(SpringApplication application) {
+                        application.setAdditionalProfiles(TestSupportController.PROFILE,
+                                ProductionSettingsInitializer.PRODUCTION_PROFILE);
+                    }
+                }
+                """);
+        write(scratch, "x/UnprotectedPropertyFromConstantTest.java", """
+                @SpringBootTest(properties = "spring.profiles.active=" + ProductionSettingsInitializer.PRODUCTION_PROFILE)
+                class UnprotectedPropertyFromConstantTest {
+                }
+                """);
+        write(scratch, "x/UnprotectedSystemProperty.java", """
+                class UnprotectedSystemProperty {
+                    void start() {
+                        System.setProperty("spring.profiles.active", PRODUCTION_PROFILE);
+                    }
+                }
+                """);
+        write(scratch, "x/UnprotectedMultiLineProperty.java", """
+                class UnprotectedMultiLineProperty {
+                    Map<String, Object> properties() {
+                        return Map.of(
+                                "spring.profiles.include",
+                                "prod");
+                    }
+                }
+                """);
+        write(scratch, "x/ProtectedAdditionalProfiles.java", """
+                class ProtectedAdditionalProfiles {
+                    Object start() {
+                        SpringApplication application = new SpringApplication(Object.class);
+                        application.setAdditionalProfiles(ProductionSettingsInitializer.PRODUCTION_PROFILE);
+                        return ProductionContextLogging.withoutTouchingJvmLogging(application::run);
+                    }
+                }
+                """);
+        write(scratch, "x/OtherProfilesOnly.java", """
+                @SpringBootTest(properties = "spring.profiles.active=" + TestSupportController.PROFILE)
+                class OtherProfilesOnly {
+                    void start(SpringApplication application) {
+                        System.setProperty("spring.profiles.active", TestSupportController.PROFILE);
+                        application.setAdditionalProfiles("test");
+                        String unrelated = ProductionSettingsInitializer.PRODUCTION_PROFILE;
+                    }
+                }
+                """);
+        write(scratch, "x/KnownLimitOtherConstantName.java", """
+                class KnownLimitOtherConstantName {
+                    static final String NAME = "prod";
+                    void start(SpringApplication application) {
+                        application.setAdditionalProfiles(NAME);
+                    }
+                }
+                """);
+
+        assertThat(violations(scratch).keySet()).containsExactlyInAnyOrder("x/UnprotectedAdditionalProfiles.java",
+                "x/UnprotectedAdditionalProfilesFromConstant.java", "x/UnprotectedPropertyFromConstantTest.java",
+                "x/UnprotectedSystemProperty.java", "x/UnprotectedMultiLineProperty.java");
+        Map<String, String> users = prodProfileUsers(scratch);
+        assertThat(users).as("보호한 setAdditionalProfiles 도 사용처로 알아본다").containsKey("x/ProtectedAdditionalProfiles.java");
+        assertThat(users).as("prod 가 아닌 같은 꼴 — ';'·')' 뒤의 상수는 이 식이 아니다").doesNotContainKey("x/OtherProfilesOnly.java");
+        assertThat(users).as("Javadoc 의 한계 — 다른 이름의 상수는 못 본다").doesNotContainKey("x/KnownLimitOtherConstantName.java");
+    }
+
     // ── 검사 ─────────────────────────────────────────────────────────────────────────
 
     /** 보호가 없는 prod 프로필 사용처(상대 경로 → 빠진 것) — 문서화된 예외는 뺀다. */
@@ -183,7 +275,8 @@ class ProductionProfileTestsAreProtectedTest {
     }
 
     private static boolean switchesOtherwise(String code) {
-        return argumentsMention(OTHER_SWITCH_CALL.matcher(code)) || PROFILE_PROPERTY.matcher(code).find();
+        return argumentsMention(OTHER_SWITCH_CALL.matcher(code)) || PROFILE_PROPERTY.matcher(code).find()
+                || PROFILE_PROPERTY_VALUE.matcher(code).find();
     }
 
     private static boolean argumentsMention(Matcher calls) {

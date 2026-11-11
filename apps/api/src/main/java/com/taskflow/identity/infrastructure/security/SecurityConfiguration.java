@@ -73,8 +73,15 @@ public class SecurityConfiguration {
      */
     static final String CSRF_COOKIE_NAME = "XSRF-TOKEN";
 
-    /** {@link #securityHeaderWriter()} 빈 이름 — 체인 밖의 응답(체인 앞 이른 400)이 같은 보안 헤더를 쓰게 주입받는 이름(P8-FIX-B5 ①). */
-    static final String SECURITY_HEADER_WRITER = "securityHeaderWriter";
+    /**
+     * {@link #securityHeaderWriter()} 빈 이름 — 체인 밖의 응답(체인 앞 이른 400)이 같은 보안 헤더를 쓰게 주입받는 이름(P8-FIX-B5 ①). 이름의 정본은
+     * 이 상수 하나다(P8-FIX-B6 ② — P8-FIX-B5 리뷰 R3): 소비자 {@code shared.presentation.web.WebFilterConfiguration#queryDecodingFilter} 가
+     * {@code @Qualifier(SecurityConfiguration.SECURITY_HEADER_WRITER)} 로 이 상수를 그대로 쓴다(그래서 {@code public}) — 한쪽만 이름을 바꿀 수 없다.
+     * 이것이 {@code shared → identity.infrastructure} 의존이다: 소스는 이 상수를, 실행 시에는 이 빈을 기댄다(없으면 기동 실패
+     * {@code NoSuchBeanDefinitionException}). 컴파일 시간 상수라 javac 가 값을 애너테이션에 복사해 바이트코드에 이 클래스 참조가 남지 않으므로
+     * ArchUnit(AR-03·AR-07)은 이 의존을 보지 못한다 — 문서화된 예외는 {@code architecture.ArchitectureRulesTest} 머리 주석.
+     */
+    public static final String SECURITY_HEADER_WRITER = "securityHeaderWriter";
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemSecurityHandler problemSecurityHandler,
@@ -130,10 +137,10 @@ public class SecurityConfiguration {
 
     /**
      * 보안 체인을 지나지 않고 끝나는 응답의 보안 헤더(P8-FIX-B5 ①) — {@link #securityHeaderWriters()} 를 그대로 묶은 작성기 하나. 체인 앞에서
-     * 400 을 내는 {@code shared.presentation.web.QueryDecodingFilter} 가 받는다({@code WebFilterConfiguration} 이 이 빈 이름으로 주입).
-     * 메서드를 직접 부르지 않고 Spring Security 형식({@link HeaderWriter})의 빈으로 넘기는 것은 모듈·계층 규칙 때문이다 — shared 는 identity 에
-     * 의존하지 않고(AR-07), presentation 은 infrastructure 를 부르지 않는다(AR-03). problem 응답을 {@code HandlerExceptionResolver} 로 넘기는
-     * 것과 같은 방식이다.
+     * 400 을 내는 {@code shared.presentation.web.QueryDecodingFilter} 가 받는다({@code WebFilterConfiguration} 이 이 빈 이름
+     * {@link #SECURITY_HEADER_WRITER} 로 주입). 메서드를 직접 부르지 않고 Spring Security 형식({@link HeaderWriter})의 빈으로 넘기는 것은 모듈·계층
+     * 규칙 때문이다 — shared 는 identity 의 클래스·메서드를 부르지 않고(AR-07 — 쓰는 것은 빈 이름 상수 하나, 위 상수의 주석), presentation 은
+     * infrastructure 를 부르지 않는다(AR-03). problem 응답을 {@code HandlerExceptionResolver} 로 넘기는 것과 같은 방식이다.
      */
     @Bean(SECURITY_HEADER_WRITER)
     HeaderWriter securityHeaderWriter() {
