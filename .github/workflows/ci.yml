@@ -9,8 +9,10 @@
 #              (testing-strategy §3.4, D-058 — 개발 포트·개발 DB 와 분리)
 #
 # 액션 버전: 2026-10-25 GitHub API(releases/latest)로 최신 메이저를 확인해 메이저 태그로 고정했다.
-#   actions/checkout v7 (7.0.1) · actions/setup-node v7 (7.1.0) · actions/setup-java v6 (6.1.0)
-#   gradle/actions v6 (6.4.0) · actions/upload-artifact v7 (7.0.2)
+#   2026-11-10 재확인(releases/latest + 메이저 태그 목록) — 더 새 메이저 없음, 고정 그대로:
+#   actions/checkout v7 (7.0.1) · actions/setup-node v7 (7.1.0) · actions/setup-java v6 (최신 6.2.0 — 태그 v6 은 아직 6.1.0)
+#   gradle/actions v6 (6.4.1) · actions/upload-artifact v7 (7.0.2)
+#   액션이 아닌 도구 이미지(OSV-Scanner)는 메이저 태그가 아니라 다이제스트로 고정한다(api 잡 주석).
 # 러너: ubuntu-24.04 를 명시한다(ubuntu-latest 가 26.04 로 넘어갈 때 조용히 바뀌지 않게).
 #
 # ⚠ 이 워크플로는 아직 GitHub 에서 실행된 적이 없다(원격 저장소 없음). 첫 실행 결과로 검증할 것.
