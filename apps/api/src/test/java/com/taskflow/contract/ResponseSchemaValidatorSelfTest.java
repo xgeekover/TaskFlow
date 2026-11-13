@@ -3,11 +3,21 @@ package com.taskflow.contract;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.support.contract.ContractValidator;
 import com.taskflow.support.contract.ObservedErrorCodes;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -168,6 +178,42 @@ class ResponseSchemaValidatorSelfTest {
                 .hasMessageContaining("DELETE /api/v1/workspaces/x → 405");
         assertThat(ObservedErrorCodes.observed()).as("위반한 응답의 코드는 P-21 보고서에 넣지 않는다")
                 .doesNotContain("NOT_A_CONTRACT_CODE");
+    }
+
+    /**
+     * P8-FIX-B6 ⑤(P8-FIX-B4 리뷰 C2-R2) — 계약 ErrorCode 표에서 읽은 코드 → HTTP({@link ContractValidator#codeStatuses()})가 백엔드
+     * {@link ErrorCode} 의 모든 값과 계약 enum 의 모든 코드를 덮고, 상태도 백엔드와 같다. 표의 HTTP 칸이 세 자리 하나가 아니게 바뀌면(예:
+     * {@code 409/412}) 그 행은 조용히 빠져 계약 밖 problem 의 상태 검사가 그 코드에서 꺼지므로 여기서 크게 실패해야 한다 — 같은 검사를 형식이 바뀐
+     * 계약 사본(행 하나를 두 상태로·행 하나 삭제)에 돌려 빠진 코드를 짚는지도 본다.
+     */
+    @Test
+    void theParsedStatusTableCoversEveryErrorCode() throws IOException {
+        assertThat(uncoveredCodes(contract)).as("ErrorCode 표에서 상태를 읽지 못한 코드(백엔드 enum·계약 enum 기준)").isEmpty();
+        Map<String, Integer> backend = new TreeMap<>();
+        for (ErrorCode code : ErrorCode.values()) {
+            backend.put(code.name(), code.httpStatus());
+        }
+        assertThat(new TreeMap<>(contract.codeStatuses())).as("코드별 HTTP — 백엔드 ErrorCode 와 같다").isEqualTo(backend);
+
+        Path path = Path.of(System.getProperty("taskflow.contract.path", "../../contracts/openapi.yaml")).toAbsolutePath()
+                .normalize();
+        String yaml = Files.readString(path, StandardCharsets.UTF_8);
+        String row = "| `VERSION_CONFLICT` | 409 |";
+        assertThat(yaml).as("전제 — 표의 행 꼴").containsOnlyOnce(row);
+        String twoStatuses = yaml.replace(row, "| `VERSION_CONFLICT` | 409/412 |");
+        assertThat(uncoveredCodes(ContractValidator.fromYaml(twoStatuses))).as("HTTP 칸이 세 자리 하나가 아닌 행")
+                .containsExactly("VERSION_CONFLICT");
+        String withoutRow = yaml.replaceFirst("(?m)^[ \\t]*" + Pattern.quote(row) + ".*\\R", "");
+        assertThat(withoutRow).as("전제 — 행을 지웠다").doesNotContain(row);
+        assertThat(uncoveredCodes(ContractValidator.fromYaml(withoutRow))).as("행이 없음").containsExactly("VERSION_CONFLICT");
+    }
+
+    /** 백엔드 {@link ErrorCode}·계약 {@code ErrorCode.enum} 의 코드 중 상태 표에 없는 것. */
+    private static Set<String> uncoveredCodes(ContractValidator validator) {
+        Set<String> expected = new TreeSet<>(validator.errorCodes());
+        Arrays.stream(ErrorCode.values()).map(Enum::name).forEach(expected::add);
+        expected.removeAll(validator.codeStatuses().keySet());
+        return expected;
     }
 
     @Test

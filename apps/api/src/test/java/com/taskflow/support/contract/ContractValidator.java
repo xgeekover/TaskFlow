@@ -124,6 +124,14 @@ public final class ContractValidator {
         return errorCodes;
     }
 
+    /**
+     * ErrorCode 설명 표에서 읽은 코드 → HTTP 열({@link #problemViolations} 가 쓰는 값 — HTTP 칸이 세 자리 하나인 행만 들어간다). 자기 검증용:
+     * 표 형식이 바뀌어 조용히 빠지는 코드가 없는지 {@code contract.ResponseSchemaValidatorSelfTest} 가 본다(P8-FIX-B6 ⑤ — P8-FIX-B4 리뷰 C2-R2).
+     */
+    public Map<String, Integer> codeStatuses() {
+        return Map.copyOf(codeStatuses);
+    }
+
     /** 메서드·요청 경로(쿼리 제외)에 맞는 계약 오퍼레이션 — 경로 변수가 적은(구체적인) 것이 이긴다. */
     public Optional<Operation> operation(String method, String requestPath) {
         String path = stripQuery(requestPath);

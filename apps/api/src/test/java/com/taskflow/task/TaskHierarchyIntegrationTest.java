@@ -272,6 +272,14 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
         world.pmember1().browser().post(taskPath(t1) + "/archive", Map.of("version", 1)).expectStatus(200);
         assertThat(TaskApi.get(world.viewer1(), t1).jsonMap()).containsEntry("archived", true).containsEntry("version", 2);
         assertThat(auditCount("TASK_ARCHIVED", t1)).isEqualTo(1);
+        // P8-FIX-B6 ④(P8-FIX-B4 리뷰 C2-R1): 위 활동 수 0 단언의 성공 대조 — 같은 질의가 이번에는 1건씩 센다. TaskService.archive 의 규칙:
+        // T1 은 ARCHIVED·cause USER, 함께 보관된 하위 S1 은 같은 유형 ARCHIVED·cause PARENT_ARCHIVED(TaskActivityRecorder.archived).
+        assertThat(TaskApi.get(world.viewer1(), s1).jsonMap()).containsEntry("archived", true)
+                .containsEntry("archivedViaParent", true).containsEntry("version", 1);
+        assertThat(activityCount(t1, "ARCHIVED")).isEqualTo(1);
+        assertThat(activityCount(s1, "ARCHIVED")).isEqualTo(1);
+        assertThat(activity(t1, "ARCHIVED")).containsEntry("cause", "USER");
+        assertThat(activity(s1, "ARCHIVED")).containsEntry("cause", "PARENT_ARCHIVED");
     }
 
     /**
