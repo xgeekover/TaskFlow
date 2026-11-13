@@ -408,11 +408,11 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T09 | 성능 검증·V10 재검토(1 쓰기 비용 → 2 재측정 → 3 V10 채택 시) | database-engineer | 2단계 ← T01·T03·T08 | 낮음(3단계 중간) | 측정 창 단독(C-7) | 없음 · ✅ 1단계 4차 완료(D-099 — V10 채택 안 함, 3단계 생략) |
 | P8-T10 | 보드 2,000 카드 렌더(F-1 — 메뉴 지연 생성) | frontend-engineer | — | 중간 | 가능 | **독점(`e2e:render`)** |
 | P8-T11 | 프런트 정리(`PagePlaceholder`·`placeholder.*`·`isIsoDate`·파일명 말줄임) | frontend-engineer | — | 낮음 | 가능 | 게이트만 |
-| P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** |
+| P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** · ✅ 8차 완료(D-104 — DEF 6건 → P8-FIX-F1·F2) |
 | P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** · ✅ 7차 1단계 완료(D-103 — 스모크 실행 미검증, 2단계 남음) |
 | P8-T14 | 컨테이너 이미지(api·web) | devops-engineer | — | 중간 | 가능(C-7 Docker) | 없음 |
 | P8-T15 | compose 풀스택 + 신규 설치·마이그레이션 검증 | devops-engineer (+ qa 실행) | T14 | 중간 | 가능 | **독점(풀스택)** · ✅ 5차 완료(D-101) |
-| P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 |
+| P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 · ✅ 8차 1단계 완료(D-104 — 원격 실행 미실행, 2단계 남음) |
 | P8-T17 | 설치·운영·백업/복구 문서 + README | devops-engineer → Queen 검토 | T04·T05·T14·T15 | 낮음(복구 리허설 중간) | 가능 | 없음 · ✅ 6차 완료(D-102) |
 | P8-T18 | 릴리스 체크리스트 + 미완성 기능·운영 한계 | devops-engineer 초안 → Queen 확정 | T17 (최종본은 게이트 직전) | 낮음 | 가능 | 없음 |
 | P8-T19 | 스킬 `taskflow-release-check` | Queen 소유(작성은 developer, 검토 Queen) | T18 | 낮음 | 가능 | 리허설 시 독점 |
@@ -428,7 +428,10 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ⏸ 결정 대기 |
 | P8-FIX-B4 | 테스트 위생 — P-21 보고 사각(`METHOD_NOT_ALLOWED`)·perf 보고서 덮어쓰기·TS/AC 태그·V-10 `traceparent` (5차 T23 빈칸) | backend-engineer (+ qa) | — | 낮음 | 가능 | 게이트만 · ✅ 7차 완료(D-103) |
 | P8-FIX-B5 | 6차 리뷰 후속 — 이른 400 의 CORP(`QueryDecodingFilter`)·폼 상한 주석/테스트·신뢰 대역 값 검사 보강·스캔 테스트·prod 로그 첫 줄 | backend-engineer (+ devops) | T21·FIX-B2(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 7차 완료(D-103) |
-| P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만 |
+| P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 8차 완료(D-104) |
+| P8-FIX-B7 | 8차 리뷰 후속 — prod `forward-headers-strategy` 덮기 거부(FIX-B6 R2 medium)·형제 속성 철자 테스트·import 목록 고정·스캔 한계 | backend-engineer | FIX-B6(완료) | 낮음 | 가능 | 게이트만 |
+| P8-FIX-F1 | 8차 점검 결함 — 접근성: en 접근 이름(DEF-20261110-01)·담당자별 표 키보드 스크롤(DEF-20261113-03)·라우트 h1 포커스(DEF-20261113-05 — NFR-083 P0) | frontend-engineer | T12(완료) | 중간 | C-8 FIX-F2 와 순차 | **독점** |
+| P8-FIX-F2 | 8차 점검 결함 — 좁은 화면·터치: 터치 대상 44px(DEF-20261113-01 — NFR-104 P0)·태블릿 내비 접기(DEF-20261113-02 — NFR-102 P0)·간트 막대 탭(DEF-20261113-04 — NFR-103) | frontend-engineer | FIX-F1 | 중간 | C-8 FIX-F1 과 순차 | **독점** |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -603,6 +606,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 점검표 전 칸 결과 · axe serious/critical 0(또는 DEF) · 단언 완화 0 · flaky 0
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: C-8 T13 제외 · **E2E 독점**
+- 결과(D-104): ✅ 8차 완료 — main `dc0600a`·`bf6e650`·`e571e6f`·`c745b4e`·`195c5a2`·`a8752dd`. 새 spec `p8-screens`(20)·`p8-viewports`(16)·`p8-keyboard`(20)·`p8-wave7`(6) + `e2e/support/screens.ts`, E2E-13 한글 검사 확대·`@TS-15`, FE AC-243 제목. 전체 **109**(ko 54 + en 55 — 통과 101 + DEF 기대 실패 8). 점검표·DEF 표 = testing-strategy §11 "Phase 8 점검 결과". axe 결함은 `checkScreen` 원장, 동작 결함은 DEF 단언 바로 앞의 `test.fail()` — 고치면 빨강으로 알린다. **결함 6건 열림** → P8-FIX-F1(DEF-20261110-01·DEF-20261113-03·05)·P8-FIX-F2(DEF-20261113-01·02·04). 리뷰 2회(cycle 1 R1 medium — `test.fail()` 위치 → 재작업). 미검증: 200% 의 일부 화면·VoiceOver·영어 → 한국어 키보드 전환·Firefox/WebKit.
 
 **P8-T13 — E2E-13 + 전체 흐름 ko·en + Firefox/WebKit**
 - 작업 ID: P8-T13
@@ -661,6 +665,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: actionlint 오류 0 · 로컬 실행 녹색 · 원격 "미실행" 명시
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E: 2단계 로컬 e2e 잡 실행 시 독점
+- 결과(D-104): ✅ 8차 1단계 완료 — main `db85adf`·`8ab2bcb`·`63c776b`. api 잡에 Java 의존성 점검 — OSV-Scanner v2.7.1(이미지 다이제스트 고정), 실행 때만 켜는 Gradle 잠금 init 스크립트(`build.gradle` 불변), 런타임(`runtimeClasspath`·`productionRuntimeClasspath`) CRITICAL·HIGH·UNKNOWN 이면 실패·전체는 경고·판정 불가(빈 출력·모양 다름·rc 1 인데 분류 0)도 실패, ID 단위 예외(`effectiveUntil`·`reason = "D-…"`). 액션 메이저 그대로. actionlint 0. **원격 실행 미실행.** 리뷰 2회(cycle 1 R1 medium fail-open → Queen 이 되돌림).
+- 2단계 입력 추가(D-104): C2-R1(rc 0 + 취약점 없는 JSON 을 진짜 깨끗한 결과와 구분 — `--all-packages` 패키지 수 검사 또는 주석 정정) · C2-R2(목록 단계 실패 때 런타임 단계 주석) · C2-R4(`effectiveUntil` 상한) · C2-R5(러너 mawk 에서 awk 검사) · 첫 원격 실행 확인(익명 ghcr pull·api.osv.dev·amd64 이미지·bash 5.2 — R6) · commons-lang3 3.16.0(빌드 스크립트 클래스패스 MODERATE — 사용자 결정에 따라).
 
 **P8-T17 — 설치·운영·백업/복구 문서**
 - 작업 ID: P8-T17
@@ -893,6 +899,49 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 항목마다 가드(① 검사 호출 빼기 → 새 부정 테스트 빨강, ④ 대조군 활동 수 기대 바꾸기 → 빨강, ⑤ 상태 표에서 한 행 빼기 → 빨강) · 기존 단언 완화 없음
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(① 은 prod 기동 검사를 더 엄격하게 — 기존 prod 프로필 테스트·compose 풀스택이 그대로 떠야 한다) · 병렬: C-8 `SecurityConfiguration` 은 T26 과 순차 · E2E 게이트만
+- 결과(D-104): ✅ 8차 완료 — main `93f9c2c`·`736589c`·`76103bc`. ① prod 는 `server.tomcat.remoteip.trusted-proxies` 가 있기만 해도(빈 값 포함) 기동 거부(리뷰어 — 바인딩 철자 14가지 모두 거부) ② `SecurityConfiguration.SECURITY_HEADER_WRITER` 상수 한정자 ③ 스캔이 `setAdditionalProfiles`·상수 이어 붙인 프로필도 ④ 대조군 `ARCHIVED` 활동 1개씩 ⑤ `ContractValidator.codeStatuses()` 자기 검증. 백엔드 2,256. 리뷰 R2 medium(기존 결함 — prod 가 `forward-headers-strategy=framework` 덮기를 거부하지 않음)·R1·R3·R4 → **P8-FIX-B7**.
+
+**P8-FIX-B7 — 8차 리뷰 후속: prod `forward-headers-strategy` 덮기 거부·형제 속성 테스트 보강** (8차 P8-FIX-B6 리뷰 R2 medium·R1·R3·R4 — D-104)
+- 작업 ID: P8-FIX-B7
+- 목표: ① prod 에서 **실효 `server.forward-headers-strategy` 가 `native` 가 아니면 기동 거부**(속성·환경 변수 `SERVER_FORWARDHEADERSSTRATEGY` 등 어떤 출처로 덮어도 — Boot 4.1.2 에서 `framework` 는 Spring `ForwardedHeaderFilter` 로 아무 클라이언트의 `X-Forwarded-For`·`Forwarded` 를 받는다, `none` 은 D-099 T25 R3 대로 밸브를 끄지 못한다 — 작업자가 Boot 4.1.2 의 값 해석(대소문자·`NONE`)을 jar 로 확인하고 거부 범위를 정한다; 오류에 값은 내보내지 않는다) + 부정 테스트(속성·환경 변수 두 꼴 → 기동 거부, 기본 yml 의 `native` → 기동)(FIX-B6 R2 medium) ② `trusted-proxies` 거부 테스트에 옛 환경 변수 철자(`SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES`)·소문자 꼴 추가(R1) ③ `shared` → `identity.infrastructure` 소스 import 목록을 테스트로 고정(상수 인라인 때문에 ArchUnit 이 못 보는 의존 — 새 import 가 생기면 빨강)(R3) ④ `ProductionProfileTestsAreProtectedTest` — 프로필 속성 이름을 상수로 넘기는 꼴(`System.setProperty(AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME, …)`)을 잡거나 Javadoc 한계로 적고 영구 가드 하나(R4).
+- 선행: P8-FIX-B6(완료)
+- 담당: backend-engineer
+- 수정 가능 파일: `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트 · `BT/architecture/**`(고정 목록 테스트·주석만 — 규칙 완화 금지) · `BT/shared/infrastructure/logging/ProductionProfileTestsAreProtectedTest.java` · (필요하면) `BT/**/ForwardedClientIpHttpSecurityTest.java`(단언 추가만)
+- 수정 금지 파일: C-1 · 계약 · `WEB/**` · `RES/application*.yml`(값 바꾸지 않음 — 검사만) · 기존 단언(완화 금지)
+- 입력: D-099(T25 — `native`·신뢰 대역, `framework` 가 위조 헤더를 통과시킨 기록)·D-103·D-104 · ADR-005 · 8차 리뷰 산출물 `JF/runtime/reports/T-20261110-192245-3461/artifacts/review-c1-182702-a9cd.json`
+- 산출물: 항목마다 고침 + 부정 테스트·가드
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 가드(① 검사 호출 빼기 → 새 부정 테스트 빨강, ③ 목록에서 한 줄 빼기 → 빨강) · 기존 prod 프로필 테스트·compose 풀스택 그대로 기동 · 기존 단언 완화 없음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(prod 기동 검사를 더 엄격하게) · 병렬 가능(`SecurityConfiguration` 은 건드리지 않음) · E2E 게이트만
+
+**P8-FIX-F1 — 8차 점검 결함: 접근성(en 접근 이름·스크롤 영역 키보드·라우트 h1 포커스)** (P8-T12 DEF-20261110-01·DEF-20261113-03·DEF-20261113-05 — D-104)
+- 작업 ID: P8-FIX-F1
+- 목표: ① **DEF-20261110-01** — SCR-08 워크플로 탭 en: "Make default" 버튼의 접근 이름이 보이는 글자로 시작하게(`src/i18n/en/workflow.json` `statuses.makeDefaultFor` — D-103 의 마일스톤 두 값과 같은 방식, axe `label-content-name-mismatch` WCAG 2.5.3) ② **DEF-20261113-03** — SCR-08 개요 "담당자별" 표(`src/features/dashboard/ProjectTaskStats.tsx` `Table.ScrollContainer minWidth={760}`)가 1024·360 에서 가로로 스크롤되는데 키보드로 스크롤할 수 없다(axe `scrollable-region-focusable` WCAG 2.1.1) — 스크롤 영역을 포커스 가능 + 이름 있는 영역으로(또는 좁은 폭에서 스크롤이 필요 없는 배치) ③ **DEF-20261113-05** — 라우트가 바뀌면 포커스를 새 화면의 h1 로(NFR-083 P0 — 지금은 따라간 링크에 남는다; 첫 진입·뒤로 가기·같은 화면 안 탭 전환·모달 닫힘 복귀와 충돌하지 않게, 스크린 리더 이중 낭독 없게). ④ (P8-T12 cycle 2 리뷰 N1 low) K-7 `focusNotShown` 이 포커스가 body 로 나간 것도 한 바퀴 끝으로 센다 — 한 번 더 Tab 해서 건너뛰기 링크를 단언하거나, 끝난 조건을 주석에 남기고 §11 공통 행 K-7 칸 문구를 코드에 맞춘다. 고친 DEF 마다 E2E 원장 항목(`DEFECTS.*`)·`test.fail()` 표시·DEF 주석을 지우고 testing-strategy §11 DEF 표의 상태를 "해결(main 커밋)" 로.
+- 선행: P8-T12(완료)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/i18n/en/workflow.json`(①의 값만) · `WEB/src/features/dashboard/ProjectTaskStats.tsx` · `WEB/src/app/**`(③ — 라우터·레이아웃·제목 컴포넌트, 작업자 확정) · 화면 h1 이 공용 컴포넌트가 아니면 그 화면 파일의 h1 줄 · `WEB/tests/**`(새 컴포넌트 테스트 — `document.activeElement`) · `WEB/e2e/**`(DEF 원장 항목·`test.fail()`·주석 제거만 — 단언 완화 금지) · testing-strategy §11 DEF 표·점검표 칸
+- 수정 금지 파일: C-1 · `apps/api/**` · 계약 · ko 문구(①은 en 만 — ko 는 이미 통과) · `WEB/e2e/support/start-api.ts` 의 격리 동작
+- 입력: D-104 · testing-strategy §11 "Phase 8 점검 결과"(DEF 표 — 증거 열) · requirements NFR-083 · D-045 P-11 · P8-T12 진행 메모 `JF/runtime/reports/T-20261110-192245-a08e/progress.md` · P8-T12 리뷰 `JF/runtime/reports/T-20261110-192245-a08e/artifacts/review-c2-213528-9995.json`(N1)
+- 산출물: 고침 + 컴포넌트 테스트 + E2E 표시 제거(그 테스트가 이제 녹색으로 통과)
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · `cd apps/web && npm run e2e`(C-6)
+- 완료 조건: 세 DEF 의 E2E 가 표시 없이 녹색(ko·en) · axe serious/critical 0(원장 비어 있음 — 다른 DEF 남은 것 제외) · 전체 E2E unexpected 0·flaky 0 · 가드(③ 포커스 이동 끄기 → K-8 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(③ 은 모든 화면 전환에 걸친다) · 병렬: C-8 P8-FIX-F2 와 순차(`WEB/src/app/layouts`·`WEB/e2e/p8-*` 겹침) · **E2E 독점**
+
+**P8-FIX-F2 — 8차 점검 결함: 좁은 화면·터치(터치 대상 44px·태블릿 내비 접기·간트 막대 탭)** (P8-T12 DEF-20261113-01·DEF-20261113-02·DEF-20261113-04 — D-104)
+- 작업 ID: P8-FIX-F2
+- 목표: ① **DEF-20261113-01** — 360×740 주요 터치 대상 16 중 16 이 44×44 미만(NFR-104 P0 — Mantine 기본 크기): 거친 포인터·좁은 폭에서 주요 버튼·메뉴·입력의 최소 크기를 44px 로(테마 `src/app/providers/theme.ts` 의 컴포넌트 기본값 또는 미디어 쿼리 — 데스크톱 밀도는 그대로) ② **DEF-20261113-02** — 1024px 에서 사이드 내비게이션이 접히지 않는다(NFR-102 P0 "768~1279px 접힘" — `src/app/layouts/AppLayout.tsx` 가 `sm` 768 아래에서만 접는다): 접는 기준을 1280 미만으로, 메뉴 버튼·`inert`·포커스 복귀는 지금 모바일 동작 그대로 ③ **DEF-20261113-04** — 360×740 터치에서 간트 막대를 탭하면 날짜 대화상자가 열렸다 바로 닫힌다(NFR-103 — `src/features/timeline/GanttRow.tsx` 가 `pointerup` 에서 연다, 뒤따르는 합성 click 이 새 모달 오버레이를 닫는 것으로 보임 — 원인 확인부터). 고친 DEF 마다 E2E `test.fail()`·DEF 주석을 지우고 testing-strategy §11 DEF 표를 "해결".
+- 선행: P8-FIX-F1(같은 레이아웃·E2E 파일 — 순차)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/app/providers/theme.ts` · `WEB/src/app/layouts/AppLayout.tsx` · `WEB/src/features/timeline/**` · 터치 대상이 테마로 안 되는 화면 컴포넌트(작업자 확정 — 목록 보고) · `WEB/tests/**` · `WEB/e2e/**`(`test.fail()`·주석 제거만 — 단언 완화 금지) · testing-strategy §11
+- 수정 금지 파일: C-1 · `apps/api/**` · 계약 · 데스크톱(≥1280) 배치를 바꾸는 변경(스크린숏 비교 없이)
+- 입력: D-104 · testing-strategy §11 DEF 표(측정표 — NFR-104 테스트 첨부 `touch targets 360×740`) · requirements NFR-102~104·A-33 · D-067(간트 자체 구현)
+- 산출물: 고침 + 테스트 + E2E 표시 제거
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · `cd apps/web && npm run e2e`(C-6)
+- 완료 조건: 세 DEF 의 E2E 가 표시 없이 녹색(ko·en) · 1280×800 기존 E2E 그대로 녹색 · 전체 E2E unexpected 0·flaky 0 · 가드(접는 기준을 되돌림 → NFR-102 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(① 은 화면 전체의 밀도) · 병렬: C-8 P8-FIX-F1 과 순차 · **E2E 독점**
 
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
@@ -906,8 +955,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **5차** ✅ | **P8-T15** ∥ P8-T23 | T15(풀스택) · 각 카드 게이트(직렬) | 2026-11-09 완료 — main `832bd2a`(D-101). 새로 연 것: P8-FIX-B4 |
 | **6차** ✅ | **P8-T21** ∥ P8-FIX-B2(①~④·⑥~⑧·⑩·⑪) ∥ P8-T17 | 각 카드 게이트(직렬) | 2026-11-10 완료 — main `8c48a31`(D-102). 새로 연 것: P8-FIX-B5 |
 | **7차** ✅ | **P8-T13 1단계** ∥ P8-FIX-B4 ∥ P8-FIX-B5 | T13(E2E 독점 — 다른 둘은 게이트만) | 2026-11-10 완료 — main `b87b1a2`(D-103). Firefox·WebKit 내려받기 승인 없음 → 스모크 미검증. 새로 연 것: P8-FIX-B6 |
-| 8차(제안) | **P8-T12** ∥ P8-T16 1단계 ∥ P8-FIX-B6 | T12(E2E 독점 — 다른 둘은 게이트만) | T12 ← T13 1단계(완료 — 같은 qa 줄·`WEB/e2e/**`), 7차 리뷰 입력 포함 · T16 1단계는 `.github/workflows/ci.yml` 만 · FIX-B6 은 신뢰 대역 우회(medium) 먼저 — 파일이 셋 다 겹치지 않는다 |
-| 9차(후보) | P8-T22 · P8-T01 · P8-T18 | — | T01 은 계약 변경(Queen 승인 순서) · T18 ← T17(완료) |
+| **8차** ✅ | **P8-T12** ∥ P8-T16 1단계 ∥ P8-FIX-B6 | T12(E2E 독점 — 다른 둘은 게이트만) | 2026-11-13 완료 — main `a8752dd`(D-104). 주간 사용량 한도로 11-10 → 11-13 멈춤(재개 — 끝난 단계는 다시 하지 않음). 새로 연 것: P8-FIX-B7·P8-FIX-F1·P8-FIX-F2 |
+| 9차(제안) | **P8-FIX-B7** ∥ **P8-FIX-F1** ∥ P8-T22 | FIX-F1(E2E 독점 — 다른 둘은 게이트만) | FIX-B7 은 prod 신뢰 경로 우회(medium) 먼저 · FIX-F1 은 P0 접근성 결함(NFR-083) — FIX-F2 와 같은 레이아웃·E2E 파일이라 F1 → F2 순차 · T22 는 첨부 모듈·`RES/application.yml` 스위치(FIX-B7 은 yml 을 바꾸지 않음) — 파일이 셋 다 겹치지 않는다 |
+| 10차(후보) | P8-FIX-F2 · P8-T01 · P8-T18 | FIX-F2(E2E 독점) | FIX-F2 ← FIX-F1 · T01 은 계약 변경(Queen 승인 순서) · T18 ← T17(완료) |
 | 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · P8-FIX-B2 ⑤(← D-097) · **P8-T26**(← D-100, T21 과 순차) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
