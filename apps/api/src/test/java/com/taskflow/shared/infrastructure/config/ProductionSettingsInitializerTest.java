@@ -3,6 +3,7 @@ package com.taskflow.shared.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,19 +17,29 @@ import java.util.stream.Collectors;
 import org.apache.catalina.util.NetMaskSet;
 import org.apache.catalina.valves.RemoteIpValve;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.tomcat.autoconfigure.TomcatServerProperties;
+import org.springframework.boot.web.server.autoconfigure.ServerProperties;
+import org.springframework.boot.web.server.autoconfigure.ServerProperties.ForwardHeadersStrategy;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.SpringFactoriesLoader;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
 class ProductionSettingsInitializerTest {
+
+    /** P8-FIX-B7 ① 의 거부 오류 머리 — 속성 이름과 이유(값은 적지 않는다). */
+    private static final String FORWARD_HEADERS_STRATEGY_REFUSAL = "server.forward-headers-strategy 는 prod 에서 native 만 받는다";
 
     private final ProductionSettingsInitializer initializer = new ProductionSettingsInitializer();
 
@@ -286,6 +297,112 @@ class ProductionSettingsInitializerTest {
                 .hasMessageStartingWith("server.tomcat.remoteip.trusted-proxies 는 prod 에서 두지 않는다");
     }
 
+    /**
+     * P8-FIX-B7 ①(P8-FIX-B6 리뷰 R2) — prod 는 Boot 가 묶은 {@code server.forward-headers-strategy} 가 NATIVE 일 때만 기동한다. 전제(실제 Boot
+     * 4.1.2 {@code Binder}·{@code ServerProperties} 로): 거부하는 값은 Boot 가 FRAMEWORK·NONE·없음으로 묶거나 묶지 못하는 값이고, 받는 값은
+     * 완화 enum 변환(대소문자·공백·구분 문자 무시)으로 NATIVE 가 되는 값이다. 오류에는 속성 이름과 이유만(값은 적지 않는다). prod 가 아니면 보지
+     * 않는다(개발·테스트는 Boot 기본값).
+     */
+    @Test
+    void prodProfileStartsOnlyWhenBootBindsTheForwardHeadersStrategyToNative() {
+        Map<String, ForwardHeadersStrategy> refused = new LinkedHashMap<>();
+        refused.put("framework", ForwardHeadersStrategy.FRAMEWORK);
+        refused.put("FRAMEWORK", ForwardHeadersStrategy.FRAMEWORK);
+        refused.put("Frame-Work", ForwardHeadersStrategy.FRAMEWORK);
+        refused.put(" framework", ForwardHeadersStrategy.FRAMEWORK);
+        refused.put("none", ForwardHeadersStrategy.NONE);
+        refused.put("NONE", ForwardHeadersStrategy.NONE);
+        refused.put("", null);
+        refused.put("  ", null);
+        refused.put("bogus-strategy", null);
+        refused.forEach((value, bootBinds) -> {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, value);
+            assertThat(bootBinding(environment)).as("전제 — Boot 가 '%s' 를 묶는 값", value)
+                    .isEqualTo(bootBinds == null ? (value.isBlank() ? "(없음)" : "(묶기 실패)") : bootBinds.name());
+
+            Throwable refusal = catchThrowable(() -> initializer.initialize(contextWith(environment)));
+            assertThat(refusal).as("forward-headers-strategy = '%s'", value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(FORWARD_HEADERS_STRATEGY_REFUSAL)
+                    .hasMessageEndingWith("(P8-FIX-B7)")
+                    .hasNoCause();
+            if (!value.isBlank()) {
+                assertThat(refusal.getMessage()).as("값은 오류에 적지 않는다: '%s'", value).doesNotContainIgnoringCase(value.strip());
+            }
+        });
+
+        MockEnvironment absent = prodEnvironmentWithAllVariablesExcept(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY);
+        assertThat(bootBinding(absent)).as("전제 — 없으면 Boot 도 null(클라우드 플랫폼 추정)").isEqualTo("(없음)");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(absent))).as("없음 — application-prod.yml 의 native 를 지웠다")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(FORWARD_HEADERS_STRATEGY_REFUSAL);
+
+        for (String value : List.of("native", "NATIVE", "Native", " native ", "na-tive")) {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, value);
+            assertThat(bootBinding(environment)).as("전제 — Boot 는 '%s' 를 NATIVE 로 묶는다", value).isEqualTo("NATIVE");
+
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("'%s'", value)
+                    .doesNotThrowAnyException();
+        }
+
+        MockEnvironment development = new MockEnvironment();
+        development.setProperty(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "framework");
+        assertThatCode(() -> initializer.initialize(contextWith(development))).as("prod 가 아니면 보지 않는다")
+                .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-FIX-B7 ① — 운영자가 실제 application-prod.yml 의 {@code native} 를 덮는 길(실제 기동과 같은 {@code ConfigurationPropertySources}
+     * 완화 바인딩): 환경 변수 {@code SERVER_FORWARDHEADERSSTRATEGY}·옛 철자 {@code SERVER_FORWARD_HEADERS_STRATEGY}·소문자 꼴, 명령줄 인자의
+     * {@code forwardHeadersStrategy} 표기 — 모두 기동 거부. 대조: 덮지 않으면(실제 yml 의 native) 기동하고, 같은 길로 NATIVE 를 넣어도 기동한다.
+     */
+    @Test
+    void anOverrideOfTheNativeForwardHeadersStrategyInTheRealProdYmlIsRefused() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(bootBinding(deployed)).as("전제 — 실제 application-prod.yml 은 NATIVE").isEqualTo("NATIVE");
+        assertThatCode(() -> initializer.initialize(contextWith(deployed))).as("대조 — 덮지 않으면 기동")
+                .doesNotThrowAnyException();
+
+        for (String name : List.of("SERVER_FORWARDHEADERSSTRATEGY", "SERVER_FORWARD_HEADERS_STRATEGY", "server_forwardheadersstrategy")) {
+            for (String value : List.of("framework", "FRAMEWORK", "none", "")) {
+                variables.put(name, value);
+                ConfigurableEnvironment environment = bootEnvironmentWithTheRealProdYml(variables);
+                assertThat(bootBinding(environment)).as("전제 — Boot 는 %s='%s' 로 yml 의 native 를 덮는다", name, value)
+                        .isNotEqualTo("NATIVE");
+
+                assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                        .as("%s = '%s'", name, value)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageStartingWith(FORWARD_HEADERS_STRATEGY_REFUSAL)
+                        .hasMessageEndingWith("(P8-FIX-B7)");
+            }
+            variables.put(name, "NATIVE");
+            assertThatCode(() -> initializer.initialize(contextWith(bootEnvironmentWithTheRealProdYml(variables))))
+                    .as("%s = 'NATIVE'", name).doesNotThrowAnyException();
+            variables.remove(name);
+        }
+
+        ConfigurableEnvironment commandLine = bootEnvironmentWithTheRealProdYml(variables);
+        commandLine.getPropertySources().addFirst(new MapPropertySource("commandLineArgs",
+                Map.of("server.forwardHeadersStrategy", "framework")));
+        assertThat(bootBinding(commandLine)).as("전제 — Boot 는 forwardHeadersStrategy 표기도 묶는다").isEqualTo("FRAMEWORK");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(commandLine))).as("명령줄 인자의 forwardHeadersStrategy 표기")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(FORWARD_HEADERS_STRATEGY_REFUSAL);
+    }
+
+    /** P8-FIX-B7 ① — 검사하는 배포 값: application-prod.yml 은 {@code server.forward-headers-strategy: native} 를 둔다(값은 바꾸지 않는다). */
+    @Test
+    void applicationProdYmlSetsTheNativeForwardHeadersStrategy() throws IOException {
+        String yaml = new ClassPathResource("application-prod.yml").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(yaml).containsPattern("(?m)^server:$").containsPattern("(?m)^  forward-headers-strategy: native$");
+    }
+
     /** 테스트 환경이 흉내 내는 운영 배선 — application-prod.yml 이 속성에 변수를 그대로 넣는다. */
     @Test
     void applicationProdYmlFeedsTheVariableIntoTheInternalProxiesProperty() throws IOException {
@@ -342,20 +459,45 @@ class ProductionSettingsInitializerTest {
         }
         // application-prod.yml 과 같은 배선(P8-FIX-B5 ④ — 실제 속성도 검사한다).
         environment.setProperty(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}");
+        if (!ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY.equals(excluded)) {
+            // application-prod.yml 의 값(P8-FIX-B7 ① — prod 는 native 만 받는다).
+            environment.setProperty(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "native");
+        }
         return environment;
     }
 
     /** 실제 기동처럼 환경 변수(완화 바인딩) + application-prod.yml 의 배선 + {@code ConfigurationPropertySources}. */
     private static ConfigurableEnvironment bootEnvironment(Map<String, Object> variables) {
+        return bootEnvironment(variables, List.of(new MapPropertySource("application-prod.yml",
+                Map.of(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}",
+                        ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "native"))));
+    }
+
+    /** {@link #bootEnvironment(Map)} 과 같되 설정 파일 자리에 실제 {@code application-prod.yml}(Boot 의 YAML 로더로 읽은 그대로). */
+    private static ConfigurableEnvironment bootEnvironmentWithTheRealProdYml(Map<String, Object> variables) throws IOException {
+        return bootEnvironment(variables,
+                new YamlPropertySourceLoader().load("application-prod.yml", new ClassPathResource("application-prod.yml")));
+    }
+
+    private static ConfigurableEnvironment bootEnvironment(Map<String, Object> variables, List<PropertySource<?>> configFiles) {
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                 new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));
-        environment.getPropertySources().addLast(new MapPropertySource("application-prod.yml",
-                Map.of(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}")));
+        configFiles.forEach(environment.getPropertySources()::addLast);
         ConfigurationPropertySources.attach(environment);
         environment.setActiveProfiles("prod");
         return environment;
+    }
+
+    /** Boot 4.1.2 가 {@code ServerProperties}({@code server.*})에 묶는 전략 — 실제 기동과 같은 {@code Binder}. 이름, "(없음)" 또는 "(묶기 실패)". */
+    private static String bootBinding(ConfigurableEnvironment environment) {
+        try {
+            return Binder.get(environment).bind("server", Bindable.of(ServerProperties.class))
+                    .map(ServerProperties::getForwardHeadersStrategy).map(Enum::name).orElse("(없음)");
+        } catch (BindException e) {
+            return "(묶기 실패)";
+        }
     }
 
     private static GenericApplicationContext contextWith(ConfigurableEnvironment environment) {

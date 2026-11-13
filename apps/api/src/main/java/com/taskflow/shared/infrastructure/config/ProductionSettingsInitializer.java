@@ -5,6 +5,9 @@ import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.web.server.autoconfigure.ServerProperties.ForwardHeadersStrategy;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -55,8 +58,20 @@ import org.springframework.util.StringUtils;
  * 위조한다. 같은 CIDR 검사가 아니라 거부를 고른 이유: 배포는 nginx 한 단이라 신뢰 대역은 하나({@code TASKFLOW_TRUSTED_PROXIES})이고
  * application-prod.yml(주석 "trusted-proxies 는 두지 않는다")·compose 풀스택·env 예시 어디에도 이 속성이 없다 — 받을 정당한 값이 없는데 모양만
  * 검사하면 검사를 통과한 CIDR 이 검토 없이 신뢰 대역을 넓힌다. 빈 값은 Tomcat 에는 "없음" 이지만 지울 기본값이 없으니 둘 이유도 없다.
- * 있는지만 보므로({@code containsProperty} — 실제 기동의 완화 바인딩 이름, 예: 환경 변수 {@code SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES} 도 같다)
- * 값을 풀지 않고, 오류에는 속성 이름과 이유만 적는다(값은 적지 않는다).
+ * 있는지만 보므로({@code containsProperty} — 실제 기동의 완화 바인딩 이름, 예: 환경 변수 {@code SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES}·옛 철자
+ * {@code SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES}·소문자 꼴도 같다 — P8-FIX-B7 ②, 테스트가 Boot 가 묶는 철자마다 확인한다) 값을 풀지 않고, 오류에는
+ * 속성 이름과 이유만 적는다(값은 적지 않는다).
+ *
+ * <p>{@code server.forward-headers-strategy} 는 prod 에서 Boot 가 묶은 값이 {@code NATIVE} 일 때만 기동한다(P8-FIX-B7 ① — P8-FIX-B6 리뷰 R2).
+ * 신뢰 대역에 닿지 않고 X-Forwarded-For 를 믿게 하는 길이다(javap 로 확인, Boot 4.1.2): {@code FRAMEWORK} 이면
+ * {@code ServletWebServerConfiguration} 이 Spring {@code ForwardedHeaderFilter} 를 등록하고({@code @ConditionalOnProperty} 의
+ * {@code havingValue = "framework"} — 대소문자 무시) 그 필터는 상대 주소를 가리지 않고 {@code Forwarded}·{@code X-Forwarded-*} 를 믿는다(ADR-005 는
+ * 쓰지 않는다 — D-099 에서 위조 헤더가 통과한 기록). {@code NONE}·없음(null)은 {@code TomcatWebServerFactoryCustomizer} 에서 NATIVE 가 아닌
+ * 것으로 읽혀(없음은 클라우드 플랫폼 추정) 배포된 값이 아니다(D-099 T25 R3 — 밸브는 {@code remote-ip-header} 만으로도 붙는다). 그래서
+ * NATIVE 밖은 모두 거부한다. 읽는 법은 Boot 와 같다: {@link Binder} 와 Boot 의 {@link ForwardHeadersStrategy} — 완화 바인딩 이름(환경 변수
+ * {@code SERVER_FORWARDHEADERSSTRATEGY} 등)과 완화 enum 변환(앞뒤 공백을 자르고, 대소문자를 가리지 않고 글자·숫자 밖의 문자를 무시 — {@code NATIVE}·
+ * {@code Na-tive} 도 NATIVE, 빈 값은 없음). 없음·빈 값(application-prod.yml 의 {@code native} 를 지웠다)·묶이지 않는 값도 거부한다. 오류에는 속성
+ * 이름과 이유만 적고 값은 적지 않는다(묶기 실패의 원인 예외도 값을 담으므로 붙이지 않는다).
  */
 public class ProductionSettingsInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
@@ -69,6 +84,9 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
 
     /** {@code RemoteIpValve.setTrustedProxies} 로 가는 두 번째 신뢰 대역 — prod 에서는 두지 않는다(P8-FIX-B6). */
     public static final String TRUSTED_PROXIES_PROPERTY = "server.tomcat.remoteip.trusted-proxies";
+
+    /** Boot {@code ServerProperties.forwardHeadersStrategy} — prod 는 {@code NATIVE} 만(application-prod.yml = {@code native}, P8-FIX-B7). */
+    public static final String FORWARD_HEADERS_STRATEGY_PROPERTY = "server.forward-headers-strategy";
 
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
@@ -119,6 +137,24 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             throw new IllegalStateException(TRUSTED_PROXIES_PROPERTY + " 는 prod 에서 두지 않는다(빈 값 포함) — Tomcat RemoteIpValve 는 "
                     + "상대 주소가 " + INTERNAL_PROXIES_PROPERTY + " 나 이 목록에 들면 X-Forwarded-For 를 믿는다('/' 없는 값은 정규식). "
                     + "신뢰 대역은 " + TRUSTED_PROXIES + "(" + INTERNAL_PROXIES_PROPERTY + ") 하나로 정한다 (P8-FIX-B6)");
+        }
+        if (boundForwardHeadersStrategy(environment) != ForwardHeadersStrategy.NATIVE) {
+            throw new IllegalStateException(FORWARD_HEADERS_STRATEGY_PROPERTY + " 는 prod 에서 native 만 받는다(없음·빈 값·읽을 수 없는 값 포함 거부) — "
+                    + "다른 전략은 Spring ForwardedHeaderFilter 로 아무 클라이언트의 Forwarded·X-Forwarded-For 를 믿거나, 신뢰 대역("
+                    + INTERNAL_PROXIES_PROPERTY + ")만 보는 Tomcat RemoteIpValve 배선(ADR-005)을 벗어난다. "
+                    + "application-prod.yml 의 값을 덮어쓰지 않는다 (P8-FIX-B7)");
+        }
+    }
+
+    /**
+     * Boot 가 {@code ServerProperties} 에 묶을 값 — 같은 {@link Binder}(완화 이름·완화 enum 변환), 없음·빈 값은 null. 묶이지 않는 값도 null 로
+     * 돌려 거부하게 한다(Boot 도 그 값으로는 기동하지 못한다 — {@link BindException} 의 원인은 값을 담으므로 버린다).
+     */
+    private static ForwardHeadersStrategy boundForwardHeadersStrategy(ConfigurableEnvironment environment) {
+        try {
+            return Binder.get(environment).bind(FORWARD_HEADERS_STRATEGY_PROPERTY, ForwardHeadersStrategy.class).orElse(null);
+        } catch (BindException e) {
+            return null;
         }
     }
 
