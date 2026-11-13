@@ -9,6 +9,7 @@ import com.taskflow.attachment.application.OrphanFileCleanupService;
 import com.taskflow.attachment.application.OrphanFileCleanupService.OrphanCleanupReport;
 import com.taskflow.attachment.application.port.ActiveStorageKeys;
 import com.taskflow.attachment.domain.StorageKeys;
+import com.taskflow.attachment.infrastructure.scheduling.OrphanCleanupTrigger;
 import com.taskflow.attachment.infrastructure.storage.LocalFileStorage;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.AttachmentApi;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -66,6 +68,9 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
 
     @Autowired
     OrphanFileCleanupService contextService;
+
+    @Autowired
+    ApplicationContext context;
 
     private ProjectWorld world;
 
@@ -146,10 +151,14 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
         assertThat(orphans).allSatisfy(path -> assertThat(path).doesNotExist());
     }
 
-    /** 실제 컨텍스트의 정리 서비스는 안전한 기본값으로 만들어진다 — 드라이런·24시간·500(Queen 승인). 여기서 돌리지는 않는다(공용 저장소). */
+    /**
+     * 실제 컨텍스트의 정리 서비스는 안전한 기본값으로 만들어진다 — 드라이런·24시간·500(Queen 승인). 트리거는 없다(기본 꺼짐 — 통합 테스트가
+     * 따로 끄지 않아도). 여기서 돌리지는 않는다(공용 저장소).
+     */
     @Test
-    void theApplicationContextBuildsTheServiceWithTheSafeDefaults() {
+    void theApplicationContextBuildsTheServiceWithTheSafeDefaultsAndNoTrigger() {
         assertThat(contextService).isNotNull();
+        assertThat(context.getBeansOfType(OrphanCleanupTrigger.class)).isEmpty();
         assertThat(contextSettings).isEqualTo(OrphanCleanupSettings.defaults());
         assertThat(contextSettings.dryRun()).isTrue();
     }
