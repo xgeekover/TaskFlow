@@ -1,0 +1,618 @@
+/**
+ * Phase 8 keyboard flows K-1 ~ K-8 (testing-strategy §11 table, NFR-082, NFR-083 — P8-T12), in Korean (`ko`) and
+ * English (`en`). No mouse anywhere: the focus moves only by Tab / Shift+Tab (`tabTo` presses Tab until the target has
+ * the focus — a keyboard path, not a fixed count), things happen by Enter, Space, the arrows, Esc and typed characters,
+ * and a screen opens by its address (`page.goto` — like typing it). One exception, the precedent of §3.4 (K-4): a date
+ * input is filled with `fill` — Chromium's date field takes one Tab per segment, in an order that depends on the locale.
+ *
+ * Data comes from the API (accounts of their own — DI-9). A behavioural defect is asserted the way it should be and the
+ * test is marked `test.fail()` with its DEF id: it turns red once the defect is fixed (then the mark comes off).
+ */
+import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
+
+import {
+  addProjectMember,
+  addWorkspaceMember,
+  createComment,
+  createProject,
+  createTask,
+  createTeamWorkspace,
+  currentUser,
+  dashboardOverview,
+  getTask,
+  newAccount,
+  notifications,
+  projectTasks,
+  register,
+  type Task,
+  taskComments,
+  unreadNotificationCount,
+  workflowStatuses,
+  workspaceProjects,
+} from './support/api';
+import { pngFile } from './support/files';
+import { expect, test } from './support/fixtures';
+import { type Language, translate } from './support/i18n';
+import { addDays, apiResponseTo, hasFocus, startingWith, statusNameIn, tabTo } from './support/ui';
+
+const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
+
+/** A data name in the test's language — ASCII in English. */
+function named(lang: Language, ko: string, en: string, suffix: string): string {
+  return `${lang === 'ko' ? ko : en} ${suffix}`;
+}
+
+/** Whether the focused element is inside `container` (a function — the E2E sources compile without the DOM library). */
+async function focusInside(container: Locator): Promise<boolean> {
+  return container.evaluate((element: unknown) => {
+    const { document } = globalThis as unknown as { document: { activeElement: unknown } };
+    return (element as { contains(node: unknown): boolean }).contains(document.activeElement);
+  });
+}
+
+/** Like `tabTo`, backwards: Shift+Tab until `target` has the focus (at most `max` presses). */
+async function shiftTabTo(page: Page, target: Locator, max = 40): Promise<void> {
+  for (let presses = 0; presses < max; presses += 1) {
+    if (await hasFocus(target)) {
+      return;
+    }
+    await page.keyboard.press('Shift+Tab');
+  }
+  await expect(target, `reached with at most ${max} Shift+Tab presses`).toBeFocused({ timeout: 1_000 });
+}
+
+/** Presses Tab once per target: each must take the focus in this order. */
+async function expectTabOrder(page: Page, targets: readonly { name: string; locator: Locator }[]): Promise<void> {
+  for (const [index, { name, locator }] of targets.entries()) {
+    await page.keyboard.press('Tab');
+    await expect(locator, `Tab ${index + 1}: ${name}`).toBeFocused();
+  }
+}
+
+/**
+ * A team project of mine (MANAGER) with a colleague as MEMBER — assignable, and able to give me a notification.
+ */
+async function seedTeam(page: Page, newApi: () => Promise<APIRequestContext>, lang: Language, testInfo: TestInfo) {
+  const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+  const account = newAccount('p8k', testInfo, lang === 'ko' ? '키보드' : 'Keyboard');
+  const me = await register(page.request, account, { locale: lang, timeZone });
+  const otherApi = await newApi();
+  const otherAccount = newAccount('p8k', testInfo, lang === 'ko' ? '동료' : 'Colleague');
+  const other = await register(otherApi, otherAccount, { locale: lang, timeZone });
+  const workspace = await createTeamWorkspace(page.request, named(lang, '키보드 팀', 'Keyboard team', account.suffix));
+  await addWorkspaceMember(page.request, workspace.id, otherAccount.email);
+  const project = await createProject(page.request, {
+    workspaceId: workspace.id,
+    name: named(lang, '키보드 점검', 'Keyboard check', account.suffix),
+  });
+  await addProjectMember(page.request, project.id, other.id, 'MEMBER');
+  const statuses = await workflowStatuses(page.request, project.id);
+  const { today } = await dashboardOverview(page.request);
+  return { account, me, other, otherAccount, otherApi, project, statuses, today };
+}
+
+/**
+ * K-7: the style of each element the Tab key reaches, while it has the focus and once it has lost it again. Each call
+ * marks the focused element and reads the one marked before (now unfocused). A string — run in the page.
+ */
+const FOCUS_STEP = `(() => {
+  // The element and the two boxes around it: Mantine shows the focus of some inputs on their wrapper (:focus-within).
+  const style = (el) => [el, el.parentElement, el.parentElement && el.parentElement.parentElement]
+    .filter(Boolean)
+    .map((box) => {
+      const s = getComputedStyle(box);
+      return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor, s.backgroundColor,
+        s.color, s.transform, s.textDecorationLine].join(' | ');
+    })
+    .join(' || ');
+  const el = document.activeElement;
+  const result = { now: null, before: null };
+  const marked = document.querySelector('[data-p8-k7]');
+  if (marked && marked !== el) {
+    result.before = { id: marked.getAttribute('data-p8-k7'), resting: style(marked) };
+    marked.removeAttribute('data-p8-k7');
+  }
+  // The TanStack Query devtools button exists on the dev server only, never in a build.
+  if (el && el !== document.body && !el.hasAttribute('data-p8-k7') && !el.closest('.tsqd-parent-container')) {
+    window.__p8k7 = (window.__p8k7 || 0) + 1;
+    el.setAttribute('data-p8-k7', String(window.__p8k7));
+    const name = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.tagName).trim();
+    result.now = { id: String(window.__p8k7), name: el.tagName.toLowerCase() + ' "' + name.slice(0, 40) + '"',
+      focusVisible: el.matches(':focus-visible'), focused: style(el) };
+  }
+  return result;
+})()`;
+
+/** No finite animation or transition running (endless ones — loaders — do not count). */
+const STILL = `document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`;
+
+interface FocusStep {
+  now: { id: string; name: string; focusVisible: boolean; focused: string } | null;
+  before: { id: string; resting: string } | null;
+}
+
+/** Tabs `presses` times from where the focus is and returns every reached control whose focus is not shown. */
+async function focusNotShown(page: Page, presses: number): Promise<{ reached: number; problems: string[] }> {
+  const seen = new Map<string, { name: string; focusVisible: boolean; focused: string; resting?: string }>();
+  for (let press = 0; press <= presses; press += 1) {
+    if (press > 0) {
+      await page.keyboard.press('Tab');
+    }
+    // Focus styles fade in and out (Mantine inputs: `transition: border-color 100ms`): read them once nothing moves.
+    await page.waitForFunction(STILL, undefined, { polling: 'raf', timeout: 2_000 });
+    const step = await page.evaluate<FocusStep>(FOCUS_STEP);
+    if (step.before) {
+      const entry = seen.get(step.before.id);
+      if (entry) {
+        entry.resting = step.before.resting;
+      }
+    }
+    if (step.now) {
+      seen.set(step.now.id, { name: step.now.name, focusVisible: step.now.focusVisible, focused: step.now.focused });
+    }
+  }
+  const problems = [...seen.values()]
+    .filter((entry) => entry.resting !== undefined)
+    .flatMap((entry) => [
+      ...(entry.focusVisible ? [] : [`${entry.name}: not :focus-visible after Tab`]),
+      ...(entry.focused === entry.resting ? [`${entry.name}: looks the same focused and not (${entry.focused})`] : []),
+    ]);
+  return { reached: [...seen.values()].filter((entry) => entry.resting !== undefined).length, problems };
+}
+
+test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
+  test(
+    'K-1 sign-in and sign-up: Tab order, Enter submits, a wrong field takes the focus',
+    { tag: ['@NFR-082', '@NFR-083', '@SCR-01', '@SCR-02'] },
+    async ({ page, openPage, newApi, t, lang, watch }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const existing = newAccount('p8k', testInfo, lang === 'ko' ? '기존' : 'Existing');
+      await register(await newApi(), existing, { locale: lang, timeZone });
+      watch.allowApiError('POST', /^\/api\/v1\/auth\/login$/, 401);
+      const skip = { name: 'skip link', locator: page.getByRole('link', { name: t('common:skipToContent') }) };
+      const home = { name: 'app name', locator: page.getByRole('link', { name: t('common:appName'), exact: true }) };
+      const language = { name: 'language', locator: page.getByRole('combobox', { name: t('common:language.label'), exact: true }) };
+      const email = page.getByRole('textbox', { name: t('auth:fields.email'), exact: true });
+      const password = page.getByRole('textbox', { name: t('auth:fields.password'), exact: true });
+      const toggles = page.getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+
+      await test.step('sign-in: the Tab order of the whole screen', async () => {
+        await page.goto('/login');
+        await expect(h1(page, t('pages:login.title'))).toBeVisible();
+        await expectTabOrder(page, [
+          skip,
+          home,
+          language,
+          { name: 'email', locator: email },
+          { name: 'password', locator: password },
+          { name: 'show password', locator: toggles },
+          { name: 'sign in', locator: page.getByRole('button', { name: t('auth:login.submit'), exact: true }) },
+          { name: 'forgot password', locator: page.getByRole('link', { name: t('auth:login.forgotPassword'), exact: true }) },
+          { name: 'create account', locator: page.getByRole('link', { name: t('auth:login.toRegister'), exact: true }) },
+        ]);
+      });
+
+      await test.step('sign-in: Enter on the empty form → the first wrong field; then the next; a refusal → its alert', async () => {
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Enter');
+        await expect(email).toHaveAttribute('aria-invalid', 'true');
+        await expect(email, 'the first wrong field takes the focus (NFR-083)').toBeFocused();
+        await page.keyboard.type(existing.email);
+        await page.keyboard.press('Enter');
+        await expect(password).toHaveAttribute('aria-invalid', 'true');
+        await expect(password, 'now the password is the first wrong field').toBeFocused();
+        await page.keyboard.type(`${existing.password}-wrong`);
+        const refused = await apiResponseTo(page, 'POST', '/api/v1/auth/login', () => page.keyboard.press('Enter'));
+        expect(refused.status()).toBe(401);
+        // Not a field's fault: the form's alert takes the focus and is announced (ErrorAlert `focusOnShow`).
+        await expect(page.getByRole('alert').filter({ hasText: t('apiErrors:code.INVALID_CREDENTIALS') })).toBeFocused();
+        await tabTo(page, password);
+        await page.keyboard.press('ControlOrMeta+A');
+        await page.keyboard.type(existing.password);
+        await page.keyboard.press('Enter');
+        await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+      });
+
+      await test.step('sign-up: the Tab order, Enter on the empty form → the first wrong field, then typed and sent', async () => {
+        const signUp = await openPage();
+        const account = newAccount('p8k', testInfo, lang === 'ko' ? '가입' : 'Joiner');
+        const field = (key: Parameters<typeof t>[0]) => signUp.getByRole('textbox', { name: t(key), exact: true });
+        await signUp.goto('/register');
+        await expect(h1(signUp, t('pages:register.title'))).toBeVisible();
+        const toggle = signUp.getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+        const submit = signUp.getByRole('button', { name: t('auth:register.submit'), exact: true });
+        await expectTabOrder(signUp, [
+          { name: 'skip link', locator: signUp.getByRole('link', { name: t('common:skipToContent') }) },
+          { name: 'app name', locator: signUp.getByRole('link', { name: t('common:appName'), exact: true }) },
+          { name: 'language', locator: signUp.getByRole('combobox', { name: t('common:language.label'), exact: true }) },
+          { name: 'email', locator: field('auth:fields.email') },
+          { name: 'display name', locator: field('auth:fields.displayName') },
+          { name: 'password', locator: field('auth:fields.password') },
+          { name: 'show password', locator: toggle.nth(0) },
+          { name: 'password again', locator: field('auth:fields.passwordConfirm') },
+          { name: 'show password again', locator: toggle.nth(1) },
+          { name: 'account language', locator: signUp.getByRole('combobox', { name: t('auth:fields.accountLanguage') }) },
+          { name: 'sign up', locator: submit },
+          { name: 'sign in instead', locator: signUp.getByRole('link', { name: t('auth:register.toLogin'), exact: true }) },
+        ]);
+        await signUp.keyboard.press('Shift+Tab');
+        await expect(submit).toBeFocused();
+        await signUp.keyboard.press('Enter');
+        await expect(field('auth:fields.email')).toHaveAttribute('aria-invalid', 'true');
+        await expect(field('auth:fields.email'), 'the first wrong field takes the focus (NFR-083)').toBeFocused();
+        await signUp.keyboard.type(account.email);
+        await signUp.keyboard.press('Tab');
+        await signUp.keyboard.type(account.displayName);
+        await signUp.keyboard.press('Tab');
+        await signUp.keyboard.type(account.password);
+        await tabTo(signUp, field('auth:fields.passwordConfirm'));
+        await signUp.keyboard.type(account.password);
+        const created = await apiResponseTo(signUp, 'POST', '/api/v1/auth/register', () => signUp.keyboard.press('Enter'));
+        expect(created.status()).toBe(201);
+        await expect(h1(signUp, t('pages:dashboard.title'))).toBeVisible();
+        expect((await currentUser(signUp.request)).email).toBe(account.email);
+      });
+    },
+  );
+
+  test(
+    'K-2 the new-task dialog: the focus is kept inside, Esc closes it and the focus is back on "new task"',
+    { tag: ['@NFR-082', '@NFR-083', '@SCR-09'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const account = newAccount('p8k', testInfo, lang === 'ko' ? '대화' : 'Dialog');
+      const me = await register(page.request, account, { locale: lang, timeZone });
+      const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+      const projectId = personal?.id ?? '';
+      const title = named(lang, '키보드로 만든 업무', 'Made by keyboard', account.suffix);
+      await page.goto(`/projects/${projectId}`);
+      await expect(h1(page, personal?.name ?? '')).toBeVisible();
+      const create = page.getByRole('main').getByRole('button', { name: t('task:list.create'), exact: true });
+      const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
+      const titleBox = dialog.getByRole('textbox', { name: t('task:form.title'), exact: true });
+
+      await tabTo(page, create, 60);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeVisible();
+      await expect.poll(() => focusInside(dialog), { message: 'the focus moved into the dialog' }).toBe(true);
+      for (let press = 1; press <= 30; press += 1) {
+        await page.keyboard.press('Tab');
+        expect(await focusInside(dialog), `still inside after Tab × ${press}`).toBe(true);
+      }
+      for (let press = 1; press <= 5; press += 1) {
+        await page.keyboard.press('Shift+Tab');
+        expect(await focusInside(dialog), `still inside after Shift+Tab × ${press}`).toBe(true);
+      }
+      await tabTo(page, titleBox, 40);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(create, 'the focus is back on the button that opened the dialog').toBeFocused();
+
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeVisible();
+      await tabTo(page, titleBox, 40);
+      await page.keyboard.type(title);
+      await tabTo(page, dialog.getByRole('button', { name: t('task:form.submit'), exact: true }), 40);
+      const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${projectId}/tasks`, () =>
+        page.keyboard.press('Enter'),
+      );
+      expect(created.status()).toBe(201);
+      await expect(dialog).toBeHidden();
+      expect((await projectTasks(page.request, projectId)).map((task) => task.title)).toEqual([title]);
+    },
+  );
+
+  test(
+    'K-3 the board: the card\'s "change status" → Enter → ↓ → Enter moves it (FR-064)',
+    { tag: ['@NFR-082', '@SCR-10'] },
+    async ({ page, newApi, t, lang }, testInfo) => {
+      const { me, project, statuses, account } = await seedTeam(page, newApi, lang, testInfo);
+      const [todo, doing] = statuses;
+      const title = named(lang, '보드 키보드', 'Board by keyboard', account.suffix);
+      const task = await createTask(page.request, project.id, { title, assigneeId: me.id });
+      const main = page.getByRole('main');
+      const name = (status: (typeof statuses)[number] | undefined) => statusNameIn(lang, status);
+      const statusButton = (status: (typeof statuses)[number] | undefined) =>
+        main
+          .getByRole('region', { name: name(status), exact: true })
+          .getByRole('button', { name: t('task:board.statusMenuFor', { title }) });
+      await page.goto(`/projects/${project.id}/board`);
+      await expect(h1(page, t('pages:projectBoard.title'))).toBeVisible();
+      await tabTo(page, statusButton(todo), 80);
+      await page.keyboard.press('Enter');
+      const menu = page.getByRole('menu');
+      const current = menu.getByRole('menuitemradio', { name: name(todo), exact: true });
+      await expect(current).toBeFocused();
+      await expect(current).toHaveAttribute('aria-checked', 'true');
+      await page.keyboard.press('ArrowDown');
+      await expect(menu.getByRole('menuitemradio', { name: name(doing), exact: true })).toBeFocused();
+      const moved = await apiResponseTo(page, 'PATCH', `/api/v1/tasks/${task.id}/status`, () => page.keyboard.press('Enter'));
+      expect(moved.status()).toBe(200);
+      await expect(menu).toBeHidden();
+      await expect(statusButton(doing), 'the focus followed the card to its new column').toBeFocused();
+      expect((await getTask(page.request, task.id)).status.id).toBe(doing?.id);
+    },
+  );
+
+  test(
+    'K-4 the gantt: Tab to the bar → Enter → the date dialog → Tab … Save (FR-104)',
+    { tag: ['@NFR-082', '@SCR-11'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const account = newAccount('p8k', testInfo, lang === 'ko' ? '일정' : 'Schedule');
+      const me = await register(page.request, account, { locale: lang, timeZone });
+      const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+      const { today } = await dashboardOverview(page.request);
+      const title = named(lang, '간트 키보드', 'Gantt by keyboard', account.suffix);
+      const task = await createTask(page.request, personal?.id ?? '', { title, startDate: addDays(today, 6), dueDate: addDays(today, 9) });
+      const next = { startDate: addDays(today, 8), dueDate: addDays(today, 12) };
+      await page.goto(`/projects/${personal?.id ?? ''}/timeline`);
+      await expect(h1(page, t('pages:projectTimeline.title'))).toBeVisible();
+      const bar = page.getByRole('grid').getByRole('button', { name: startingWith(`${title}, `) });
+      await tabTo(page, bar, 80);
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog', { name: t('timeline:dialog.title', { title }) });
+      await expect(dialog).toBeVisible();
+      const start = dialog.getByLabel(t('timeline:dialog.startDate'), { exact: true });
+      const due = dialog.getByLabel(t('timeline:dialog.dueDate'), { exact: true });
+      await expect(start).toBeFocused();
+      await start.fill(next.startDate);
+      await tabTo(page, due);
+      await due.fill(next.dueDate);
+      await tabTo(page, dialog.getByRole('button', { name: t('common:actions.save'), exact: true }));
+      const saved = await apiResponseTo(page, 'PATCH', `/api/v1/tasks/${task.id}/schedule`, () => page.keyboard.press('Enter'));
+      expect(saved.status()).toBe(200);
+      await expect(dialog).toBeHidden();
+      await expect(bar, 'the focus is back on the bar').toBeFocused();
+      const stored = await getTask(page.request, task.id);
+      expect({ startDate: stored.startDate, dueDate: stored.dueDate }).toEqual(next);
+    },
+  );
+
+  test(
+    'K-5 a file chosen, a comment written and a reply sent — keyboard only',
+    { tag: ['@NFR-082', '@SCR-15'] },
+    async ({ page, newApi, t, lang }, testInfo) => {
+      const { project, otherApi, account } = await seedTeam(page, newApi, lang, testInfo);
+      const title = named(lang, '댓글 키보드', 'Comments by keyboard', account.suffix);
+      const task: Task = await createTask(page.request, project.id, { title });
+      const theirBody = lang === 'ko' ? '확인 부탁드립니다.' : 'Please have a look.';
+      const theirs = await createComment(otherApi, task.id, theirBody);
+      const main = page.getByRole('main');
+      const comments = main.getByRole('region', { name: t('comment:sectionTitle'), exact: true });
+      const commentsPath = `/api/v1/tasks/${task.id}/comments`;
+      await page.goto(`/tasks/${task.id}`);
+      await expect(h1(page, title)).toBeVisible();
+
+      await test.step('a file: Tab to "upload" → Enter → the file chooser', async () => {
+        const upload = main
+          .getByRole('region', { name: t('attachment:title'), exact: true })
+          .getByRole('button', { name: t('attachment:upload.button'), exact: true });
+        await tabTo(page, upload, 100);
+        const png = pngFile('keyboard.png');
+        const chooser = page.waitForEvent('filechooser');
+        const uploaded = await apiResponseTo(page, 'POST', `/api/v1/tasks/${task.id}/attachments`, async () => {
+          await page.keyboard.press('Enter');
+          await (await chooser).setFiles(png);
+        });
+        expect(uploaded.status()).toBe(201);
+      });
+
+      const mine = lang === 'ko' ? '키보드로 쓴 댓글' : 'Written by keyboard';
+      await test.step('a comment: Tab to the box → type → Tab → Enter', async () => {
+        await tabTo(page, comments.getByRole('textbox', { name: t('comment:form.newLabel'), exact: true }), 60);
+        await page.keyboard.type(mine);
+        await page.keyboard.press('Tab');
+        await expect(comments.getByRole('button', { name: t('comment:form.submit'), exact: true })).toBeFocused();
+        const posted = await apiResponseTo(page, 'POST', commentsPath, () => page.keyboard.press('Enter'));
+        expect(posted.status()).toBe(201);
+        await expect(comments.getByRole('article').filter({ hasText: mine }), 'the new comment takes the focus').toBeFocused();
+      });
+
+      await test.step('a reply to the colleague: Tab to "reply" → Enter → type → Tab → Enter', async () => {
+        const reply = lang === 'ko' ? '키보드로 쓴 답글' : 'A reply by keyboard';
+        // The colleague's comment is older, so it comes before mine: back with Shift+Tab.
+        const theirArticle = comments.getByRole('article').filter({ hasText: theirBody }).first();
+        await shiftTabTo(page, theirArticle.getByRole('button', { name: t('comment:item.reply'), exact: true }).first(), 40);
+        await page.keyboard.press('Enter');
+        await expect(comments.getByRole('textbox', { name: t('comment:form.replyLabel'), exact: true })).toBeFocused();
+        await page.keyboard.type(reply);
+        await page.keyboard.press('Tab');
+        await expect(comments.getByRole('button', { name: t('comment:form.replySubmit'), exact: true })).toBeFocused();
+        const posted = await apiResponseTo(page, 'POST', commentsPath, () => page.keyboard.press('Enter'));
+        expect(posted.status()).toBe(201);
+        expect(await posted.json()).toMatchObject({ parentCommentId: theirs.id, body: reply });
+        const thread = (await taskComments(page.request, task.id)).items.find((item) => item.id === theirs.id);
+        expect(thread?.replies.map((item) => item.body)).toEqual([reply]);
+      });
+    },
+  );
+
+  test(
+    'K-6 the user menu (arrows, Esc, Enter), the assignee combobox (arrows, Enter, Esc) and "mark as read" (Enter)',
+    { tag: ['@NFR-082', '@NFR-083', '@SCR-09', '@SCR-16', '@SCR-17'] },
+    async ({ page, newApi, t, lang }, testInfo) => {
+      const { me, other, otherApi, project } = await seedTeam(page, newApi, lang, testInfo);
+      const banner = page.getByRole('banner');
+
+      await test.step('the user menu: Enter opens, ↓ ↓ ↑ walk, Esc closes back to its button, Enter follows an item', async () => {
+        await page.goto('/');
+        await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+        const userMenu = banner.getByRole('button', { name: t('common:header.userMenu'), exact: true });
+        const menu = page.getByRole('menu');
+        const settings = menu.getByRole('menuitem', { name: t('common:header.accountSettings'), exact: true });
+        const signOut = menu.getByRole('menuitem', { name: t('common:header.signOut'), exact: true });
+        await tabTo(page, userMenu, 20);
+        await page.keyboard.press('Enter');
+        await expect(menu).toBeVisible();
+        // Mantine moves the focus into the opened menu (its focus trap) — the arrows work from there.
+        await expect.poll(() => focusInside(menu), { message: 'the focus moved into the menu' }).toBe(true);
+        await page.keyboard.press('ArrowDown');
+        await expect(settings).toBeFocused();
+        await page.keyboard.press('ArrowDown');
+        await expect(signOut).toBeFocused();
+        await page.keyboard.press('ArrowUp');
+        await expect(settings).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+        await expect(userMenu, 'Esc gives the focus back to the menu button').toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => focusInside(menu), { message: 'the focus moved into the menu' }).toBe(true);
+        await page.keyboard.press('ArrowDown');
+        await expect(settings).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL('/settings');
+        await expect(h1(page, t('pages:settings.title'))).toBeVisible();
+      });
+
+      await test.step('the assignee combobox of a new task: ↓ opens, ↓ walks, Enter picks, Esc closes only the list', async () => {
+        await page.goto(`/projects/${project.id}`);
+        await expect(h1(page, project.name)).toBeVisible();
+        await tabTo(page, page.getByRole('main').getByRole('button', { name: t('task:list.create'), exact: true }), 80);
+        await page.keyboard.press('Enter');
+        const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
+        await expect(dialog).toBeVisible();
+        const assignee = dialog.getByRole('combobox', { name: t('task:form.assignee'), exact: true });
+        await tabTo(page, assignee, 30);
+        await page.keyboard.press('ArrowDown');
+        await expect(assignee).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByRole('listbox').getByRole('option').first()).toBeVisible();
+        // The highlighted option is the one Enter picks: Mantine marks it `data-combobox-selected` in the same step as it
+        // moves its index — after an ↓ inside the open list (the opening ↓ can run before the list exists).
+        const highlighted = page.getByRole('listbox').locator('[data-combobox-selected]');
+        let reached = false;
+        for (let step = 0; step < 6 && !reached; step += 1) {
+          await page.keyboard.press('ArrowDown');
+          reached = ((await highlighted.textContent()) ?? '').includes(other.displayName);
+        }
+        expect(reached, 'the colleague is reached with ↓').toBe(true);
+        await page.keyboard.press('Enter');
+        // The option names the member and their email (src/features/tasks/member-options.ts).
+        await expect(assignee).toHaveValue(startingWith(other.displayName));
+        await page.keyboard.press('ArrowDown');
+        await expect(assignee).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(dialog, 'Esc closed the list, not the dialog').toBeVisible();
+        await expect(assignee).toBeFocused();
+        await tabTo(page, dialog.getByRole('textbox', { name: t('task:form.title'), exact: true }), 30);
+        const title = lang === 'ko' ? '키보드로 맡긴 업무' : 'Assigned by keyboard';
+        await page.keyboard.type(title);
+        await tabTo(page, dialog.getByRole('button', { name: t('task:form.submit'), exact: true }), 40);
+        const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${project.id}/tasks`, () =>
+          page.keyboard.press('Enter'),
+        );
+        expect(created.status()).toBe(201);
+        expect(await created.json()).toMatchObject({ title, assigneeId: other.id });
+      });
+
+      await test.step('"mark as read": Tab to it → Enter', async () => {
+        await createTask(otherApi, project.id, { title: lang === 'ko' ? '알림 키보드' : 'Notice by keyboard', assigneeId: me.id });
+        expect(await unreadNotificationCount(page.request)).toBe(1);
+        const [unread] = await notifications(page.request, { unreadOnly: true });
+        await page.goto('/notifications');
+        await expect(h1(page, t('pages:notifications.title'))).toBeVisible();
+        const markRead = page.getByRole('main').getByRole('button', { name: startingWith(t('notification:markRead')) });
+        await tabTo(page, markRead, 60);
+        const read = await apiResponseTo(page, 'POST', `/api/v1/notifications/${unread?.id ?? ''}/read`, () =>
+          page.keyboard.press('Enter'),
+        );
+        expect(read.status()).toBe(204);
+        expect(await unreadNotificationCount(page.request)).toBe(0);
+      });
+    },
+  );
+
+  test(
+    'K-6 the language: Tab to the header\'s language select → typing "E" switches Korean to English and saves it (FR-323)',
+    { tag: ['@NFR-082', '@SCR-17'] },
+    async ({ page }, testInfo) => {
+      // The account is Korean in both projects, so the switch starts from Korean here too. English → Korean by keyboard
+      // is not automatable in this browser (see the §11 record): macOS Chromium opens its own popup on the arrows,
+      // and typed Hangul is inserted text, not a key the select's type-ahead sees.
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const account = newAccount('p8k', testInfo, 'Language');
+      await register(page.request, account, { locale: 'ko', timeZone });
+      await page.goto('/');
+      await expect(h1(page, translate('ko', 'pages:dashboard.title'))).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+      const select = page.getByRole('banner').getByRole('combobox', { name: translate('ko', 'common:language.label') });
+      await tabTo(page, select, 20);
+      const saved = await apiResponseTo(page, 'PATCH', '/api/v1/auth/me', () => page.keyboard.type('E'));
+      expect(saved.status()).toBe(200);
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+      await expect(h1(page, translate('en', 'pages:dashboard.title'))).toBeVisible();
+      expect((await currentUser(page.request)).locale).toBe('en');
+    },
+  );
+
+  test(
+    'K-7 the focus is shown: every control Tab reaches is :focus-visible and looks different while focused',
+    { tag: ['@NFR-083'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      await page.goto('/login');
+      await expect(h1(page, t('pages:login.title'))).toBeVisible();
+      const signedOut = await focusNotShown(page, 10);
+      const account = newAccount('p8k', testInfo, lang === 'ko' ? '포커스' : 'Focus');
+      const me = await register(page.request, account, { locale: lang, timeZone });
+      const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+      await createTask(page.request, personal?.id ?? '', { title: named(lang, '포커스 표시', 'Focus ring', account.suffix) });
+      await page.goto(`/projects/${personal?.id ?? ''}`);
+      await expect(h1(page, personal?.name ?? '')).toBeVisible();
+      const signedIn = await focusNotShown(page, 30);
+      testInfo.annotations.push({
+        type: 'K-7',
+        description: `controls reached: sign-in ${signedOut.reached}, project overview ${signedIn.reached}`,
+      });
+      expect(signedOut.reached + signedIn.reached, 'controls reached by Tab').toBeGreaterThanOrEqual(30);
+      expect([...signedOut.problems, ...signedIn.problems], 'controls whose focus is not shown (NFR-083)').toEqual([]);
+    },
+  );
+
+  test(
+    'K-8 the first Tab is the skip link, and Enter on it moves the focus to the main content — signed out and in',
+    { tag: ['@NFR-083'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const skip = page.getByRole('link', { name: t('common:skipToContent') });
+      for (const signedIn of [false, true]) {
+        if (signedIn) {
+          await register(page.request, newAccount('p8k', testInfo, lang === 'ko' ? '건너뛰기' : 'Skip'), { locale: lang, timeZone });
+        }
+        const address = signedIn ? '/' : '/login';
+        await page.goto(address);
+        await expect(h1(page, t(signedIn ? 'pages:dashboard.title' : 'pages:login.title'))).toBeVisible();
+        await page.keyboard.press('Tab');
+        await expect(skip, 'the first Tab').toBeFocused();
+        await expect(skip, 'shown while focused').toBeInViewport();
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('main'), 'Enter moves the focus to the main content').toBeFocused();
+        await expect(page).toHaveURL(address);
+      }
+    },
+  );
+
+  test(
+    'K-8 a route change moves the focus to the new page\'s title (h1)',
+    {
+      tag: ['@NFR-083'],
+      annotation: [{ type: 'DEF', description: 'DEF-20261113-05 (NFR-083 the focus stays on the link after a route change)' }],
+    },
+    async ({ page, t, lang }, testInfo) => {
+      // DEF-20261113-05: no code moves the focus on a route change — the titles are not focusable (no tabIndex) and
+      // the focus stays on the link that was followed.
+      test.fail();
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      await register(page.request, newAccount('p8k', testInfo, lang === 'ko' ? '이동' : 'Route'), { locale: lang, timeZone });
+      await page.goto('/');
+      await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+      const link = page.getByRole('navigation', { name: t('nav:label') }).getByRole('link', { name: t('nav:items.myTasks'), exact: true });
+      await tabTo(page, link, 20);
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL('/my-tasks');
+      await expect(h1(page, t('pages:myTasks.title')), 'the new page\'s title has the focus').toBeFocused();
+    },
+  );
+});
