@@ -1,0 +1,191 @@
+package com.taskflow.attachment;
+
+import static com.taskflow.support.api.AttachmentApi.uploadToTask;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.taskflow.attachment.application.OrphanCleanupSettings;
+import com.taskflow.attachment.application.OrphanFileCleanupService;
+import com.taskflow.attachment.application.OrphanFileCleanupService.OrphanCleanupReport;
+import com.taskflow.attachment.application.port.ActiveStorageKeys;
+import com.taskflow.attachment.domain.StorageKeys;
+import com.taskflow.attachment.infrastructure.storage.LocalFileStorage;
+import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.AttachmentApi;
+import com.taskflow.support.api.AttachmentApi.Samples;
+import com.taskflow.support.api.ProjectWorld;
+import com.taskflow.support.api.TaskApi;
+import com.taskflow.support.api.TestApi;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 고아 첨부 파일 정리 (P8-T22) — 실제 MariaDB 의 행(살아 있는 첨부·소프트 삭제된 첨부)과 실제 JDBC 어댑터({@link ActiveStorageKeys})로 본다.
+ * 정리는 <b>이 테스트만의 임시 저장소</b>({@code @TempDir} — 통합 테스트 공용 저장소·{@code ./data/attachments} 가 아니다)에서 돌린다: 업로드로
+ * 만든 행의 저장 키 자리에 파일을 놓고, 행이 없는 키의 파일·임시 파일도 놓는다. 로그에는 저장 키만 있고 원래 파일명(카나리)은 없다.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@ExtendWith(OutputCaptureExtension.class)
+class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-13T03:30:00Z");
+    private static final Instant OLD = NOW.minus(Duration.ofDays(2));
+    private static final Duration GRACE = Duration.ofHours(24);
+
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    ActiveStorageKeys activeStorageKeys;
+
+    @Autowired
+    OrphanCleanupSettings contextSettings;
+
+    @Autowired
+    OrphanFileCleanupService contextService;
+
+    private ProjectWorld world;
+
+    @BeforeAll
+    void createWorld() {
+        world = ProjectWorld.create(new TestApi(mockMvc), "att-orph");
+    }
+
+    /**
+     * 살아 있는 첨부의 오래된 파일은 남고, 소프트 삭제된 첨부의 파일(D-079 의 지우기가 실패했거나 지우기 전에 종료된 경우)·행이 없는 키의 파일
+     * (이동 ↔ 커밋 사이 종료 — D-076)·오래된 임시 파일은 지운다. 먼저 드라이런은 같은 3개를 보고만 한다. 로그에는 키만, 원래 파일명은 없다.
+     */
+    @Test
+    void liveFilesStayAndFilesOfSoftDeletedOrMissingRowsGo(@TempDir Path temp, CapturedOutput output) throws IOException {
+        String canary = "canary" + UUID.randomUUID().toString().substring(0, 8);
+        Rows rows = rows(canary);
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("store"));
+        Path liveFile = place(storage, rows.live());
+        Path softDeletedFile = place(storage, rows.softDeleted());
+        Path noRowFile = place(storage, rows.missing());
+        Path staging = touch(Files.write(storage.root().resolve(LocalFileStorage.STAGING_DIRECTORY)
+                .resolve("upload-123456.part"), new byte[] {1}));
+
+        OrphanCleanupReport preview = service(storage, true).run();
+        assertThat(preview.wouldDelete()).isEqualTo(3);
+        assertThat(preview.keptActive()).isEqualTo(1);
+        assertThat(List.of(liveFile, softDeletedFile, noRowFile, staging)).allSatisfy(path -> assertThat(path).exists());
+
+        OrphanCleanupReport report = service(storage, false).run();
+
+        assertThat(liveFile).as("살아 있는 첨부의 파일").exists();
+        assertThat(softDeletedFile).as("소프트 삭제된 행만 있는 키 — 고아").doesNotExist();
+        assertThat(noRowFile).as("행이 없는 키 — 고아").doesNotExist();
+        assertThat(staging).doesNotExist();
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, NOW.minus(GRACE), 4, 1, 0, 3, 0, 0, 0, 0));
+        assertThat(AttachmentApi.download(world.pmember1().browser(), rows.liveId()).expectOk().body())
+                .as("공용 저장소의 살아 있는 첨부는 그대로 내려받힌다").isEqualTo(Samples.pdf());
+        assertThat(output.getAll()).contains(rows.softDeleted()).contains(rows.missing())
+                .contains("orphan-cleanup run: dryRun=true").contains("orphan-cleanup run: dryRun=false")
+                .as("로그에 원래 파일명 없음").doesNotContain(canary);
+    }
+
+    /** JDBC 어댑터: 활성 행이 있는 키만(소프트 삭제·행 없음은 빠진다), 쿼리 하나에 500개까지, 비어 있으면 묻지 않는다. */
+    @Test
+    void theAdapterReturnsOnlyKeysWithAnActiveRow() {
+        Rows rows = rows("adapter" + UUID.randomUUID().toString().substring(0, 8));
+
+        assertThat(activeStorageKeys.activeAmong(List.of(rows.live(), rows.softDeleted(), rows.missing())))
+                .containsExactly(rows.live());
+        assertThat(activeStorageKeys.activeAmong(List.of())).isEmpty();
+        List<String> full = new ArrayList<>(List.of(rows.live()));
+        while (full.size() < ActiveStorageKeys.MAX_BATCH) {
+            full.add(StorageKeys.forAttachment(UUID.randomUUID()));
+        }
+        assertThat(activeStorageKeys.activeAmong(full)).as("500개 한 묶음").isEqualTo(Set.of(rows.live()));
+        full.add(StorageKeys.forAttachment(UUID.randomUUID()));
+        assertThatThrownBy(() -> activeStorageKeys.activeAmong(full)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** 행 500개를 넘는 고아 — 여러 묶음의 실제 쿼리로 살아 있는 키 하나만 남기고 모두 지운다. */
+    @Test
+    void manyOrphansAcrossBatchesAreCheckedAgainstTheDatabase(@TempDir Path temp) throws IOException {
+        Rows rows = rows("batch" + UUID.randomUUID().toString().substring(0, 8));
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("store"));
+        Path liveFile = place(storage, rows.live());
+        List<Path> orphans = new ArrayList<>();
+        for (int i = 0; i < 1100; i++) {
+            orphans.add(place(storage, StorageKeys.forAttachment(UUID.randomUUID())));
+        }
+        orphans.add(place(storage, rows.softDeleted()));
+
+        OrphanCleanupReport report = new OrphanFileCleanupService(storage, activeStorageKeys,
+                new OrphanCleanupSettings(false, GRACE, 5000), Clock.fixed(NOW, ZoneOffset.UTC)).run();
+
+        assertThat(report.deleted()).isEqualTo(1101);
+        assertThat(report.keptActive()).isEqualTo(1);
+        assertThat(liveFile).exists();
+        assertThat(orphans).allSatisfy(path -> assertThat(path).doesNotExist());
+    }
+
+    /** 실제 컨텍스트의 정리 서비스는 안전한 기본값으로 만들어진다 — 드라이런·24시간·500(Queen 승인). 여기서 돌리지는 않는다(공용 저장소). */
+    @Test
+    void theApplicationContextBuildsTheServiceWithTheSafeDefaults() {
+        assertThat(contextService).isNotNull();
+        assertThat(contextSettings).isEqualTo(OrphanCleanupSettings.defaults());
+        assertThat(contextSettings.dryRun()).isTrue();
+    }
+
+    // ── 픽스처 ─────────────────────────────────────────────────────────────────────
+
+    /** 살아 있는 첨부·소프트 삭제된 첨부(API 로 올리고 지운다 — 원래 파일명에 카나리), 행이 없는 키. */
+    private Rows rows(String canary) {
+        String task = TaskApi.createTask(world.manager1(), world.p1(), "고아 정리 " + canary);
+        String live = uploadToTask(world.pmember1(), task, canary + "-살아 있는 보고서.pdf", Samples.pdf());
+        String gone = uploadToTask(world.pmember1(), task, canary + "-지운 메모.txt", Samples.text("지운 것"));
+        AttachmentApi.delete(world.pmember1().browser(), gone).expectStatus(204);
+        return new Rows(live, storageKey(live), storageKey(gone), StorageKeys.forAttachment(UUID.randomUUID()));
+    }
+
+    private record Rows(String liveId, String live, String softDeleted, String missing) {
+    }
+
+    private OrphanFileCleanupService service(LocalFileStorage storage, boolean dryRun) {
+        return new OrphanFileCleanupService(storage, activeStorageKeys, new OrphanCleanupSettings(dryRun, GRACE, 500),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static Path place(LocalFileStorage storage, String key) throws IOException {
+        Path path = storage.root().resolve(key);
+        Files.createDirectories(path.getParent());
+        return touch(Files.write(path, new byte[] {1, 2, 3}));
+    }
+
+    private static Path touch(Path path) throws IOException {
+        Files.setLastModifiedTime(path, FileTime.from(OLD));
+        return path;
+    }
+
+    private String storageKey(String attachmentId) {
+        return jdbc.sql("SELECT storage_key FROM attachments WHERE id = ?").param(attachmentId).query(String.class)
+                .single();
+    }
+}
