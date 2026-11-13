@@ -1056,6 +1056,49 @@ Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 �
 - **Phase 7 적용 (P7-T04, 2026-11-07 — `checkScreen`, 실행마다)**: SCR-04 대시보드 (빈 상태 · 지연·임박 데이터 · "내 담당만") · SCR-05 내 업무 (기본 · 완료·취소 포함) · SCR-08 개요 탭의 프로젝트 대시보드 (E2E-11 6검사, ko) + E2E-02 의 내 업무 (기본 · 완료·취소 포함)·대시보드 (ko·en 3검사씩) = **12검사 — serious/critical 0, 그 밖의 위반도 0** (전체 실행·preview 모두). 실행 전체로는 112검사 serious/critical 0 이고, 기록할 moderate 는 이전과 같은 것뿐 — Mantine 대화상자의 `landmark-no-duplicate-banner`·`landmark-unique` 31검사, 열린 메뉴·드롭다운의 `region` 4검사 (Phase 8 전수 점검 대상, 새 화면에는 없음). 색만이 아닌 표시 (FR-262·NFR-084) 는 E2E 가 직접 단언한다 — 지연·임박 타일과 마감일 칸마다 라벨 + 아이콘 1개, 라벨이 없으면 아이콘 0 (§5.4 E2E-11·E2E-02 구현 메모). 키보드 (K-6 일부): "내 담당만" 은 켤 때 클릭, 끌 때 포커스 + Space (주소·체크 상태·행이 함께 바뀐다); "완료·취소 포함" 은 클릭만 확인했다.
 - **Phase 8 점검**: 17개 화면 ko/en 점검표 (NFR-064), 360px 폭에서 긴 영어 문구가 겹치거나 넘치지 않음 (NFR-065), 뷰포트 스모크·터치 대상 (§3.4, NFR-101 ~ NFR-104), 200% 확대에서 핵심 흐름, 스크린 리더 스모크 (VoiceOver, 선택). 결과를 기록한다.
 
+**Phase 8 점검 결과 (P8-T12, 2026-11-13 — worktree `jf/T-20261110-192245-a08e`, 실행 기록 §13.9)**
+
+- 테스트 (모두 `ko`·`en` 두 프로젝트, 실행마다): **S** = `e2e/p8-screens.spec.ts` (화면 상태 — 데이터는 API, 서버 오류는 화면의 주 조회를 `page.route` 로 계약 500 problem 응답 (`x-e2e-stub` 헤더 + 테스트의 선언이 있을 때만 자동 감시가 받아 준다 — API 자신의 5xx 는 그대로 실패), 로딩은 그 조회를 잡아 둔 채, 없는 ID 는 임의 UUID) · **V** = `e2e/p8-viewports.spec.ts` (1024×768·360×740 — `hasTouch`, 200% 확대) · **K** = `e2e/p8-keyboard.spec.ts` (K-1 ~ K-8, 마우스 없음) · **W** = `e2e/p8-wave7.spec.ts` (AC-326·AC-144·AC-243·AC-244).
+- 상태마다 `checkState`: axe serious/critical 0 + 원문 키 0 + **en 에서 크롬 전체의 한글 0** (배너·내비·main 제목/버튼/라벨 + 대화상자·알림·상태·본문 전체·`aria-label`/`title`/`placeholder`/`alt`·문서 제목 — 허용은 언어 이름 `한국어` 와 그 테스트의 사용자 데이터뿐). V 는 여기에 `checkLayout`: 페이지 전체 `scrollWidth ≤ clientWidth` (보드·간트·넓은 표는 안쪽 스크롤 허용) + 버튼·탭·링크·메뉴 항목이 창 밖·잘림 (말줄임 없이)·말줄임인데 전체 텍스트가 이름·툴팁에 없음·같은 층 (포털·fixed/sticky·페이지) 끼리 겹침 0 (NFR-065).
+- **"주요" 터치 대상 (NFR-104)** = 머리글 컨트롤 (메뉴·언어·알림·사용자 메뉴) + NFR-103 핵심 기능 하나마다 그것을 하는 컨트롤 (로그인·가입·링크 보내기, 새 Task, 만들기, 카드 상태 메뉴, 저장, 댓글, 업로드, 읽음, 설정의 언어). 텍스트 입력칸은 세지 않았다.
+- **200% 확대** = 1280×720 창의 200% 와 같은 CSS 픽셀 배치: viewport 640×360 + `deviceScaleFactor` 2 (실측 `innerWidth` 640·`devicePixelRatio` 2·`(min-width: 48em)` false). `deviceScaleFactor` 만으로는 확대가 아니고 CSS `zoom` 은 1280px 미디어 쿼리를 그대로 둔다. 브라우저의 확대 조작 자체 (headless 에 없음) 는 **미검증**. **VoiceOver 스모크 — 미검증** (수동, 이 카드에서 하지 않음).
+- 판정: 칸의 "통과" = ko·en 모두 통과. 결함 칸은 그 DEF 만 빼고 같은 검사가 통과. 행동 결함은 올바른 단언 + `test.fail()` + `DEF` 주석 (고쳐지면 빨강 — 그때 표시를 뗀다), axe 결함은 `checkScreen` 의 `knownDefects` 원장 (그 규칙·그 요소·그 화면 상태만, 사라지면 빨강 — `support/screens.ts` `DEFECTS`).
+
+| 화면 | 데이터 | 로딩 | 빈 상태 | 서버 오류 (500) | 권한 없음 | 없는 ID | 1024×768 | 360×740 | 200% | 키보드 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SCR-01 로그인 | 통과 S | 통과 S (제출 중 버튼 비활성) | 해당 없음 (입력 폼) | 해당 없음 (조회 없음) — 제출 거부 401·429 통과 S | 통과 S (로그인한 사용자 → `/`, 보호 화면 → 로그인 `returnTo`) | 해당 없음 — 없는 주소의 404 화면 통과 S | 통과 V | 통과 V (터치 대상 DEF-20261113-01) | 통과 V | K-1·K-7·K-8 통과 K |
+| SCR-02 가입 | 통과 S | 미검증 (제출 중 상태는 SCR-01 에서만) | 통과 S (빈 제출 필드 오류) | 해당 없음 (조회 없음) — 409 통과 S | 통과 S (로그인 사용자 → `/`) | 해당 없음 | 통과 V | 통과 V | 해당 없음 (200% 핵심 흐름 밖) | K-1 통과 K |
+| SCR-03 재설정 | 통과 S (요청·확정) | 미검증 | 통과 S (토큰 없는 링크) | 해당 없음 (조회 없음) — 거부된 토큰 400 통과 S | 해당 없음 (비로그인 화면) | 해당 없음 (토큰 거부 = 400 칸) | 요청·보냄 통과 V, 확정 화면 미검증 | 요청·보냄 통과 V, 확정 화면 미검증 | 해당 없음 | 미검증 (K 표 밖) |
+| SCR-04 대시보드 | 통과 S·V | 통과 S | 통과 S | 통과 S (재시도로 회복까지) | 통과 W (비구성원 P2·P3 의 이름·업무 0 — AC-244) | 해당 없음 | 통과 V | 통과 V | 통과 V | K-6 사용자 메뉴·언어, K-8 건너뛰기 통과 K / 라우트 h1 DEF-20261113-05 |
+| SCR-05 내 업무 | 통과 S·V | 통과 S | 통과 S | 통과 S | 통과 W (AC-244) | 해당 없음 | 통과 V | 통과 V | 미검증 (200% 흐름에 없음) | 라우트 h1 DEF-20261113-05 |
+| SCR-06 워크스페이스 | 통과 S (개인·팀 소유자) | 통과 S | 통과 S (팀 없음) | 통과 S | 통과 S (팀 구성원 — 관리 없음·안내) | 통과 S | 통과 V | 통과 V | 미검증 | 해당 없음 (K 표 밖) |
+| SCR-07 프로젝트 목록 | 통과 S | 통과 S | 통과 S | 통과 S | 미검증 (구성원 시점 목록) | 통과 S (없는 워크스페이스) | 통과 V | 통과 V | 미검증 | 해당 없음 |
+| SCR-08 프로젝트 상세 | 통과 S (개요·구성원·워크플로·설정 탭) — en 워크플로 탭 DEF-20261110-01 | 통과 S | 통과 S (빈 프로젝트) | 통과 S | 통과 S (열람자 — 설정 탭 없음) · 통과 W (P2·P3 → 접근 불가) | 통과 S | 탭 통과 V · 개요 DEF-20261113-03 | 탭 통과 V · 개요 DEF-20261113-03 | 개요 미검증 (새 Task 대화상자만) | K-2·K-6 담당자·K-7 통과 K |
+| SCR-09 리스트 | 통과 S | 통과 S | 통과 S (없음 · 필터 결과 없음 + 초기화) | 통과 S | 통과 S (열람자 — 새 Task 없음) | 통과 S | 통과 V (리스트·새 Task 대화상자) | 통과 V | 통과 V (새 Task 대화상자) | K-2 통과 K |
+| SCR-10 보드 | 통과 S | 통과 S | 통과 S | 통과 S | 통과 S (열람자 — 상태 메뉴 비활성 + 이유) | 통과 S | 통과 V (상태 메뉴로 변경) | 통과 V (상태 메뉴로 변경) | 통과 V (상태 메뉴) | K-3 통과 K |
+| SCR-11 간트 | 통과 S | 통과 S | 통과 S | 통과 S | 통과 S (열람자 — 읽기 전용 + 이유) | 통과 S | 통과 V (날짜 대화상자 — 키보드로 열기) | 통과 V (같음) · 막대 탭 → 대화상자 DEF-20261113-04 | 미검증 | K-4 통과 K |
+| SCR-12 마일스톤 | 통과 S | 통과 S | 통과 S | 통과 S | 통과 S (열람자·구성원 — 관리 없음) | 통과 S | 통과 V | 통과 V | 미검증 | 해당 없음 |
+| SCR-13 필드 설정 | 통과 S | 통과 S | 통과 S | 통과 S | 통과 S (구성원 — 읽기 전용) | 통과 S | 통과 V | 통과 V | 미검증 | 해당 없음 |
+| SCR-14 Task 상세 | 통과 S·V (편집·저장) · 보관됨 통과 S · completedAt 은 완료에만 통과 W (AC-144) | 통과 S | 통과 S (토론 없음) | 통과 S | 통과 S (열람자 — 읽기 전용) | 통과 S | 통과 V | 통과 V | 통과 V | K-5 통과 K |
+| SCR-15 댓글·첨부 | 통과 S·V (댓글·첨부 업/다운로드) · 계정 시간대 시각 통과 W (AC-326) | 미검증 (댓글 조회 대기 상태) | 통과 S | 통과 S (댓글 조회) | 통과 S (열람자 — 업로드 없음) | 해당 없음 (Task 404 = SCR-14) | 통과 V | 통과 V | 통과 V (댓글) | K-5 통과 K |
+| SCR-16 알림 | 통과 S·V (읽음 처리) | 통과 S | 통과 S | 통과 S | 해당 없음 (본인 알림만) | 해당 없음 | 통과 V | 통과 V | 미검증 | K-6 읽음 통과 K |
+| SCR-17 설정 | 통과 S·V (언어 전환·복귀) · 현재 비밀번호 틀림 400 통과 S | 미검증 | 해당 없음 | 통과 S (세션 확인 500 — 빈 화면 대신 안내) | 해당 없음 | 해당 없음 | 통과 V | 통과 V | 미검증 | K-6 언어 한국어 → 영어 통과 K / 영어 → 한국어 미검증 (아래) |
+| 공통 (앱 셸) | — | — | — | — | — | — | 내비 접힘 DEF-20261113-02 | 터치 대상 DEF-20261113-01 | — | K-7 포커스 표시 통과 K (로그인·프로젝트 개요의 Tab 정지 전부) |
+
+- **키보드 미검증**: 영어 → 한국어 언어 전환. macOS headless Chromium 은 네이티브 `<select>` 에서 ↓·Space·Alt+↓ 로 자체 팝업을 열고 값은 그대로 (실측), CDP 로 친 한글은 삽입 텍스트라 select 의 type-ahead 가 받지 못한다 — 한국어 → 영어는 "E" type-ahead 로 확인했다.
+- **K-6 언어 테스트의 계정은 두 프로젝트 모두 한국어** (전환 방향을 같게 하려고). K-4 의 날짜 입력만 §3.4 선례대로 `fill` (Chromium 날짜 칸은 칸마다 Tab, 순서가 로케일마다 다름).
+
+**Phase 8 결함 (P8-T12 — UI 는 고치지 않음, FIX 카드 후보. 형식 §14.1, 심각도는 제안)**
+
+| DEF | 화면·언어 | 기준·규칙 | 대상 | 증거 | 원인 분류 · 심각도 (제안) | 상태 |
+|---|---|---|---|---|---|---|
+| DEF-20261110-01 | SCR-08 워크플로 탭, en | axe `label-content-name-mismatch` (serious, WCAG 2.5.3) | `button[aria-label="Make 'In Progress' default"]` — 보이는 글자 "Make default" 가 접근 이름에 없음 (`src/i18n/en/workflow.json` `statuses.makeDefaultFor`; ko 는 포함) | S `SCR-08 workflow tab (en)` · V 같은 탭 1024·360 — 원장 `DEFECTS.workflowMakeDefaultEn` | 코드 · 경미 | 열림 |
+| DEF-20261113-01 | 360×740 전 화면, ko·en | NFR-104 주요 터치 대상 ≥ 44×44 | 16 중 16 미달: 로그인·가입·링크 보내기 262×36, 로그인 언어 92×30, 머리글 메뉴 28×28·언어 92×30·알림 34×34·사용자 메뉴 34×34, 새 Task 78~100×36, 만들기 74~83×36, 카드 상태 메뉴 91~137×26, 저장 62~70×36, 댓글 90~135×36, 업로드 110~135×36, 읽음 82~92×22, 설정 언어 286×36 (Mantine 기본 크기 — 터치용 확대 없음) | V `NFR-104 …` (`test.fail`, 측정표 첨부·주석) | 코드 · 보통 | 열림 |
+| DEF-20261113-02 | 1024×768, ko·en | NFR-102 "사이드 내비게이션은 접힘" | 셸이 Mantine `sm` (768px) 아래에서만 접는다 (`src/app/layouts/AppLayout.tsx`) — 1024px 에서 메뉴 버튼 없음, 내비 260px 열림 | V `NFR-102 …` (`test.fail`) | 코드 · 경미 (기능은 모두 된다) | 열림 |
+| DEF-20261113-03 | SCR-08 개요, 1024×768·360×740, ko·en | axe `scrollable-region-focusable` (serious, WCAG 2.1.1) | `.m_6d731127.mantine-Stack-root:nth-child(6) > .m_a100c15.mantine-TableScrollContainer-scrollContainer.m_d57069b5 > .m_c0783ff9.mantine-ScrollArea-viewport[data-offset-scrollbars="x"]` — "담당자별" 표 (`src/features/dashboard/ProjectTaskStats.tsx` `Table.ScrollContainer minWidth={760}`) 가 가로로 스크롤되는데 안에 포커스할 것이 없어 키보드로 스크롤할 수 없다 (1280px 에서는 들어맞아 통과) | V `SCR-08 overview 1024×768`·`360×740` — 원장 `DEFECTS.assigneeTableScrollNarrow` | 코드 · 보통 | 열림 |
+| DEF-20261113-04 | SCR-11 간트, 360×740 (터치), ko·en | NFR-103 "간트 일정 변경은 날짜 대화상자로" | 막대를 탭하면 대화상자가 열리지 않는다 — 탭 동안 대화상자가 한 번 생겼다 사라진다 (MutationObserver 계수 1). 탭 뒤 합성 click 이 새 모달의 오버레이에 닿아 닫는 것과 맞는 증상 (원인은 확인하지 않음 — `GanttRow.tsx` 는 `pointerup` 에서 연다) | V `NFR-103 a tap …` (`test.fail`, 주석 "dialogs during the tap: 1") | 코드 · 보통 (Task 상세에서 날짜를 바꿀 수 있다) | 열림 |
+| DEF-20261113-05 | 화면 전환 (SCR-04 → SCR-05 실측), ko·en | NFR-083 / K-8 "라우트가 바뀌면 포커스가 h1 로" | 링크를 따라가도 포커스가 그 링크에 남는다 — 라우트 변경 시 포커스를 옮기는 코드가 없고 h1 에 `tabIndex` 가 없다 | K `K-8 a route change …` (`test.fail`) | 코드 · 보통 | 열림 |
+
 ## 12. 성능 점검 (대표 데이터 규모 — NFR-121 ~ NFR-124)
 
 > 기준은 요구사항 NFR-121 ~ NFR-124 와 가정 A-34 를 따른다. **로컬 개발 장비 (Docker MariaDB) 기준이며 운영 용량 계획이 아니다.**
@@ -1499,13 +1542,21 @@ cd apps/api && ./gradlew perfTest                                      # 검증�
 
 ```bash
 # 이전 Phase 의 명령 전부 +
-cd apps/web && npm run e2e                                             # [검증·P8-T13 2026-11-10] ko 23 + en 24 = 47 passed (아래)
+cd apps/web && npm run e2e                                             # [검증·P8-T12 2026-11-13] ko 54 + en 55 = 109 기대대로 (통과 101 + DEF 기대 실패 8 — 아래) · 이전 P8-T13 47 passed
 cd apps/web && E2E_CROSS_BROWSER=1 npm run e2e -- --project=firefox-smoke --project=webkit-smoke   # [미검증·P8-T13] NFR-142 — 프로젝트 정의됨 (opt-in), 브라우저 내려받기 승인 없음
 cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e          # [미검증·P8] compose 풀스택 (기동 명령은 devops 정의)
 cd apps/api && ./gradlew perfTest                                      # [미검증·P8] NFR-122·123 재측정 기록
 ```
 
 - **실행 기록 (P8-T13, 2026-11-10, worktree `jf/T-20261110-085758-68c0`, base `babd737`)**: `cd apps/web && CI=1 npm run e2e` — 47 tests (ko 23 + en 24, 워커 5), **47 passed**, retries 0 · flaky 0, 벽시계 131 s (Playwright 2.2m — 팩토리 게이트 명령 제한 900 s), 시작 load 4.7. teardown: `72 accounts in taskflow_e2e, 0 in taskflow` · 첨부 8행·8파일 (실행 저장소, API 종료 때 삭제) · 마감 알림 0. 그 전 실행 2회 (같은 날): ① 46/47 — E2E-09 [en] axe `label-content-name-mismatch` [serious] 4화면 = **화면 결함** (마일스톤 목록 버튼의 보이는 글자 "Linked tasks"·"Mark completed" 가 en 접근 이름에 없음, ko 는 포함) → Queen 범위 확장으로 `src/i18n/en/milestone.json` 의 `list.showTasksFor` "Linked tasks of '{{name}}'"·`list.completeFor` "Mark completed: '{{name}}'" 두 값만 고침 (키·ko·컴포넌트·axe 단언 불변, 같은 파일의 다른 `*For` 는 이미 보이는 글자 포함) · ② 46/47 — 시작 load **77** (다른 작업자 Gradle) 에서 E2E-02 [ko] 의 링크 클릭 뒤 `toHaveURL` 5 s 초과 1건 (이 카드가 바꾸지 않은 spec — load 4.7 의 ③ 과 그 전 load 2.9 실행에서는 통과; 고부하 시간 초과로 기록, 재시도 설정 없음 그대로). E2E-04 (D-101 axe 불안정): `checkScreen` 이 렌더된 Mantine Transition 요소의 불투명·연속 3 프레임 정지를 기다리도록 고친 뒤 `--repeat-each=3 --workers=1` ko 3 + en 3 연속 통과.
+- **실행 기록 (P8-T12, 2026-11-13 19:26 ~ 19:31 KST, worktree `jf/T-20261110-192245-a08e`, HEAD `415bcbc` — 테스트 코드는 이 기록의 커밋과 같음)**: `cd apps/web && CI=1 npx playwright test --reporter=list,json` (= `CI=1 npm run e2e` 에 JSON 보고서만 더함, C-6 대기 래퍼 `t12-e2e.sh full-1`) — **109 tests (ko 54 + en 55, 워커 5) 모두 기대대로**: 통과 101 + 기대 실패 8 (`test.fail()` DEF 4건 × ko·en — DEF-20261113-01·02·04·05, §11), **unexpected 0 · flaky 0 · retries 0**, 벽시계 312 s (Playwright 5.2m — 게이트 제한 900 s 안). teardown: `164 accounts in taskflow_e2e, 0 in taskflow` · 첨부 14행·14파일 (실행 저장소, API 종료 때 삭제) · 마감 알림 0 · 격리 확인 (`9 Flyway migrations applied`). 새 spec 62 = `p8-screens` 20 · `p8-viewports` 16 · `p8-keyboard` 20 · `p8-wave7` 6 (이전 47 그대로 통과). 프런트: `npm run lint` 0 · `npm run typecheck` 0 · `npm run test` 71 파일 **876 통과**. 개발 중 대상 실행 (래퍼 로그 `JF/runtime/reports/T-20261110-192245-a08e/e2e-logs/`): viewports-1·2·vpkb-3·kbw7-4 의 실패는 모두 테스트 자체 (메뉴가 열린 채 스크롤 → Mantine `hideDetached` 로 숨음, 다른 층끼리 겹침 판정, 읽음 204, 콤보박스 선택 색인, `—` 두 곳 등 — 고친 뒤 kbw7-5 26/26) 와 위 DEF 로 분류했다.
+- **E2E-02 의 고부하 `toHaveURL` 시간 초과 (P8-T13 ②, 7차 리뷰 R6 — P8-T12 F6 f) — 경쟁이 아님, 고치지 않음**: 라우터가 `lazy` 라우트의 data router 라서 링크를 따라가면 **그 화면 모듈이 도착한 뒤에** 주소가 바뀐다 (`src/app/router/routes.tsx`). 임시 탐침 (커밋 안 함, `probe-e2e02` 로그): `ProjectListPage.tsx` 모듈을 6 s 잡으면 5 s 뒤에도 주소 `/`, 6,095 ms 에 바뀜 — 잡지 않으면 86 ms. 즉 E2E-02 의 `toHaveURL` (5 s) 에는 개발 서버 (Vite) 가 그 모듈을 처음 변환하는 시간이 들어가고, load 77 에서 그것이 5 s 를 넘었다. spec 의 대기 순서는 맞다 — 시간 제한을 늘리면 부하만 가린다. 제안: 게이트의 E2E 는 조용한 장비에서, 또는 빌드 산출물 (`npm run e2e:preview`) 로.
+- **가드 기록 (P8-T12, §14.2 형식 — 작업 트리에서 커밋 없이 부수고 되돌림, 래퍼 로그 `guard-a`·`guard-b`)**:
+
+| 일시 | 가드 (파일:줄 — 무엇을 막는가) | 부순 방법 | 실패한 테스트 (수·이름) | 실패 지점이 기대와 일치? | 원복 확인 |
+|---|---|---|---|---|---|
+| 2026-11-13 19:38 | `e2e/support/screens.ts:87` `checkState` — en 크롬의 한글 검사 (NFR-064, I-8) | 검사 언어를 바꿈 (`lang === 'en'` → `'ko'` — 한국어 화면에 영어 크롬 검사) | `p8-screens` [ko] `SCR-04~07` 1 실패 — soft 20건 `Hangul in the chrome of "SCR-04 dashboard empty (ko)"` … (받은 값 "현재 워크스페이스"·"대시보드"·"내 업무" …) | 예 — 그 단언에서만 (다른 오류 0) | sha1 `a6f64fc6590a611dcc0c9ad7c64231755c5e49b2` 전·후 같음, `git diff` 빔 |
+| 2026-11-13 19:39 | `e2e/support/screens.ts:218` `expectNoPageScroll` — 페이지 가로 스크롤 없음 (NFR-103) | 한계 하나 줄임 (`≤ clientWidth` → `≤ clientWidth − 1`) | `p8-viewports` [en] `phone 360×740: every other screen` 1 실패 — soft 11건 `page width of "SCR-06 workspaces 360×740 (en)" (window 360 px)` · `Expected: <= 359 Received: 360` | 예 — 그 단언에서만 (다른 오류 0) | 같음 (같은 파일, 위 sha1) |
 - **Firefox·WebKit (NFR-142) — 미검증**: `firefox-smoke`·`webkit-smoke` (E2E-00 2개씩, ko-KR·Asia/Seoul) 는 `E2E_CROSS_BROWSER=1` 일 때만 생긴다 — 기본 `npm run e2e`·게이트의 `CI=1 npm run e2e` 는 띄우지 않는다 (`--list`: 없음 → ko 23·en 24, opt-in → + 2·2). 실행하려면 먼저 `cd apps/web && npx playwright install firefox webkit` (내려받기 — 사용자 승인 필요, 아직 없음).
 - TS-01 ~ TS-15 전부 (TS-15 완결), §6 매트릭스·§6.10 상한 전부. 남은 `❓Q-nn` (§16.1) 은 답이 나와 해당 행이 고정돼 있어야 한다.
 - 오류 코드 커버리지 (P-21): 계약 `ErrorCode` 54종 중 관측되지 않은 코드 0 (부록 A 대조).
@@ -1535,7 +1586,7 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 9 | 오류 코드 커버리지 (P-21) — 54종 중 미관측 0 | `apps/api/build/reports/contract/observed-error-codes.txt` (`support.contract.ObservedErrorCodes`): **54 중 53 관측, 미관측 `METHOD_NOT_ALLOWED`**. 이 코드는 실제 앱의 405 를 `WorkspaceIntegrationTest#deletingAWorkspaceIsNotAnOperation`·`TaskAccessIntegrationTest#tasksCannotBeDeleted` 가 상태·`Allow`·`code` 까지 단언하고 통과했다 — 두 테스트는 `Client.performOutsideContract` (계약에 그 메서드가 없음) 를 써서 `ContractValidator.assertConforms` → `ObservedErrorCodes.record` 를 거치지 않는다. 보고서 완결성: `test` 태스크는 JVM 1개 (`build.gradle` 에 `maxParallelForks`·`forkEvery` 없음 — Gradle 기본 1·0, `gradle.properties`·`junit-platform.properties` 없음) 라 종료 훅 보고서를 덮어쓰는 다른 테스트 JVM 이 없다 (부록 A 기록) | 보고서 기준 미충족 (1) · 테스트는 있음 | T23-G08 · T23-G09 |
 | 10 | E2E-13 신규 + E2E-00 ~ E2E-12 ko·en 모두 전체 재실행 | ② — E2E-13 파일 없음, `en` 은 `grep: /@en\b/` 그대로 (7). ③ 30 passed | 미완 → **2026-11-10 갱신 (P8-T13)**: E2E-13 있음, `en` grep 해제 — 47/47 통과 (§13.9 실행 기록) | T23-G01 · T23-G02 |
 | 11 | Firefox·WebKit 스모크 (NFR-142) | ② 의 프로젝트는 `ko`·`en` 둘 — `firefox-smoke`·`webkit-smoke` 없음 | 미완 → **2026-11-10 갱신 (P8-T13)**: 프로젝트 정의됨 (`E2E_CROSS_BROWSER=1` opt-in), 브라우저 내려받기 승인 없음 → 미검증 | T23-G03 |
-| 12 | 키보드 K-1 ~ K-8 · 접근성 전 화면 critical·serious 0 · 뷰포트 1024×768·360×740 + 가로 스크롤 + 44px · 17개 화면 ko/en 점검표 · 긴 영어 문구 360px | 이 카드 범위 밖. axe 기록은 Phase 별 새 화면 (§11) 뿐 — 전 화면 기록 없음 | 미완 | T23-G04 |
+| 12 | 키보드 K-1 ~ K-8 · 접근성 전 화면 critical·serious 0 · 뷰포트 1024×768·360×740 + 가로 스크롤 + 44px · 17개 화면 ko/en 점검표 · 긴 영어 문구 360px | 이 카드 범위 밖. axe 기록은 Phase 별 새 화면 (§11) 뿐 — 전 화면 기록 없음 | 미완 → **2026-11-13 갱신 (P8-T12)**: 테스트·기록 있음 (§11 "Phase 8 점검 결과" 점검표, §13.9 실행 109 기대대로) — 결함 6건 열림 (DEF-20261110-01, DEF-20261113-01 ~ 05: 터치 대상·태블릿 내비·좁은 폭 담당자별 표·간트 탭·라우트 h1 포커스), 미검증 = 200% 의 일부 화면·VoiceOver·영어 → 한국어 키보드 전환 | T23-G04 → FIX 카드 (Queen) |
 | 13 | CI 워크플로 명령 로컬 실행 · 의존성 취약점 검사 (NFR-018) | 이 카드는 실행하지 않음. `ci.yml` 에 Java 의존성 점검 없음 (P8-T16 목표) | 미완 | T23-G06 |
 | 14 | 추적성 (P-12) — 모든 TS·E2E ID 와 그 AC 에 태그된 테스트 ≥ 1, 최신 결과 | §16.3 기록: TS 15 중 TS 태그 있음 11 (없음 TS-02·03·06·15), E2E 14 (00 ~ 13) 중 13 (없음 E2E-13), §5.1·§5.3 의 AC 중 태그 없음 12 (TS-15 의 4 포함), 정의되지 않은 ID 를 가리키는 태그 0. 최신 결과: JUnit = ① (태그된 케이스 전부 통과), E2E = ③ | 미완 → **2026-11-10 갱신 (D-103 — Queen 재집계, main `b87b1a2`)**: TS 태그 있음 14/15 (없음 TS-15), E2E 14/14 spec 있음, §5.1·§5.3 의 AC 중 태그 없음 0, 정의되지 않은 ID 태그 0, 태그된 케이스 전부 통과 — 남은 것 `@TS-15` → P8-T12 (§16.3 2026-11-10 기록) | T23-G01 · T23-G10 · T23-G11 |
 | 15 | 불안정 테스트 0 (격리 목록 비어 있음) | 테스트 소스에 `@Disabled`·`@RepeatedTest`·재실행 확장 0, `test.skip`·`test.fixme`·`.only` 0, `playwright.config.ts` `retries: 0`·`failOnFlakyTests: isCI` (렌더 설정도 `retries: 0`), ① 건너뜀 0 (가정 4곳 — posix 2·계약 파일 존재 2 — 모두 건너뛰지 않음), `current-status.md` "실패한 테스트" = 현재 없음 | 충족 (이 기준선에서) · **2026-11-09 갱신: 불안정 1건 관찰** — P8-T15 풀스택 E2E 1회차에서 E2E-04 `checkScreen` 의 axe `color-contrast` 가 페이드 인 중인 대화상자 색을 잼(2회차·Queen main 실행 통과, D-101) → **2026-11-10 갱신 (P8-T13)**: `checkScreen` 대기 수정 (불투명 + 연속 3 프레임), E2E-04 ko·en 3 연속 통과, 전체 실행 flaky 0 (고부하 load 77 실행의 E2E-02 ko 시간 초과 1건은 §13.9 기록) | P8-T12/T13 (`WEB/e2e/support` 의 `checkScreen` 대기) — 수정됨 |
@@ -1800,6 +1851,13 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 - 입력: `./gradlew clean build` 의 XML (2026-11-10 12:47 ~ 12:50 KST, 241 묶음 · 2,252 통과 · 실패 0) · `npx playwright test --list --reporter=json` (47 tests — ko 23 + en 24, 모두 태그 있음) · 최신 E2E = Queen main `b87b1a2` `CI=1 npm run e2e` 47 passed.
 - 결과: TS 15 중 TS 태그 있음 **14** — TS-02 (2 클래스 · 3) · TS-03 (2 · 3) · TS-06 (1 · 2) 새로, **TS-15 만 TS 태그 없음** (그 AC-321·324·327·328 은 E2E-13 `en` 1 에 태그 — `@TS-15` 를 더하면 끝 → P8-T12). E2E 14 중 spec 있음 **14** (E2E-13 = `e2e-13-english-main-flow.spec.ts` · en 1). §5.1·§5.3 의 AC 중 태그 없음 **0** (2026-11-08 의 굵은 글씨 12 — AC-144·243·232·049·051·244·245·346 은 P8-FIX-B4 의 JUnit, AC-321·324·327·328 은 E2E-13). 태그된 JUnit 케이스 전부 통과. 정의되지 않은·폐기된 ID 를 가리키는 태그 0. 서로 다른 AC 태그 147 → **159**, 태그 없는 유효 AC 59 → 47 (모두 §5.1·§5.3 밖).
 - 정직성 메모: 태그는 "그 기준을 단언한다" 는 뜻이다 — P8-FIX-B4 리뷰 cycle 1 R1 (AC-346 태그 17곳 중 어느 것도 `TaskService.archive` 의 version 검사를 지키지 않았다) 처럼 태그만으로는 모른다. 기준마다 운영 코드 한 줄을 빼 보는 가드가 기준이다 (D-103 가드 기록).
+
+**2026-11-13 태그 기록 (P8-T12, worktree `jf/T-20261110-192245-a08e`)** — 위 기록에 더한 것만. 셈은 `npx playwright test --list --grep "<태그>\b"` (109 tests in 20 files), 결과는 §13.9 P8-T12 전체 실행 (109 기대대로).
+- **TS-15**: `@TS-15` 를 E2E-13 (`e2e-13-english-main-flow.spec.ts`, en 1) 에 달았다 (P8-T12 덩어리 1) → **TS 태그 있음 15/15**. E2E-13 은 이번 실행에서 통과.
+- **E2E (Playwright `tag`, ko·en 각 1 = 2)**: `p8-wave7.spec.ts` — `@TS-07 @AC-144 @AC-243` (상태 변경으로 완료 3·취소 2·진행 2·시작 전 3: completedAt 은 완료만 — API·Task 화면, 개요 38%·`aria-valuenow` 38·수 따로, 모두 취소 → "—"), `@TS-14 @AC-244` (같은 워크스페이스 비구성원 P2·다른 워크스페이스 P3: 대시보드·내 업무 화면과 `overdue`·`my-tasks` 응답에 0, 프로젝트 대시보드 404 `RESOURCE_NOT_FOUND`, 화면 "접근 불가"), `@AC-326` (계정 시간대 `Asia/Kolkata` ≠ 브라우저 시간대 — 댓글 시각은 계정 시간대, 브라우저 시간대로 읽은 이름의 글 0; 7차 리뷰 R5). 모두 통과.
+- **프런트 단위 (Vitest)**: `tests/pages/projects/ProjectDetailPage.test.tsx` 두 테스트의 제목에 `AC-243` — "…done and cancelled apart (AC-144, AC-243)" (38%·`aria-valuenow` 38), "shows "—" when there is nothing to measure progress with (A-08, AC-243)". Vitest 의 `tags` 는 설정 (`strictTags`) 이 필요해 이 저장소의 프런트 단위 테스트가 이미 쓰는 방식 (제목 끝 괄호의 ID — 예: `(AC-144)`·`(AC-307)`·`(AC-062)`) 을 따랐다. 단언은 바꾸지 않았다 (35 통과).
+- 그 밖의 새 태그는 추적 ID 가 아니라 화면·요구사항 표시다: `@SCR-nn`, `@NFR-064` 20 · `@NFR-065` 10 · `@NFR-082` 14 · `@NFR-083` 12 · `@NFR-102` 6 · `@NFR-103` 6 · `@NFR-104` 2.
+- 결과: AC-144 (JUnit + E2E 2) · AC-243 (JUnit + E2E 2 + 단위 제목 2) · AC-244 (JUnit + E2E 2) 모두 E2E 로도 단언, 7차 리뷰 R4 (AC-144·AC-244 E2E 태그 없음) 해소. 정의되지 않은 ID 를 가리키는 새 태그 0 (`TS-07`·`TS-14`·`TS-15`·`AC-144`·`AC-243`·`AC-244`·`AC-326` 모두 §5.1·`acceptance-criteria.md` 에 있음).
 
 ### 16.4 NFR → 테스트 위치 (`requirements-v1.md` 기준)
 
