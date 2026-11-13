@@ -154,23 +154,35 @@ jobs:
       #   공식 이미지(저장소 .goreleaser.yml 의 dockers_v2 · docs/usage.md)를 멀티 아키텍처 인덱스 다이제스트로 고정한다
       #   (잡 env OSV_SCANNER_IMAGE — 태그는 읽기용, 실제 고정은 다이제스트). 2026-11-10 확인: 이미지 안 /osv-scanner 의 sha256 이
       #   릴리스 osv-scanner_SHA256SUMS 와 같다 — linux_amd64 fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8,
-      #   linux_arm64 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81. 올릴 때는 새 다이제스트를 같은 방법으로 확인한다.
+      #   linux_arm64 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81. 올릴 때는 새 다이제스트를 같은 방법으로 확인하고,
+      #   아래 단계가 기대는 출력(exit 0·1·127·128, JSON results[].packages[].vulnerabilities[]·groups)이 그대로인지 가드 픽스처
+      #   (런타임 high·테스트 전용 high·예외 기한 전/후·빈 런타임·하위 프로젝트·buildSrc/includeBuild·productionRuntimeClasspath 에만
+      #   있는 버전·빈/이상 출력·예외 형식)를 다시 돌려 확인한다.
       # 보내는 것: Maven 좌표(group:artifact + 버전)만 OSV 공개 API(api.osv.dev)로. 소스·비밀은 보내지 않는다.
       # 입력: build.gradle 을 바꾸지 않는다. init 스크립트가 이번 실행에만 Gradle 의존성 잠금을 켜서 해석된 좌표를
       #   $RUNNER_TEMP/java-deps 에 gradle.lockfile 형식으로 쓴다(저장소에는 잠금 파일이 없고 만들지도 않는다).
       #   전체 = 프로젝트의 모든 구성(compile·runtime·test·annotationProcessor·mockitoAgent) + 빌드 스크립트 플러그인 + settings 플러그인.
-      #   런타임 = runtimeClasspath 의 좌표(bootJar 가 담는 productionRuntimeClasspath 를 포함한다).
-      #   보지 않는 것: Gradle 배포판·JDK 자체, 도달 가능성, OSV 에 없는 권고.
+      #   런타임 = runtimeClasspath 또는 productionRuntimeClasspath 에 든 좌표. Boot 4.1 의 bootJar 는 runtimeClasspath 에서 개발 전용
+      #   (developmentOnly·testAndDevelopmentOnly 중 productionRuntimeClasspath 에 없는 것)을 뺀 파일을 담고, productionRuntimeClasspath
+      #   는 runtimeClasspath 와 같은 버전으로 해석된다(shouldResolveConsistentlyWith). 그래도 두 구성이 갈리는 설정(한쪽만 강제 버전·
+      #   직접 선언)이나 플러그인 동작 변경에 대비해 양쪽을 모두 런타임으로 본다 — 개발 전용 좌표도 막힐 수 있다(안전한 쪽).
+      #   하위 프로젝트·중첩 빌드(buildSrc·includeBuild)가 생기면 init 스크립트가 멈춘다(잠금 파일이 섞이지 않게) — 그때 넓힌다.
+      #   보지 않는 것: Gradle 배포판·JDK 자체, 도달 가능성, OSV 에 없는 권고, 그리고 Spring Boot Gradle 플러그인이 boot jar 에
+      #   직접 넣는 것 — 로더 클래스(출처 spring-boot-loader-tools 는 빌드 스크립트 잠금에만 있어 1) 의 경고 수준으로만 본다)와
+      #   BOOT-INF/lib/spring-boot-jarmode-tools(어느 잠금 파일에도 없다). 둘 다 Boot 플러그인 버전을 따른다.
       # 실패 정책 (web 잡 npm audit 과 같은 원칙):
       #   차단 등급 = CRITICAL·HIGH·UNKNOWN. 등급은 GHSA 등급과 CVSS 최대 점수(≥9 CRITICAL, ≥7 HIGH) 중 높은 쪽이고,
-      #   둘 다 없으면 UNKNOWN 이다(예: 악성 패키지 기록 — 판단할 수 없으면 막는다).
+      #   둘 다 없으면 UNKNOWN 이다(예: 악성 패키지 기록 — 판단할 수 없으면 막는다). osv-scanner 가 묶음(groups)에 넣지 않은
+      #   취약점도 CVSS 를 알 수 없으므로 UNKNOWN 이다.
       #   1) 전체에 차단 등급 → 경고만 남긴다(차단하지 않음). 테스트·빌드 도구는 수정판이 없는 경우가 많아 무관한 변경을 막지 않게 한다.
-      #      도구·네트워크 오류도 경고로 남긴다.
+      #      도구·네트워크 오류와 읽을 수 없는 출력도 경고로 남긴다.
       #   2) 런타임 의존성(운영 jar 에 들어가는 코드)에 차단 등급 → 잡 실패(차단). osv-scanner exit ≥ 2(127 도구·네트워크 오류,
-      #      128 검사할 패키지 없음)도 실패 — 점검하지 못한 것을 통과로 치지 않는다.
+      #      128 검사할 패키지 없음)도 실패 — 점검하지 못한 것을 통과로 치지 않는다. 통과는 점검을 끝냈다는 증거가 있을 때만 준다:
+      #      검사한 런타임 좌표 ≥ 1, 출력이 위 JSON 모양, 분류 결과가 숫자, exit 1 이면 분류된 취약점 ≥ 1 — 하나라도 어긋나면 실패.
       #   3) 2) 로 막혔는데 수정판이 없으면: Queen 이 decision-log 에 예외(ID·사유·기한)를 기록한 뒤, 아래 osv-scanner.toml 에
       #      [[IgnoredVulns]] 로 id = "GHSA-…", effectiveUntil = <기한 날짜>, reason = "D-… <사유>" 를 넣는다. ID 단위로만 거르고
-      #      기한이 지나면 다시 막힌다. 단계를 끄거나 경고로 내리지 않는다(걸러진 ID 는 osv-scanner 가 로그에 남긴다).
+      #      기한이 지나면 다시 막힌다. 목록 단계가 이 형식을 검사한다 — 기한이나 D- 근거가 빠졌거나 [[IgnoredVulns]] 가 아닌 내용
+      #      (패키지 단위 무시 등)이 있으면 실패. 단계를 끄거나 경고로 내리지 않는다(걸러진 ID 는 osv-scanner 가 로그에 남긴다).
       # 앞 단계가 실패해도 점검 결과는 보이도록 !cancelled() 로 돌린다(의존성 해석만 하므로 테스트 결과와 무관하다).
       - name: Java 의존성 목록 (Gradle 잠금 — 저장소 밖에 생성)
         if: ${{ !cancelled() }}
@@ -183,6 +195,10 @@ jobs:
           def depsDir = System.getenv('JAVA_DEPS_DIR')
           if (!depsDir) {
               throw new GradleException('JAVA_DEPS_DIR is not set')
+          }
+          // 명령줄 init 스크립트는 중첩 빌드(buildSrc·includeBuild)에도 돌아 같은 잠금 파일 경로를 덮어쓴다 — 그 경우는 멈춘다.
+          if (gradle.parent != null) {
+              throw new GradleException('apps/api now has a nested build (buildSrc or includeBuild) - extend the dependency-check init script in ci.yml')
           }
           beforeSettings { settings ->
               settings.buildscript.configurations.classpath { resolutionStrategy.activateDependencyLocking() }
@@ -206,7 +222,8 @@ jobs:
           cat > "$deps/osv-scanner.toml" <<'TOML'
           # 예외 없음
           TOML
-          # osv-scanner JSON → 취약점(별칭 묶음)마다 한 행 + 등급별 건수(mode=report), 차단 등급 건수(mode=count).
+          # osv-scanner JSON → 취약점(별칭 묶음)마다 한 행 + 등급별 건수(mode=report), 차단 등급 건수(mode=count),
+          # 전체 행 수(mode=rows), 예상한 모양인지(mode=shape — 아니면 판정하지 않는다).
           cat > "$deps/policy.jq" <<'JQ'
           def level($gh; $cvss):
             if   ($gh | index("CRITICAL")) or $cvss >= 9 then "CRITICAL"
@@ -216,20 +233,37 @@ jobs:
             else "UNKNOWN" end;
           def blocking: .level == "CRITICAL" or .level == "HIGH" or .level == "UNKNOWN";
           def order: {"CRITICAL": 0, "HIGH": 1, "UNKNOWN": 2, "MODERATE": 3, "LOW": 4}[.level];
+          def fixed($p; $v): [ $v[] | .affected[]? | select(.package.name? == $p.package.name)
+                               | .ranges[]?.events[]? | .fixed? // empty ] | unique | join(",");
+          # 예상한 모양: results 배열 → 결과마다 packages 배열 → 패키지마다 vulnerabilities 1건 이상.
+          def shape: (.results | type == "array")
+            and all(.results[]; (.packages | type == "array")
+              and all(.packages[]; (.vulnerabilities | type == "array") and (.vulnerabilities | length) > 0));
           [ .results[]?.packages[]? as $p
-            | $p.groups[]? as $g
-            | [ $p.vulnerabilities[]? | select(.id as $id | $g.ids | index($id)) ] as $v
-            | [ $v[] | .database_specific.severity? | select(type == "string") | ascii_upcase ] as $gh
-            | (($g.max_severity // "" | tonumber?) // null) as $cvss
-            | { level: level($gh; $cvss),
-                pkg: "\($p.package.name)@\($p.package.version)",
-                ids: ([ $g.ids[]?, $g.aliases[]? ] | unique | join(",")),
-                cvss: ($cvss // "-"),
-                fixed: ([ $v[] | .affected[]? | select(.package.name? == $p.package.name)
-                          | .ranges[]?.events[]? | .fixed? // empty ] | unique | join(",")) }
+            | [ $p.groups[]?.ids[]? ] as $grouped
+            | ( ( $p.groups[]? as $g
+                  | [ $p.vulnerabilities[]? | select(.id as $id | $g.ids | index($id)) ] as $v
+                  | [ $v[] | .database_specific.severity? | select(type == "string") | ascii_upcase ] as $gh
+                  | (($g.max_severity // "" | tonumber?) // null) as $cvss
+                  | { level: level($gh; $cvss),
+                      pkg: "\($p.package.name)@\($p.package.version)",
+                      ids: ([ $g.ids[]?, $g.aliases[]? ] | unique | join(",")),
+                      cvss: ($cvss // "-"),
+                      fixed: fixed($p; $v) } ),
+                # 어느 묶음(groups)에도 없는 취약점 — CVSS 최대 점수를 알 수 없으므로 UNKNOWN(차단). 조용히 빠지지 않게 한다.
+                ( $p.vulnerabilities[]? | select(.id as $id | $grouped | index($id) | not)
+                  | { level: "UNKNOWN",
+                      pkg: "\($p.package.name)@\($p.package.version)",
+                      ids: ([ .id, .aliases[]? ] | map(strings) | unique | join(",")),
+                      cvss: "-",
+                      fixed: fixed($p; [ . ]) } ) )
           ] as $rows
-          | if $mode == "count" then
+          | if $mode == "shape" then
+              shape
+            elif $mode == "count" then
               [ $rows[] | select(blocking) ] | length
+            elif $mode == "rows" then
+              $rows | length
             else
               ( if ($rows | length) > 0 then "등급\t패키지@버전\tID(별칭)\tCVSS\t수정판" else empty end ),
               ( $rows | sort_by(order, .pkg) | .[]
@@ -238,11 +272,36 @@ jobs:
                   | "\($l) \([ $rows[] | select(.level == $l) ] | length)" ] | join(" · ")) )
             end
           JQ
-          JAVA_DEPS_DIR="$deps" ./gradlew --init-script "$deps/lock.init.gradle" dependencies --write-locks > "$deps/dependencies.txt"
-          grep -E '^[^#].*[=,]runtimeClasspath(,|$)' "$deps/all/gradle.lockfile" > "$deps/runtime/gradle.lockfile"
+          if ! JAVA_DEPS_DIR="$deps" ./gradlew --init-script "$deps/lock.init.gradle" dependencies --write-locks > "$deps/dependencies.txt"; then
+            echo "::error title=Java 의존성 목록::Gradle 의존성 해석이 실패했습니다(위 로그 — 하위 프로젝트·중첩 빌드면 init 스크립트를 넓힙니다). 잠금 파일이 없으므로 점검도 통과하지 않습니다."
+            exit 1
+          fi
+          if ! grep -E '^[^#].*[=,](runtimeClasspath|productionRuntimeClasspath)(,|$)' "$deps/all/gradle.lockfile" > "$deps/runtime/gradle.lockfile"; then
+            echo "::error title=Java 의존성 목록::잠금 파일에 runtimeClasspath·productionRuntimeClasspath 줄이 없습니다 — 런타임 의존성 목록을 만들지 못했습니다."
+            exit 1
+          fi
           for f in all/gradle.lockfile all/buildscript-gradle.lockfile all/settings-gradle.lockfile runtime/gradle.lockfile; do
             echo "$f: $(grep -c -E '^[^#=]+:[^=]+:[^=]+=' "$deps/$f" || true) 좌표"
           done
+          # 예외 형식(실패 정책 3): [[IgnoredVulns]] 마다 id·effectiveUntil(날짜)·reason = "D-…" — 그 밖의 내용(다른 표·키)은 두지 않는다.
+          if ! awk '
+            function finish() {
+              if (n > 0 && !(has_id && has_until && has_reason)) {
+                bad = 1
+                print "예외 #" n ": id·effectiveUntil(날짜)·reason = \"D-…\" 중 빠진 것이 있습니다"
+              }
+            }
+            /^[[:space:]]*(#.*)?$/ { next }
+            /^[[:space:]]*\[\[IgnoredVulns\]\][[:space:]]*$/ { finish(); n++; has_id = 0; has_until = 0; has_reason = 0; next }
+            n > 0 && /^[[:space:]]*id[[:space:]]*=[[:space:]]*"[^"]+"[[:space:]]*$/ { has_id = 1; next }
+            n > 0 && /^[[:space:]]*effectiveUntil[[:space:]]*=[[:space:]]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ { has_until = 1; next }
+            n > 0 && /^[[:space:]]*reason[[:space:]]*=[[:space:]]*"D-[0-9]+/ { has_reason = 1; next }
+            { bad = 1; print "허용하지 않는 줄 " NR ": " $0 }
+            END { finish(); exit bad }
+          ' "$deps/osv-scanner.toml"; then
+            echo "::error title=Java 의존성 예외::osv-scanner.toml 이 실패 정책 3) 형식이 아닙니다(위 로그). 예외는 [[IgnoredVulns]] 로 ID 마다 기한(effectiveUntil)과 decision-log 근거(reason = \"D-…\")를 둡니다."
+            exit 1
+          fi
 
       - name: Java 의존성 점검 — 전체 (차단 등급 경고, 차단 안 함)
         if: ${{ !cancelled() }}
@@ -254,13 +313,17 @@ jobs:
             -L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile \
             -L gradle.lockfile:/deps/all/settings-gradle.lockfile \
             --format json > "$deps/osv-all.json" || rc=$?
-          if [ "$rc" -le 1 ] && jq -r --arg mode report -f "$deps/policy.jq" "$deps/osv-all.json" \
-            && blocking="$(jq --arg mode count -f "$deps/policy.jq" "$deps/osv-all.json")"; then
+          # 런타임 단계와 같은 결과 검사(JSON 모양·숫자·exit 1 이면 행 ≥ 1)를 통과해야 판정한다. 아니면 "끝내지 못함" 경고.
+          if [ "$rc" -le 1 ] && jq -e --arg mode shape -f "$deps/policy.jq" "$deps/osv-all.json" > /dev/null \
+            && jq -r --arg mode report -f "$deps/policy.jq" "$deps/osv-all.json" \
+            && blocking="$(jq --arg mode count -f "$deps/policy.jq" "$deps/osv-all.json")" \
+            && rows="$(jq --arg mode rows -f "$deps/policy.jq" "$deps/osv-all.json")" \
+            && [[ $blocking =~ ^[0-9]+$ && $rows =~ ^[0-9]+$ ]] && { [ "$rc" -eq 0 ] || [ "$rows" -gt 0 ]; }; then
             if [ "$blocking" -gt 0 ]; then
               echo "::warning title=Java 의존성 점검 (전체)::테스트·빌드 도구를 포함해 차단 등급(CRITICAL·HIGH·UNKNOWN) ${blocking}건이 있습니다. 차단하지 않으며 위 로그를 확인해 별도 작업으로 정리합니다."
             fi
           else
-            echo "::warning title=Java 의존성 점검 (전체)::점검을 끝내지 못했습니다(osv-scanner exit ${rc}). 차단하지 않습니다 — 런타임 점검 단계가 판정합니다."
+            echo "::warning title=Java 의존성 점검 (전체)::점검을 끝내지 못했거나 결과를 읽을 수 없습니다(osv-scanner exit ${rc}). 차단하지 않습니다 — 런타임 점검 단계가 판정합니다."
           fi
 
       - name: Java 의존성 점검 — 런타임 (차단 등급이면 실패)
@@ -272,15 +335,32 @@ jobs:
           docker run --rm -v "$deps:/deps:ro" "$OSV_SCANNER_IMAGE" scan source --config /deps/osv-scanner.toml \
             -L /deps/runtime/gradle.lockfile \
             --format json > "$deps/osv-runtime.json" || rc=$?
+          fail() {
+            echo "::error title=Java 의존성 점검 (런타임)::$1"
+            exit "${2:-1}"
+          }
           if [ "$rc" -gt 1 ]; then
-            echo "::error title=Java 의존성 점검 (런타임)::osv-scanner 가 exit ${rc} 로 끝났습니다(127 도구·네트워크 오류, 128 검사할 패키지 없음). 점검하지 못했으므로 통과시키지 않습니다."
-            exit "$rc"
+            fail "osv-scanner 가 exit ${rc} 로 끝났습니다(127 도구·네트워크 오류, 128 검사할 패키지 없음). 점검하지 못했으므로 통과시키지 않습니다." "$rc"
+          fi
+          # 통과는 점검을 끝냈다는 증거가 있을 때만 준다(실패 정책 2) — 아래 검사 중 하나라도 어긋나면 실패한다.
+          coords="$(grep -c -E '^[^#=]+:[^=]+:[^=]+=' "$deps/runtime/gradle.lockfile" || true)"
+          if ! [[ $coords =~ ^[1-9][0-9]*$ ]]; then
+            fail "검사할 런타임 좌표가 없습니다(runtime/gradle.lockfile 좌표 수 '${coords}'). 점검하지 못했으므로 통과시키지 않습니다."
+          fi
+          if ! jq -e --arg mode shape -f "$deps/policy.jq" "$deps/osv-runtime.json" > /dev/null; then
+            fail "osv-scanner 출력(exit ${rc})이 예상한 JSON(results[].packages[].vulnerabilities[])이 아닙니다 — 비었거나 형식이 바뀌었습니다. 판정할 수 없으므로 통과시키지 않습니다."
           fi
           jq -r --arg mode report -f "$deps/policy.jq" "$deps/osv-runtime.json"
           blocking="$(jq --arg mode count -f "$deps/policy.jq" "$deps/osv-runtime.json")"
+          rows="$(jq --arg mode rows -f "$deps/policy.jq" "$deps/osv-runtime.json")"
+          if ! [[ $blocking =~ ^[0-9]+$ && $rows =~ ^[0-9]+$ ]]; then
+            fail "취약점 분류 결과가 숫자가 아닙니다(차단 '${blocking}', 전체 '${rows}'). 판정할 수 없으므로 통과시키지 않습니다."
+          fi
+          if [ "$rc" -eq 1 ] && [ "$rows" -eq 0 ]; then
+            fail "osv-scanner 는 취약점이 있다고 했는데(exit 1) 분류된 취약점이 0건입니다 — 출력 형식이 바뀌었을 수 있습니다. 판정할 수 없으므로 통과시키지 않습니다."
+          fi
           if [ "$blocking" -gt 0 ]; then
-            echo "::error title=Java 의존성 점검 (런타임)::런타임 의존성에 차단 등급(CRITICAL·HIGH·UNKNOWN) ${blocking}건이 있습니다. 수정판으로 올리고, 수정판이 없으면 실패 정책 3) 의 예외 절차를 따릅니다."
-            exit 1
+            fail "런타임 의존성에 차단 등급(CRITICAL·HIGH·UNKNOWN) ${blocking}건이 있습니다. 수정판으로 올리고, 수정판이 없으면 실패 정책 3) 의 예외 절차를 따릅니다."
           fi
 
   contract:
