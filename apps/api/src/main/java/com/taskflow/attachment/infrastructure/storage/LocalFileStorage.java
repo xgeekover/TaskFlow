@@ -1,6 +1,7 @@
 package com.taskflow.attachment.infrastructure.storage;
 
 import com.taskflow.attachment.application.port.FileStorage;
+import com.taskflow.attachment.application.port.StorageInventory;
 import com.taskflow.attachment.domain.StorageKeys;
 import java.io.IOException;
 import java.io.InputStream;
@@ -9,17 +10,26 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystems;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,13 +44,27 @@ import org.slf4j.LoggerFactory;
  *       {@code .staging} 과 겹치지 않는다. 옮기지 않은 임시 파일은 닫을 때 지운다.</li>
  *   <li><b>권한</b>: POSIX 파일 시스템이면 새로 만드는 디렉터리 0700·파일 0600(비루트 서버 사용자 전용 — ADR-008 §3.2).</li>
  *   <li><b>덮어쓰지 않는다</b>: 저장 위치에 이미 파일이 있으면 실패한다(키는 첨부 ID 를 담아 겹치지 않는다 — DB UNIQUE 도 있다).</li>
+ *   <li><b>둘러보기·정리</b>({@link StorageInventory} — 고아 파일 정리, P8-T22): 실제 루트에서 링크를 따라가지 않고 키 깊이(3)까지만
+ *       본다. 알리는 것은 저장 키 형식의 일반 파일과 임시 영역의 업로드 임시 파일({@code upload-<n>.part})뿐이다. 지우기 직전에 이름 형식·
+ *       루트 안·상위 디렉터리의 실제 경로 = 그 경로(중간 링크 없음)·일반 파일(링크 아님)·기준 시각보다 오래됨을 다시 본다.</li>
  * </ul>
  * 로그에는 키만 남긴다(파일명·내용 없음 — ADR-008 §6).
  */
-public class LocalFileStorage implements FileStorage {
+public class LocalFileStorage implements FileStorage, StorageInventory {
 
     /** 저장소 안의 임시 영역 이름. */
     public static final String STAGING_DIRECTORY = ".staging";
+
+    /** 업로드 임시 파일 이름 = 접두사 + 임의 수({@link Files#createTempFile}) + 접미사. */
+    static final String STAGING_PREFIX = "upload-";
+    static final String STAGING_SUFFIX = ".part";
+
+    /** 정리가 알아보는 임시 파일 이름 — {@link Files#createTempFile} 이 만드는 모양만(접두사·영숫자·접미사). */
+    private static final Pattern STAGING_NAME = Pattern.compile(
+            Pattern.quote(STAGING_PREFIX) + "[0-9A-Za-z]{1,40}" + Pattern.quote(STAGING_SUFFIX));
+
+    /** 저장 키 {@code <aa>/<bb>/<id>} 의 깊이 — 둘러보기는 루트에서 이보다 깊이 내려가지 않는다. */
+    private static final int KEY_DEPTH = 3;
 
     private static final Logger log = LoggerFactory.getLogger(LocalFileStorage.class);
     private static final int COPY_BUFFER = 64 * 1024;
@@ -75,8 +99,8 @@ public class LocalFileStorage implements FileStorage {
             throw new IllegalArgumentException("maxBytes ≥ 0");
         }
         Path temp = POSIX
-                ? Files.createTempFile(staging, "upload-", ".part", ownerOnly("rw-------"))
-                : Files.createTempFile(staging, "upload-", ".part");
+                ? Files.createTempFile(staging, STAGING_PREFIX, STAGING_SUFFIX, ownerOnly("rw-------"))
+                : Files.createTempFile(staging, STAGING_PREFIX, STAGING_SUFFIX);
         MessageDigest digest = sha256();
         long limit = maxBytes == Long.MAX_VALUE ? Long.MAX_VALUE : maxBytes + 1;
         long total = 0;
@@ -134,6 +158,156 @@ public class LocalFileStorage implements FileStorage {
             channel.close();
             throw e;
         }
+    }
+
+    /**
+     * 실제 루트({@code toRealPath})에서 링크를 따라가지 않고 키 깊이까지 둘러본 뒤 임시 영역의 바로 아래 파일을 본다. 루트의 임시 영역
+     * 디렉터리는 저장 위치 둘러보기에서 빼고, 그 자리가 링크·일반 디렉터리가 아니면 임시 영역은 보지 않는다(건너뜀 하나).
+     */
+    @Override
+    public void scan(Visitor visitor) throws IOException {
+        Path stagingDirectory = realRoot.resolve(STAGING_DIRECTORY);
+        Files.walkFileTree(realRoot, EnumSet.noneOf(FileVisitOption.class), KEY_DEPTH, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                return directory.equals(stagingDirectory) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                // FOLLOW_LINKS 없음 → 링크는 링크 자신의 속성(일반 파일 아님). 키 깊이의 디렉터리도 여기로 온다.
+                if (file.equals(stagingDirectory)) {
+                    return FileVisitResult.CONTINUE; // 디렉터리가 아닌 임시 영역 자리 — 아래 scanStaging 이 센다
+                }
+                String key = keyOf(file);
+                if (attributes.isRegularFile() && StorageKeys.isValid(key)) {
+                    visitor.file(new Entry(Area.STORED, key, attributes.lastModifiedTime().toInstant()));
+                } else {
+                    visitor.skipped();
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException failure) {
+                visitor.skipped();
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path directory, IOException failure) {
+                if (failure != null) {
+                    visitor.skipped(); // 목록을 끝까지 읽지 못한 디렉터리
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        scanStaging(stagingDirectory, visitor);
+    }
+
+    private void scanStaging(Path stagingDirectory, Visitor visitor) throws IOException {
+        BasicFileAttributes directory;
+        try {
+            directory = Files.readAttributes(stagingDirectory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException e) {
+            return;
+        }
+        if (!directory.isDirectory()) {
+            visitor.skipped(); // 링크로 바뀐 임시 영역 — 열지 않는다
+            return;
+        }
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(stagingDirectory)) {
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                BasicFileAttributes attributes;
+                try {
+                    attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                } catch (IOException e) {
+                    visitor.skipped();
+                    continue;
+                }
+                if (attributes.isRegularFile() && STAGING_NAME.matcher(name).matches()) {
+                    visitor.file(new Entry(Area.STAGING, name, attributes.lastModifiedTime().toInstant()));
+                } else {
+                    visitor.skipped();
+                }
+            }
+        }
+    }
+
+    /**
+     * 지우기 직전 재확인(둘러보기와 지우기 사이에 바뀌었을 수 있다): 이름 형식 → 루트(실제 경로) 안의 그 자리(저장 위치는 임시 영역 밖, 임시
+     * 파일은 임시 영역 바로 아래) → 상위 디렉터리의 실제 경로가 그 경로 그대로(중간 링크가 루트 밖으로 이어지지 않는다) → 링크를 따라가지 않은
+     * 속성이 일반 파일 → 수정 시각이 {@code cutoff} 전. 링크는 지우지 않는다(링크 자신도, 그 대상도).
+     */
+    @Override
+    public Removal removeIfOlder(Entry entry, Instant cutoff) throws IOException {
+        Path path = cleanupPath(entry);
+        if (path == null) {
+            return Removal.REFUSED;
+        }
+        Path parent = path.getParent();
+        Path realParent;
+        try {
+            realParent = parent.toRealPath();
+        } catch (NoSuchFileException e) {
+            return Removal.GONE;
+        }
+        if (!realParent.equals(parent)) {
+            return Removal.REFUSED;
+        }
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException e) {
+            return Removal.GONE;
+        }
+        if (!attributes.isRegularFile()) {
+            return Removal.REFUSED;
+        }
+        if (!attributes.lastModifiedTime().toInstant().isBefore(cutoff)) {
+            return Removal.CHANGED;
+        }
+        try {
+            Files.delete(path);
+        } catch (NoSuchFileException e) {
+            return Removal.GONE;
+        }
+        return Removal.DELETED;
+    }
+
+    /** 정리할 항목의 경로(실제 루트 기준 — 정규화) — 형식이 아니거나 제자리 밖이면 null. */
+    private Path cleanupPath(Entry entry) {
+        Path stagingDirectory = realRoot.resolve(STAGING_DIRECTORY);
+        String name = entry.name();
+        Path candidate;
+        if (entry.area() == Area.STAGING) {
+            if (name == null || !STAGING_NAME.matcher(name).matches()) {
+                return null;
+            }
+            candidate = stagingDirectory.resolve(name).normalize();
+            return stagingDirectory.equals(candidate.getParent()) ? candidate : null;
+        }
+        if (!StorageKeys.isValid(name)) {
+            return null;
+        }
+        candidate = realRoot.resolve(name).normalize();
+        boolean inside = candidate.startsWith(realRoot) && !candidate.equals(realRoot)
+                && !candidate.startsWith(stagingDirectory);
+        return inside ? candidate : null;
+    }
+
+    /** 실제 루트 기준 상대 경로 — 구분자는 {@code /}(저장 키 형식). */
+    private String keyOf(Path file) {
+        Path relative = realRoot.relativize(file);
+        StringBuilder key = new StringBuilder();
+        for (Path part : relative) {
+            if (!key.isEmpty()) {
+                key.append('/');
+            }
+            key.append(part);
+        }
+        return key.toString();
     }
 
     /**

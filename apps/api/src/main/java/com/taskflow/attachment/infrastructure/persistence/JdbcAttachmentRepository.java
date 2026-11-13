@@ -1,13 +1,17 @@
 package com.taskflow.attachment.infrastructure.persistence;
 
+import com.taskflow.attachment.application.port.ActiveStorageKeys;
 import com.taskflow.attachment.application.port.AttachmentRepository;
 import com.taskflow.attachment.domain.Attachment;
 import com.taskflow.shared.infrastructure.persistence.JdbcValues;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -16,9 +20,12 @@ import org.springframework.stereotype.Repository;
  * {@code attachments} JDBC 어댑터 (스키마 명세 §2.33, V8). 목록·개수는 {@code ix_attachments__task_id_comment_id_created_at}
  * ({@code task_id} 앞부분)으로 그 Task 의 행만 읽는다 — 삭제된 행도 남지만(소프트 삭제) Task 하나의 행 수라 작다. 시각은
  * {@link JdbcValues#utc} 로 바인딩한다(D-007a).
+ *
+ * <p>고아 파일 정리의 활성 키 조회({@link ActiveStorageKeys}, P8-T22)는 {@code uq_attachments__storage_key} 로 키 묶음당 쿼리 하나다 —
+ * 저장 키만 읽고 파일명은 읽지 않는다.
  */
 @Repository
-public class JdbcAttachmentRepository implements AttachmentRepository {
+public class JdbcAttachmentRepository implements AttachmentRepository, ActiveStorageKeys {
 
     private static final String COLUMNS = "id, task_id, comment_id, uploaded_by, file_name, storage_key, content_type, "
             + "size_bytes, sha256, deleted_at, deleted_by, created_at";
@@ -129,6 +136,21 @@ public class JdbcAttachmentRepository implements AttachmentRepository {
             throw new IllegalStateException("잠근 첨부의 삭제 수가 다르다: " + updated + " / " + active.size());
         }
         return active;
+    }
+
+    @Override
+    public Set<String> activeAmong(Collection<String> storageKeys) {
+        if (storageKeys.size() > MAX_BATCH) {
+            throw new IllegalArgumentException("한 번에 묻는 저장 키는 " + MAX_BATCH + "개까지: " + storageKeys.size());
+        }
+        if (storageKeys.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.sql("SELECT storage_key FROM attachments"
+                        + " WHERE storage_key IN (:keys) AND deleted_at IS NULL")
+                .param("keys", List.copyOf(new HashSet<>(storageKeys)))
+                .query(String.class)
+                .list());
     }
 
     private static Attachment map(ResultSet rs) throws SQLException {
