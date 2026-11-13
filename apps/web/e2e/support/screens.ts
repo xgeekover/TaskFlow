@@ -143,6 +143,19 @@ export const DEFECTS = {
     rule: 'label-content-name-mismatch',
     target: `button[aria-label="Make 'In Progress' default"]`,
   },
+  /**
+   * SCR-08 overview below about 1050 px (here 1024 × 768 and 360 × 740, both languages): the "by assignee" table
+   * (`src/features/dashboard/ProjectTaskStats.tsx` — `Table.ScrollContainer minWidth={760}`) scrolls sideways but holds
+   * nothing focusable, so a keyboard cannot scroll it (WCAG 2.1.1; axe `scrollable-region-focusable`, serious). At the
+   * default 1280 px it fits and axe passes.
+   */
+  assigneeTableScrollNarrow: {
+    id: 'DEF-20261113-03',
+    rule: 'scrollable-region-focusable',
+    target:
+      '.m_6d731127.mantine-Stack-root:nth-child(6) > .m_a100c15.mantine-TableScrollContainer-scrollContainer.m_d57069b5 > ' +
+      '.m_c0783ff9.mantine-ScrollArea-viewport[data-offset-scrollbars="x"]',
+  },
 } as const satisfies Record<string, KnownDefect>;
 
 /** The trace id of the stubbed 500 — the screen shows it with the general error (requirements §7.1, FR-326). */
@@ -182,6 +195,16 @@ export const PHONE = { width: 360, height: 740 } as const;
 /** NFR-104: a primary touch target on the phone is at least 44 × 44 CSS px. */
 export const MIN_TOUCH_TARGET = 44;
 
+/**
+ * 200 % zoom of a 1280 × 720 window (testing-strategy §11 "200% 확대", WCAG 1.4.4/1.4.10). Chromium's page zoom makes a
+ * CSS pixel two device pixels: the page then lays out in a 640 × 360 CSS px window with `devicePixelRatio` 2, and its
+ * media queries see 640 px. A 640 × 360 viewport with `deviceScaleFactor: 2` gives the page those same numbers (the
+ * emulation, measured with the bundled Chromium 2026-11-13: `innerWidth` 640, `devicePixelRatio` 2, `(min-width: 48em)`
+ * false). `deviceScaleFactor` alone would only sharpen the pixels, and CSS `zoom` would keep the 1280 px media queries —
+ * neither is page zoom. Not covered: the zoom control itself (browser UI — headless has none) and per-site zoom memory.
+ */
+export const ZOOM_200 = { viewport: { width: 640, height: 360 }, deviceScaleFactor: 2 } as const;
+
 /** The page's own width against the window's: more means the whole page scrolls sideways (NFR-103). */
 export async function pageOverflow(page: Page): Promise<{ scrollWidth: number; clientWidth: number }> {
   return page.evaluate<{ scrollWidth: number; clientWidth: number }>(
@@ -220,9 +243,16 @@ export function tooSmall(sizes: readonly TargetSize[]): TargetSize[] {
  * Buttons, tabs, links and menu items whose text breaks the layout at this width (NFR-065 — long English at 360 px):
  * - **outside**: the control reaches past the window (and is not inside an area that scrolls on its own — board, gantt,
  *   wide tables);
- * - **clipped**: its text is cut off without an ellipsis (an ellipsis is allowed: the control's accessible name is
- *   still the whole text, which is what NFR-065 asks of a shortened label);
- * - **overlapping**: two such controls cover each other (neither inside the other).
+ * - **clipped**: its text is cut off without an ellipsis;
+ * - **truncated without the full text**: cut off with an ellipsis, but the full text is neither in the control's
+ *   accessible name nor in a tooltip (`title`). A name taken from the content is the whole text whatever CSS cuts off,
+ *   so only an `aria-label` that leaves the text out counts here (NFR-065: "말줄임 시 전체 텍스트 툴팁/접근 가능한 이름");
+ * - **overlapping**: two such controls of the same layer cover each other (neither inside the other). A layer is a
+ *   portal (dialogs, menus, dropdowns — Mantine's `[data-portal]`), a fixed or sticky box (the header, the navigation
+ *   drawer, a table's sticky column) or the page itself: a layer covering another is the design, not the text's doing.
+ * Left out: what is not there for the user — hidden from assistive tech, `inert` (the collapsed phone navigation is
+ * only moved off-screen), the skip link (off-screen until focused), 1 px visually-hidden elements, toasts (they float
+ * over the page on purpose) and the TanStack Query devtools button (dev server only).
  * Each entry is the control's text with what is wrong.
  */
 export async function layoutProblems(page: Page): Promise<string[]> {
@@ -236,29 +266,46 @@ export async function layoutProblems(page: Page): Promise<string[]> {
     };
     const label = (el) => (el.innerText || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
     const controls = [...document.querySelectorAll('button, a[href], [role="tab"], [role="menuitem"]')].filter(
-      (el) => el.getClientRects().length > 0 && !el.closest('[aria-hidden="true"], .tsqd-parent-container, .skip-link') &&
-        getComputedStyle(el).visibility !== 'hidden',
+      (el) => el.getClientRects().length > 0 &&
+        !el.closest('[aria-hidden="true"], [inert], .tsqd-parent-container, .skip-link, .mantine-Notifications-root') &&
+        getComputedStyle(el).visibility !== 'hidden' &&
+        el.getBoundingClientRect().width > 1 && el.getBoundingClientRect().height > 1,
     );
     const found = [];
     for (const el of controls) {
       const box = el.getBoundingClientRect();
-      if (box.width === 0 || box.height === 0) continue;
       if ((box.right > width + 1 || box.left < -1) && !inScroller(el)) found.push(label(el) + ' [outside the window]');
       for (const node of [el, ...el.querySelectorAll('*')]) {
         const style = getComputedStyle(node);
         if (style.overflow === 'visible' && style.overflowX === 'visible') continue;
-        if (node.scrollWidth > node.clientWidth + 1 && style.textOverflow !== 'ellipsis') {
+        if (node.scrollWidth <= node.clientWidth + 1) continue;
+        if (style.textOverflow !== 'ellipsis') {
           found.push(label(el) + ' [clipped]');
+          break;
+        }
+        const full = (node.innerText || '').replace(/\\s+/g, ' ').trim();
+        const name = el.getAttribute('aria-label');
+        const tooltip = node.getAttribute('title') || el.getAttribute('title') || '';
+        if (full && name !== null && !name.includes(full) && !tooltip.includes(full)) {
+          found.push(label(el) + ' [truncated; the full text is in neither its name nor a tooltip]');
           break;
         }
       }
     }
-    const boxes = controls.filter((el) => !inScroller(el)).map((el) => [el, el.getBoundingClientRect()]);
+    const layerOf = (el) => {
+      const portal = el.closest('[data-portal]');
+      if (portal) return portal;
+      for (let node = el; node && node !== document.body; node = node.parentElement) {
+        if (/^(fixed|sticky)$/.test(getComputedStyle(node).position)) return node;
+      }
+      return document.body;
+    };
+    const boxes = controls.filter((el) => !inScroller(el)).map((el) => [el, el.getBoundingClientRect(), layerOf(el)]);
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {
-        const [a, ra] = boxes[i];
-        const [b, rb] = boxes[j];
-        if (a.contains(b) || b.contains(a)) continue;
+        const [a, ra, la] = boxes[i];
+        const [b, rb, lb] = boxes[j];
+        if (la !== lb || a.contains(b) || b.contains(a)) continue;
         const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
         const y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
         if (x > 1 && y > 1) found.push(label(a) + ' / ' + label(b) + ' [overlapping]');
@@ -266,4 +313,24 @@ export async function layoutProblems(page: Page): Promise<string[]> {
     }
     return found;
   })()`);
+}
+
+/**
+ * The layout checks of one screen state at the current viewport, after the checks of every state (`checkState` — it
+ * also waits until the screen is still): no sideways scrolling of the whole page (NFR-103 — the board, the gantt and
+ * wide tables scroll inside their own area) and no control broken by its text (NFR-065, `layoutProblems`). Measured
+ * where the page is — scrolling would change what is open (Mantine hides a menu whose button leaves the window). Soft,
+ * like `checkScreen`. The screen name gets the viewport, so each checklist cell of §11 has its own line in the report.
+ */
+export async function checkLayout(
+  page: Page,
+  lang: Language,
+  screen: string,
+  options: { allowed?: readonly string[]; defects?: readonly KnownDefect[] } = {},
+): Promise<void> {
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  const name = `${screen} ${width}×${height}`;
+  await checkState(page, lang, name, options);
+  await expectNoPageScroll(page, `${name} (${lang})`);
+  expect.soft(await layoutProblems(page), `controls broken by their text on "${name} (${lang})" (NFR-065)`).toEqual([]);
 }
