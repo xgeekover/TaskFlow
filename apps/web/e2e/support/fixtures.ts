@@ -202,7 +202,10 @@ export async function checkScreen(page: Page, screen: string, knownDefects: read
     testInfo.annotations.push({ type: 'defect', description: `${known.id} ${known.rule} ${known.target} on "${screen}"` });
     expect.soft(seen.has(known), `${known.id} (${known.rule}) no longer on "${screen}" — fixed? remove it`).toBe(true);
   }
-  const other = results.violations.filter((v) => !blocking.includes(v));
+  // `blocking` holds copies (only their unexcused nodes), so it is compared by rule id: "other" = the minor/moderate
+  // rules and the serious/critical ones whose every node is a known defect.
+  const blockingRules = new Set(blocking.map((v) => v.id));
+  const other = results.violations.filter((v) => !blockingRules.has(v.id));
   const otherIds = other.map((v) => `${v.id}:${v.impact ?? '?'}`).join(', ');
   testInfo.annotations.push({
     type: 'axe',

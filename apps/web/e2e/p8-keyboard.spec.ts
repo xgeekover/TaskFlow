@@ -6,7 +6,8 @@
  * input is filled with `fill` — Chromium's date field takes one Tab per segment, in an order that depends on the locale.
  *
  * Data comes from the API (accounts of their own — DI-9). A behavioural defect is asserted the way it should be and the
- * test is marked `test.fail()` with its DEF id: it turns red once the defect is fixed (then the mark comes off).
+ * test is marked `test.fail()` with its DEF id: it turns red once the defect is fixed (then the mark comes off). The mark
+ * is set right before the DEF assertion, after the automatic checks (`watch`), so every step before it stays a hard check.
  */
 import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
 
@@ -106,7 +107,7 @@ const FOCUS_STEP = `(() => {
     })
     .join(' || ');
   const el = document.activeElement;
-  const result = { now: null, before: null };
+  const result = { now: null, before: null, onPage: !!el && el !== document.body };
   const marked = document.querySelector('[data-p8-k7]');
   if (marked && marked !== el) {
     result.before = { id: marked.getAttribute('data-p8-k7'), resting: style(marked) };
@@ -129,14 +130,27 @@ const STILL = `document.getAnimations().every((a) => a.playState !== 'running' |
 interface FocusStep {
   now: { id: string; name: string; focusVisible: boolean; focused: string } | null;
   before: { id: string; resting: string } | null;
+  /** Whether an element of the page has the focus (not the document body — before the first or after the last stop). */
+  onPage: boolean;
 }
 
-/** Tabs `presses` times from where the focus is and returns every reached control whose focus is not shown. */
-async function focusNotShown(page: Page, presses: number): Promise<{ reached: number; problems: string[] }> {
+/**
+ * One full Tab cycle of the screen, from a freshly loaded page (nothing focused): Tab until the focus is back on the
+ * first stop (`first` — the skip link, K-8) or has left the last stop for the body — so every Tab stop is visited once.
+ * Not coming round within `max` presses fails. Returns every reached control whose focus is not shown.
+ */
+async function focusNotShown(
+  page: Page,
+  first: Locator,
+  max: number,
+): Promise<{ reached: number; presses: number; problems: string[] }> {
   const seen = new Map<string, { name: string; focusVisible: boolean; focused: string; resting?: string }>();
-  for (let press = 0; press <= presses; press += 1) {
+  let presses = 0;
+  let roundTrip = false;
+  for (let press = 0; press <= max && !roundTrip; press += 1) {
     if (press > 0) {
       await page.keyboard.press('Tab');
+      presses = press;
     }
     // Focus styles fade in and out (Mantine inputs: `transition: border-color 100ms`): read them once nothing moves.
     await page.waitForFunction(STILL, undefined, { polling: 'raf', timeout: 2_000 });
@@ -147,17 +161,22 @@ async function focusNotShown(page: Page, presses: number): Promise<{ reached: nu
         entry.resting = step.before.resting;
       }
     }
-    if (step.now) {
+    if (press === 1) {
+      await expect(first, 'the first Tab stop').toBeFocused();
+    }
+    roundTrip = press > 1 && (!step.onPage || (await hasFocus(first)));
+    if (step.now && !roundTrip) {
       seen.set(step.now.id, { name: step.now.name, focusVisible: step.now.focusVisible, focused: step.now.focused });
     }
   }
+  expect(roundTrip, `the focus came round to the first Tab stop within ${max} Tab presses (one full cycle)`).toBe(true);
   const problems = [...seen.values()]
     .filter((entry) => entry.resting !== undefined)
     .flatMap((entry) => [
       ...(entry.focusVisible ? [] : [`${entry.name}: not :focus-visible after Tab`]),
       ...(entry.focused === entry.resting ? [`${entry.name}: looks the same focused and not (${entry.focused})`] : []),
     ]);
-  return { reached: [...seen.values()].filter((entry) => entry.resting !== undefined).length, problems };
+  return { reached: [...seen.values()].filter((entry) => entry.resting !== undefined).length, presses, problems };
 }
 
 test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
@@ -552,19 +571,22 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
     { tag: ['@NFR-083'] },
     async ({ page, t, lang }, testInfo) => {
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const skip = page.getByRole('link', { name: t('common:skipToContent') });
       await page.goto('/login');
       await expect(h1(page, t('pages:login.title'))).toBeVisible();
-      const signedOut = await focusNotShown(page, 10);
+      const signedOut = await focusNotShown(page, skip, 30);
       const account = newAccount('p8k', testInfo, lang === 'ko' ? '포커스' : 'Focus');
       const me = await register(page.request, account, { locale: lang, timeZone });
       const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
       await createTask(page.request, personal?.id ?? '', { title: named(lang, '포커스 표시', 'Focus ring', account.suffix) });
       await page.goto(`/projects/${personal?.id ?? ''}`);
       await expect(h1(page, personal?.name ?? '')).toBeVisible();
-      const signedIn = await focusNotShown(page, 30);
+      const signedIn = await focusNotShown(page, skip, 100);
       testInfo.annotations.push({
         type: 'K-7',
-        description: `controls reached: sign-in ${signedOut.reached}, project overview ${signedIn.reached}`,
+        description:
+          `one full Tab cycle each — controls reached: sign-in ${signedOut.reached} (${signedOut.presses} Tab presses), ` +
+          `project overview ${signedIn.reached} (${signedIn.presses} Tab presses)`,
       });
       expect(signedOut.reached + signedIn.reached, 'controls reached by Tab').toBeGreaterThanOrEqual(30);
       expect([...signedOut.problems, ...signedIn.problems], 'controls whose focus is not shown (NFR-083)').toEqual([]);
@@ -600,10 +622,10 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       tag: ['@NFR-083'],
       annotation: [{ type: 'DEF', description: 'DEF-20261113-05 (NFR-083 the focus stays on the link after a route change)' }],
     },
-    async ({ page, t, lang }, testInfo) => {
+    async ({ page, t, lang, watch }, testInfo) => {
       // DEF-20261113-05: no code moves the focus on a route change — the titles are not focusable (no tabIndex) and
-      // the focus stays on the link that was followed.
-      test.fail();
+      // the focus stays on the link that was followed. `test.fail()` comes right before the DEF assertion: every step
+      // before it fails the test as unexpected.
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       await register(page.request, newAccount('p8k', testInfo, lang === 'ko' ? '이동' : 'Route'), { locale: lang, timeZone });
       await page.goto('/');
@@ -612,7 +634,11 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       await tabTo(page, link, 20);
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL('/my-tasks');
-      await expect(h1(page, t('pages:myTasks.title')), 'the new page\'s title has the focus').toBeFocused();
+      const title = h1(page, t('pages:myTasks.title'));
+      await expect(title, 'the new page is shown').toBeVisible();
+      expect(watch.report(), 'automatic E2E checks').toEqual([]);
+      test.fail();
+      await expect(title, 'the new page\'s title has the focus').toBeFocused();
     },
   );
 });

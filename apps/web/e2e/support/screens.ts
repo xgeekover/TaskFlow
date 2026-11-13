@@ -163,22 +163,31 @@ export const STUB_TRACE_ID = 'e2e-stub-trace-500';
 
 /**
  * Holds `method` requests on paths matching `path` until the returned `release` is called, then passes them on: the
- * loading state of a screen, observed for as long as the test needs (no timing involved).
+ * loading state of a screen, observed for as long as the test needs (no timing involved). `held` is how many such
+ * requests are being held right now — the screen's query is on its way, not yet asked or already answered.
  */
-export async function holdRequests(page: Page, method: string, path: RegExp): Promise<{ release: () => Promise<void> }> {
+export async function holdRequests(
+  page: Page,
+  method: string,
+  path: RegExp,
+): Promise<{ held: () => number; release: () => Promise<void> }> {
   let open: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
     open = resolve;
   });
+  let held = 0;
   const handler = async (route: Route) => {
     if (!matches(route, method, path)) {
       return route.fallback();
     }
+    held += 1;
     await gate;
+    held -= 1;
     return route.fallback();
   };
   await page.route('**/api/v1/**', handler);
   return {
+    held: () => held,
     release: async () => {
       open();
       await page.unroute('**/api/v1/**', handler);
@@ -212,10 +221,27 @@ export async function pageOverflow(page: Page): Promise<{ scrollWidth: number; c
   );
 }
 
-/** No sideways scrolling of the whole page — the board and the gantt scroll inside their own area (NFR-103). */
+/**
+ * The areas that scroll sideways on their own by design (NFR-103): the board's columns (`TaskBoard` `#board-columns`),
+ * the gantt (`GanttChart` `.tf-gantt-scroller`) and wide tables (Mantine `Table.ScrollContainer` — a ScrollArea whose
+ * viewport scrolls). `layoutProblems` exempts controls inside these, and only these, from "outside the window".
+ */
+const INNER_SCROLLERS = '#board-columns, .tf-gantt-scroller, .mantine-TableScrollContainer-scrollContainer .mantine-ScrollArea-viewport';
+
+/**
+ * No sideways scrolling of the whole page — the board and the gantt scroll inside their own area (NFR-103): neither the
+ * document nor the main content area (a page-level wrapper that scrolled would hide its overflow from the document).
+ */
 export async function expectNoPageScroll(page: Page, screen: string): Promise<void> {
   const { scrollWidth, clientWidth } = await pageOverflow(page);
   expect.soft(scrollWidth, `page width of "${screen}" (window ${clientWidth} px)`).toBeLessThanOrEqual(clientWidth);
+  const main = await page
+    .getByRole('main')
+    .evaluate((element: unknown) => {
+      const { scrollWidth: wide, clientWidth: box } = element as { scrollWidth: number; clientWidth: number };
+      return { wide, box };
+    });
+  expect.soft(main.wide, `width of the main content of "${screen}" (its box ${main.box} px)`).toBeLessThanOrEqual(main.box);
 }
 
 export interface TargetSize {
@@ -241,8 +267,8 @@ export function tooSmall(sizes: readonly TargetSize[]): TargetSize[] {
 
 /**
  * Buttons, tabs, links and menu items whose text breaks the layout at this width (NFR-065 — long English at 360 px):
- * - **outside**: the control reaches past the window (and is not inside an area that scrolls on its own — board, gantt,
- *   wide tables);
+ * - **outside**: the control reaches past the window (and is not inside one of the areas that scroll on their own by
+ *   design — board, gantt, wide tables: {@link INNER_SCROLLERS}; any other sideways scroller does not excuse it);
  * - **clipped**: its text is cut off without an ellipsis;
  * - **truncated without the full text**: cut off with an ellipsis, but the full text is neither in the control's
  *   accessible name nor in a tooltip (`title`). A name taken from the content is the whole text whatever CSS cuts off,
@@ -260,7 +286,8 @@ export async function layoutProblems(page: Page): Promise<string[]> {
     const width = document.documentElement.clientWidth;
     const inScroller = (el) => {
       for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
-        if (/(auto|scroll)/.test(getComputedStyle(node).overflowX) && node.scrollWidth > node.clientWidth) return true;
+        if (node.matches(${JSON.stringify(INNER_SCROLLERS)}) && /(auto|scroll)/.test(getComputedStyle(node).overflowX) &&
+          node.scrollWidth > node.clientWidth) return true;
       }
       return false;
     };

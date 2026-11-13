@@ -19,8 +19,9 @@
  *
  * Both sizes are touch devices (`hasTouch`); the phone layout starts below Mantine's `sm` (768 px — the navigation folds
  * behind the menu button). A behavioural defect is asserted the way it should be and marked `test.fail()` with its DEF
- * id (the test turns red once it is fixed — then the mark comes off); a sibling test without the mark walks the same
- * screens, so reaching them is still checked.
+ * id (the test turns red once it is fixed — then the mark comes off). The mark is set right before the DEF assertion,
+ * after the automatic checks (`watch`) were asserted, so setup and every other check stay unexpected failures; a
+ * sibling test without the mark walks the same screens, so reaching them is still checked.
  */
 import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
 
@@ -433,10 +434,10 @@ test.describe('P8-T12 viewports', () => {
         tag: ['@NFR-104'],
         annotation: [{ type: 'DEF', description: 'DEF-20261113-01 (NFR-104 primary touch targets below 44×44 at 360 px)' }],
       },
-      async ({ page, newApi, t, lang }, testInfo) => {
+      async ({ page, newApi, t, lang, watch }, testInfo) => {
         // DEF-20261113-01: the sizes come from Mantine's defaults (36 px buttons, 30 px compact selects, 28–34 px icon
         // buttons); nothing in the app enlarges them for touch. The measured list is attached to the report.
-        test.fail();
+        // `test.fail()` comes right before the DEF assertion: every step before it fails the test as unexpected.
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         const account = newAccount('p8v', testInfo, lang === 'ko' ? '터치' : 'Touch');
         const main = page.getByRole('main');
@@ -496,6 +497,8 @@ test.describe('P8-T12 viewports', () => {
           description: `${sizes.length} measured, ${small.length} below 44×44: ${small.map((s) => `${s.name} ${s.width}×${s.height}`).join('; ')}`,
         });
         expect(sizes.filter((size) => size.width === 0), 'every primary target was found on its screen').toEqual([]);
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+        test.fail();
         expect(small, 'primary touch targets below 44×44 CSS px (NFR-104)').toEqual([]);
       },
     );
@@ -510,9 +513,9 @@ test.describe('P8-T12 viewports', () => {
         tag: ['@NFR-103', '@SCR-11'],
         annotation: [{ type: 'DEF', description: 'DEF-20261113-04 (NFR-103 a tap on a gantt bar opens no date dialog)' }],
       },
-      async ({ page, t, lang }, testInfo) => {
+      async ({ page, t, lang, watch }, testInfo) => {
         // DEF-20261113-04: see the annotation "dialogs during the tap" — what the tap made of the dialog.
-        test.fail();
+        // `test.fail()` comes right before the DEF assertion: every step before it fails the test as unexpected.
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         const account = newAccount('p8v', testInfo, lang === 'ko' ? '간트' : 'Gantt');
         const me = await register(page.request, account, { locale: lang, timeZone });
@@ -535,6 +538,8 @@ test.describe('P8-T12 viewports', () => {
         const dialog = page.getByRole('dialog', { name: t('timeline:dialog.title', { title }) });
         await expect(dialog).toBeVisible().catch(() => undefined);
         testInfo.annotations.push({ type: 'dialogs during the tap', description: String(await page.evaluate('window.__p8Dialogs')) });
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+        test.fail();
         await expect(dialog, 'the date dialog is open after the tap').toBeVisible();
       },
     );
@@ -549,16 +554,19 @@ test.describe('P8-T12 viewports', () => {
         tag: ['@NFR-102'],
         annotation: [{ type: 'DEF', description: 'DEF-20261113-02 (NFR-102 side navigation not folded at 768–1279 px)' }],
       },
-      async ({ page, t, lang }, testInfo) => {
+      async ({ page, t, lang, watch }, testInfo) => {
         // DEF-20261113-02: the shell folds the navigation only below Mantine's `sm` (768 px, src/app/layouts/AppLayout.tsx)
-        // — at 1024 px it stays open beside the content.
-        test.fail();
+        // — at 1024 px it stays open beside the content. `test.fail()` comes right before the DEF assertion (the menu
+        // button; the folding it opens follows it): every step before it fails the test as unexpected.
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         await register(page.request, newAccount('p8v', testInfo, lang === 'ko' ? '태블릿' : 'Tablet'), { locale: lang, timeZone });
         await page.goto('/');
         await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
         const nav = page.getByRole('navigation', { name: t('nav:label') });
         const burger = page.getByRole('banner').getByRole('button', { name: t('nav:open'), exact: true });
+        await expect(nav, 'the side navigation is there').toBeAttached();
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+        test.fail();
         await expect(burger, 'the menu button is offered').toBeVisible();
         await expect(nav, 'the navigation is folded away').not.toBeInViewport();
         await burger.click();

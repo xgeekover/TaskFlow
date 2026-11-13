@@ -37,7 +37,7 @@ import {
 import { expect, test, type Translate } from './support/fixtures';
 import type { Language } from './support/i18n';
 import { checkState, DEFECTS, failWithServerError, holdRequests, STUB_TRACE_ID } from './support/screens';
-import { addDays } from './support/ui';
+import { addDays, startingWith } from './support/ui';
 
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 
@@ -59,9 +59,12 @@ async function expectServerError(scope: Locator, t: Translate): Promise<Locator>
   return alert;
 }
 
-/** The loading state: a live status that says "loading" (skeletons and loaders are hidden from assistive tech). */
+/**
+ * The loading state: a live status that says "loading" (skeletons and loaders are hidden from assistive tech) in the
+ * main content — the screen's own, not a loader of the header or the navigation (the workspace switcher has one).
+ */
 async function expectLoading(page: Page, t: Translate): Promise<void> {
-  await expect(page.getByRole('status').filter({ hasText: t('common:loading') }).first()).toBeAttached();
+  await expect(page.getByRole('main').getByRole('status').filter({ hasText: t('common:loading') }).first()).toBeAttached();
 }
 
 /** The "not found or no access" panel inside the app shell (FR-347, D-010). */
@@ -97,7 +100,10 @@ async function serverErrorState(
   await expect(ready).toBeVisible();
 }
 
-/** The screen while its main query is still on its way. */
+/**
+ * The screen while its main query is still on its way: the query is being held, the screen shows its loading status
+ * and not yet what it shows once the query succeeded (`ready`) — the loading state belongs to that query.
+ */
 async function loadingState(
   page: Page,
   t: Translate,
@@ -106,8 +112,11 @@ async function loadingState(
 ): Promise<void> {
   const hold = await holdRequests(page, 'GET', path);
   await page.goto(address);
+  await expect.poll(() => hold.held(), { message: `the main query of "${screen}" is held` }).toBeGreaterThan(0);
   await expectLoading(page, t);
   await checkState(page, lang, `${screen} loading`);
+  expect(hold.held(), `the main query of "${screen}" is still held`).toBeGreaterThan(0);
+  await expect(ready, `"${screen}" shows no data while its main query is held`).toHaveCount(0);
   await hold.release();
   await expect(ready).toBeVisible();
 }
@@ -672,7 +681,8 @@ test.describe('P8-T12 screen sweep', () => {
         await expect(main.getByRole('article')).toHaveCount(1);
         await checkState(page, lang, 'SCR-15 comments with data');
         await page.goto('/notifications');
-        const item = main.getByRole('button', { name: new RegExp(t('notification:markRead')) }).first();
+        // An item's own "mark as read" (its name starts with it — Korean "모두 읽음으로 표시", mark all, contains it too).
+        const item = main.getByRole('button', { name: startingWith(t('notification:markRead')) }).first();
         await expect(item).toBeVisible();
         await checkState(page, lang, 'SCR-16 notifications with data');
         await loadingState(page, t, lang, { screen: 'SCR-16 notifications', address: '/notifications', path: /^\/api\/v1\/notifications$/, ready: item });
