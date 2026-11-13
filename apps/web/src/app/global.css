@@ -30,3 +30,10 @@ main[tabindex='-1']:focus {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: -2px;
 }
+
+/* A page's title takes the focus after a change of page (NFR-083, `app/router/route-focus.ts`); like every control it
+   shows the ring when the browser shows focus (after a keyboard action), Mantine's ring colour and offset. */
+h1[tabindex='-1']:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: calc(0.125rem * var(--mantine-scale));
+}

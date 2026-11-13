@@ -2,6 +2,7 @@ import type { RouteObject } from 'react-router';
 
 import { AppLayout } from '@/app/layouts/AppLayout';
 import { AuthLayout } from '@/app/layouts/AuthLayout';
+import { RootLayout } from '@/app/layouts/RootLayout';
 import { FullPageLoader } from '@/components/FullPageLoader';
 import { GuestOnlyRoute } from '@/features/auth/guards';
 import { NotFoundPage } from '@/pages/errors/NotFoundPage';
@@ -12,12 +13,14 @@ import { RouteErrorPage } from '@/pages/errors/RouteErrorPage';
  * Pages are code-split with `lazy`; layouts and error screens load eagerly so
  * they still render when a page chunk cannot be fetched.
  * Everything under `AppLayout` requires a session (`RequireAuth`); sign-in and registration are for signed-out
- * visitors only (`GuestOnlyRoute`); the password reset screens work either way.
+ * visitors only (`GuestOnlyRoute`); the password reset screens work either way. The root stays mounted across every page
+ * change and moves the focus to the new page's title (`RootLayout` — NFR-083).
  */
 export const routes: RouteObject[] = [
   {
     id: 'root',
     path: '/',
+    Component: RootLayout,
     errorElement: <RouteErrorPage />,
     hydrateFallbackElement: <FullPageLoader />,
     children: [

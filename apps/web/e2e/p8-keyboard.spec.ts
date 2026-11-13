@@ -8,6 +8,7 @@
  * Data comes from the API (accounts of their own — DI-9). A behavioural defect is asserted the way it should be and the
  * test is marked `test.fail()` with its DEF id: it turns red once the defect is fixed (then the mark comes off). The mark
  * is set right before the DEF assertion, after the automatic checks (`watch`), so every step before it stays a hard check.
+ * No test of this file is marked now: its one defect, DEF-20261113-05 (K-8 route change), was fixed by P8-FIX-F1.
  */
 import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
 
@@ -618,14 +619,10 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
 
   test(
     'K-8 a route change moves the focus to the new page\'s title (h1)',
-    {
-      tag: ['@NFR-083'],
-      annotation: [{ type: 'DEF', description: 'DEF-20261113-05 (NFR-083 the focus stays on the link after a route change)' }],
-    },
+    { tag: ['@NFR-083'] },
     async ({ page, t, lang, watch }, testInfo) => {
-      // DEF-20261113-05: no code moves the focus on a route change — the titles are not focusable (no tabIndex) and
-      // the focus stays on the link that was followed. `test.fail()` comes right before the DEF assertion: every step
-      // before it fails the test as unexpected.
+      // The root route moves the focus on a change of page (`src/app/router/route-focus.ts` — DEF-20261113-05 fixed by
+      // P8-FIX-F1); the first load leaves it alone (the skip link test above).
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       await register(page.request, newAccount('p8k', testInfo, lang === 'ko' ? '이동' : 'Route'), { locale: lang, timeZone });
       await page.goto('/');
@@ -637,8 +634,13 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       const title = h1(page, t('pages:myTasks.title'));
       await expect(title, 'the new page is shown').toBeVisible();
       expect(watch.report(), 'automatic E2E checks').toEqual([]);
-      test.fail();
       await expect(title, 'the new page\'s title has the focus').toBeFocused();
+      const ringShown = (heading: Locator) => heading.evaluate((element: unknown) => (element as { matches(selector: string): boolean }).matches(':focus-visible'));
+      expect(await ringShown(title), 'the title shows the focus (:focus-visible — reached by keyboard)').toBe(true);
+      // Back to the previous page counts like following a link.
+      await page.goBack();
+      await expect(page).toHaveURL('/');
+      await expect(h1(page, t('pages:dashboard.title')), 'back: the previous page\'s title has the focus').toBeFocused();
     },
   );
 });
