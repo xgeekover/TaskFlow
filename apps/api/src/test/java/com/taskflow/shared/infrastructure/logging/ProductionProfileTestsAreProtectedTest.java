@@ -31,10 +31,15 @@ import org.junit.jupiter.api.io.TempDir;
  *       ({@code ;}·{@code )} 앞 160자 안 — 줄바꿈 포함)의 {@code "prod"}·{@code PRODUCTION_PROFILE}(P8-FIX-B6 ③ — 상수를 이어 붙인
  *       {@code "spring.profiles.active=" + PRODUCTION_PROFILE}, {@code System.setProperty("spring.profiles.active", PRODUCTION_PROFILE)},
  *       {@code Map.of("spring.profiles.include", "prod")}) → 같은 파일이 {@code ProductionContextLogging.withoutTouchingJvmLogging(} 이나
- *       {@code .Extension} 을 쓴다.</li>
+ *       {@code .Extension} 을 쓴다. 속성 이름 자리에는 그 값을 담은 공개 상수도 같다(P8-FIX-B7 ④ — P8-FIX-B6 리뷰 R4):
+ *       {@code AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME}·{@code DEFAULT_PROFILES_PROPERTY_NAME}·
+ *       {@code Profiles.INCLUDE_PROFILES_PROPERTY_NAME}(정적 import 로 이름만 써도), 예: {@code System.setProperty(
+ *       AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME, "prod")}.</li>
  * </ul>
  * 못 보는 꼴(소스 검사의 한계 — P8-FIX-B5 리뷰 R4 뒤 정리): 다른 이름의 상수·변수로 값을 넘기는 것({@code String name = "prod";} 뒤
- * {@code setAdditionalProfiles(name)} — 스크래치 트리 가드가 "못 본다"로 고정한다), 다른 파일의 도우미가 프로필을 켜는 것(그 도우미 파일 자체가
+ * {@code setAdditionalProfiles(name)} — 스크래치 트리 가드가 "못 본다"로 고정한다), 속성 이름을 다른 이름의 상수·변수에 담아 넘기는 것
+ * ({@code String key = AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME;} 뒤 {@code System.setProperty(key, "prod")} — P8-FIX-B7 ④, 같은
+ * 가드가 "못 본다"로 고정한다), 다른 파일의 도우미가 프로필을 켜는 것(그 도우미 파일 자체가
  * 걸린다), 속성 이름을 쪼개 이어 붙인 것({@code "spring.profiles." + "active"}), 값이 {@code ;}·{@code )} 뒤나 160자 밖에 오는 것, 환경 변수
  * {@code SPRING_PROFILES_ACTIVE}(테스트 JVM 의 환경 변수는 실행 중에 바꿀 수 없고, 컨테이너에 넘기는 값은 다른 JVM 이라 이 보호의 대상이 아니다).
  */
@@ -60,11 +65,18 @@ class ProductionProfileTestsAreProtectedTest {
     private static final Pattern ACTIVE_PROFILES = Pattern.compile("@ActiveProfiles\\s*\\(([^)]*)\\)");
     private static final Pattern OTHER_SWITCH_CALL = Pattern.compile(
             "(?:\\.profiles|\\bsetActiveProfiles|\\baddActiveProfile|\\bsetDefaultProfiles|\\bsetAdditionalProfiles)\\s*\\(([^)]*)\\)");
+    /**
+     * 프로필 속성 이름 — 문자열 {@code spring.profiles.active|include|default} 또는 그 값을 담은 Spring·Boot 의 공개 상수(P8-FIX-B7 ④ — P8-FIX-B6
+     * 리뷰 R4): {@code AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME}·{@code DEFAULT_PROFILES_PROPERTY_NAME},
+     * {@code Profiles.INCLUDE_PROFILES_PROPERTY_NAME}(Boot 4.1.2 jar 에서 값 확인 — 정적 import 로 이름만 써도 걸린다).
+     */
+    private static final String PROFILE_PROPERTY_NAME = "(?:spring\\.profiles\\.(?:active|include|default)"
+            + "|\\b(?:ACTIVE|DEFAULT|INCLUDE)_PROFILES_PROPERTY_NAME\\b)";
     private static final Pattern PROFILE_PROPERTY = Pattern.compile(
-            "spring\\.profiles\\.(?:active|include|default)[^\\n;]{0,40}?\\bprod\\b");
+            PROFILE_PROPERTY_NAME + "[^\\n;]{0,40}?\\bprod\\b");
     /** 속성 이름 뒤 같은 식({@code ;}·{@code )} 앞, 줄바꿈 허용)의 값 {@code "prod"}·{@code PRODUCTION_PROFILE} — 상수 이어 붙이기·별도 인자(P8-FIX-B6 ③). */
     private static final Pattern PROFILE_PROPERTY_VALUE = Pattern.compile(
-            "spring\\.profiles\\.(?:active|include|default)\\b[^;)]{0,160}?(?:" + PROD.pattern() + ")");
+            PROFILE_PROPERTY_NAME + "\\b[^;)]{0,160}?(?:" + PROD.pattern() + ")");
     private static final Pattern EXTENSION = Pattern.compile(
             "@ExtendWith\\s*\\([^)]*\\bProductionContextLogging\\.Extension\\.class");
     private static final Pattern GUARDED_START = Pattern.compile(
@@ -230,6 +242,68 @@ class ProductionProfileTestsAreProtectedTest {
         assertThat(users).as("보호한 setAdditionalProfiles 도 사용처로 알아본다").containsKey("x/ProtectedAdditionalProfiles.java");
         assertThat(users).as("prod 가 아닌 같은 꼴 — ';'·')' 뒤의 상수는 이 식이 아니다").doesNotContainKey("x/OtherProfilesOnly.java");
         assertThat(users).as("Javadoc 의 한계 — 다른 이름의 상수는 못 본다").doesNotContainKey("x/KnownLimitOtherConstantName.java");
+    }
+
+    /**
+     * 가드(P8-FIX-B7 ④ — P8-FIX-B6 리뷰 R4) — 속성 이름을 Spring·Boot 의 상수로 넘기는 꼴({@code ACTIVE_/DEFAULT_PROFILES_PROPERTY_NAME}·
+     * {@code INCLUDE_PROFILES_PROPERTY_NAME}, 클래스 이름을 붙이든 정적 import 든)도 걸린다. 같은 상수라도 값이 prod 가 아니면 걸리지 않고, 보호한
+     * 것은 사용처로만 알아보며, Javadoc 의 한계(이름을 다른 변수에 담아 넘기는 것)는 못 보는 것으로 고정한다.
+     */
+    @Test
+    void theScanAlsoFlagsProfilePropertyNamesPassedAsConstants(@TempDir Path scratch) throws IOException {
+        write(scratch, "x/UnprotectedActiveConstant.java", """
+                class UnprotectedActiveConstant {
+                    void start() {
+                        System.setProperty(AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME, "prod");
+                    }
+                }
+                """);
+        write(scratch, "x/UnprotectedDefaultConstantWithProductionProfile.java", """
+                class UnprotectedDefaultConstantWithProductionProfile {
+                    Map<String, Object> properties() {
+                        return Map.of(AbstractEnvironment.DEFAULT_PROFILES_PROPERTY_NAME,
+                                ProductionSettingsInitializer.PRODUCTION_PROFILE);
+                    }
+                }
+                """);
+        write(scratch, "x/UnprotectedStaticImportedIncludeConstant.java", """
+                import static org.springframework.boot.context.config.Profiles.INCLUDE_PROFILES_PROPERTY_NAME;
+
+                @SpringBootTest(properties = INCLUDE_PROFILES_PROPERTY_NAME + "=prod")
+                class UnprotectedStaticImportedIncludeConstant {
+                }
+                """);
+        write(scratch, "x/ProtectedActiveConstant.java", """
+                class ProtectedActiveConstant {
+                    Object start(SpringApplicationBuilder builder) {
+                        System.setProperty(AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME, PRODUCTION_PROFILE);
+                        return ProductionContextLogging.withoutTouchingJvmLogging(builder::run);
+                    }
+                }
+                """);
+        write(scratch, "x/OtherProfileThroughTheConstant.java", """
+                class OtherProfileThroughTheConstant {
+                    void start() {
+                        System.setProperty(AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME, TestSupportController.PROFILE);
+                        String unrelated = ProductionSettingsInitializer.PRODUCTION_PROFILE;
+                    }
+                }
+                """);
+        write(scratch, "x/KnownLimitNameInAVariable.java", """
+                class KnownLimitNameInAVariable {
+                    void start() {
+                        String key = AbstractEnvironment.ACTIVE_PROFILES_PROPERTY_NAME;
+                        System.setProperty(key, "prod");
+                    }
+                }
+                """);
+
+        assertThat(violations(scratch).keySet()).containsExactlyInAnyOrder("x/UnprotectedActiveConstant.java",
+                "x/UnprotectedDefaultConstantWithProductionProfile.java", "x/UnprotectedStaticImportedIncludeConstant.java");
+        Map<String, String> users = prodProfileUsers(scratch);
+        assertThat(users).as("보호한 상수 꼴도 사용처로 알아본다").containsKey("x/ProtectedActiveConstant.java");
+        assertThat(users).as("prod 가 아닌 같은 꼴 — ';' 뒤의 상수는 이 식이 아니다").doesNotContainKey("x/OtherProfileThroughTheConstant.java");
+        assertThat(users).as("Javadoc 의 한계 — 속성 이름을 다른 변수에 담으면 못 본다").doesNotContainKey("x/KnownLimitNameInAVariable.java");
     }
 
     // ── 검사 ─────────────────────────────────────────────────────────────────────────

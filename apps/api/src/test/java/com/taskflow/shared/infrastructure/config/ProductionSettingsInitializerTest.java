@@ -298,6 +298,51 @@ class ProductionSettingsInitializerTest {
     }
 
     /**
+     * P8-FIX-B7 ②(P8-FIX-B6 리뷰 R1) — 환경 변수 철자마다 같은 판정: Boot 4.1.2 가 {@code TomcatServerProperties} 의 trusted-proxies(곧
+     * {@code RemoteIpValve.setTrustedProxies})로 묶는 철자는 모두 기동 거부 — 옛 철자 {@code SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES}·소문자·
+     * 섞인 대소문자·{@code -}·{@code .} 꼴·이중 {@code _}·끝 공백까지(jar 로 확인한 목록 — progress 메모). 묶지 않는 철자는 Tomcat 에 닿지 않으므로
+     * 기동한다(대조). 철자마다 Boot 바인딩을 전제로 함께 단언한다 — Boot 가 바뀌면 전제가 먼저 빨개진다.
+     */
+    @Test
+    void everyEnvironmentVariableSpellingThatBootBindsToTrustedProxiesIsRefused() {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+
+        for (String spelling : List.of("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES", "SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES",
+                "server_tomcat_remoteip_trustedproxies", "server_tomcat_remoteip_trusted_proxies",
+                "Server_Tomcat_RemoteIp_TrustedProxies", "SERVER_TOMCAT_REMOTEIP_TRUSTED-PROXIES",
+                "server.tomcat.remoteip.trusted-proxies", "SERVER.TOMCAT.REMOTEIP.TRUSTED-PROXIES",
+                "server.tomcat.remoteip.trustedProxies", "SERVER_TOMCAT_REMOTEIP__TRUSTEDPROXIES",
+                "SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES ")) {
+            variables.put(spelling, ".*");
+            ConfigurableEnvironment environment = bootEnvironment(variables);
+            assertThat(bootTrustedProxies(environment)).as("전제 — Boot 는 '%s' 를 trusted-proxies 로 묶는다", spelling)
+                    .isEqualTo(".*");
+
+            assertThatThrownBy(() -> initializer.initialize(contextWith(environment)))
+                    .as("'%s' = '.*'", spelling)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("server.tomcat.remoteip.trusted-proxies 는 prod 에서 두지 않는다")
+                    .hasMessageEndingWith("(P8-FIX-B6)")
+                    .hasMessageNotContaining(".*");
+            variables.remove(spelling);
+        }
+
+        for (String spelling : List.of("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES_0", "SERVER_TOMCAT_REMOTEIP_TRUSTED__PROXIES",
+                "SERVERTOMCATREMOTEIPTRUSTEDPROXIES", "SERVER_TOMCAT_REMOTE_IP_TRUSTED_PROXIES",
+                "SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES_")) {
+            variables.put(spelling, ".*");
+            ConfigurableEnvironment environment = bootEnvironment(variables);
+            assertThat(bootTrustedProxies(environment)).as("전제 — Boot 는 '%s' 를 묶지 않는다", spelling).isNull();
+
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("대조 — 묶이지 않는 '%s'", spelling)
+                    .doesNotThrowAnyException();
+            variables.remove(spelling);
+        }
+    }
+
+    /**
      * P8-FIX-B7 ①(P8-FIX-B6 리뷰 R2) — prod 는 Boot 가 묶은 {@code server.forward-headers-strategy} 가 NATIVE 일 때만 기동한다. 전제(실제 Boot
      * 4.1.2 {@code Binder}·{@code ServerProperties} 로): 거부하는 값은 Boot 가 FRAMEWORK·NONE·없음으로 묶거나 묶지 못하는 값이고, 받는 값은
      * 완화 enum 변환(대소문자·공백·구분 문자 무시)으로 NATIVE 가 되는 값이다. 오류에는 속성 이름과 이유만(값은 적지 않는다). prod 가 아니면 보지
@@ -488,6 +533,12 @@ class ProductionSettingsInitializerTest {
         ConfigurationPropertySources.attach(environment);
         environment.setActiveProfiles("prod");
         return environment;
+    }
+
+    /** Boot 4.1.2 가 {@code TomcatServerProperties}({@code server.tomcat.*})에 묶는 trusted-proxies — 실제 기동과 같은 {@code Binder}, 없으면 null. */
+    private static String bootTrustedProxies(ConfigurableEnvironment environment) {
+        return Binder.get(environment).bind("server.tomcat", Bindable.of(TomcatServerProperties.class))
+                .map(properties -> properties.getRemoteip().getTrustedProxies()).orElse(null);
     }
 
     /** Boot 4.1.2 가 {@code ServerProperties}({@code server.*})에 묶는 전략 — 실제 기동과 같은 {@code Binder}. 이름, "(없음)" 또는 "(묶기 실패)". */
