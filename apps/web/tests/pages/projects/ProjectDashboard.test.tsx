@@ -275,3 +275,102 @@ describe('project overview: the project dashboard in English', () => {
     expect(region).toHaveTextContent('Total 9');
   });
 });
+
+/**
+ * A ResizeObserver whose reports the test sends (jsdom lays nothing out — the setup's stub never reports): `report`
+ * calls every observer that watches `element`, as a browser does when that box changes size.
+ */
+function reportingResizeObserver() {
+  const observers = new Map<Element, Set<ResizeObserverCallback>>();
+  class ReportingResizeObserver {
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(element: Element) {
+      observers.set(element, (observers.get(element) ?? new Set()).add(this.callback));
+    }
+    unobserve() {}
+    disconnect() {
+      observers.forEach((callbacks) => callbacks.delete(this.callback));
+    }
+  }
+  return {
+    ResizeObserver: ReportingResizeObserver,
+    report(element: Element) {
+      act(() => observers.get(element)?.forEach((callback) => callback([], {} as ResizeObserver)));
+    },
+  };
+}
+
+/** Gives `element` the layout widths jsdom does not compute. */
+function setWidths(element: Element, { box, content }: { box: number; content: number }) {
+  Object.defineProperty(element, 'clientWidth', { configurable: true, value: box });
+  Object.defineProperty(element, 'scrollWidth', { configurable: true, value: content });
+}
+
+describe('project overview: the "by assignee" table scrolls sideways by keyboard when it does not fit (WCAG 2.1.1)', () => {
+  const setupObserver = window.ResizeObserver;
+  let resize: ReturnType<typeof reportingResizeObserver>;
+
+  beforeEach(async () => {
+    await changeLanguage('ko');
+    resize = reportingResizeObserver();
+    window.ResizeObserver = resize.ResizeObserver;
+  });
+
+  afterEach(() => {
+    window.ResizeObserver = setupObserver;
+  });
+
+  async function scrollBox(): Promise<HTMLElement> {
+    const table = await within(summary()).findByRole('table', { name: '담당자별 업무 수' });
+    const box = table.closest<HTMLElement>('[data-scrollarea-viewport]');
+    if (!box) {
+      throw new Error('the table sits in a scroll box');
+    }
+    return box;
+  }
+
+  it('narrower than the table: the scroll box is a region named by the table\'s title, in the Tab order', async () => {
+    await openOverview();
+    const box = await scrollBox();
+
+    setWidths(box, { box: 600, content: 760 });
+    resize.report(box);
+
+    const region = within(summary()).getByRole('region', { name: '담당자별 업무' });
+    expect(region).toBe(box);
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(within(region).getByRole('table', { name: '담당자별 업무 수' })).toBeInTheDocument();
+    region.focus();
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('where the table fits: a plain box — no region, no Tab stop', async () => {
+    await openOverview();
+    const box = await scrollBox();
+
+    setWidths(box, { box: 990, content: 990 });
+    resize.report(box);
+
+    expect(box).not.toHaveAttribute('tabindex');
+    expect(box).not.toHaveAttribute('role');
+    expect(within(summary()).queryByRole('region', { name: '담당자별 업무' })).not.toBeInTheDocument();
+  });
+
+  it('follows the size: the Tab stop comes when the box gets narrower than the table and goes when it fits again', async () => {
+    await openOverview();
+    const box = await scrollBox();
+
+    setWidths(box, { box: 990, content: 990 });
+    resize.report(box);
+    expect(box).not.toHaveAttribute('tabindex');
+    setWidths(box, { box: 330, content: 760 });
+    resize.report(box);
+    expect(box).toHaveAttribute('tabindex', '0');
+    setWidths(box, { box: 990, content: 990 });
+    resize.report(box);
+    expect(box).not.toHaveAttribute('tabindex');
+  });
+});

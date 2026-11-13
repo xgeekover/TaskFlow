@@ -1,6 +1,6 @@
 import { Group, Progress, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/api/errors';
@@ -106,21 +106,55 @@ function StatusBreakdown({ byStatus, total }: { byStatus: readonly StatusTaskCou
   );
 }
 
+/**
+ * Whether the element scrolls sideways (its content is wider than its box), kept current while either size changes.
+ * Returns the callback ref to put on the element.
+ */
+function useScrollsSideways(): [(element: HTMLDivElement | null) => void, boolean] {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    if (!element) {
+      return undefined;
+    }
+    // The observer reports each observed box once at the start, so the first answer needs no extra measuring.
+    const observer = new ResizeObserver(() => setScrolls(element.scrollWidth > element.clientWidth));
+    observer.observe(element);
+    if (element.firstElementChild) {
+      observer.observe(element.firstElementChild);
+    }
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, scrolls];
+}
+
 /** By assignee, in the server's order: display name, then the unassigned tasks last (contract `byAssignee`). */
 function AssigneeBreakdown({ byAssignee }: { byAssignee: readonly AssigneeTaskCounts[] }) {
   const { t } = useTranslation('dashboard');
   const { t: tProject } = useTranslation('project');
   const { t: tTask } = useTranslation('task');
   const { number } = useFormatters();
+  const titleId = useId();
+  const [viewportRef, scrolls] = useScrollsSideways();
   return (
     <Stack gap={4}>
-      <Title order={3} size="h5">
+      <Title order={3} size="h5" id={titleId}>
         {t('project.byAssigneeTitle')}
       </Title>
       {byAssignee.length === 0 ? (
         <Text size="sm">{t('project.noTasks')}</Text>
       ) : (
-        <Table.ScrollContainer minWidth={760}>
+        // Narrower than the table (below about 1050 px) the table scrolls sideways inside its box. Then the box is a
+        // named region in the Tab order, so the arrow keys can scroll it (WCAG 2.1.1, axe `scrollable-region-focusable`
+        // — DEF-20261113-03); where the table fits, it is a plain box and no Tab stop. Ring: `app/global.css`.
+        <Table.ScrollContainer
+          minWidth={760}
+          scrollAreaProps={{
+            viewportRef,
+            viewportProps: scrolls ? { tabIndex: 0, role: 'region', 'aria-labelledby': titleId } : {},
+            classNames: { viewport: 'tf-scroll-region' },
+          }}
+        >
           <Table striped verticalSpacing="xs">
             <Table.Caption>{t('project.byAssigneeCaption')}</Table.Caption>
             <Table.Thead>

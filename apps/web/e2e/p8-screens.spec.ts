@@ -36,7 +36,7 @@ import {
 } from './support/api';
 import { expect, test, type Translate } from './support/fixtures';
 import type { Language } from './support/i18n';
-import { checkState, DEFECTS, failWithServerError, holdRequests, STUB_TRACE_ID } from './support/screens';
+import { checkState, failWithServerError, holdRequests, STUB_TRACE_ID } from './support/screens';
 import { addDays, startingWith } from './support/ui';
 
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
@@ -478,10 +478,7 @@ test.describe('P8-T12 screen sweep', () => {
         await main.getByRole('tab', { name: t(`project:detail.tabs.${tab}`) }).click();
         await expect(main.getByRole('tab', { name: t(`project:detail.tabs.${tab}`) })).toHaveAttribute('aria-selected', 'true');
         await expect(main.getByRole('tabpanel')).toBeVisible();
-        await checkState(page, lang, `SCR-08 ${tab} tab`, {
-          allowed: tab === 'workflow' ? koreanNames : [],
-          defects: tab === 'workflow' && lang === 'en' ? [DEFECTS.workflowMakeDefaultEn] : [],
-        });
+        await checkState(page, lang, `SCR-08 ${tab} tab`, { allowed: tab === 'workflow' ? koreanNames : [] });
       }
       await page.goto(`/projects/${empty.id}`);
       await expect(main.getByText(t('task:list.emptyTitle')).first()).toBeVisible();

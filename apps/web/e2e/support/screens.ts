@@ -131,32 +131,10 @@ export async function failWithServerError(page: Page, method: string, path: RegE
 /**
  * The Phase 8 defects found by this sweep that are still open (testing-strategy §11 "Phase 8 결함" — P8-FIX-F<n>).
  * Each is passed only to the screen state where it occurs; fixing it turns that check red until the entry is removed.
+ * None is open now: DEF-20261110-01 (SCR-08 workflow tab en, `label-content-name-mismatch`) and DEF-20261113-03
+ * (SCR-08 overview "by assignee" table at 1024 / 360, `scrollable-region-focusable`) were fixed by P8-FIX-F1.
  */
-export const DEFECTS = {
-  /**
-   * SCR-08 workflow tab, English only: the "Make default" button's accessible name "Make 'In Progress' default" does
-   * not contain its visible text "Make default" (WCAG 2.5.3) — `src/i18n/en/workflow.json` `statuses.makeDefaultFor`.
-   * Korean is fine ("'진행 중' 기본으로 지정" contains "기본으로 지정").
-   */
-  workflowMakeDefaultEn: {
-    id: 'DEF-20261110-01',
-    rule: 'label-content-name-mismatch',
-    target: `button[aria-label="Make 'In Progress' default"]`,
-  },
-  /**
-   * SCR-08 overview below about 1050 px (here 1024 × 768 and 360 × 740, both languages): the "by assignee" table
-   * (`src/features/dashboard/ProjectTaskStats.tsx` — `Table.ScrollContainer minWidth={760}`) scrolls sideways but holds
-   * nothing focusable, so a keyboard cannot scroll it (WCAG 2.1.1; axe `scrollable-region-focusable`, serious). At the
-   * default 1280 px it fits and axe passes.
-   */
-  assigneeTableScrollNarrow: {
-    id: 'DEF-20261113-03',
-    rule: 'scrollable-region-focusable',
-    target:
-      '.m_6d731127.mantine-Stack-root:nth-child(6) > .m_a100c15.mantine-TableScrollContainer-scrollContainer.m_d57069b5 > ' +
-      '.m_c0783ff9.mantine-ScrollArea-viewport[data-offset-scrollbars="x"]',
-  },
-} as const satisfies Record<string, KnownDefect>;
+export const DEFECTS = {} as const satisfies Record<string, KnownDefect>;
 
 /** The trace id of the stubbed 500 — the screen shows it with the general error (requirements §7.1, FR-326). */
 export const STUB_TRACE_ID = 'e2e-stub-trace-500';

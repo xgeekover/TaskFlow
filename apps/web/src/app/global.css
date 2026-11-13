@@ -23,3 +23,10 @@
 main[tabindex='-1']:focus {
   outline: none;
 }
+
+/* A scrolling box that takes the focus so the arrow keys scroll it (WCAG 2.1.1). The ring is drawn inside the box:
+   the ScrollArea around it clips whatever lies outside. */
+.tf-scroll-region:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: -2px;
+}

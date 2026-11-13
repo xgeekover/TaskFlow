@@ -49,14 +49,13 @@ import { expect, test, type Translate } from './support/fixtures';
 import { type Language, translate } from './support/i18n';
 import {
   checkLayout,
-  DEFECTS,
   PHONE,
   TABLET,
   targetSizes,
   tooSmall,
   ZOOM_200,
 } from './support/screens';
-import { addDays, apiResponseTo, startingWith, statusNameIn } from './support/ui';
+import { addDays, apiResponseTo, startingWith, statusNameIn, tabTo } from './support/ui';
 
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 
@@ -362,17 +361,27 @@ async function otherScreens(
     await page.goto(`/projects/${project.id}`);
     await expect(h1(page, project.name)).toBeVisible();
     await expect(main.getByRole('region', { name: t('project:detail.summaryTitle'), exact: true })).toBeVisible();
-    // Both sizes of this walk are narrower than the "by assignee" table (DEF-20261113-03).
-    await checkLayout(page, lang, 'SCR-08 overview', { defects: [DEFECTS.assigneeTableScrollNarrow] });
+    await checkLayout(page, lang, 'SCR-08 overview');
+    // Both sizes of this walk are narrower than the "by assignee" table: it scrolls sideways inside its box, and the
+    // keyboard scrolls it — Tab to the box (a region named by the table's title), → scrolls it (WCAG 2.1.1).
+    const byAssignee = main.getByRole('region', { name: t('dashboard:project.byAssigneeTitle'), exact: true });
+    await expect(byAssignee.getByRole('table', { name: t('dashboard:project.byAssigneeCaption'), exact: true })).toBeVisible();
+    const scrolled = () => byAssignee.evaluate((element: unknown) => (element as { scrollLeft: number }).scrollLeft);
+    const widths = await byAssignee.evaluate((element: unknown) => {
+      const { scrollWidth, clientWidth } = element as { scrollWidth: number; clientWidth: number };
+      return { scrollWidth, clientWidth };
+    });
+    expect(widths.scrollWidth, 'the table is wider than its box here').toBeGreaterThan(widths.clientWidth);
+    expect(await scrolled(), 'not scrolled yet').toBe(0);
+    await tabTo(page, byAssignee, 60);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(scrolled, { message: '→ on the focused box scrolls the table sideways' }).toBeGreaterThan(0);
     // The workflow editor shows each status under both its names (D-015 — data, not chrome).
     const koreanNames = (await workflowStatuses(page.request, project.id)).map((status) => status.nameKo);
     for (const tab of ['members', 'workflow', 'settings'] as const) {
       await main.getByRole('tab', { name: t(`project:detail.tabs.${tab}`) }).click();
       await expect(main.getByRole('tab', { name: t(`project:detail.tabs.${tab}`) })).toHaveAttribute('aria-selected', 'true');
-      await checkLayout(page, lang, `SCR-08 ${tab} tab`, {
-        allowed: tab === 'workflow' ? koreanNames : [],
-        defects: tab === 'workflow' && lang === 'en' ? [DEFECTS.workflowMakeDefaultEn] : [],
-      });
+      await checkLayout(page, lang, `SCR-08 ${tab} tab`, { allowed: tab === 'workflow' ? koreanNames : [] });
     }
   });
 

@@ -27,7 +27,7 @@
     "edit": "Edit",
     "editFor": "Edit '{{name}}'",
     "makeDefault": "Make default",
-    "makeDefaultFor": "Make '{{name}}' default",
+    "makeDefaultFor": "Make default: '{{name}}'",
     "archive": "Archive",
     "archiveFor": "Archive '{{name}}'",
     "moved": "Status '{{name}}' moved to position {{position}}.",
