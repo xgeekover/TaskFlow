@@ -103,7 +103,7 @@ describe('project overview (SCR-08)', () => {
     await changeLanguage('ko');
   });
 
-  it('summarises status, period, owner, members and progress; done and cancelled apart (AC-144)', async () => {
+  it('summarises status, period, owner, members and progress; done and cancelled apart (AC-144, AC-243)', async () => {
     await openProject();
 
     const summary = screen.getByRole('region', { name: '요약' });
@@ -118,7 +118,7 @@ describe('project overview (SCR-08)', () => {
     expect(summary).toHaveTextContent('앱 리뉴얼 프로젝트');
   });
 
-  it('shows "—" when there is nothing to measure progress with (A-08)', async () => {
+  it('shows "—" when there is nothing to measure progress with (A-08, AC-243)', async () => {
     await openProject({ shown: project({ taskCounts: { ...project().taskCounts, progress: null } }) });
 
     const summary = screen.getByRole('region', { name: '요약' });
