@@ -333,6 +333,8 @@ test.describe('P8-T12 screen sweep', () => {
     'SCR-04~07: dashboard, my tasks, workspaces and projects — empty, with data, loading, server error, member, 404',
     { tag: ['@NFR-064', '@SCR-04', '@SCR-05', '@SCR-06', '@SCR-07'] },
     async ({ page, newApi, t, lang, watch }, testInfo) => {
+      // Four screens through six states in one test: ~43 s of the 60 s budget at normal load; headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
+      test.slow();
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       const account = newAccount('p8', testInfo, lang === 'ko' ? '점검' : 'Sweep');
       const me = await register(page.request, account, { locale: lang, timeZone });
@@ -618,6 +620,8 @@ test.describe('P8-T12 screen sweep', () => {
     'SCR-14~17: task, comments and attachments, notifications, settings — with data, empty, archived, loading, server error, 404',
     { tag: ['@NFR-064', '@SCR-14', '@SCR-15', '@SCR-16', '@SCR-17'] },
     async ({ page, newApi, t, lang, watch }, testInfo) => {
+      // Four screens through six states in one test: ~34 s of the 60 s budget at normal load; headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
+      test.slow();
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       const account = newAccount('p8', testInfo, lang === 'ko' ? '담당' : 'Assignee');
       const me = await register(page.request, account, { locale: lang, timeZone });

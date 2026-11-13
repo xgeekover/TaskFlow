@@ -420,6 +420,8 @@ test.describe('P8-T12 viewports', () => {
         `${size.name} ${label}: the core functions of NFR-103 work, the page never scrolls sideways, no control breaks`,
         { tag: [size.tag, '@NFR-065'] },
         async ({ page, t, lang, newApi }, testInfo) => {
+          // Phone only: the core functions at 360×740 take ~33 s of the 60 s budget at normal load (tablet ~27 s, under half); headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
+          test.slow(size.name === 'phone', 'core functions at 360×740 take more than half of the 60 s budget at normal load');
           await coreFunctions(page, { t, lang, newApi }, testInfo);
         },
       );

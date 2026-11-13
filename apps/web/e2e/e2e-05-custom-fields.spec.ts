@@ -97,6 +97,8 @@ test.describe('E2E-05 custom fields', () => {
     'E2E-05 a manager adds custom fields of every kind, orders them, archives an option and a field; tasks follow',
     { tag: ['@E2E-05', '@AC-161'] },
     async ({ page, newApi, lang, t, watch }, testInfo) => {
+      // Every field kind, ordering and archiving in one flow: ~33 s (ko) / ~31 s (en) of the 60 s budget at normal load; headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
+      test.slow();
       const managerA = newAccount('05', testInfo, '관리자A');
       const memberB = newAccount('05', testInfo, '구성원B');
       await register(page.request, managerA, { locale: lang, timeZone: ACCOUNT_TIME_ZONE });
