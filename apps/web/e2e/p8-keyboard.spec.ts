@@ -135,20 +135,25 @@ interface FocusStep {
   onPage: boolean;
 }
 
+/** How a Tab cycle of {@link focusNotShown} came round to the first stop. */
+type CycleEnd = 'straight back on the first stop' | 'out of the page after the last stop, the next Tab on the first stop';
+
 /**
  * One full Tab cycle of the screen, from a freshly loaded page (nothing focused): Tab until the focus is back on the
- * first stop (`first` — the skip link, K-8) or has left the last stop for the body — so every Tab stop is visited once.
- * Not coming round within `max` presses fails. Returns every reached control whose focus is not shown.
+ * first stop (`first` — the skip link, K-8) — so every Tab stop is visited once. Chromium leaves the document after the
+ * last stop (the focus is on the body): then one more Tab must land on the first stop, a real round trip — a focus lost
+ * in the middle of the screen (a control that unmounts) would carry on from there instead and fail. Not coming round
+ * within `max` presses fails. Returns every reached control whose focus is not shown, and how the cycle ended.
  */
 async function focusNotShown(
   page: Page,
   first: Locator,
   max: number,
-): Promise<{ reached: number; presses: number; problems: string[] }> {
+): Promise<{ reached: number; presses: number; end: CycleEnd | undefined; problems: string[] }> {
   const seen = new Map<string, { name: string; focusVisible: boolean; focused: string; resting?: string }>();
   let presses = 0;
-  let roundTrip = false;
-  for (let press = 0; press <= max && !roundTrip; press += 1) {
+  let end: CycleEnd | undefined;
+  for (let press = 0; press <= max && end === undefined; press += 1) {
     if (press > 0) {
       await page.keyboard.press('Tab');
       presses = press;
@@ -165,19 +170,26 @@ async function focusNotShown(
     if (press === 1) {
       await expect(first, 'the first Tab stop').toBeFocused();
     }
-    roundTrip = press > 1 && (!step.onPage || (await hasFocus(first)));
-    if (step.now && !roundTrip) {
+    if (press > 1 && (await hasFocus(first))) {
+      end = 'straight back on the first stop';
+    } else if (press > 1 && !step.onPage) {
+      await page.keyboard.press('Tab');
+      presses = press + 1;
+      await expect(first, 'the Tab after the last stop (the focus out of the page) is on the first stop again').toBeFocused();
+      end = 'out of the page after the last stop, the next Tab on the first stop';
+    }
+    if (step.now && end === undefined) {
       seen.set(step.now.id, { name: step.now.name, focusVisible: step.now.focusVisible, focused: step.now.focused });
     }
   }
-  expect(roundTrip, `the focus came round to the first Tab stop within ${max} Tab presses (one full cycle)`).toBe(true);
+  expect(end, `the focus came round to the first Tab stop within ${max} Tab presses (one full cycle)`).toBeDefined();
   const problems = [...seen.values()]
     .filter((entry) => entry.resting !== undefined)
     .flatMap((entry) => [
       ...(entry.focusVisible ? [] : [`${entry.name}: not :focus-visible after Tab`]),
       ...(entry.focused === entry.resting ? [`${entry.name}: looks the same focused and not (${entry.focused})`] : []),
     ]);
-  return { reached: [...seen.values()].filter((entry) => entry.resting !== undefined).length, presses, problems };
+  return { reached: [...seen.values()].filter((entry) => entry.resting !== undefined).length, presses, end, problems };
 }
 
 test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
@@ -586,8 +598,9 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       testInfo.annotations.push({
         type: 'K-7',
         description:
-          `one full Tab cycle each — controls reached: sign-in ${signedOut.reached} (${signedOut.presses} Tab presses), ` +
-          `project overview ${signedIn.reached} (${signedIn.presses} Tab presses)`,
+          `one full Tab cycle each — controls reached: sign-in ${signedOut.reached} (${signedOut.presses} Tab presses; ` +
+          `${signedOut.end ?? 'did not come round'}), project overview ${signedIn.reached} (${signedIn.presses} Tab ` +
+          `presses; ${signedIn.end ?? 'did not come round'})`,
       });
       expect(signedOut.reached + signedIn.reached, 'controls reached by Tab').toBeGreaterThanOrEqual(30);
       expect([...signedOut.problems, ...signedIn.problems], 'controls whose focus is not shown (NFR-083)').toEqual([]);
