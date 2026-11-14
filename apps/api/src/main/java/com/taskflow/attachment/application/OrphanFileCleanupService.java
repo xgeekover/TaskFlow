@@ -39,6 +39,10 @@ import org.springframework.stereotype.Service;
  *   <li><b>활성 행</b>: 남은 저장 파일의 키를 묶음({@link ActiveStorageKeys#MAX_BATCH})마다 쿼리 하나로 묻는다 — 활성 행이 있으면 남긴다.</li>
  *   <li><b>상한</b>: 실행 한 번에 손대는 파일은 {@code max-deletions-per-run} 개까지 — 나머지는 세기만 하고 다음 실행으로 미룬다.</li>
  *   <li><b>드라이런</b>(기본): 지울 것을 보고만 한다.</li>
+ *   <li><b>빈 표 브레이크</b>(드라이런이 아닐 때, 첫 후보를 손대기 직전에 실행마다 한 번 — {@link ActiveStorageKeys#hasAnyRow}):
+ *       {@code attachments} 표에 행이 하나도 없으면(소프트 삭제 포함 — 앱은 행을 지우지 않는다) 잘못된·빈 DB 를 가리키는 신호라 그 실행은
+ *       아무것도 지우지 않고 드라이런처럼 보고만 한다(상한도 그대로). WARN 한 줄(키·이름·경로 없음) + 보고·요약의
+ *       {@code deletionRefused=true}. 이 질의가 실패하면 실행이 실패한다(지우지 않는다).</li>
  *   <li><b>지우기 직전 재확인</b>(어댑터): 형식·루트 안·중간 링크 없음·일반 파일·아직 오래됨 — 아니면 지우지 않는다.</li>
  * </ol>
  * 지우기 실패는 그 키와 오류 종류만 WARN 으로 남기고 다음 파일로 간다.
@@ -80,9 +84,9 @@ public class OrphanFileCleanupService {
         }
         run.flush();
         OrphanCleanupReport report = run.report();
-        log.info("orphan-cleanup run: dryRun={}, cutoff={}, scanned={}, keptActive={}, keptYoung={}, deleted={}, "
-                        + "wouldDelete={}, deferred={}, skipped={}, failed={}, {} ms",
-                report.dryRun(), report.cutoff(), report.scanned(), report.keptActive(), report.keptYoung(),
+        log.info("orphan-cleanup run: dryRun={}, deletionRefused={}, cutoff={}, scanned={}, keptActive={}, keptYoung={}, "
+                        + "deleted={}, wouldDelete={}, deferred={}, skipped={}, failed={}, {} ms",
+                report.dryRun(), report.deletionRefused(), report.cutoff(), report.scanned(), report.keptActive(), report.keptYoung(),
                 report.deleted(), report.wouldDelete(), report.deferred(), report.skipped(), report.failed(),
                 Duration.between(started, clock.instant()).toMillis());
         return report;
@@ -108,16 +112,18 @@ public class OrphanFileCleanupService {
      * 실행 결과(수). {@code deleted + wouldDelete + failed} 와 지우기 직전 재확인에서 남긴 것(GONE·CHANGED·REFUSED — {@code skipped} 에 든다)의
      * 합이 상한 이하이고, 상한을 넘은 고아는 {@code deferred}.
      *
+     * @param deletionRefused 빈 표 브레이크가 걸렸다 — {@code attachments} 표에 행이 없어 지우지 않고 {@code wouldDelete} 로만 셌다
+     *                        (드라이런이 아닌 실행에서만 {@code true})
      * @param scanned    둘러보기가 알린 일반 파일 수(저장 + 임시)
      * @param keptActive 활성 행이 있어 남긴 저장 파일
      * @param keptYoung  유예 시간 안이라 남긴 파일
      * @param deleted    지운 파일(드라이런이면 0)
-     * @param wouldDelete 드라이런에서 지웠을 파일
+     * @param wouldDelete 드라이런(또는 빈 표 브레이크)에서 지웠을 파일
      * @param deferred   상한을 넘어 다음 실행으로 미룬 고아
      * @param skipped    정리 대상이 될 수 없는 항목(모르는 이름·링크·일반 파일 아님) + 지우기 직전 재확인에서 남긴 것
      * @param failed     지우기가 실패한 파일
      */
-    public record OrphanCleanupReport(boolean dryRun, Instant cutoff, int scanned, int keptActive, int keptYoung,
+    public record OrphanCleanupReport(boolean dryRun, boolean deletionRefused, Instant cutoff, int scanned, int keptActive, int keptYoung,
             int deleted, int wouldDelete, int deferred, int skipped, int failed) {
     }
 
@@ -135,6 +141,8 @@ public class OrphanFileCleanupService {
         private int deferred;
         private int skipped;
         private int failed;
+        /** 빈 표 브레이크의 답 — {@code null} 이면 아직 묻지 않았다(실행마다 한 번, 첫 후보에서). */
+        private Boolean tableHasRows;
 
         Run(Instant cutoff) {
             this.cutoff = cutoff;
@@ -194,6 +202,11 @@ public class OrphanFileCleanupService {
                 log.info("orphan-cleanup: would delete {} {} (dry run)", label(entry), entry.name());
                 return;
             }
+            if (deletionRefused()) { // 아래 try 밖 — 질의가 실패하면 실행이 실패하고 아무것도 지우지 않는다
+                wouldDelete++;
+                log.info("orphan-cleanup: would delete {} {} (deletion refused)", label(entry), entry.name());
+                return;
+            }
             try {
                 Removal removal = storage.removeIfOlder(entry, cutoff);
                 switch (removal) {
@@ -215,13 +228,25 @@ public class OrphanFileCleanupService {
             }
         }
 
+        /** 빈 표 브레이크 — 처음 부를 때만 묻고 답을 둔다. 행이 없으면 WARN 한 줄(키·이름·경로 없음). */
+        private boolean deletionRefused() {
+            if (tableHasRows == null) {
+                tableHasRows = activeKeys.hasAnyRow();
+                if (!tableHasRows) {
+                    log.warn("orphan-cleanup: deletion refused — the attachments table has no row at all (wrong or empty "
+                            + "database?); this run only reports what it would delete");
+                }
+            }
+            return !tableHasRows;
+        }
+
         private static String label(Entry entry) {
             return entry.area() == Area.STAGING ? "staging file" : "storage key";
         }
 
         OrphanCleanupReport report() {
-            return new OrphanCleanupReport(settings.dryRun(), cutoff, scanned, keptActive, keptYoung, deleted,
-                    wouldDelete, deferred, skipped, failed);
+            return new OrphanCleanupReport(settings.dryRun(), Boolean.FALSE.equals(tableHasRows), cutoff, scanned,
+                    keptActive, keptYoung, deleted, wouldDelete, deferred, skipped, failed);
         }
     }
 }

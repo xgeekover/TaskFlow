@@ -21,4 +21,11 @@ public interface ActiveStorageKeys {
      * @throws IllegalArgumentException 키가 {@link #MAX_BATCH} 개를 넘는다
      */
     Set<String> activeAmong(Collection<String> storageKeys);
+
+    /**
+     * {@code attachments} 표에 행이 <b>하나라도</b> 있는가 — 소프트 삭제된 행 포함({@code deleted_at} 으로 거르지 않는다), 쿼리 하나. 고아 파일
+     * 정리의 대량 삭제 브레이크(P8-FIX-B8, T22 리뷰 R1): 앱은 행을 지우지 않으므로(소프트 삭제만) 행이 0 개인데 저장소에 파일이 있으면 잘못된·빈
+     * DB 를 가리킨다는 신호다.
+     */
+    boolean hasAnyRow();
 }

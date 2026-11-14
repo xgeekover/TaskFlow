@@ -108,7 +108,7 @@ class OrphanFileCleanupServiceTest {
         assertThat(oldStaging).doesNotExist();
         assertThat(file(storage, live)).exists();
         assertThat(youngStaging).exists();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, NOW.minus(GRACE), 5, 1, 1, 3, 0, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 5, 1, 1, 3, 0, 0, 0, 0));
         assertThat(output.getAll()).contains("orphan-cleanup: deleted storage key " + noRow)
                 .contains("orphan-cleanup: deleted storage key " + softDeletedOnly)
                 .contains("orphan-cleanup: deleted staging file upload-1234567890123.part")
@@ -147,6 +147,7 @@ class OrphanFileCleanupServiceTest {
         for (int i = 0; i < 5; i++) {
             orphans.add(stored(storage, OLD));
         }
+        activeKeys.softDeleted.add(key()); // 표에 행이 있다 — 빈 표 브레이크(P8-FIX-B8)가 걸리지 않게
 
         OrphanCleanupReport preview = service(storage, dryRun(2)).run();
         OrphanCleanupReport first = service(storage, deleting(2)).run();
@@ -184,6 +185,7 @@ class OrphanFileCleanupServiceTest {
         Path linkedDirectory = file(storage, throughDirectory.substring(0, 2));
         Files.createSymbolicLink(linkedDirectory, outsideTree.getParent()); // 22 → 루트 밖 (22/22/<id> 가 그 너머)
         String orphan = stored(storage, keyWithPrefix("33/33/"), OLD);
+        activeKeys.softDeleted.add(key()); // 표에 행이 있다 — 빈 표 브레이크(P8-FIX-B8)가 걸리지 않게
 
         OrphanCleanupReport report = service(storage, deleting(500)).run();
 
@@ -249,6 +251,7 @@ class OrphanFileCleanupServiceTest {
         String stuck = stored(storage, keyWithPrefix("aa/aa/"), OLD);
         String other = stored(storage, keyWithPrefix("bb/bb/"), OLD);
         Path lockedDirectory = file(storage, stuck).getParent();
+        activeKeys.softDeleted.add(key()); // 표에 행이 있다 — 빈 표 브레이크(P8-FIX-B8)가 걸리지 않게
         Files.setPosixFilePermissions(lockedDirectory, PosixFilePermissions.fromString("r-x------"));
         try {
             OrphanCleanupReport report = service(storage, deleting(500)).run();
@@ -262,6 +265,105 @@ class OrphanFileCleanupServiceTest {
         } finally {
             Files.setPosixFilePermissions(lockedDirectory, PosixFilePermissions.fromString("rwx------"));
         }
+    }
+
+    /**
+     * 빈 표 브레이크(P8-FIX-B8 — T22 리뷰 R1): {@code attachments} 표에 행이 하나도 없으면(잘못된·빈 DB) 드라이런이 아닌 실행도 아무것도 지우지
+     * 않고 드라이런처럼 세고 보고만 한다 — 저장 파일과 임시 파일 모두, 상한도 그대로. 질의는 실행마다 한 번, WARN 은 한 줄(키·이름·경로 없음).
+     */
+    @Test
+    void anEmptyAttachmentsTableRefusesDeletionAndOnlyReports(CapturedOutput output) throws IOException {
+        LocalFileStorage storage = storage();
+        String orphan = stored(storage, OLD);
+        Path oldStaging = staged(storage, "upload-555.part", OLD);
+
+        OrphanCleanupReport report = service(storage, deleting(500)).run();
+
+        assertThat(file(storage, orphan)).as("빈 표 — 지우지 않는다").exists();
+        assertThat(oldStaging).as("임시 파일도").exists();
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, true, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
+        assertThat(activeKeys.rowQuestions).as("실행마다 한 번").isEqualTo(1);
+        List<String> warnings = warnings(output);
+        assertThat(warnings).hasSize(1);
+        assertThat(warnings.getFirst()).contains("deletion refused").contains("attachments table has no row")
+                .doesNotContain(orphan).doesNotContain("upload-555").doesNotContain(storage.root().toString())
+                .doesNotContain(temp.toString());
+        assertThat(output.getAll()).contains("orphan-cleanup: would delete storage key " + orphan + " (deletion refused)")
+                .contains("orphan-cleanup: would delete staging file upload-555.part (deletion refused)")
+                .contains("orphan-cleanup run: dryRun=false, deletionRefused=true").contains("wouldDelete=2")
+                .doesNotContain("orphan-cleanup: deleted");
+
+        OrphanCleanupReport capped = service(storage, deleting(1)).run();
+        assertThat(capped.wouldDelete()).as("상한은 그대로").isEqualTo(1);
+        assertThat(capped.deferred()).isEqualTo(1);
+        assertThat(capped.deletionRefused()).isTrue();
+        assertThat(file(storage, orphan)).exists();
+        assertThat(oldStaging).exists();
+    }
+
+    /** 소프트 삭제된 행 하나만 있어도 표는 비어 있지 않다 — 지우기가 전과 같이 진행된다(WARN 없음). */
+    @Test
+    void aSoftDeletedRowAloneLetsDeletionProceed(CapturedOutput output) throws IOException {
+        LocalFileStorage storage = storage();
+        String orphan = stored(storage, OLD);
+        Path oldStaging = staged(storage, "upload-556.part", OLD);
+        activeKeys.softDeleted.add(key());
+
+        OrphanCleanupReport report = service(storage, deleting(500)).run();
+
+        assertThat(file(storage, orphan)).doesNotExist();
+        assertThat(oldStaging).doesNotExist();
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
+        assertThat(activeKeys.rowQuestions).isEqualTo(1);
+        assertThat(warnings(output)).isEmpty();
+        assertThat(output.getAll()).contains("orphan-cleanup run: dryRun=false, deletionRefused=false");
+    }
+
+    /** 드라이런은 지우지 않으니 묻지 않는다. 후보가 없는 실행도 묻지 않고 더 남기지 않는다. */
+    @Test
+    void aDryRunAndARunWithoutCandidatesDoNotAskForRows(CapturedOutput output) throws IOException {
+        LocalFileStorage storage = storage();
+        String orphan = stored(storage, OLD);
+        Path oldStaging = staged(storage, "upload-557.part", OLD);
+
+        OrphanCleanupReport dryRun = service(storage, dryRun(500)).run();
+
+        assertThat(dryRun.wouldDelete()).isEqualTo(2);
+        assertThat(dryRun.deletionRefused()).isFalse();
+        assertThat(activeKeys.rowQuestions).as("드라이런").isZero();
+
+        Files.delete(file(storage, orphan));
+        Files.delete(oldStaging);
+        String young = stored(storage, YOUNG);
+        String live = stored(storage, OLD);
+        activeKeys.active.add(live);
+
+        OrphanCleanupReport noCandidate = service(storage, deleting(500)).run();
+
+        assertThat(noCandidate.keptYoung()).isEqualTo(1);
+        assertThat(noCandidate.keptActive()).isEqualTo(1);
+        assertThat(noCandidate.deleted() + noCandidate.wouldDelete() + noCandidate.deferred()).isZero();
+        assertThat(noCandidate.deletionRefused()).isFalse();
+        assertThat(activeKeys.rowQuestions).as("후보 없음").isZero();
+        assertThat(file(storage, young)).exists();
+        assertThat(file(storage, live)).exists();
+        assertThat(warnings(output)).isEmpty();
+    }
+
+    /** 브레이크 질의가 실패하면 DB 오류처럼 실행이 실패하고 아무것도 지우지 않는다(지우기 실패로 세지 않는다). */
+    @Test
+    void aFailingRowQuestionFailsTheRunAndDeletesNothing() throws IOException {
+        LocalFileStorage storage = storage();
+        String orphan = stored(storage, OLD);
+        Path oldStaging = staged(storage, "upload-558.part", OLD);
+        activeKeys.rowQuestionFails = true;
+
+        assertThatThrownBy(() -> service(storage, deleting(500)).run()).isInstanceOf(IllegalStateException.class)
+                .hasMessage("database down");
+
+        assertThat(file(storage, orphan)).exists();
+        assertThat(oldStaging).exists();
+        assertThat(activeKeys.rowQuestions).isEqualTo(1);
     }
 
     @Test
@@ -331,11 +433,28 @@ class OrphanFileCleanupServiceTest {
         return path;
     }
 
-    /** 활성 키 가짜 — 물은 묶음을 기록한다. */
+    /** 이 실행들이 남긴 WARN 줄(정리 서비스). */
+    private static List<String> warnings(CapturedOutput output) {
+        return output.getAll().lines().filter(line -> line.contains(" WARN ") && line.contains("orphan-cleanup")).toList();
+    }
+
+    /** 활성 키 가짜 — 물은 묶음과 "행이 있는가" 질문을 기록한다. 표의 행 = 활성 키({@link #active}) + 소프트 삭제된 키({@link #softDeleted}). */
     private static final class FakeActiveKeys implements ActiveStorageKeys {
 
         final Set<String> active = new HashSet<>();
+        final Set<String> softDeleted = new HashSet<>();
         final List<List<String>> batches = new ArrayList<>();
+        int rowQuestions;
+        boolean rowQuestionFails;
+
+        @Override
+        public boolean hasAnyRow() {
+            rowQuestions++;
+            if (rowQuestionFails) {
+                throw new IllegalStateException("database down");
+            }
+            return !active.isEmpty() || !softDeleted.isEmpty();
+        }
 
         @Override
         public Set<String> activeAmong(Collection<String> storageKeys) {

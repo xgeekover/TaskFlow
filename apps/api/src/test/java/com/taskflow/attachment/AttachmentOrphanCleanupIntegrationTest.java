@@ -9,9 +9,11 @@ import com.taskflow.attachment.application.OrphanFileCleanupService;
 import com.taskflow.attachment.application.OrphanFileCleanupService.OrphanCleanupReport;
 import com.taskflow.attachment.application.port.ActiveStorageKeys;
 import com.taskflow.attachment.domain.StorageKeys;
+import com.taskflow.attachment.infrastructure.persistence.JdbcAttachmentRepository;
 import com.taskflow.attachment.infrastructure.scheduling.OrphanCleanupTrigger;
 import com.taskflow.attachment.infrastructure.storage.LocalFileStorage;
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.MariaDbTestContainer;
 import com.taskflow.support.api.AttachmentApi;
 import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.ProjectWorld;
@@ -21,6 +23,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -39,7 +46,9 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.mariadb.MariaDBContainer;
 
 /**
  * 고아 첨부 파일 정리 (P8-T22) — 실제 MariaDB 의 행(살아 있는 첨부·소프트 삭제된 첨부)과 실제 JDBC 어댑터({@link ActiveStorageKeys})로 본다.
@@ -53,6 +62,8 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
     private static final Instant NOW = Instant.parse("2026-11-13T03:30:00Z");
     private static final Instant OLD = NOW.minus(Duration.ofDays(2));
     private static final Duration GRACE = Duration.ofHours(24);
+    /** 빈 표 브레이크용 버리는 DB(같은 Testcontainers 서버) — 공용 통합 DB 의 {@code attachments} 는 다른 테스트의 행이 있어 비울 수 없다. */
+    private static final String BRAKE_DATABASE = "taskflow_orphan_brake_check";
 
     @Autowired
     MockMvc mockMvc;
@@ -105,7 +116,7 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
         assertThat(softDeletedFile).as("소프트 삭제된 행만 있는 키 — 고아").doesNotExist();
         assertThat(noRowFile).as("행이 없는 키 — 고아").doesNotExist();
         assertThat(staging).doesNotExist();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, NOW.minus(GRACE), 4, 1, 0, 3, 0, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 4, 1, 0, 3, 0, 0, 0, 0));
         assertThat(AttachmentApi.download(world.pmember1().browser(), rows.liveId()).expectOk().body())
                 .as("공용 저장소의 살아 있는 첨부는 그대로 내려받힌다").isEqualTo(Samples.pdf());
         assertThat(output.getAll()).contains(rows.softDeleted()).contains(rows.missing())
@@ -152,6 +163,63 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
     }
 
     /**
+     * 빈 표 브레이크(P8-FIX-B8 — T22 리뷰 R1)를 실제 MariaDB 로: 처음부터 마이그레이션한 버리는 DB 의 빈 {@code attachments} 에 JDBC 어댑터는
+     * "행 없음"이라 답하고, 드라이런이 아닌 실행도 오래된 고아 저장 파일·임시 파일을 지우지 않고 보고만 한다. 소프트 삭제된 행 하나(그 고아의
+     * 키 — 활성 행은 아니다)를 넣으면 "행 있음"이 되고 같은 실행이 둘 다 지운다. 공용 통합 DB 에는 행이 있다(대조).
+     */
+    @Test
+    void theAdapterAnswersOnTheRealTableAndTheBrakeHoldsUntilASoftDeletedRowExists(@TempDir Path temp)
+            throws IOException, SQLException {
+        rows("brake" + UUID.randomUUID().toString().substring(0, 8));
+        assertThat(activeStorageKeys.hasAnyRow()).as("공용 통합 DB — 행이 있다").isTrue();
+        MariaDBContainer container = MariaDbTestContainer.started();
+        try (Connection root = DriverManager.getConnection(MariaDbTestContainer.serverUrl(), "root", container.getPassword());
+                Statement admin = root.createStatement()) {
+            admin.execute("DROP DATABASE IF EXISTS " + BRAKE_DATABASE);
+            admin.execute("CREATE DATABASE " + BRAKE_DATABASE + " CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci");
+            admin.execute("GRANT ALL PRIVILEGES ON " + BRAKE_DATABASE + ".* TO '" + container.getUsername() + "'@'%'");
+            try {
+                String url = MariaDbTestContainer.serverUrlWithoutOptions() + BRAKE_DATABASE
+                        + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true&"
+                        + MariaDbTestContainer.DRIVER_SAFETY_OPTIONS;
+                Flyway.configure().dataSource(url, container.getUsername(), container.getPassword())
+                        .locations("classpath:db/migration").load().migrate();
+                JdbcAttachmentRepository adapter = new JdbcAttachmentRepository(JdbcClient.create(
+                        new DriverManagerDataSource(url, container.getUsername(), container.getPassword())));
+                LocalFileStorage storage = new LocalFileStorage(temp.resolve("store"));
+                String orphanKey = StorageKeys.forAttachment(UUID.randomUUID());
+                Path orphan = place(storage, orphanKey);
+                Path staging = touch(Files.write(storage.root().resolve(LocalFileStorage.STAGING_DIRECTORY)
+                        .resolve("upload-777.part"), new byte[] {1}));
+
+                assertThat(adapter.hasAnyRow()).as("빈 표").isFalse();
+                OrphanCleanupReport refused = service(storage, adapter, false).run();
+
+                assertThat(orphan).as("빈 표 — 지우지 않는다").exists();
+                assertThat(staging).exists();
+                assertThat(refused).isEqualTo(new OrphanCleanupReport(false, true, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
+
+                admin.execute("SET FOREIGN_KEY_CHECKS = 0"); // 이 버리는 DB 의 행 하나만 — 작업·사용자 행 없이
+                admin.executeUpdate("INSERT INTO " + BRAKE_DATABASE + ".attachments (id, task_id, comment_id, uploaded_by,"
+                        + " file_name, storage_key, content_type, size_bytes, sha256, deleted_at, deleted_by, created_at)"
+                        + " VALUES (UUID(), UUID(), NULL, UUID(), 'gone.txt', '" + orphanKey + "', 'text/plain', 1,"
+                        + " UNHEX(SHA2('gone', 256)), '2026-11-01 00:00:00', UUID(), '2026-10-01 00:00:00')");
+                admin.execute("SET FOREIGN_KEY_CHECKS = 1");
+
+                assertThat(adapter.hasAnyRow()).as("소프트 삭제된 행 하나").isTrue();
+                assertThat(adapter.activeAmong(List.of(orphanKey))).as("활성 행은 아니다").isEmpty();
+                OrphanCleanupReport report = service(storage, adapter, false).run();
+
+                assertThat(orphan).doesNotExist();
+                assertThat(staging).doesNotExist();
+                assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
+            } finally {
+                admin.execute("DROP DATABASE IF EXISTS " + BRAKE_DATABASE);
+            }
+        }
+    }
+
+    /**
      * 실제 컨텍스트의 정리 서비스는 안전한 기본값으로 만들어진다 — 드라이런·24시간·500(Queen 승인). 트리거는 없다(기본 꺼짐 — 통합 테스트가
      * 따로 끄지 않아도). 여기서 돌리지는 않는다(공용 저장소).
      */
@@ -178,7 +246,11 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
     }
 
     private OrphanFileCleanupService service(LocalFileStorage storage, boolean dryRun) {
-        return new OrphanFileCleanupService(storage, activeStorageKeys, new OrphanCleanupSettings(dryRun, GRACE, 500),
+        return service(storage, activeStorageKeys, dryRun);
+    }
+
+    private static OrphanFileCleanupService service(LocalFileStorage storage, ActiveStorageKeys keys, boolean dryRun) {
+        return new OrphanFileCleanupService(storage, keys, new OrphanCleanupSettings(dryRun, GRACE, 500),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

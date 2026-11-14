@@ -153,6 +153,11 @@ public class JdbcAttachmentRepository implements AttachmentRepository, ActiveSto
                 .list());
     }
 
+    @Override
+    public boolean hasAnyRow() {
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM attachments)").query(Boolean.class).single();
+    }
+
     private static Attachment map(ResultSet rs) throws SQLException {
         return new Attachment(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "task_id"),
                 JdbcValues.getUuid(rs, "comment_id"), JdbcValues.getUuid(rs, "uploaded_by"), rs.getString("file_name"),
