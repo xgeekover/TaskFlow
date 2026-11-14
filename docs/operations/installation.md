@@ -111,7 +111,7 @@ docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB
 | `TASKFLOW_TRUSTED_PROXIES` | 바로 앞 nginx 의 주소 `/32` 를 권한다 — operations §6. env 예시 파일의 값 `172.30.0.0/24` 는 **더 넓은 쪽**(서브넷 전체 — 게이트웨이 `.1` 도 신뢰)이다 | `172.30.0.10/32` |
 
 - 그 밖의 선택 변수(`TASKFLOW_SESSION_TIMEOUT` 기본 60m, `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` 기본 20MB, 레이트 리밋 `TASKFLOW_RATELIMIT_<키>_LIMIT`,
-  `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED`)는 operations.md 의 해당 절.
+  `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED`, 고아 첨부 파일 정리 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED`(기본 꺼짐)·`…_DRYRUN`(기본 true) — operations §7.1)는 operations.md 의 해당 절.
 - prod 는 쿠키가 항상 `Secure` 다(`TASKFLOW_COOKIE_SECURE` 무시 — D-012·D-038). 그래서 운영은 HTTPS 앞단이 필요하다 — **이 저장소에 HTTPS 앞단 정의가 없고 검증하지 않았다(미검증, P8-T20/T21 후보)**.
   로컬 풀스택이 `http://localhost:8088` 로 성립하는 것은 브라우저·Playwright 가 `localhost` 를 안전한 오리진으로 보기 때문이다(testing-strategy §3.4.1).
 - `TASKFLOW_DB_SSL_MODE` 의 약한 값(`trust`·`disable` 등)을 기동에서 거부할지는 **D-097 사용자 결정 대기**다 — 운영은 `verify-full` 만 쓴다.

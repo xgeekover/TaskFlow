@@ -114,8 +114,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   신뢰된다. `0.0.0.0/0`·사설 대역 전부처럼 넓게 잡지 않는다. "/" 가 없는 값은 정규식으로 읽힌다(주소 하나도 `/32`).
 - **api 포트를 게시하지 않는다** — 게시 포트로 들어온 연결은 그 네트워크의 게이트웨이 주소로 보여(신뢰 대역 안일 수 있다) `X-Forwarded-For` 위조로 리밋을 피할 수 있다.
   기록: `PortBindings {}`, 호스트 `curl 127.0.0.1:8090` exit 7(§1).
-- ⚠ `server.forward-headers-strategy: none` 한 줄로는 밸브가 꺼지지 않는다 — `remote-ip-header` 등 `server.tomcat.remoteip.*` 가 하나라도 있으면 Boot 가 밸브를 붙인다
-  (P8-T25 리뷰 R3, `application-prod.yml` 주석). 끄려면 그 속성들까지 함께 뺀다(미검증 — 설정을 바꿔 보지 않았다).
+- **prod 는 `server.forward-headers-strategy` 가 `native` 일 때만 기동한다**(P8-FIX-B7, D-105) — Boot 가 묶는 값으로 판정하므로 `application-prod.yml` 을 어느 출처로 덮어도(`SERVER_FORWARDHEADERSSTRATEGY=framework` 같은 환경 변수·명령행) `framework`·`none`·빈 값이면 기동 거부, 오류에 값을 싣지 않는다. `framework` 는 Spring `ForwardedHeaderFilter` 로 아무 클라이언트의 `Forwarded`·`X-Forwarded-For` 를 믿고, `none` 은 밸브를 끄지 못한다(`remote-ip-header` 만 있어도 Boot 가 밸브를 붙인다 — P8-T25 리뷰 R3). 같은 방식으로 `server.tomcat.remoteip.trusted-proxies` 도 있기만 하면 거부(P8-FIX-B6). 밸브를 끄는 운영 설정은 없다 — 바꾸려면 코드 변경. 기록: 2026-11-14 Queen 이 풀스택 이미지에 `SERVER_FORWARDHEADERSSTRATEGY=framework` 를 주자 exit 1 · 그 메시지.
 - ⚠ **Docker Desktop 의 한계**: 호스트에서 8088 로 온 연결은 모두 edge 게이트웨이 `172.30.0.1` 로 nginx 에 닿는다 → api 가 보는 클라이언트 IP 가 하나(IP 버킷 하나).
   기록: 이번 nginx access 로그·D-101 감사 IP 모두 `172.30.0.1`. **Linux 호스트에서 실제 클라이언트 IP 가 nginx 에 닿는지는 미검증** — 확인할 것: userland-proxy 를 끈
   Docker(iptables DNAT)에서 다른 기계의 요청이 nginx access 로그·`audit_logs.ip_address` 에 그 기계의 주소로 남는지, 앞에 로드 밸런서·HTTPS 종단이 있으면 그것이 원래 IP 를
@@ -130,6 +129,16 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
 - 사용자·워크스페이스별 용량 할당량은 **없다**(D-093 사용자 결정 대기). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
 - 백업 대상이다(backup-recovery §1).
+
+### 7.1 고아 파일 정리 (P8-T22 — D-105)
+
+- **무엇**: 활성 첨부 행이 없는(행 없음·소프트 삭제 행만) 저장 파일과 오래된 `.staging/upload-<n>.part` 임시 파일을 지운다 — 지우기 전 종료·지우기 실패·이동 ↔ 커밋 사이 종료로 남는 것(D-076·D-079). 첨부 행은 되살리거나 물리 삭제하지 않으므로 그런 파일은 다시 쓰이지 않는다.
+- **기본 꺼짐**: `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED=true` 로 켠다(꺼져 있으면 트리거·스케줄링 빈이 없다). **켜도 드라이런**(`dry-run: true`) — 지울 키를 INFO 로 보고만 한다. 로그(`orphan-cleanup run: dryRun=…, scanned=…, wouldDelete=…`)와 키 목록을 확인한 뒤 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_DRYRUN=false` 로 실제 삭제.
+- **안전장치**: 유예 `grace-period` 기본 `PT24H`(하한 `PT1H` — 이보다 최근에 수정된 파일은 건드리지 않는다, 진행 중 업로드 보호) · 실행당 상한 `max-deletions-per-run` 500(하한 1 — 나머지는 다음 실행) · 링크를 따라가지 않고 저장소 루트 밖·저장소가 쓰지 않은 이름은 건너뛴다 · 지우기 직전 다시 확인 · 로그는 저장 키와 수만(원래 파일명 없음). 하한을 어긴 값·잘못된 cron 은 **꺼져 있어도 기동 거부**.
+- **시각**: `cron` 기본 `0 30 3 * * *` — **UTC 고정**(서버 시간대와 무관) = **KST 12:30**. 한국 새벽에 돌리려면 `0 30 18 * * *`(= KST 03:30, 환경 변수 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_CRON`).
+- ⚠ **잘못된·빈 DB 를 가리킨 채 삭제를 켜지 않는다** — 그러면 모든 파일이 고아로 보여 실행마다 상한만큼 지운다(브레이크는 P8-FIX-B8 예정). 복원 중에는 끈다(backup-recovery §3.2).
+- 단일 인스턴스 전제(같은 저장소를 두 인스턴스가 정리하지 않는다 — §10). 스케줄러 스레드는 마감 알림과 하나를 나눠 쓴다.
+- 검증: 단위·통합 테스트(실제 DB 행·1101 고아·링크·드라이런·상한·하한 — 백엔드 2291 중 28). **운영 저장소에서 켜 본 기록은 없다(미검증)**.
 
 ## 8. 마감 알림 작업 (D-073·D-074)
 
