@@ -2,6 +2,7 @@ package com.taskflow.attachment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.taskflow.attachment.application.OrphanFileCleanupService.OrphanCleanupReport;
@@ -20,10 +21,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -108,7 +111,7 @@ class OrphanFileCleanupServiceTest {
         assertThat(oldStaging).doesNotExist();
         assertThat(file(storage, live)).exists();
         assertThat(youngStaging).exists();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 5, 1, 1, 3, 0, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, false, NOW.minus(GRACE), 5, 1, 1, 3, 0, 0, 0, 0));
         assertThat(output.getAll()).contains("orphan-cleanup: deleted storage key " + noRow)
                 .contains("orphan-cleanup: deleted storage key " + softDeletedOnly)
                 .contains("orphan-cleanup: deleted staging file upload-1234567890123.part")
@@ -281,7 +284,7 @@ class OrphanFileCleanupServiceTest {
 
         assertThat(file(storage, orphan)).as("빈 표 — 지우지 않는다").exists();
         assertThat(oldStaging).as("임시 파일도").exists();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, true, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, true, false, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
         assertThat(activeKeys.rowQuestions).as("실행마다 한 번").isEqualTo(1);
         List<String> warnings = warnings(output);
         assertThat(warnings).hasSize(1);
@@ -313,7 +316,7 @@ class OrphanFileCleanupServiceTest {
 
         assertThat(file(storage, orphan)).doesNotExist();
         assertThat(oldStaging).doesNotExist();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
         assertThat(activeKeys.rowQuestions).isEqualTo(1);
         assertThat(warnings(output)).isEmpty();
         assertThat(output.getAll()).contains("orphan-cleanup run: dryRun=false, deletionRefused=false");
@@ -364,6 +367,58 @@ class OrphanFileCleanupServiceTest {
         assertThat(file(storage, orphan)).exists();
         assertThat(oldStaging).exists();
         assertThat(activeKeys.rowQuestions).isEqualTo(1);
+    }
+
+    /**
+     * 저장소 루트가 사라졌다(P8-FIX-B8 — T22 리뷰 R4): 빈 저장소처럼 보이지 않는다 — WARN 한 줄("storage root unreadable", 경로 없음),
+     * ERROR 없음, 정상 반환, 보고·요약에 {@code storageRootUnreadable=true}. 아무것도 둘러보지도 묻지도 지우지도 않는다.
+     */
+    @Test
+    void aRemovedStorageRootGivesOneWarningAndAVisibleReportInsteadOfAnEmptyStore(CapturedOutput output)
+            throws IOException {
+        LocalFileStorage storage = storage();
+        stored(storage, OLD);
+        staged(storage, "upload-560.part", OLD);
+        activeKeys.softDeleted.add(key());
+        deleteTree(storage.root());
+
+        OrphanCleanupReport report = service(storage, deleting(500)).run();
+
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, true, NOW.minus(GRACE), 0, 0, 0, 0, 0, 0, 0, 0));
+        List<String> warnings = warnings(output);
+        assertThat(warnings).hasSize(1);
+        String message = warnings.getFirst().substring(warnings.getFirst().indexOf("orphan-cleanup:"));
+        assertThat(message).contains("storage root unreadable").as("경로 없음").doesNotContain("/");
+        assertThat(output.getAll()).doesNotContain(" ERROR ")
+                .contains("orphan-cleanup run: dryRun=false, deletionRefused=false, storageRootUnreadable=true");
+        assertThat(activeKeys.batches).isEmpty();
+        assertThat(activeKeys.rowQuestions).isZero();
+    }
+
+    /** 루트의 목록 권한이 없다 — 임시 영역은 경로로 닿지만 보지 않는다(아무것도 지우지 않는다). 관리자 실행이면 권한이 안 먹어 건너뛴다. */
+    @Test
+    void anUnlistableStorageRootDeletesNothingNotEvenTheStagingArea(CapturedOutput output) throws IOException {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        LocalFileStorage storage = storage();
+        String orphan = stored(storage, OLD);
+        Path oldStaging = staged(storage, "upload-561.part", OLD);
+        activeKeys.softDeleted.add(key());
+        Path root = storage.root();
+        OrphanCleanupReport report;
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("-wx------"));
+        try {
+            assumeFalse(Files.isReadable(root), "목록 권한을 뺄 수 없다(관리자 실행)");
+            report = service(storage, deleting(500)).run();
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"));
+        }
+
+        assertThat(report.storageRootUnreadable()).isTrue();
+        assertThat(report.scanned() + report.deleted() + report.wouldDelete() + report.skipped() + report.failed()).isZero();
+        assertThat(file(storage, orphan)).exists();
+        assertThat(oldStaging).exists();
+        assertThat(warnings(output)).singleElement().asString().contains("storage root unreadable");
+        assertThat(output.getAll()).doesNotContain(" ERROR ");
     }
 
     @Test
@@ -431,6 +486,14 @@ class OrphanFileCleanupServiceTest {
     private static Path touch(Path path, Instant modified) throws IOException {
         Files.setLastModifiedTime(path, FileTime.from(modified));
         return path;
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        }
     }
 
     /** 이 실행들이 남긴 WARN 줄(정리 서비스). */

@@ -2,6 +2,7 @@ package com.taskflow.attachment.infrastructure.scheduling;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -9,14 +10,22 @@ import static org.mockito.Mockito.when;
 import com.taskflow.attachment.application.OrphanFileCleanupService;
 import com.taskflow.attachment.infrastructure.config.OrphanCleanupConfiguration;
 import com.taskflow.shared.domain.IdGenerator;
+import java.io.UncheckedIOException;
+import java.nio.file.AccessDeniedException;
+import java.sql.SQLTransientConnectionException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.scheduling.config.CronTask;
 import org.springframework.scheduling.config.ScheduledTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
@@ -99,6 +108,54 @@ class OrphanCleanupSchedulingTest {
 
         when(service.run()).thenThrow(new IllegalStateException("storage unreadable"));
         assertThatNoException().as("다음 실행이 다시 한다").isThrownBy(trigger::runOrphanCleanup);
+    }
+
+    /**
+     * 실패한 실행의 로그 줄(P8-FIX-B8 — T22 리뷰 R3): 최상위 예외 클래스와 근본 원인(마지막 {@code getCause()}) 클래스 — 원인 사슬이 있을 때·
+     * 없을 때. 메시지(경로·SQL·호스트)와 스택은 없다.
+     */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aFailedRunLogsTheTopLevelAndTheRootCauseClassButNoMessagePathOrSql(CapturedOutput output) {
+        UUID runId = UUID.fromString("0192f1a0-5b7c-7e3a-9c41-3d2f8b6a1e21");
+        OrphanCleanupTrigger trigger = new OrphanCleanupTrigger(service, () -> runId);
+        when(service.run())
+                .thenThrow(new UncheckedIOException("cannot list /srv/attachments",
+                        new AccessDeniedException("/srv/attachments/.staging")))
+                .thenThrow(new DataAccessResourceFailureException("SELECT storage_key FROM attachments",
+                        new IllegalStateException("pool", new SQLTransientConnectionException("db.internal:3306 refused"))))
+                .thenThrow(new IllegalStateException("no cause at /srv/attachments"));
+
+        trigger.runOrphanCleanup();
+        trigger.runOrphanCleanup();
+        trigger.runOrphanCleanup();
+
+        String prefix = "orphan-cleanup run " + runId + " failed (";
+        assertThat(output.getAll().lines().filter(line -> line.contains(" ERROR "))
+                .map(line -> line.substring(line.indexOf("orphan-cleanup run")))).containsExactly(
+                        prefix + "java.io.UncheckedIOException; root cause java.nio.file.AccessDeniedException)"
+                                + " — retried next run",
+                        prefix + "org.springframework.dao.DataAccessResourceFailureException; root cause"
+                                + " java.sql.SQLTransientConnectionException) — retried next run",
+                        prefix + "java.lang.IllegalStateException; root cause java.lang.IllegalStateException)"
+                                + " — retried next run");
+        assertThat(output.getAll()).doesNotContain("/srv/attachments").doesNotContain("SELECT")
+                .doesNotContain("db.internal").doesNotContain("refused").doesNotContain("\tat ");
+    }
+
+    /** 원인 사슬이 순환해도 멈춘다 — 다시 만나기 전의 마지막 예외. */
+    @Test
+    void theRootCauseStopsOnACycle() {
+        RuntimeException top = new RuntimeException("top");
+        IllegalStateException inner = new IllegalStateException("inner", top);
+        top.initCause(inner);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            assertThat(OrphanCleanupTrigger.rootCause(top)).isSameAs(inner);
+            assertThat(OrphanCleanupTrigger.rootCause(inner)).isSameAs(top);
+        });
+        IllegalStateException alone = new IllegalStateException("alone");
+        assertThat(OrphanCleanupTrigger.rootCause(alone)).isSameAs(alone);
     }
 
     private static CronTask singleCronTask(List<ScheduledTask> tasks) {

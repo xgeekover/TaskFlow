@@ -116,7 +116,7 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
         assertThat(softDeletedFile).as("소프트 삭제된 행만 있는 키 — 고아").doesNotExist();
         assertThat(noRowFile).as("행이 없는 키 — 고아").doesNotExist();
         assertThat(staging).doesNotExist();
-        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 4, 1, 0, 3, 0, 0, 0, 0));
+        assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, false, NOW.minus(GRACE), 4, 1, 0, 3, 0, 0, 0, 0));
         assertThat(AttachmentApi.download(world.pmember1().browser(), rows.liveId()).expectOk().body())
                 .as("공용 저장소의 살아 있는 첨부는 그대로 내려받힌다").isEqualTo(Samples.pdf());
         assertThat(output.getAll()).contains(rows.softDeleted()).contains(rows.missing())
@@ -197,7 +197,7 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
 
                 assertThat(orphan).as("빈 표 — 지우지 않는다").exists();
                 assertThat(staging).exists();
-                assertThat(refused).isEqualTo(new OrphanCleanupReport(false, true, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
+                assertThat(refused).isEqualTo(new OrphanCleanupReport(false, true, false, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
 
                 admin.execute("SET FOREIGN_KEY_CHECKS = 0"); // 이 버리는 DB 의 행 하나만 — 작업·사용자 행 없이
                 admin.executeUpdate("INSERT INTO " + BRAKE_DATABASE + ".attachments (id, task_id, comment_id, uploaded_by,"
@@ -212,7 +212,7 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
 
                 assertThat(orphan).doesNotExist();
                 assertThat(staging).doesNotExist();
-                assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
+                assertThat(report).isEqualTo(new OrphanCleanupReport(false, false, false, NOW.minus(GRACE), 2, 0, 0, 2, 0, 0, 0, 0));
             } finally {
                 admin.execute("DROP DATABASE IF EXISTS " + BRAKE_DATABASE);
             }

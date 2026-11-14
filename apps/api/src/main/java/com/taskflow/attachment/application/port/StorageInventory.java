@@ -45,6 +45,12 @@ public interface StorageInventory {
 
         /** 정리 대상이 될 수 없는 항목(링크·일반 파일이 아닌 것·모르는 이름·읽지 못한 항목) — 이름은 넘기지 않는다. */
         void skipped();
+
+        /**
+         * 저장소 루트 자체를 읽지 못했다(없음·권한·디렉터리가 아님 — 마운트가 빠졌거나 지워졌다). 이때 어댑터는 이 한 번만 부르고 다른 항목은
+         * 알리지 않는다(임시 영역도 보지 않는다) — 경로는 넘기지 않는다. 빈 저장소와 구별된다(P8-FIX-B8, T22 리뷰 R4).
+         */
+        void rootUnreadable();
     }
 
     /** {@link #removeIfOlder} 의 결과. */
@@ -59,7 +65,12 @@ public interface StorageInventory {
         REFUSED
     }
 
-    /** 저장 위치와 임시 영역을 둘러본다(링크를 따라가지 않는다). 콜백의 런타임 예외는 그대로 던진다. */
+    /**
+     * 저장 위치와 임시 영역을 둘러본다(링크를 따라가지 않는다). 루트를 읽지 못하면 {@link Visitor#rootUnreadable()} 하나로 끝난다(예외 아님).
+     * 콜백의 런타임 예외는 그대로 던진다.
+     *
+     * @throws IOException 루트 아래에서 둘러보기가 흡수하지 못한 입출력 오류(예: 임시 영역 목록을 읽지 못함)
+     */
     void scan(Visitor visitor) throws IOException;
 
     /**

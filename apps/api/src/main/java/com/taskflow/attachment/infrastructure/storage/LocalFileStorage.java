@@ -162,11 +162,14 @@ public class LocalFileStorage implements FileStorage, StorageInventory {
 
     /**
      * 실제 루트({@code toRealPath})에서 링크를 따라가지 않고 키 깊이까지 둘러본 뒤 임시 영역의 바로 아래 파일을 본다. 루트의 임시 영역
-     * 디렉터리는 저장 위치 둘러보기에서 빼고, 그 자리가 링크·일반 디렉터리가 아니면 임시 영역은 보지 않는다(건너뜀 하나).
+     * 디렉터리는 저장 위치 둘러보기에서 빼고, 그 자리가 링크·일반 디렉터리가 아니면 임시 영역은 보지 않는다(건너뜀 하나). 루트 자체를 읽지
+     * 못하면(없음·권한·디렉터리가 아님 — 생성 뒤 지워졌거나 마운트가 빠졌다) 둘러보기를 멈추고 임시 영역도 보지 않은 채
+     * {@link Visitor#rootUnreadable()} 하나만 알린다 — 빈 저장소처럼 보이지 않게(P8-FIX-B8).
      */
     @Override
     public void scan(Visitor visitor) throws IOException {
         Path stagingDirectory = realRoot.resolve(STAGING_DIRECTORY);
+        boolean[] rootUnreadable = {false};
         Files.walkFileTree(realRoot, EnumSet.noneOf(FileVisitOption.class), KEY_DEPTH, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
@@ -176,6 +179,10 @@ public class LocalFileStorage implements FileStorage, StorageInventory {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                 // FOLLOW_LINKS 없음 → 링크는 링크 자신의 속성(일반 파일 아님). 키 깊이의 디렉터리도 여기로 온다.
+                if (file.equals(realRoot)) {
+                    rootUnreadable[0] = true; // 루트가 디렉터리가 아니다(파일·링크로 바뀌었다) — 열지 않는다
+                    return FileVisitResult.TERMINATE;
+                }
                 if (file.equals(stagingDirectory)) {
                     return FileVisitResult.CONTINUE; // 디렉터리가 아닌 임시 영역 자리 — 아래 scanStaging 이 센다
                 }
@@ -190,6 +197,10 @@ public class LocalFileStorage implements FileStorage, StorageInventory {
 
             @Override
             public FileVisitResult visitFileFailed(Path file, IOException failure) {
+                if (file.equals(realRoot)) {
+                    rootUnreadable[0] = true; // 없음·목록 권한 없음
+                    return FileVisitResult.TERMINATE;
+                }
                 visitor.skipped();
                 return FileVisitResult.CONTINUE;
             }
@@ -202,6 +213,10 @@ public class LocalFileStorage implements FileStorage, StorageInventory {
                 return FileVisitResult.CONTINUE;
             }
         });
+        if (rootUnreadable[0]) {
+            visitor.rootUnreadable();
+            return;
+        }
         scanStaging(stagingDirectory, visitor);
     }
 

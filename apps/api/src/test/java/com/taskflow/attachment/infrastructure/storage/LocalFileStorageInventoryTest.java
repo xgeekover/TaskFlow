@@ -1,6 +1,8 @@
 package com.taskflow.attachment.infrastructure.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.taskflow.attachment.application.port.FileStorage.StagedFile;
 import com.taskflow.attachment.application.port.StorageInventory.Area;
@@ -10,12 +12,15 @@ import com.taskflow.attachment.application.port.StorageInventory.Visitor;
 import com.taskflow.attachment.domain.StorageKeys;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -194,6 +199,74 @@ class LocalFileStorageInventoryTest {
         return path;
     }
 
+    /**
+     * 루트 자체를 읽지 못하면(P8-FIX-B8 — T22 리뷰 R4) 빈 저장소처럼 끝나지 않는다: {@code rootUnreadable} 하나만, 파일·건너뜀 없음, 예외 없음.
+     * 생성 뒤 지워진 루트.
+     */
+    @Test
+    void aRemovedRootIsSignalledOnceInsteadOfLookingEmpty() throws Exception {
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("root"));
+        stored(storage, "0192f1a0-5b7c-7e3a-9c41-3d2f8b6a1e20", OLD);
+        deleteTree(storage.root());
+
+        Collected scan = scan(storage);
+
+        assertThat(scan.rootUnreadable).isEqualTo(1);
+        assertThat(scan.files).isEmpty();
+        assertThat(scan.skipped).isZero();
+    }
+
+    /** 루트 자리가 일반 파일·링크(다른 저장소의 오래된 임시 파일을 가리킨다)로 바뀌었다 — 열지 않고 신호만. 링크 너머의 임시 영역도 보지 않는다. */
+    @Test
+    void aRootReplacedByAFileOrALinkIsSignalledAndNotOpened() throws Exception {
+        LocalFileStorage replacedByFile = new LocalFileStorage(temp.resolve("file-root"));
+        deleteTree(replacedByFile.root());
+        Files.write(replacedByFile.root(), new byte[] {1});
+        LocalFileStorage replacedByLink = new LocalFileStorage(temp.resolve("link-root"));
+        Path elsewhere = new LocalFileStorage(temp.resolve("elsewhere")).root();
+        touch(Files.write(staging(new LocalFileStorage(elsewhere)).resolve("upload-1.part"), new byte[] {1}), OLD);
+        deleteTree(replacedByLink.root());
+        Files.createSymbolicLink(replacedByLink.root(), elsewhere);
+
+        for (LocalFileStorage storage : List.of(replacedByFile, replacedByLink)) {
+            Collected scan = scan(storage);
+            assertThat(scan.rootUnreadable).isEqualTo(1);
+            assertThat(scan.files).isEmpty();
+            assertThat(scan.skipped).isZero();
+        }
+    }
+
+    /** 루트의 목록 권한이 없다 — 신호 하나, 임시 영역(경로로는 닿는다)도 보지 않는다. 권한을 돌리면 다시 보인다(대조). */
+    @Test
+    void anUnlistableRootIsSignalledAndItsStagingAreaIsNotRead() throws Exception {
+        assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("root"));
+        touch(Files.write(staging(storage).resolve("upload-2.part"), new byte[] {1}), OLD);
+        Collected locked;
+        Files.setPosixFilePermissions(storage.root(), PosixFilePermissions.fromString("-wx------"));
+        try {
+            assumeFalse(Files.isReadable(storage.root()), "목록 권한을 뺄 수 없다(관리자 실행)");
+            locked = scan(storage);
+        } finally {
+            Files.setPosixFilePermissions(storage.root(), PosixFilePermissions.fromString("rwx------"));
+        }
+
+        assertThat(locked.rootUnreadable).isEqualTo(1);
+        assertThat(locked.files).isEmpty();
+        assertThat(locked.skipped).isZero();
+        Collected readable = scan(storage);
+        assertThat(readable.rootUnreadable).isZero();
+        assertThat(readable.files).containsExactly(new Entry(Area.STAGING, "upload-2.part", OLD));
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        }
+    }
+
     private static Collected scan(LocalFileStorage storage) throws IOException {
         Collected collected = new Collected();
         storage.scan(collected);
@@ -204,6 +277,7 @@ class LocalFileStorageInventoryTest {
 
         final List<Entry> files = new ArrayList<>();
         int skipped;
+        int rootUnreadable;
 
         @Override
         public void file(Entry entry) {
@@ -213,6 +287,11 @@ class LocalFileStorageInventoryTest {
         @Override
         public void skipped() {
             skipped++;
+        }
+
+        @Override
+        public void rootUnreadable() {
+            rootUnreadable++;
         }
     }
 }

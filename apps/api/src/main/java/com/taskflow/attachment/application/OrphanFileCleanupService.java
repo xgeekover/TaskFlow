@@ -73,7 +73,14 @@ public class OrphanFileCleanupService {
         this.clock = clock;
     }
 
-    /** 한 번 정리한다 — 저장소를 읽지 못하면 {@link UncheckedIOException}(호출자 — 트리거 — 가 다음 실행에 맡긴다). */
+    /**
+     * 한 번 정리한다. 저장소 <b>루트</b>를 읽지 못하면(없음·권한·디렉터리가 아님 — 마운트가 빠졌거나 지워졌다) 예외 없이 끝난다: 아무것도
+     * 둘러보지도 지우지도 않고 WARN 한 줄({@code storage root unreadable} — 경로 없음)을 남긴 뒤 {@code storageRootUnreadable=true} 인 보고를
+     * 돌려준다(요약 줄에도). 루트 아래 항목 하나를 읽지 못한 것은 {@code skipped} 로 센다. 그 밖의 실패는 실행을 예외로 끝낸다(호출자 — 트리거
+     * — 가 다음 실행에 맡긴다): 둘러보기가 흡수하지 못한 입출력 오류(예: 임시 영역 목록을 읽지 못함)는 {@link UncheckedIOException}, 행 질의
+     * (활성 행 묶음·빈 표 브레이크)의 DB 오류는 그 런타임 예외 — 그때까지 지운 파일은 그대로이고 브레이크 질의가 실패하면 아무것도 지우지
+     * 않았다.
+     */
     public OrphanCleanupReport run() {
         Instant started = clock.instant();
         Run run = new Run(started.minus(settings.gracePeriod()));
@@ -84,9 +91,13 @@ public class OrphanFileCleanupService {
         }
         run.flush();
         OrphanCleanupReport report = run.report();
-        log.info("orphan-cleanup run: dryRun={}, deletionRefused={}, cutoff={}, scanned={}, keptActive={}, keptYoung={}, "
-                        + "deleted={}, wouldDelete={}, deferred={}, skipped={}, failed={}, {} ms",
-                report.dryRun(), report.deletionRefused(), report.cutoff(), report.scanned(), report.keptActive(), report.keptYoung(),
+        if (report.storageRootUnreadable()) {
+            log.warn("orphan-cleanup: storage root unreadable (missing, not a directory or no permission) — nothing "
+                    + "scanned or deleted; retried next run");
+        }
+        log.info("orphan-cleanup run: dryRun={}, deletionRefused={}, storageRootUnreadable={}, cutoff={}, scanned={}, "
+                        + "keptActive={}, keptYoung={}, deleted={}, wouldDelete={}, deferred={}, skipped={}, failed={}, {} ms",
+                report.dryRun(), report.deletionRefused(), report.storageRootUnreadable(), report.cutoff(), report.scanned(), report.keptActive(), report.keptYoung(),
                 report.deleted(), report.wouldDelete(), report.deferred(), report.skipped(), report.failed(),
                 Duration.between(started, clock.instant()).toMillis());
         return report;
@@ -114,6 +125,7 @@ public class OrphanFileCleanupService {
      *
      * @param deletionRefused 빈 표 브레이크가 걸렸다 — {@code attachments} 표에 행이 없어 지우지 않고 {@code wouldDelete} 로만 셌다
      *                        (드라이런이 아닌 실행에서만 {@code true})
+     * @param storageRootUnreadable 저장소 루트를 읽지 못했다(없음·권한·디렉터리가 아님) — 아무것도 둘러보지도 지우지도 않았다
      * @param scanned    둘러보기가 알린 일반 파일 수(저장 + 임시)
      * @param keptActive 활성 행이 있어 남긴 저장 파일
      * @param keptYoung  유예 시간 안이라 남긴 파일
@@ -123,8 +135,9 @@ public class OrphanFileCleanupService {
      * @param skipped    정리 대상이 될 수 없는 항목(모르는 이름·링크·일반 파일 아님) + 지우기 직전 재확인에서 남긴 것
      * @param failed     지우기가 실패한 파일
      */
-    public record OrphanCleanupReport(boolean dryRun, boolean deletionRefused, Instant cutoff, int scanned, int keptActive, int keptYoung,
-            int deleted, int wouldDelete, int deferred, int skipped, int failed) {
+    public record OrphanCleanupReport(boolean dryRun, boolean deletionRefused, boolean storageRootUnreadable,
+            Instant cutoff, int scanned, int keptActive, int keptYoung, int deleted, int wouldDelete, int deferred,
+            int skipped, int failed) {
     }
 
     /** 실행 한 번의 상태 — 둘러보기 콜백. 저장 파일은 묶음으로 모아 행을 묻는다. */
@@ -143,6 +156,7 @@ public class OrphanFileCleanupService {
         private int failed;
         /** 빈 표 브레이크의 답 — {@code null} 이면 아직 묻지 않았다(실행마다 한 번, 첫 후보에서). */
         private Boolean tableHasRows;
+        private boolean rootUnreadable;
 
         Run(Instant cutoff) {
             this.cutoff = cutoff;
@@ -172,6 +186,11 @@ public class OrphanFileCleanupService {
         @Override
         public void skipped() {
             skipped++;
+        }
+
+        @Override
+        public void rootUnreadable() {
+            rootUnreadable = true; // 어댑터는 이것만 알리고 멈춘다 — WARN 은 run() 이 한 번
         }
 
         /** 모은 저장 파일의 활성 행을 쿼리 하나로 묻고, 활성 행이 없는 것만 고아로 넘긴다. */
@@ -245,8 +264,8 @@ public class OrphanFileCleanupService {
         }
 
         OrphanCleanupReport report() {
-            return new OrphanCleanupReport(settings.dryRun(), Boolean.FALSE.equals(tableHasRows), cutoff, scanned,
-                    keptActive, keptYoung, deleted, wouldDelete, deferred, skipped, failed);
+            return new OrphanCleanupReport(settings.dryRun(), Boolean.FALSE.equals(tableHasRows), rootUnreadable, cutoff,
+                    scanned, keptActive, keptYoung, deleted, wouldDelete, deferred, skipped, failed);
         }
     }
 }
