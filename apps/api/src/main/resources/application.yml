@@ -85,6 +85,14 @@ spring:
 
 server:
   port: ${SERVER_PORT:8090}
+  # 응답 압축(P8-T01, D-106) — JSON 응답만 gzip 으로(Accept-Encoding: gzip 일 때). 앱 한 곳에서 하고 nginx 는 다시 압축하지 않는다.
+  # 첨부 본문은 이 mime 목록 밖이라 압축되지 않는다. min-response-size 는 낮추지 않는다 — 길이가 선언된 작은 응답, 특히
+  # GET /api/v1/auth/csrf(본문에 CSRF 토큰, 76바이트)가 이 값 아래라서 압축되지 않는다(ResponseCompressionHttpSecurityTest 가 고정).
+  # 끄기: SERVER_COMPRESSION_ENABLED=false.
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json
+    min-response-size: 2KB
   tomcat:
     # multipart 파트 헤더 상한 — Boot 4.1.2 기본 512B 는 3바이트 한글 파일명 약 140자부터 413 으로 거부했다(P6-T01 실측).
     # 계약은 파일명을 255자까지 받고 넘으면 잘라야 하므로 4KB 로 올린다(Queen 승인 — D-076).

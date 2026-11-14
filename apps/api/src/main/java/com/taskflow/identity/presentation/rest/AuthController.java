@@ -57,6 +57,10 @@ public class AuthController {
     /**
      * CSRF 토큰 — 보안 체인이 요청마다 불러 둔 토큰(쿠키가 없으면 새로 만들어 {@code XSRF-TOKEN} 을 심는다)을 그대로 돌려준다.
      * 본문 {@code token} 은 쿠키와 같은 원문이다(헤더 원문 비교 — D-012a·D-038). 응답 캐시 금지는 보안 기본 헤더가 붙인다.
+     *
+     * <p>본문 객체를 바로 반환해야 한다(P8-T01, D-106): 그래야 Tomcat 이 길이(76바이트)를 선언하고 {@code min-response-size}(2 KB)
+     * 아래라서 토큰이 실린 이 응답을 압축하지 않는다. {@code ResponseEntity} 로 바꾸면(쓴 뒤 flush 로 길이 없이 커밋된다) 또는 본문이
+     * 2 KB 이상이 되면 압축 대상이 되고 {@code ResponseCompressionHttpSecurityTest} 가 빨강이 된다.
      */
     @GetMapping("/csrf")
     CsrfTokenResponse csrf(CsrfToken csrfToken) {

@@ -18,7 +18,9 @@ import org.springframework.security.web.csrf.CsrfTokenRequestHandler;
  *
  * <p>헤더 값은 쿠키 원문과 비교한다(마스킹 없음). BREACH 대응 마스킹은 토큰이 압축된 응답 본문(HTML 폼 등)에 반사 입력과
  * 함께 실릴 때 필요한데, 이 SPA 는 토큰을 쿠키에서 읽고 본문에 싣는 곳은 {@code GET /auth/csrf} 의 작은 JSON 뿐이다
- * (반사 입력 없음, 응답 압축 기본 꺼짐). 요청 속성의 {@code CsrfToken} 도 원문이므로 그 엔드포인트가 그대로 돌려줄 수 있다.
+ * (반사 입력 없음). P8-T01(D-106)부터 JSON 응답 압축이 켜져 있지만 이 응답은 선언된 길이(76바이트)가 {@code min-response-size}
+ * (2 KB) 아래라서 압축되지 않는다 — {@code ResponseCompressionHttpSecurityTest} 가 고정한다. 요청 속성의 {@code CsrfToken} 도
+ * 원문이므로 그 엔드포인트가 그대로 돌려줄 수 있다.
  */
 final class HeaderOnlyCsrfTokenRequestHandler implements CsrfTokenRequestHandler {
 
