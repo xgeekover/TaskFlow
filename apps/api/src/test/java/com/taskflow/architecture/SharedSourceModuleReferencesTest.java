@@ -1,7 +1,9 @@
 package com.taskflow.architecture;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.MemberSelectTree;
@@ -14,12 +16,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
@@ -34,8 +39,9 @@ import org.junit.jupiter.api.io.TempDir;
  * 예외 설명을 함께 고치고 리뷰를 받는다(규칙을 완화하는 것이 아니라 이 목록이 그 예외의 정본이다).
  *
  * <p>읽는 법: JDK 컴파일러 파서({@code com.sun.source})로 구문 트리만 만든다(타입 해석 없음) — 주석·문자열·텍스트 블록 안의 이름은 참조가 아니고,
- * {@code import}(정적 포함)와 코드 안의 완전한 이름({@code com.taskflow.<모듈>.…})은 참조다. 대상 모듈 이름은 AR-01 의
- * {@link ArchitectureRulesTest#MODULES} 와 같다.
+ * {@code import}(정적 포함)와 코드 안의 완전한 이름({@code com.taskflow.<모듈>.…})은 참조다 — 타입 선언 안과 {@code package-info.java} 의 패키지
+ * 애너테이션 안 모두(P8-FIX-B8, FIX-B7 리뷰 R2). javac 가 파싱 중 ERROR 진단을 내면 실패한다 — 일부만 읽은 파일이 "참조 없음"으로 지나가지
+ * 않게. 대상 모듈 이름은 AR-01 의 {@link ArchitectureRulesTest#MODULES} 와 같다.
  */
 class SharedSourceModuleReferencesTest {
 
@@ -97,12 +103,37 @@ class SharedSourceModuleReferencesTest {
                     Object same = com.taskflow.shared.domain.Ids.class;
                 }
                 """);
+        write(scratch, "y/package-info.java", """
+                /** {@link com.taskflow.team.application.TeamService} — 주석은 참조가 아니다. */
+                @com.taskflow.task.domain.TaskMarker
+                @org.springframework.lang.NonNullApi
+                @Deprecated(since = com.taskflow.workspace.domain.WorkspaceRole.OWNER)
+                package com.taskflow.shared.y;
+                """);
 
         assertThat(otherModuleReferences(scratch)).isEqualTo(Map.of(
                 "x/NewConstantImport.java", Set.of("import com.taskflow.task.application.TaskService",
                         "import static com.taskflow.workspace.domain.WorkspaceRole.OWNER"),
                 "x/QualifiedName.java",
-                Set.of("com.taskflow.identity.infrastructure.security.SecurityConfiguration.SECURITY_HEADER_WRITER")));
+                Set.of("com.taskflow.identity.infrastructure.security.SecurityConfiguration.SECURITY_HEADER_WRITER"),
+                "y/package-info.java", Set.of("com.taskflow.task.domain.TaskMarker",
+                        "com.taskflow.workspace.domain.WorkspaceRole.OWNER")));
+    }
+
+    /** 가드 — javac 가 파싱하지 못하는 파일은 "참조 없음"이 아니라 실패다(그 뒤의 완전한 이름을 못 볼 수 있다). */
+    @Test
+    void aFileJavacCannotParseFailsTheScanInsteadOfPassingAsReferenceFree(@TempDir Path scratch) throws IOException {
+        write(scratch, "z/Broken.java", """
+                package com.taskflow.shared.z;
+
+                class Broken {
+                    void half( {
+                    Object hidden = com.taskflow.task.application.TaskService.class;
+                }
+                """);
+
+        assertThatThrownBy(() -> otherModuleReferences(scratch)).isInstanceOf(AssertionError.class)
+                .hasMessageContaining("javac 가 파싱하지 못한 소스").hasMessageContaining("Broken.java");
     }
 
     /** 파일(상대 경로) → 다른 모듈을 가리키는 import·완전한 이름(파일 순서와 무관하게 정렬). 가리키지 않는 파일은 빠진다. */
@@ -114,13 +145,24 @@ class SharedSourceModuleReferencesTest {
             List<Path> sources = walk.filter(path -> path.toString().endsWith(".java")).sorted().toList();
             assertThat(sources).as("읽을 소스가 있다(검사가 헛돌지 않는다)").isNotEmpty();
             Iterable<? extends JavaFileObject> units = files.getJavaFileObjectsFromPaths(sources);
-            JavacTask task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none"), null, units);
-            for (CompilationUnitTree unit : task.parse()) {
+            DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+            JavacTask task = (JavacTask) compiler.getTask(null, files, diagnostics, List.of("-proc:none"), null, units);
+            Iterable<? extends CompilationUnitTree> parsed = task.parse();
+            assertThat(diagnostics.getDiagnostics().stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
+                    .map(d -> (d.getSource() == null ? "?" : d.getSource().getName()) + ":" + d.getLineNumber() + ": "
+                            + d.getMessage(Locale.ROOT)).toList())
+                    .as("javac 가 파싱하지 못한 소스 — 일부만 읽은 파일을 \"참조 없음\"으로 넘기지 않는다").isEmpty();
+            for (CompilationUnitTree unit : parsed) {
                 Set<String> found = new TreeSet<>();
                 for (ImportTree importTree : unit.getImports()) {
                     String name = importTree.getQualifiedIdentifier().toString();
                     if (OTHER_MODULE.matcher(name).matches()) {
                         found.add((importTree.isStatic() ? "import static " : "import ") + name);
+                    }
+                }
+                if (unit.getPackage() != null) {
+                    for (AnnotationTree annotation : unit.getPackage().getAnnotations()) {
+                        annotation.accept(new QualifiedNames(found), null); // package-info.java 의 패키지 애너테이션
                     }
                 }
                 for (Tree type : unit.getTypeDecls()) {

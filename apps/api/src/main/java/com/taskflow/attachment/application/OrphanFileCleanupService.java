@@ -97,8 +97,9 @@ public class OrphanFileCleanupService {
         }
         log.info("orphan-cleanup run: dryRun={}, deletionRefused={}, storageRootUnreadable={}, cutoff={}, scanned={}, "
                         + "keptActive={}, keptYoung={}, deleted={}, wouldDelete={}, deferred={}, skipped={}, failed={}, {} ms",
-                report.dryRun(), report.deletionRefused(), report.storageRootUnreadable(), report.cutoff(), report.scanned(), report.keptActive(), report.keptYoung(),
-                report.deleted(), report.wouldDelete(), report.deferred(), report.skipped(), report.failed(),
+                report.dryRun(), report.deletionRefused(), report.storageRootUnreadable(), report.cutoff(),
+                report.scanned(), report.keptActive(), report.keptYoung(), report.deleted(), report.wouldDelete(),
+                report.deferred(), report.skipped(), report.failed(),
                 Duration.between(started, clock.instant()).toMillis());
         return report;
     }
