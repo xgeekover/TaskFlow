@@ -441,14 +441,10 @@ test.describe('P8-T12 viewports', () => {
 
     test(
       'NFR-104 the primary touch targets of the core functions are at least 44×44 CSS px',
-      {
-        tag: ['@NFR-104'],
-        annotation: [{ type: 'DEF', description: 'DEF-20261113-01 (NFR-104 primary touch targets below 44×44 at 360 px)' }],
-      },
+      { tag: ['@NFR-104'] },
       async ({ page, newApi, t, lang, watch }, testInfo) => {
-        // DEF-20261113-01: the sizes come from Mantine's defaults (36 px buttons, 30 px compact selects, 28–34 px icon
-        // buttons); nothing in the app enlarges them for touch. The measured list is attached to the report.
-        // `test.fail()` comes right before the DEF assertion: every step before it fails the test as unexpected.
+        // The sizes come from the touch-target rule of src/app/global.css (below `sm` or with a coarse pointer — touch
+        // emulation matches `pointer: coarse`). The measured list is attached to the report.
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         const account = newAccount('p8v', testInfo, lang === 'ko' ? '터치' : 'Touch');
         const main = page.getByRole('main');
@@ -509,7 +505,6 @@ test.describe('P8-T12 viewports', () => {
         });
         expect(sizes.filter((size) => size.width === 0), 'every primary target was found on its screen').toEqual([]);
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
-        test.fail();
         expect(small, 'primary touch targets below 44×44 CSS px (NFR-104)').toEqual([]);
       },
     );

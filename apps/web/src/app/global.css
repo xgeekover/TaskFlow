@@ -37,3 +37,39 @@ h1[tabindex='-1']:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: calc(0.125rem * var(--mantine-scale));
 }
+
+/* Touch targets of at least 44 × 44 CSS px (NFR-104, WCAG 2.5.5) on a phone — narrower than Mantine's `sm` (768 px,
+   the mobile range of NFR-103) — or wherever the primary pointer is a finger (`pointer: coarse` — Chromium also
+   reports it for touch emulation). A fine pointer from 768 px up keeps Mantine's desktop density. Each control's own
+   box grows (an E2E measures `boundingBox()`), not a hit area around it: the Mantine size variables stay as they are
+   and only the box takes the larger of the two values, so a control already larger keeps its size, and labels and
+   icons stay centred (a button's inner box is `height: 100%`, so `min-height` alone would leave the label at the top).
+   Textareas are left out: Mantine sizes them itself (`--input-size: auto`) and they are taller anyway. */
+@media (max-width: 47.99375em), (pointer: coarse) {
+  :root {
+    --tf-touch-target: 44px;
+  }
+
+  .mantine-Button-root {
+    height: max(var(--button-height, var(--button-height-sm)), var(--tf-touch-target));
+    min-width: var(--tf-touch-target);
+  }
+
+  .mantine-ActionIcon-root {
+    width: max(var(--ai-size), var(--tf-touch-target));
+    height: max(var(--ai-size), var(--tf-touch-target));
+  }
+
+  /* The burger's lines keep their size and stay centred in the larger box. */
+  .mantine-Burger-root {
+    --tf-burger-box: max(calc(var(--burger-size) + var(--mantine-spacing-xs)), var(--tf-touch-target));
+    width: var(--tf-burger-box);
+    height: var(--tf-burger-box);
+    padding: calc((var(--tf-burger-box) - var(--burger-size)) / 2);
+  }
+
+  input.mantine-Input-input,
+  select.mantine-Input-input {
+    height: max(var(--input-size), var(--tf-touch-target));
+  }
+}

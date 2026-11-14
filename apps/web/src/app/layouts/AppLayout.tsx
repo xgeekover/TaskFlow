@@ -1,4 +1,4 @@
-import { Anchor, AppShell, Burger, Group, useMantineTheme } from '@mantine/core';
+import { Anchor, AppShell, Burger, Flex, useMantineTheme } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
@@ -44,9 +44,18 @@ function AppShellLayout() {
     >
       <SkipLink targetId={MAIN_CONTENT_ID} />
       <AppShell.Header>
-        {/* Spacing shrinks below `sm` so the header still fits a 320px-wide screen (WCAG reflow). */}
-        <Group h="100%" px={{ base: 'sm', sm: 'md' }} gap="xs" justify="space-between" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
+        {/* Spacing shrinks below `sm` so the header still fits a 320px-wide screen (WCAG reflow) with its controls at the
+            44 px touch size there (NFR-104, global.css): the burger and the icons keep space of their own around their
+            glyphs, so the gaps between them can go. `sm` and up keep the desktop spacing. */}
+        <Flex
+          h="100%"
+          px={{ base: 4, sm: 'md' }}
+          gap={{ base: 4, sm: 'xs' }}
+          justify="space-between"
+          align="center"
+          wrap="nowrap"
+        >
+          <Flex gap={{ base: 0, sm: 'xs' }} align="center" wrap="nowrap">
             <Burger
               opened={navOpened}
               onClick={toggleNav}
@@ -59,13 +68,13 @@ function AppShellLayout() {
             <Anchor component={Link} to="/" fw={700} fz={{ base: 'md', sm: 'lg' }} underline="never">
               {t('appName')}
             </Anchor>
-          </Group>
-          <Group gap={6} wrap="nowrap">
+          </Flex>
+          <Flex gap={{ base: 0, sm: 6 }} align="center" wrap="nowrap">
             <AccountLanguageSwitcher />
             <NotificationBell />
             <UserMenu />
-          </Group>
-        </Group>
+          </Flex>
+        </Flex>
       </AppShell.Header>
       <AppShell.Navbar id={NAVBAR_ID} aria-label={tNav('label')} p="xs" inert={navHidden}>
         <MainNavigation onNavigate={closeNav} />
