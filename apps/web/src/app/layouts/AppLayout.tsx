@@ -1,4 +1,4 @@
-import { Anchor, AppShell, Burger, Flex, useMantineTheme } from '@mantine/core';
+import { Anchor, AppShell, Burger, Flex } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
@@ -14,6 +14,14 @@ import { UserMenu } from './UserMenu';
 const NAVBAR_ID = 'app-navbar';
 const MAIN_CONTENT_ID = 'main-content';
 
+/**
+ * Below this width the main navigation is folded behind the menu button; from it up the navigation stays open beside
+ * the content (NFR-102: folded on tablets, 768–1279 px; open on desktops, 1280 px and wider). 80em = 1280 px is none of
+ * Mantine's breakpoint keys (`lg` 75em, `xl` 88em), so it is a value of its own, and the one source of the media
+ * query, the AppShell navbar breakpoint and the menu button.
+ */
+const NAV_FOLD_WIDTH = '80em';
+
 /** Signed-in application shell. Nothing inside renders until a session is confirmed (`RequireAuth`). */
 export function AppLayout() {
   return (
@@ -23,23 +31,22 @@ export function AppLayout() {
   );
 }
 
-/** Header, main navigation (collapsible below the `sm` breakpoint) and content. */
+/** Header, main navigation (folded behind the menu button below {@link NAV_FOLD_WIDTH}) and content. */
 function AppShellLayout() {
   const { t } = useTranslation();
   const { t: tNav } = useTranslation('nav');
-  const theme = useMantineTheme();
-  const isDesktop = useMediaQuery(`(min-width: ${theme.breakpoints.sm})`, true, {
+  const isDesktop = useMediaQuery(`(min-width: ${NAV_FOLD_WIDTH})`, true, {
     getInitialValueInEffect: false,
   });
   const [navOpened, { toggle: toggleNav, close: closeNav }] = useDisclosure(false);
 
-  // A collapsed mobile navbar is only moved off-screen; `inert` also removes it from the tab order.
+  // A folded navbar is only moved off-screen; `inert` also removes it from the tab order.
   const navHidden = !isDesktop && !navOpened;
 
   return (
     <AppShell
       header={{ height: 56 }}
-      navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !navOpened } }}
+      navbar={{ width: 260, breakpoint: NAV_FOLD_WIDTH, collapsed: { mobile: !navOpened } }}
       padding="md"
     >
       <SkipLink targetId={MAIN_CONTENT_ID} />
@@ -56,15 +63,17 @@ function AppShellLayout() {
           wrap="nowrap"
         >
           <Flex gap={{ base: 0, sm: 'xs' }} align="center" wrap="nowrap">
-            <Burger
-              opened={navOpened}
-              onClick={toggleNav}
-              hiddenFrom="sm"
-              size="sm"
-              aria-label={navOpened ? tNav('close') : tNav('open')}
-              aria-expanded={navOpened}
-              aria-controls={NAVBAR_ID}
-            />
+            {/* Only where the navigation folds: the same query as the navbar's (`hiddenFrom` takes breakpoint keys only). */}
+            {isDesktop ? null : (
+              <Burger
+                opened={navOpened}
+                onClick={toggleNav}
+                size="sm"
+                aria-label={navOpened ? tNav('close') : tNav('open')}
+                aria-expanded={navOpened}
+                aria-controls={NAVBAR_ID}
+              />
+            )}
             <Anchor component={Link} to="/" fw={700} fz={{ base: 'md', sm: 'lg' }} underline="never">
               {t('appName')}
             </Anchor>

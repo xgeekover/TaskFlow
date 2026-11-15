@@ -17,8 +17,8 @@
  * - **200 % zoom** (§11, F7): `ZOOM_200` — the CSS-pixel layout of a 1280 × 720 window at 200 % (support/screens.ts says
  *   exactly what that is and is not); the core flow works and the same layout checks hold.
  *
- * Both sizes are touch devices (`hasTouch`); the phone layout starts below Mantine's `sm` (768 px — the navigation folds
- * behind the menu button). A behavioural defect is asserted the way it should be and marked `test.fail()` with its DEF
+ * Both sizes are touch devices (`hasTouch`); the navigation folds behind the menu button below 1280 px
+ * (`NAV_FOLD_WIDTH`, src/app/layouts/AppLayout.tsx), the phone layout starts below Mantine's `sm` (768 px). A behavioural defect is asserted the way it should be and marked `test.fail()` with its DEF
  * id (the test turns red once it is fixed — then the mark comes off). The mark is set right before the DEF assertion,
  * after the automatic checks (`watch`) were asserted, so setup and every other check stay unexpected failures; a
  * sibling test without the mark walks the same screens, so reaching them is still checked.
@@ -65,8 +65,8 @@ function named(lang: Language, ko: string, en: string, suffix: string): string {
 }
 
 /**
- * Follows a main-menu link the way the layout offers it: below `sm` the navigation is folded behind the menu button
- * (opened first), above it the links are on screen.
+ * Follows a main-menu link the way the layout offers it: below 1280 px the navigation is folded behind the menu button
+ * (opened first), from 1280 px up the links are on screen.
  */
 async function viaNavigation(page: Page, t: Translate, item: 'dashboard' | 'myTasks' | 'notifications' | 'settings') {
   const burger = page.getByRole('banner').getByRole('button', { name: t('nav:open'), exact: true });
@@ -313,7 +313,12 @@ async function coreFunctions(
  */
 async function otherScreens(
   page: Page,
-  { t, lang, newApi }: { t: Translate; lang: Language; newApi: () => Promise<APIRequestContext> },
+  {
+    t,
+    lang,
+    newApi,
+    byAssigneeScrolls,
+  }: { t: Translate; lang: Language; newApi: () => Promise<APIRequestContext>; byAssigneeScrolls: boolean },
   testInfo: TestInfo,
 ): Promise<void> {
   const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
@@ -362,20 +367,42 @@ async function otherScreens(
     await expect(h1(page, project.name)).toBeVisible();
     await expect(main.getByRole('region', { name: t('project:detail.summaryTitle'), exact: true })).toBeVisible();
     await checkLayout(page, lang, 'SCR-08 overview');
-    // Both sizes of this walk are narrower than the "by assignee" table: it scrolls sideways inside its box, and the
-    // keyboard scrolls it — Tab to the box (a region named by the table's title), → scrolls it (WCAG 2.1.1).
-    const byAssignee = main.getByRole('region', { name: t('dashboard:project.byAssigneeTitle'), exact: true });
-    await expect(byAssignee.getByRole('table', { name: t('dashboard:project.byAssigneeCaption'), exact: true })).toBeVisible();
-    const scrolled = () => byAssignee.evaluate((element: unknown) => (element as { scrollLeft: number }).scrollLeft);
-    const widths = await byAssignee.evaluate((element: unknown) => {
-      const { scrollWidth, clientWidth } = element as { scrollWidth: number; clientWidth: number };
-      return { scrollWidth, clientWidth };
-    });
-    expect(widths.scrollWidth, 'the table is wider than its box here').toBeGreaterThan(widths.clientWidth);
-    expect(await scrolled(), 'not scrolled yet').toBe(0);
-    await tabTo(page, byAssignee, 60);
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(scrolled, { message: '→ on the focused box scrolls the table sideways' }).toBeGreaterThan(0);
+    // The "by assignee" table (about 760 px) either scrolls sideways inside its box or fits it; which one holds is fixed
+    // per size of this walk (`byAssigneeScrolls` in `SIZES`, never measured here). Phone: the main column is narrower
+    // than the table, so it scrolls inside its box, and the keyboard scrolls it — Tab to the box (a region named by the
+    // table's title), → scrolls it (WCAG 2.1.1). Tablet: the navigation is folded below 1280 px (NFR-102), the main
+    // column is about 990 px and the table fits, so its box is a plain box — no named region and no Tab stop (the other
+    // branch of the same contract in `ProjectTaskStats`).
+    if (byAssigneeScrolls) {
+      const byAssignee = main.getByRole('region', { name: t('dashboard:project.byAssigneeTitle'), exact: true });
+      await expect(byAssignee.getByRole('table', { name: t('dashboard:project.byAssigneeCaption'), exact: true })).toBeVisible();
+      const scrolled = () => byAssignee.evaluate((element: unknown) => (element as { scrollLeft: number }).scrollLeft);
+      const widths = await byAssignee.evaluate((element: unknown) => {
+        const { scrollWidth, clientWidth } = element as { scrollWidth: number; clientWidth: number };
+        return { scrollWidth, clientWidth };
+      });
+      expect(widths.scrollWidth, 'the table is wider than its box here').toBeGreaterThan(widths.clientWidth);
+      expect(await scrolled(), 'not scrolled yet').toBe(0);
+      await tabTo(page, byAssignee, 60);
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(scrolled, { message: '→ on the focused box scrolls the table sideways' }).toBeGreaterThan(0);
+    } else {
+      const caption = { name: t('dashboard:project.byAssigneeCaption'), exact: true };
+      await expect(main.getByRole('table', caption)).toBeVisible();
+      await expect(
+        main.getByRole('region', { name: t('dashboard:project.byAssigneeTitle'), exact: true }),
+        'no region named by the table title here',
+      ).toHaveCount(0);
+      // The box that holds the table: the scroll viewport `ProjectTaskStats` marks with this class (`has` is relative).
+      const box = main.locator('.tf-scroll-region', { has: page.getByRole('table', caption) });
+      const widths = await box.evaluate((element: unknown) => {
+        const { scrollWidth, clientWidth } = element as { scrollWidth: number; clientWidth: number };
+        return { scrollWidth, clientWidth };
+      });
+      expect(widths.scrollWidth, 'the table fits its box here').toBeLessThanOrEqual(widths.clientWidth);
+      await expect(box, 'the box is no Tab stop').not.toHaveAttribute('tabindex', '0');
+      await expect(box, 'the box is no region').not.toHaveAttribute('role', 'region');
+    }
     // The workflow editor shows each status under both its names (D-015 — data, not chrome).
     const koreanNames = (await workflowStatuses(page.request, project.id)).map((status) => status.nameKo);
     for (const tab of ['members', 'workflow', 'settings'] as const) {
@@ -405,9 +432,10 @@ async function otherScreens(
   });
 }
 
+// `byAssigneeScrolls`: whether the "by assignee" table of SCR-08 scrolls sideways in its box at this size (`otherScreens`).
 const SIZES = [
-  { name: 'tablet', viewport: TABLET, tag: '@NFR-102' },
-  { name: 'phone', viewport: PHONE, tag: '@NFR-103' },
+  { name: 'tablet', viewport: TABLET, tag: '@NFR-102', byAssigneeScrolls: false },
+  { name: 'phone', viewport: PHONE, tag: '@NFR-103', byAssigneeScrolls: true },
 ] as const;
 
 test.describe('P8-T12 viewports', () => {
@@ -430,7 +458,7 @@ test.describe('P8-T12 viewports', () => {
         `${size.name} ${label}: every other screen, same layout checks`,
         { tag: [size.tag, '@NFR-065'] },
         async ({ page, t, lang, newApi }, testInfo) => {
-          await otherScreens(page, { t, lang, newApi }, testInfo);
+          await otherScreens(page, { t, lang, newApi, byAssigneeScrolls: size.byAssigneeScrolls }, testInfo);
         },
       );
     });
@@ -556,14 +584,9 @@ test.describe('P8-T12 viewports', () => {
 
     test(
       'NFR-102 at 1024 px the side navigation is folded behind the menu button',
-      {
-        tag: ['@NFR-102'],
-        annotation: [{ type: 'DEF', description: 'DEF-20261113-02 (NFR-102 side navigation not folded at 768–1279 px)' }],
-      },
+      { tag: ['@NFR-102'] },
       async ({ page, t, lang, watch }, testInfo) => {
-        // DEF-20261113-02: the shell folds the navigation only below Mantine's `sm` (768 px, src/app/layouts/AppLayout.tsx)
-        // — at 1024 px it stays open beside the content. `test.fail()` comes right before the DEF assertion (the menu
-        // button; the folding it opens follows it): every step before it fails the test as unexpected.
+        // The shell folds the navigation below 1280 px (`NAV_FOLD_WIDTH`, src/app/layouts/AppLayout.tsx).
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         await register(page.request, newAccount('p8v', testInfo, lang === 'ko' ? '태블릿' : 'Tablet'), { locale: lang, timeZone });
         await page.goto('/');
@@ -572,7 +595,6 @@ test.describe('P8-T12 viewports', () => {
         const burger = page.getByRole('banner').getByRole('button', { name: t('nav:open'), exact: true });
         await expect(nav, 'the side navigation is there').toBeAttached();
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
-        test.fail();
         await expect(burger, 'the menu button is offered').toBeVisible();
         await expect(nav, 'the navigation is folded away').not.toBeInViewport();
         await burger.click();
