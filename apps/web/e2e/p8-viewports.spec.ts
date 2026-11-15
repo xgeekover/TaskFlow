@@ -537,6 +537,70 @@ test.describe('P8-T12 viewports', () => {
         expect(small, 'primary touch targets below 44×44 CSS px (NFR-104)').toEqual([]);
       },
     );
+
+    test(
+      'NFR-104 the password field is at least 44 px tall and holds its 44×44 show/hide button, the text ending before it',
+      { tag: ['@NFR-104'] },
+      async ({ page, t, watch }) => {
+        // Binds R2 of the cycle-2 review (DEF-20261113-01): the touch-target rule of src/app/global.css grows the password
+        // field's box — a `div`, the parent of the real input that fills it — like a text field, and widens its right
+        // section to the 44 × 44 show/hide button, so the button lies inside the field and the typed text (the real
+        // input's box minus its end padding) ends before the button. Every password field is a PasswordField (Mantine
+        // PasswordInput) under the same rule; the sign-in screen stands for all of them. Tolerance 0.5 px.
+        const target = 44;
+        const tolerance = 0.5;
+        await page.goto('/login');
+        await expect(h1(page, t('pages:login.title'))).toBeVisible();
+        const password = page.getByRole('textbox', { name: t('auth:fields.password'), exact: true });
+        const field = password.locator('xpath=..');
+        const toggle = page.getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+        await expect(password).toHaveAttribute('type', 'password');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+        await expect
+          .poll(async () => (await field.boundingBox())?.height ?? 0, { message: 'the password field is at least 44 px tall' })
+          .toBeGreaterThanOrEqual(target - tolerance);
+        await expect
+          .poll(async () => {
+            const box = await toggle.boundingBox();
+            return box ? Math.min(box.width, box.height) : 0;
+          }, { message: 'the show/hide button is at least 44×44 (its smaller side)' })
+          .toBeGreaterThanOrEqual(target - tolerance);
+        await expect
+          .poll(async () => {
+            const [fieldBox, toggleBox] = await Promise.all([field.boundingBox(), toggle.boundingBox()]);
+            if (!fieldBox || !toggleBox) return Number.NaN;
+            return Math.max(
+              fieldBox.y - toggleBox.y,
+              toggleBox.x + toggleBox.width - (fieldBox.x + fieldBox.width),
+              toggleBox.y + toggleBox.height - (fieldBox.y + fieldBox.height),
+              fieldBox.x - toggleBox.x,
+            );
+          }, { message: 'how far the show/hide button reaches out of the password field box (px; 0 or less = inside)' })
+          .toBeLessThanOrEqual(tolerance);
+        await expect
+          .poll(async () => {
+            const [inputBox, toggleBox, paddingEnd] = await Promise.all([
+              password.boundingBox(),
+              toggle.boundingBox(),
+              password.evaluate((input: unknown) => {
+                const view = globalThis as unknown as { getComputedStyle: (element: unknown) => { paddingInlineEnd: string } };
+                return Number.parseFloat(view.getComputedStyle(input).paddingInlineEnd);
+              }),
+            ]);
+            return inputBox && toggleBox ? inputBox.x + inputBox.width - paddingEnd - toggleBox.x : Number.NaN;
+          }, { message: 'how far the typed text reaches past the left edge of the show/hide button (px; 0 or less = before it)' })
+          .toBeLessThanOrEqual(tolerance);
+
+        await toggle.tap();
+        await expect(password, 'a tap shows the password').toHaveAttribute('type', 'text');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await toggle.tap();
+        await expect(password, 'a second tap hides it again').toHaveAttribute('type', 'password');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+      },
+    );
   });
 
   test.describe('phone 360×740 gantt tap', () => {

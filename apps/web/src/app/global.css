@@ -44,7 +44,10 @@ h1[tabindex='-1']:focus-visible {
    box grows (an E2E measures `boundingBox()`), not a hit area around it: the Mantine size variables stay as they are
    and only the box takes the larger of the two values, so a control already larger keeps its size, and labels and
    icons stay centred (a button's inner box is `height: 100%`, so `min-height` alone would leave the label at the top).
-   Textareas are left out: Mantine sizes them itself (`--input-size: auto`) and they are taller anyway. */
+   Covered: buttons, action icons (the show/hide button of a password field among them), the menu button (burger),
+   single-line text and select fields, and password fields with their show/hide button inside the field. Not covered:
+   textareas (Mantine sizes them itself — `--input-size: auto` — and they are taller anyway), multi-select and pills
+   boxes, close buttons, pagination controls and menu items — not primary targets. */
 @media (max-width: 47.99375em), (pointer: coarse) {
   :root {
     --tf-touch-target: 44px;
@@ -71,5 +74,20 @@ h1[tabindex='-1']:focus-visible {
   input.mantine-Input-input,
   select.mantine-Input-input {
     height: max(var(--input-size), var(--tf-touch-target));
+  }
+
+  /* A password field's box is a `div` (the real input fills it), so the rule above does not reach it; its show/hide
+     button sits in the right section beside that box. The box grows like a text field, and the right section becomes
+     at least as wide as the 44 px button — Mantine derives the real input's end padding from the same variable — so
+     the button lies inside the field and the typed text ends before it. */
+  .mantine-PasswordInput-input {
+    height: max(var(--input-size), var(--tf-touch-target));
+  }
+
+  .mantine-PasswordInput-wrapper {
+    --input-right-section-size: max(
+      var(--input-right-section-width, calc(var(--input-height) - calc(0.125rem * var(--mantine-scale)))),
+      var(--tf-touch-target)
+    );
   }
 }
