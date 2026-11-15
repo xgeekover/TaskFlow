@@ -18,10 +18,11 @@
  *   exactly what that is and is not); the core flow works and the same layout checks hold.
  *
  * Both sizes are touch devices (`hasTouch`); the navigation folds behind the menu button below 1280 px
- * (`NAV_FOLD_WIDTH`, src/app/layouts/AppLayout.tsx), the phone layout starts below Mantine's `sm` (768 px). A behavioural defect is asserted the way it should be and marked `test.fail()` with its DEF
- * id (the test turns red once it is fixed — then the mark comes off). The mark is set right before the DEF assertion,
- * after the automatic checks (`watch`) were asserted, so setup and every other check stay unexpected failures; a
- * sibling test without the mark walks the same screens, so reaching them is still checked.
+ * (`NAV_FOLD_WIDTH`, src/app/layouts/AppLayout.tsx), the phone layout starts below Mantine's `sm` (768 px). A
+ * behavioural defect is asserted the way it should be and marked `test.fail()` with its DEF id (the test turns red once
+ * it is fixed — then the mark comes off). The mark is set right before the DEF assertion, after the automatic checks
+ * (`watch`) were asserted, so setup and every other check stay unexpected failures; a sibling test without the mark
+ * walks the same screens, so reaching them is still checked.
  */
 import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
 
