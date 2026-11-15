@@ -17,7 +17,8 @@
 | 오퍼레이션 | **89개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) |
 | 태그 | 모듈 12개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` |
 | 오류 코드 | `components.schemas.ErrorCode` enum **54개**(정본) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
-| 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080) |
+| 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
+| 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
 | 구현 상태 | 모든 오퍼레이션 `x-taskflow-status: planned` |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 합계 |
@@ -227,6 +228,7 @@
 | Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
 | 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
 | 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
+| 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
 | 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
 - 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
@@ -656,6 +658,17 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
     확장자는 대소문자를 구분하지 않고, 확장자가 없으면 맞지 않는 것으로 본다(415). 서식 문자 예시 범위는 U+202A–U+202E·U+2066–U+2069(양방향)과
     U+200B–U+200D·U+2060·U+FEFF(영폭) — 제거 대상은 Cf 전체다. 사용자 정의 필드 오류에서 프로젝트 접근을 확인하기 전에 판정하는 오류는
     아직 해석 전이므로 `fieldId` 경로를 쓴다(D-050 의 비노출 취지).
+21. **(P8-T01, D-106)** 응답 압축과 바이트 응답 상한 — ① `Accept-Encoding: gzip` 을 보낸 요청에는 JSON
+    응답(`application/json`·`application/problem+json`)을 gzip 으로
+    돌려준다(`Content-Encoding: gzip`, `Vary: accept-encoding` — 앱에서 한다, 웹 컨테이너 nginx 는 다시 압축하지 않는다). 길이가 선언된 2 KB
+    미만의 작은 응답은 압축하지 않는다(그 응답에는 `Vary` 도 없다) — 클라이언트는 응답마다 `Content-Encoding` 을 본다. 보내지
+    않으면 본문은 지금과 같다(압축 대상이 될 수 있는 응답에 `Vary: accept-encoding` 만 붙는다) — 계약의 스키마·상태 코드는
+    달라지지 않는다. ② 압축하지 않는 것: 첨부 본문(`previewAttachment`·`downloadAttachment` — 이미 압축된 형식이
+    대부분이고 JSON 이 아니다)과 `getCsrfToken`(본문에 CSRF 토큰이 실리는 유일한 응답 — ① 의 작은 응답이라 압축되지 않고,
+    실제 HTTP 테스트가 그것을 고정한다. 이 응답에는 요청이 고르는 입력이 실리지 않아 압축 부채널(BREACH)이 성립하지 않지만 겹방어로
+    지킨다). **응답 본문에 비밀을 싣는 오퍼레이션을 새로 만들면 그 응답이 압축되지 않는다는 단언을 같은 테스트에 더한다 — 작은 응답으로 빠지지
+    않으면 압축 제외 장치부터 만든다.** ③ `listComments` 한 응답의 대댓글 본문 합은 1 MiB(서버 설정)를 넘지 않는다(§4.1)
+    — 최상위 댓글 본문은 개수 상한(`size` ≤ 100)만 받는다.
 
 ## 18. DB 설계(`docs/database/schema-specification.md` §8.3)와의 정합
 - 이름은 명세의 대응표와 일치한다(`joinedAt`←`joined_at`, `fileName`←`file_name`, `uploadedBy`←`uploaded_by`, `TaskActivity.type/field/customFieldId`,

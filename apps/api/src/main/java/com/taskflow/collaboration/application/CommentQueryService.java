@@ -30,6 +30,13 @@ import org.springframework.transaction.annotation.Transactional;
  * 면 빈 페이지, 삭제된 최상위 댓글의 대댓글도). {@code totalElements} 는 목록이면 최상위 댓글 수, 대댓글 목록이면 그 스레드의 대댓글 수다.
  * 삭제된 댓글은 자리를 지킨다({@code deleted=true}, {@code body=null}, {@code attachments=[]}).
  *
+ * <p><b>바이트 응답 상한</b>(D-106 — P8-T01): 한 응답의 대댓글 본문 합은 {@link CommentSettings#replyPreviewBytes()} 를 넘지 않는다.
+ * 예산은 응답 하나에 하나, 최상위 댓글은 언제나 돌려주고 예산을 쓰지 않는다. 페이지 순서대로 스레드를 채우고, 스레드 안에서는 작성순으로
+ * 들어가는 동안만 담다가 <b>들어가지 않는 첫 대댓글에서 그 스레드를 끊는다</b>(그래서 {@code replies} 는 언제나 앞쪽부터 이어진 일부 —
+ * 0건일 수 있다). 남은 예산은 뒤 스레드가 이어 쓴다. 비용은 본문이 JSON 응답에 실리는 바이트({@link JsonStringBytes}), 삭제 자리 표시는 0,
+ * 다른 필드는 세지 않는다. {@code replyCount} 는 자르기 전의 전체 수 그대로이고, 첨부는 자른 <b>뒤</b>의 댓글에 대해서만 묻는다.
+ * 대댓글 목록({@code listCommentReplies})에는 이 상한이 없다.
+ *
  * <p>문장 수는 결과 행 수와 무관하다(NFR-124 — N+1 없음): 목록 = 위치·접근 판정 + 개수 1 + 페이지 1 + 대댓글 미리보기 1(전체 수를 같은
  * 문장의 창 함수로 — 본문은 실리는 행만 읽는다) + 첨부 1(+ 올린 사람 이름 1), 대댓글 목록 = 위치·접근 판정 + 개수 1 + 페이지 1 + 첨부 1.
  * 첨부는 응답에 실린 삭제되지 않은 댓글에 대해서만 묻는다. 작성자 이름은 같은 문장의 조인이다.
@@ -56,15 +63,19 @@ public class CommentQueryService {
         Map<UUID, List<CommentRow>> previews = new LinkedHashMap<>();
         topLevel.forEach(row -> previews.put(row.comment().id(), new ArrayList<>()));
         Map<UUID, Integer> replyCounts = new HashMap<>();
-        List<CommentRow> loaded = new ArrayList<>(topLevel);
         for (PreviewedReply reply : comments.replyPreviews(taskId, previews.keySet(), settings.replyPreviewSize())) {
             UUID parentId = reply.row().comment().parentCommentId();
             List<CommentRow> thread = previews.get(parentId);
             if (thread != null) {
                 thread.add(reply.row());
                 replyCounts.put(parentId, reply.threadReplyCount());
-                loaded.add(reply.row());
             }
+        }
+        List<CommentRow> loaded = new ArrayList<>(topLevel);
+        long remaining = settings.replyPreviewBytes();
+        for (List<CommentRow> thread : previews.values()) { // 페이지 순서(LinkedHashMap — topLevel 순)
+            remaining = trimToBudget(thread, remaining);
+            loaded.addAll(thread);
         }
         Map<UUID, List<AttachmentView>> attachments = reader.attachmentsOf(taskId, loaded);
         List<CommentThreadView> items = topLevel.stream()
@@ -88,6 +99,25 @@ public class CommentQueryService {
         List<CommentRow> replies = comments.pageReplies(location.taskId(), commentId, page, size);
         Map<UUID, List<AttachmentView>> attachments = reader.attachmentsOf(location.taskId(), replies);
         return new PageResult<>(replies.stream().map(reply -> view(reply, attachments)).toList(), page, size, total);
+    }
+
+    /**
+     * 스레드 하나({@code createdAt} 오름차순 → {@code id})를 남은 예산 안의 앞쪽 일부로 줄이고 남은 예산을 돌려준다 — 들어가지 않는 첫
+     * 대댓글에서 끊는다(뒤의 작은 대댓글도 담지 않는다 — 앞쪽부터 이어진 일부).
+     */
+    private static long trimToBudget(List<CommentRow> thread, long budget) {
+        long remaining = budget;
+        int kept = 0;
+        for (CommentRow reply : thread) {
+            long cost = JsonStringBytes.of(reply.comment().body());
+            if (cost > remaining) {
+                break;
+            }
+            remaining -= cost;
+            kept++;
+        }
+        thread.subList(kept, thread.size()).clear();
+        return remaining;
     }
 
     private static CommentView view(CommentRow row, Map<UUID, List<AttachmentView>> attachments) {

@@ -189,6 +189,10 @@ taskflow:
     # 전체 수는 CommentThread.replyCount, 나머지는 listCommentReplies(GET /comments/{id}/replies)가 페이지로 준다.
     # 1 ~ 100 밖이면 기동하지 않는다(CommentSettings). 환경 변수(완화 바인딩): TASKFLOW_COLLABORATION_REPLYPREVIEWSIZE
     reply-preview-size: 5
+    # 댓글 목록 한 응답에 싣는 대댓글 본문의 바이트 합 상한(D-106 바이트 응답 상한, P8-T01) — JSON 으로 실리는 body 의 바이트(이스케이프
+    # 포함), 삭제 자리 표시는 0. 넘기게 되는 대댓글부터 그 스레드의 replies 를 끊는다(replyCount 는 그대로). 1MB = 1,048,576바이트.
+    # 64KB ~ 16MB 밖이면 기동하지 않는다(CommentSettings). 환경 변수(완화 바인딩): TASKFLOW_COLLABORATION_REPLYPREVIEWBYTES
+    reply-preview-bytes: 1MB
   task:
     # 마감 임박 = 사용자 시간대 기준 "오늘부터 N일 이내"(D-026a): 오늘 ≤ dueDate ≤ 오늘 + N, DONE·CANCELLED 제외.
     # TaskSummary.dueSoon·Project.taskCounts.dueSoon(·Phase 7 DashboardOverview.dueSoonDays)이 같은 값을 쓴다.
