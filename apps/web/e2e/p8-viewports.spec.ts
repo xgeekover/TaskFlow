@@ -246,7 +246,7 @@ async function coreFunctions(
     const bar = main.getByRole('grid').getByRole('button', { name: startingWith(`${title}, `) });
     await expect(bar).toBeVisible();
     await checkLayout(page, lang, 'SCR-11 gantt');
-    // A tap does not open it (DEF-20261113-04 — the test of its own below); the bar's keyboard way does (K-4).
+    // A tap opens it too (the test of its own below, NFR-103); this walk takes the bar's keyboard way (K-4).
     await bar.focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: t('timeline:dialog.title', { title }) });
@@ -543,13 +543,8 @@ test.describe('P8-T12 viewports', () => {
 
     test(
       'NFR-103 a tap on a gantt bar opens its date dialog (dates by dialog on a phone)',
-      {
-        tag: ['@NFR-103', '@SCR-11'],
-        annotation: [{ type: 'DEF', description: 'DEF-20261113-04 (NFR-103 a tap on a gantt bar opens no date dialog)' }],
-      },
+      { tag: ['@NFR-103', '@SCR-11'] },
       async ({ page, t, lang, watch }, testInfo) => {
-        // DEF-20261113-04: see the annotation "dialogs during the tap" — what the tap made of the dialog.
-        // `test.fail()` comes right before the DEF assertion: every step before it fails the test as unexpected.
         const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
         const account = newAccount('p8v', testInfo, lang === 'ko' ? '간트' : 'Gantt');
         const me = await register(page.request, account, { locale: lang, timeZone });
@@ -573,7 +568,6 @@ test.describe('P8-T12 viewports', () => {
         await expect(dialog).toBeVisible().catch(() => undefined);
         testInfo.annotations.push({ type: 'dialogs during the tap', description: String(await page.evaluate('window.__p8Dialogs')) });
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
-        test.fail();
         await expect(dialog, 'the date dialog is open after the tap').toBeVisible();
       },
     );

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -90,6 +90,18 @@ function holdReloads(api: FakeApi, server: FakeTimeline): () => void {
     return json(server.response());
   });
   return release;
+}
+
+/**
+ * A finger's tap the way Chromium delivers it (seen in P8-FIX-F2): pointerdown and pointerup on the bar, then — once the
+ * screen has updated — the click, which goes to whatever is on top at that point by then: the dialog's overlay if a
+ * dialog is open, else the bar. jsdom has no hit testing, so this picks the click's target the same way.
+ */
+async function tap(element: HTMLElement, pointerId: number) {
+  fireEvent.pointerDown(element, { button: 0, pointerId, pointerType: 'touch' });
+  fireEvent.pointerUp(element, { button: 0, pointerId, pointerType: 'touch' });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  fireEvent.click(document.querySelector<HTMLElement>('.mantine-Modal-overlay') ?? element);
 }
 
 function drag(element: HTMLElement, dx: number, { from = 300, pointerId = 1 }: { from?: number; pointerId?: number } = {}) {
@@ -230,6 +242,45 @@ describe('project timeline (SCR-11)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(bar('업무 A')).toHaveFocus();
     expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(0);
+  });
+
+  it('opens the dialog on a tap and keeps it open — the click after the tap opens it (NFR-103, DEF-20261113-04)', async () => {
+    await openTimeline();
+
+    await tap(bar('업무 A'), 21);
+
+    const dialog = await screen.findByRole('dialog', { name: '일정 변경: 업무 A' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('opens nothing on a touch the browser cancelled, on a single mouse click, or on a touch whose click never came', async () => {
+    await openTimeline();
+    const noDialog = async () => {
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    };
+
+    // The browser took the touch over to scroll the chart: pointercancel, no pointerup; a stray click after it.
+    fireEvent.pointerDown(bar('업무 A'), { button: 0, pointerId: 22, pointerType: 'touch' });
+    fireEvent.pointerCancel(bar('업무 A'), { pointerId: 22, pointerType: 'touch' });
+    fireEvent.click(bar('업무 A'));
+    await noDialog();
+
+    // A single mouse click (no drag) — the mouse opens the dialog by double click, as before.
+    fireEvent.pointerDown(bar('업무 A'), { button: 0, pointerId: 23, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(bar('업무 A'), { button: 0, pointerId: 23, pointerType: 'mouse', clientX: 300 });
+    fireEvent.click(bar('업무 A'));
+    await noDialog();
+
+    // A touch ended on the bar but its click never came (a long press): the next press, a mouse click, opens nothing.
+    fireEvent.pointerDown(bar('업무 A'), { button: 0, pointerId: 24, pointerType: 'touch' });
+    fireEvent.pointerUp(bar('업무 A'), { button: 0, pointerId: 24, pointerType: 'touch' });
+    fireEvent.pointerDown(bar('업무 A'), { button: 0, pointerId: 25, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(bar('업무 A'), { button: 0, pointerId: 25, pointerType: 'mouse', clientX: 300 });
+    fireEvent.click(bar('업무 A'));
+    await noDialog();
   });
 
   it('checks start ≤ due in the dialog and shows the server 422 next to the due date (INVALID_SCHEDULE)', async () => {

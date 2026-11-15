@@ -112,6 +112,8 @@ export const GanttRow = memo(function GanttRow({
   const label = useBarLabel(row);
   const drag = useRef<Drag | null>(null);
   const tap = useRef<number | null>(null);
+  /** A tap ended on the bar: its click, which the browser sends after the pointer events, opens the dialog. */
+  const tapArmed = useRef(false);
   const [preview, setPreview] = useState<{ start: number; due: number; dragging: boolean } | null>(null);
   const { task } = row;
   const start = preview?.start ?? row.start;
@@ -128,6 +130,8 @@ export const GanttRow = memo(function GanttRow({
   };
 
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    // A new press: a tap whose click never came (a long press, say) opens nothing later.
+    tapArmed.current = false;
     if (event.button !== 0 || !editable) {
       return;
     }
@@ -171,8 +175,10 @@ export const GanttRow = memo(function GanttRow({
 
   const onPointerUp = (event: PointerEvent<HTMLElement>) => {
     if (tap.current === event.pointerId) {
+      // Not opened here: the tap's compatibility mouse events and click follow the pointerup and would land on the
+      // dialog's overlay just rendered, which closes it (DEF-20261113-04). The click opens it instead (`onClick`).
       tap.current = null;
-      onOpen(task);
+      tapArmed.current = true;
       return;
     }
     const current = drag.current;
@@ -236,7 +242,6 @@ export const GanttRow = memo(function GanttRow({
     'data-start': fromDay(start),
     'data-due': fromDay(due),
     onFocus: () => onFocusRow(task.id),
-    onKeyDown,
   };
 
   return (
@@ -264,13 +269,25 @@ export const GanttRow = memo(function GanttRow({
             aria-haspopup="dialog"
             aria-busy={pending || undefined}
             {...shared}
+            onKeyDown={onKeyDown}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={cancelDrag}
+            onPointerCancel={() => {
+              // The browser took the touch over (to scroll the chart): no tap.
+              tap.current = null;
+              tapArmed.current = false;
+              cancelDrag();
+            }}
             onLostPointerCapture={() => {
               if (drag.current) {
                 cancelDrag();
+              }
+            }}
+            onClick={() => {
+              if (tapArmed.current) {
+                tapArmed.current = false;
+                onOpen(task);
               }
             }}
             onDoubleClick={() => onOpen(task)}
@@ -278,7 +295,7 @@ export const GanttRow = memo(function GanttRow({
             {barContent}
           </div>
         ) : (
-          <Link to={taskPath(task.id)} tabIndex={active ? 0 : -1} {...shared}>
+          <Link to={taskPath(task.id)} tabIndex={active ? 0 : -1} {...shared} onKeyDown={onKeyDown}>
             {barContent}
           </Link>
         )}
