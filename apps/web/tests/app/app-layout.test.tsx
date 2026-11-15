@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -18,23 +18,54 @@ import { renderRoute } from '../test-utils';
  */
 const setupMatchMedia = window.matchMedia.bind(window);
 
-function windowWidth(width: number): void {
+type ChangeListener = (event: Pick<MediaQueryListEvent, 'matches' | 'media'>) => void;
+
+/** The `change` listeners registered on the lists the stand-in handed out, each with its query. */
+const changeListeners = new Map<ChangeListener, string>();
+let currentWidth = 0;
+
+function matchesAt(query: string, width: number): boolean {
   const toPx = (match: RegExpExecArray) => Number(match[1]) * (match[2] === 'em' || match[2] === 'rem' ? 16 : 1);
-  window.matchMedia = (query: string): MediaQueryList => {
-    const min = /\(min-width:\s*([\d.]+)(px|em|rem)\)/.exec(query);
-    const max = /\(max-width:\s*([\d.]+)(px|em|rem)\)/.exec(query);
-    const matches = min ? width >= toPx(min) : max ? width <= toPx(max) : false;
-    return {
-      matches,
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    };
+  const min = /\(min-width:\s*([\d.]+)(px|em|rem)\)/.exec(query);
+  const max = /\(max-width:\s*([\d.]+)(px|em|rem)\)/.exec(query);
+  return min ? width >= toPx(min) : max ? width <= toPx(max) : false;
+}
+
+function standInMatchMedia(query: string): MediaQueryList {
+  return {
+    matches: matchesAt(query, currentWidth),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: (type: string, listener: unknown) => {
+      if (type === 'change') changeListeners.set(listener as ChangeListener, query);
+    },
+    removeEventListener: (type: string, listener: unknown) => {
+      if (type === 'change') changeListeners.delete(listener as ChangeListener);
+    },
+    dispatchEvent: () => false,
   };
+}
+
+/**
+ * `window.matchMedia` answers the width queries for a window `width` px wide. Called again while the stand-in is in
+ * place, the window changes its width the way a browser's does: every registered `change` listener whose query now
+ * answers differently is called with the new answer (inside `act`).
+ */
+function windowWidth(width: number): void {
+  const previous = currentWidth;
+  currentWidth = width;
+  if (window.matchMedia !== standInMatchMedia) {
+    window.matchMedia = standInMatchMedia;
+    return;
+  }
+  act(() => {
+    for (const [listener, media] of [...changeListeners]) {
+      const matches = matchesAt(media, width);
+      if (matches !== matchesAt(media, previous)) listener({ matches, media });
+    }
+  });
 }
 
 async function signedInShell() {
@@ -54,6 +85,7 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
 
   afterEach(() => {
     window.matchMedia = setupMatchMedia;
+    changeListeners.clear();
   });
 
   it.each([1024, 1279])(
@@ -86,5 +118,25 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
     expect(within(banner).queryByRole('button', { name: '메뉴 열기' })).not.toBeInTheDocument();
     expect(navigation).not.toHaveAttribute('inert');
     expect(within(navigation).getByRole('link', { name: '내 업무' })).toBeInTheDocument();
+  });
+
+  // R1 of the cycle-2 review: a menu opened below 1280 px does not survive the wide layout. The CSS side of 1280 px
+  // (the column beside the content, not a full-width layer) shows only in the browser: e2e/p8-viewports.spec.ts.
+  it('1024 → 1280 → 1024 px with the menu open: no menu button and not inert at 1280 px, folded again at 1024 px', async () => {
+    windowWidth(1024);
+    const user = userEvent.setup();
+    const { banner, navigation } = await signedInShell();
+
+    await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+    expect(within(banner).getByRole('button', { name: '메뉴 닫기' })).toHaveAttribute('aria-expanded', 'true');
+
+    windowWidth(1280);
+    expect(within(banner).queryByRole('button', { name: '메뉴 열기' })).not.toBeInTheDocument();
+    expect(within(banner).queryByRole('button', { name: '메뉴 닫기' })).not.toBeInTheDocument();
+    expect(navigation).not.toHaveAttribute('inert');
+
+    windowWidth(1024);
+    expect(within(banner).getByRole('button', { name: '메뉴 열기' })).toHaveAttribute('aria-expanded', 'false');
+    expect(navigation).toHaveAttribute('inert');
   });
 });

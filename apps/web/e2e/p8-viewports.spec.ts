@@ -596,6 +596,51 @@ test.describe('P8-T12 viewports', () => {
         await expect(nav).toBeInViewport();
       },
     );
+
+    test(
+      'NFR-102 a menu opened at 1024 px does not survive 1280 px: the column beside the content there, folded again at 1024 px',
+      { tag: ['@NFR-102'] },
+      async ({ page, t, lang, watch }, testInfo) => {
+        // Binds DEF-20261113-02 at the 1280 px boundary (R1 of the cycle-2 review): from 1280 px up — exactly 1280 px
+        // too — the navigation is the 260 px column beside the content, with no menu button and not inert, whatever the
+        // menu's state was before; the opened state does not survive it, so back at 1024 px the navigation is folded.
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        await register(page.request, newAccount('p8v', testInfo, lang === 'ko' ? '태블릿' : 'Tablet'), { locale: lang, timeZone });
+        await page.goto('/');
+        const heading = h1(page, t('pages:dashboard.title'));
+        await expect(heading).toBeVisible();
+        const banner = page.getByRole('banner');
+        const nav = page.getByRole('navigation', { name: t('nav:label') });
+        const openButton = banner.getByRole('button', { name: t('nav:open'), exact: true });
+        const closeButton = banner.getByRole('button', { name: t('nav:close'), exact: true });
+        await openButton.click();
+        await expect(closeButton).toHaveAttribute('aria-expanded', 'true');
+        await expect(nav, 'the opened navigation is on screen at 1024 px').toBeInViewport();
+
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(openButton, 'no menu button at 1280 px').toHaveCount(0);
+        await expect(closeButton, 'no menu button at 1280 px').toHaveCount(0);
+        await expect(nav, 'the navigation is not inert at 1280 px').not.toHaveAttribute('inert');
+        await expect
+          .poll(async () => {
+            const box = await nav.boundingBox();
+            return box && { x: box.x, width: box.width };
+          }, { message: 'at 1280 px the navigation is the 260 px column at the left edge' })
+          .toEqual({ x: 0, width: 260 });
+        await expect
+          .poll(async () => {
+            const [navBox, headingBox] = await Promise.all([nav.boundingBox(), heading.boundingBox()]);
+            return navBox && headingBox ? headingBox.x - (navBox.x + navBox.width) : Number.NaN;
+          }, { message: 'the page heading starts at or right of the navigation (the page is not covered)' })
+          .toBeGreaterThanOrEqual(0);
+
+        await page.setViewportSize(TABLET);
+        await expect(openButton, 'back at 1024 px the menu button offers "open"').toBeVisible();
+        await expect(openButton).toHaveAttribute('aria-expanded', 'false');
+        await expect(nav, 'back at 1024 px the navigation is folded away').not.toBeInViewport();
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+      },
+    );
   });
 
   test.describe('200% zoom', () => {

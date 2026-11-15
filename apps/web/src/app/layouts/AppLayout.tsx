@@ -1,5 +1,6 @@
 import { Anchor, AppShell, Burger, Flex } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
@@ -40,13 +41,26 @@ function AppShellLayout() {
   });
   const [navOpened, { toggle: toggleNav, close: closeNav }] = useDisclosure(false);
 
+  // A menu opened below the fold width does not survive the wide layout: when the window reaches it, the opened state
+  // is reset during that render (React renders again before committing), so back below it the navigation is folded.
+  const [wasDesktop, setWasDesktop] = useState(isDesktop);
+  if (isDesktop !== wasDesktop) {
+    setWasDesktop(isDesktop);
+    if (isDesktop) {
+      closeNav();
+    }
+  }
+
+  // From the fold width up the navigation is the column beside the content, whatever the menu's state: an opened
+  // `mobile` navbar would be the full-width layer at the breakpoint itself (Mantine's `max-width` query includes it).
+  const navCollapsed = !navOpened || isDesktop;
   // A folded navbar is only moved off-screen; `inert` also removes it from the tab order.
   const navHidden = !isDesktop && !navOpened;
 
   return (
     <AppShell
       header={{ height: 56 }}
-      navbar={{ width: 260, breakpoint: NAV_FOLD_WIDTH, collapsed: { mobile: !navOpened } }}
+      navbar={{ width: 260, breakpoint: NAV_FOLD_WIDTH, collapsed: { mobile: navCollapsed } }}
       padding="md"
     >
       <SkipLink targetId={MAIN_CONTENT_ID} />
