@@ -93,6 +93,12 @@ function CreatedStatusMenu({
   const button = useRef<HTMLButtonElement>(null);
   const ref = useMergedRef(buttonRef, button);
   const replayed = useRef(false);
+  // The item that has the focus while the menu is open. Mantine's focus trap moves the focus to `[data-autofocus]`
+  // from two separate timers after each opening; a fast arrow key between the two was undone by the second
+  // (DEF-20261114-01). So the mark follows the focus: the second timer finds the focus where it already is. Every
+  // opening and closing starts again from the current status.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const autofocusId = focusedId ?? task.statusId;
 
   useLayoutEffect(() => {
     // Once: React's development double run of effects must not close the menu again.
@@ -108,7 +114,10 @@ function CreatedStatusMenu({
     <Menu
       position="bottom-end"
       disabled={disabled || pending}
-      onChange={onOpenChange}
+      onChange={(opened) => {
+        setFocusedId(null);
+        onOpenChange(opened);
+      }}
       // The menu opens on the current status (the checked item) instead of Mantine's hidden focus placeholder, a
       // focusable non-item inside role="menu" that assistive technology cannot ignore (axe aria-required-children).
       withInitialFocusPlaceholder={false}
@@ -135,7 +144,8 @@ function CreatedStatusMenu({
                 key={status.id}
                 value={status.id}
                 closeMenuOnClick
-                data-autofocus={status.id === task.statusId || undefined}
+                data-autofocus={status.id === autofocusId || undefined}
+                onFocus={() => setFocusedId(status.id)}
                 aria-label={blocked ? t('board.notAllowedItem', { name }) : undefined}
                 rightSection={
                   blocked ? (

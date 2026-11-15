@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -208,6 +208,86 @@ describe('status menus are created on first open (P8-T10, D-085 F-1)', () => {
     await waitFor(() => expect(within(other).getByRole('menuitemradio', { name: '완료' })).toHaveFocus());
     await user.keyboard('{Escape}');
     await waitFor(() => expect(statusButton('카드 3-2')).toHaveFocus());
+  });
+
+  it('keeps the ↓ move when the menu repeats its first focus late (DEF-20261114-01)', async () => {
+    const { user } = await openBoard();
+    within(column('할 일')).getByRole('link', { name: '카드 1-1' }).focus();
+    await user.tab();
+    const button = statusButton('카드 1-1');
+    expect(button).toHaveFocus();
+    // Mantine's focus trap puts the focus on `[data-autofocus]` — the current status — from two separate timers once
+    // the menu opens (when its dropdown attaches, and when the trap turns active). On a loaded machine a fast arrow key
+    // can come between the two. The test holds every timer from the opening on and runs them one by one in their
+    // order, as the browser's event loop does, with the arrow key right after the first focus. (Vitest's fake clock
+    // cannot: it fires all timers due at the same moment together.) The keys go in by `fireEvent`, as `user-event`
+    // waits on a timer of its own.
+    const held = new Map<number, () => void>();
+    let nextId = 0;
+    const realClearTimeout = globalThis.clearTimeout;
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler) => {
+      nextId += 1;
+      if (typeof handler === 'function') {
+        held.set(nextId, handler as () => void);
+      }
+      return nextId;
+    }) as unknown as typeof setTimeout);
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation((id) => {
+      if (typeof id === 'number' && held.delete(id)) {
+        return;
+      }
+      realClearTimeout(id);
+    });
+    /** Runs the oldest held timer; `false` when none is left. */
+    const runOne = (): boolean => {
+      const first = held.entries().next();
+      if (first.done) {
+        return false;
+      }
+      held.delete(first.value[0]);
+      act(() => {
+        first.value[1]();
+      });
+      return true;
+    };
+    try {
+      // Enter on a button: the key, and the click the browser makes of it.
+      fireEvent.keyDown(button, { key: 'Enter', code: 'Enter' });
+      fireEvent.click(button);
+      fireEvent.keyUp(document.activeElement ?? button, { key: 'Enter', code: 'Enter' });
+      const menu = screen.getByRole('menu');
+      const current = within(menu).getByRole('menuitemradio', { name: '할 일' });
+      const next = within(menu).getByRole('menuitemradio', { name: '진행 중' });
+      for (let step = 0; step < 50 && document.activeElement !== current && runOne(); step += 1) {
+        // until the first focus
+      }
+      expect(current).toHaveFocus();
+      expect(held.size, 'a timer of the opening is still to come after the first focus').toBeGreaterThan(0);
+      fireEvent.keyDown(current, { key: 'ArrowDown', code: 'ArrowDown' });
+      fireEvent.keyUp(next, { key: 'ArrowDown', code: 'ArrowDown' });
+      expect(next).toHaveFocus();
+      for (let step = 0; step < 50 && runOne(); step += 1) {
+        // the rest of the opening's timers
+      }
+      expect(next, 'the ↓ move is not undone').toHaveFocus();
+      expect(current).toHaveAttribute('aria-checked', 'true');
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+      for (let step = 0; step < 50 && runOne(); step += 1) {
+        // nothing held is left behind
+      }
+    }
+
+    // The next opening starts from the current status again, not from where the focus was.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await waitFor(() => expect(statusButton('카드 1-1')).toHaveFocus());
+    await user.keyboard('{Enter}');
+    const again = await screen.findByRole('menu');
+    await waitFor(() => expect(within(again).getByRole('menuitemradio', { name: '할 일' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
   });
 
   it('changes the status from a menu opened for the first time, and the moved card opens its menu again', async () => {
