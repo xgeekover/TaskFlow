@@ -67,7 +67,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       않거나 압축 없이 답한다.</li>
  * </ul>
  * {@code TE} 는 JDK 클라이언트가 응답의 {@code Transfer-Encoding: gzip} 을 풀지 못하므로 소켓으로 보낸다(대조: 같은 소켓 요청이 다른 JSON
- * 경로에서는 {@code Transfer-Encoding: gzip} 을 받는다 — 탐침이 볼 수 있는 것을 보는지). 토큰·쿠키 값은 출력하지 않는다(길이만).
+ * 경로에서는 {@code Transfer-Encoding: gzip} 을 받는다 — 탐침이 볼 수 있는 것을 보는지). 토큰·쿠키 값은 출력하지 않는다 — 실패 메시지도
+ * 응답을 이름표·상태·본문 길이로만 설명하고({@link #describe}), 토큰 = 쿠키 비교는 두 값을 싣지 않는다(P8-FIX-B9 — 리뷰 R7).
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(TestSupportController.PROFILE)
@@ -122,7 +123,7 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
         RealHttpBrowser.Response identity = session.get(path);
         RealHttpBrowser.Response gzipped = session.get(path, GZIP);
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(identity.status()).as(identity.toString()).isEqualTo(200);
+        softly.assertThat(identity.status()).as(describe("큰 JSON 댓글 목록", identity)).isEqualTo(200);
         softly.assertThat(identity.body().length).as("압축 없는 본문 > 2 KB").isGreaterThan(2048);
         softly.assertThat(identity.all("Content-Encoding")).as("압축 없음").isEmpty();
         softly.assertThat(gzipped.status()).isEqualTo(200);
@@ -145,7 +146,7 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
         paths.forEach((label, path) -> {
             RealHttpBrowser.Response identity = session.get(path);
             RealHttpBrowser.Response gzipped = session.get(path, GZIP);
-            softly.assertThat(identity.status()).as("%s — %s", label, identity).isEqualTo(statuses.get(label));
+            softly.assertThat(identity.status()).as(describe(label, identity)).isEqualTo(statuses.get(label));
             softly.assertThat(identity.isProblem()).as("%s — problem+json", label).isTrue();
             softly.assertThat(identity.all("Content-Encoding")).as("%s — 압축 없음", label).isEmpty();
             softly.assertThat(gzipped.status()).as(label).isEqualTo(statuses.get(label));
@@ -174,7 +175,7 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
         responses.put("csrf", anonymous.get(CSRF));
         SoftAssertions softly = new SoftAssertions();
         responses.forEach((label, response) -> {
-            softly.assertThat(response.all("Content-Encoding")).as("%s — %s", label, response).isEmpty();
+            softly.assertThat(response.all("Content-Encoding")).as(describe(label, response)).isEmpty();
             softly.assertThat(response.all("Transfer-Encoding")).as(label).noneMatch(value -> value.contains("gzip"));
             softly.assertThat(startsWithGzipMagic(response.body())).as("%s — 평문", label).isFalse();
         });
@@ -224,8 +225,10 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
                 .containsExactlyElementsOf(FRESH_CSRF_SET_COOKIE_NAMES);
         softly.assertThat(fresh.isProblem()).isFalse();
         if (fresh.status() == 200 && !startsWithGzipMagic(fresh.body())) {
-            softly.assertThat(fresh.<String>json("$.token")).as("본문 토큰 = XSRF-TOKEN 쿠키")
-                    .isNotBlank().isEqualTo(setCookieValue(fresh, Client.CSRF_COOKIE));
+            String token = fresh.json("$.token");
+            softly.assertThat(nonBlankLength(token)).as("본문 토큰 — 비어 있지 않다(길이)").isPositive();
+            softly.assertThat(token != null && token.equals(setCookieValue(fresh, Client.CSRF_COOKIE)))
+                    .as("본문 토큰 = XSRF-TOKEN 쿠키(값은 싣지 않는다)").isTrue();
         }
         softly.assertThat(securityHeaders(fresh)).as("csrf 의 보안 헤더 = 다른 JSON 응답(로그인 /auth/me)의 보안 헤더")
                 .isEqualTo(securityHeaders(baseline));
@@ -239,8 +242,9 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
         softly.assertThat(loggedIn.first("Content-Length")).as("로그인 csrf — Content-Length")
                 .isEqualTo(String.valueOf(loggedIn.body().length));
         if (!startsWithGzipMagic(loggedIn.body())) {
-            softly.assertThat(loggedIn.<String>json("$.token")).as("로그인 csrf — 본문 토큰 = 쿠키")
-                    .isEqualTo(session.csrfToken());
+            String token = loggedIn.json("$.token");
+            softly.assertThat(token != null && token.equals(session.csrfToken()))
+                    .as("로그인 csrf — 본문 토큰 = 쿠키(값은 싣지 않는다)").isTrue();
         }
         softly.assertAll();
     }
@@ -282,85 +286,29 @@ class ResponseCompressionHttpSecurityTest extends IntegrationTest {
                 softly.assertThat(response.first("Content-Length")).as("%s — Content-Length", variant)
                         .isEqualTo(String.valueOf(response.body().length));
             } else {
-                softly.assertThat(response.body().length == 0 || !new String(response.body(), ISO_8859_1)
-                        .contains("\"token\"")).as("%s — 닿지 않으면 토큰 없음", variant).isTrue();
+                byte[] body = startsWithGzipMagic(response.body()) ? gunzip(response.body()) : response.body();
+                softly.assertThat(body.length == 0 || !new String(body, ISO_8859_1).contains("\"token\""))
+                        .as("%s — 닿지 않으면 토큰 없음(gzip 본문은 풀어서 본다)", variant).isTrue();
             }
         }
         softly.assertThat(routed).as("기록 — 핸들러에 닿은 인코딩 모양 수(%%63srf 는 닿는다 — MVC 가 디코딩해 맞춘다)")
-                .isGreaterThanOrEqualTo(0);
+                .isGreaterThanOrEqualTo(1);
         softly.assertAll();
-    }
-
-    // ── 첫 측정(F1a) 표 — 헤더 기록. 단언은 상태 코드뿐(표는 progress.md 로 옮긴다) ──────────────────────────
-
-    @Test
-    void headerTableOfTheMeasuredResponses() {
-        RealHttpBrowser session = RealHttpBrowser.sameSessionAs(port, member.browser());
-        Map<String, String> sessionPaths = new LinkedHashMap<>();
-        sessionPaths.put("작은 JSON GET /auth/me", ME);
-        sessionPaths.put("큰 JSON GET listComments", CommentApi.commentsPath(task));
-        sessionPaths.put("MVC 404 problem", "/api/v1/projects/" + UUID.randomUUID());
-        sessionPaths.put("MVC 400 problem", CommentApi.commentsPath(task) + "?size=101");
-        sessionPaths.put("첨부 다운로드 텍스트", AttachmentApi.downloadPath(textAttachment));
-        sessionPaths.put("첨부 다운로드 PNG", AttachmentApi.downloadPath(pngAttachment));
-        sessionPaths.put("첨부 미리보기 PNG", AttachmentApi.previewPath(pngAttachment));
-        sessionPaths.put("로그인 csrf", CSRF);
-        StringBuilder table = new StringBuilder("\nP8T01-TABLE-BEGIN\n")
-                .append("| probe | Accept-Encoding | status | Content-Encoding | Content-Length | Transfer-Encoding | Vary | body bytes |\n")
-                .append("|---|---|---|---|---|---|---|---|\n");
-        for (boolean gzip : new boolean[] {false, true}) {
-            Map<String, String> headers = gzip ? GZIP : Map.of();
-            row(table, "비로그인 첫 csrf", gzip, fresh(CSRF, headers));
-            row(table, "보안 401 GET /auth/me", gzip, fresh(ME, headers));
-            row(table, "보안 403 POST 토큰 없음", gzip,
-                    RealHttpBrowser.sameSessionAs(port, member.browser()).send("POST", "/api/v1/auth/logout", headers,
-                            null, false));
-            sessionPaths.forEach((label, path) -> row(table, label, gzip, session.get(path, headers)));
-        }
-        RawResponse te = raw(CSRF, Map.of("TE", "gzip"));
-        RawResponse teControl = raw(ME, Map.of("TE", "gzip", "Cookie", cookieHeader(member.browser().cookies())));
-        RawResponse teLarge = raw(CommentApi.commentsPath(task),
-                Map.of("TE", "gzip", "Cookie", cookieHeader(member.browser().cookies())));
-        RawResponse teLargeBoth = raw(CommentApi.commentsPath(task), Map.of("TE", "gzip", "Accept-Encoding", "gzip",
-                "Cookie", cookieHeader(member.browser().cookies())));
-        RawResponse teCsrfBoth = raw(CSRF, Map.of("TE", "gzip", "Accept-Encoding", "gzip"));
-        table.append("\n| raw socket | status | Content-Encoding | Content-Length | Transfer-Encoding | Vary |\n|---|---|---|---|---|---|\n");
-        Map<String, RawResponse> rawRows = new LinkedHashMap<>();
-        rawRows.put("csrf TE: gzip", te);
-        rawRows.put("csrf TE: gzip + Accept-Encoding: gzip", teCsrfBoth);
-        rawRows.put("로그인 /auth/me TE: gzip", teControl);
-        rawRows.put("로그인 listComments TE: gzip", teLarge);
-        rawRows.put("로그인 listComments TE: gzip + Accept-Encoding: gzip", teLargeBoth);
-        for (Map.Entry<String, RawResponse> entry : rawRows.entrySet()) {
-            RawResponse r = entry.getValue();
-            table.append("| ").append(entry.getKey()).append(" | ").append(r.status()).append(" | ")
-                    .append(r.all("content-encoding")).append(" | ").append(r.all("content-length")).append(" | ")
-                    .append(r.all("transfer-encoding")).append(" | ").append(r.all("vary")).append(" |\n");
-        }
-        RealHttpBrowser.Response freshCsrf = fresh(CSRF, GZIP);
-        table.append("\ncsrf header names (Accept-Encoding: gzip): ").append(freshCsrf.headers().map().keySet())
-                .append("\ncsrf Set-Cookie names: ").append(setCookieNames(freshCsrf))
-                .append("\ncsrf security headers = /auth/me 200 security headers: ")
-                .append(securityHeaders(freshCsrf).equals(securityHeaders(session.get(ME))))
-                .append("\ncsrf token length: ").append(freshCsrf.status() == 200 && !startsWithGzipMagic(freshCsrf.body())
-                        ? freshCsrf.<String>json("$.token").length() : -1);
-        for (String variant : List.of("/api/v1/auth/%63srf", "/api/v1/auth/%63%73%72%66", "/api/v1/auth/csrf/")) {
-            RealHttpBrowser.Response response = fresh(variant, GZIP);
-            table.append("\nvariant ").append(variant).append(" → ").append(response.status()).append(" CE=")
-                    .append(response.all("Content-Encoding")).append(" CL=").append(response.all("Content-Length"));
-        }
-        table.append("\nP8T01-TABLE-END\n");
-        System.out.println(table);
-        assertThat(table).contains("| 비로그인 첫 csrf |");
     }
 
     // ── 도우미 ──────────────────────────────────────────────────────────────────────
 
-    private static void row(StringBuilder table, String label, boolean gzip, RealHttpBrowser.Response r) {
-        table.append("| ").append(label).append(" | ").append(gzip ? "gzip" : "-").append(" | ").append(r.status())
-                .append(" | ").append(r.all("Content-Encoding")).append(" | ").append(r.all("Content-Length"))
-                .append(" | ").append(r.all("Transfer-Encoding")).append(" | ").append(r.all("Vary")).append(" | ")
-                .append(r.body().length).append(" |\n");
+    /**
+     * 실패 메시지에 싣는 응답 설명 — 이름표·상태·본문 길이만. {@link RealHttpBrowser.Response#toString()} 은 본문 앞 400자를 실어 csrf 응답이면
+     * 토큰이 빨간 실행의 보고서에 남는다(리뷰 R7).
+     */
+    private static String describe(String label, RealHttpBrowser.Response response) {
+        return label + " — " + response.status() + ", 본문 " + response.body().length + "바이트";
+    }
+
+    /** 공백을 뺀 길이 — 실패 메시지에 값 대신 길이만 싣는다. */
+    private static int nonBlankLength(String value) {
+        return value == null ? 0 : value.strip().length();
     }
 
     /** 쿠키 없는 새 클라이언트의 GET — 첫 csrf 응답의 {@code Set-Cookie} 를 보려면 쿠키가 없어야 한다. */
