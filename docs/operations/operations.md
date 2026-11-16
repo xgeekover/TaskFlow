@@ -120,6 +120,17 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   Docker(iptables DNAT)에서 다른 기계의 요청이 nginx access 로그·`audit_logs.ip_address` 에 그 기계의 주소로 남는지, 앞에 로드 밸런서·HTTPS 종단이 있으면 그것이 원래 IP 를
   어떻게 넘기는지(그때는 nginx 의 `set_real_ip_from`/`real_ip_header` 와 `TASKFLOW_TRUSTED_PROXIES` 를 함께 바꾼다 — P8-T20).
 
+### 6.1 응답 압축 (P8-T01 — D-106)
+
+- API 의 JSON·`application/problem+json` 응답은 **앱이 압축한다**(Tomcat `server.compression` — 2 KB 이상이고 요청이 `Accept-Encoding: gzip` 일 때). nginx 는 다시 압축하지 않는다(`deploy/docker/web/nginx.conf` 의 `gzip off`). 첨부 본문은 압축하지 않는다.
+- `GET /api/v1/auth/csrf` 의 응답(본문에 CSRF 토큰, 76 B)이 압축되지 않는 근거는 **크기 규칙**이다(길이가 선언된 2 KB 미만 응답 — 실제 HTTP 고정 테스트 `ResponseCompressionHttpSecurityTest`). 그래서 아래는 **하지 않는다**:
+  - `server.compression.min-response-size` 를 낮추지 않는다(환경 변수 `SERVER_COMPRESSION_MINRESPONSESIZE`·prod yml 의 값 포함).
+  - `spring.http.response.flush.enabled` 를 켜지 않는다(`-Dspring.http.response.flush.enabled=true` 포함 — 배포 JVM 에만 주면 테스트가 잡지 못한다).
+  - `server.http2.enabled` 를 켜지 않는다(이 조합은 검증하지 않았다).
+  - nginx 에서 `/api/` 에 `gzip` 을 켜지 않는다.
+- 확인(Queen 풀스택, 2026-11-16 — main `31f9d53`): nginx 8088 을 지난 csrf 응답은 `Content-Length: 76`·`Content-Encoding` 없음, 3,313 B 오류 응답은 gzip 272 B.
+- 알려진 비용: 댓글 목록 최악 경우의 서버 시간이 gzip 으로 늘어난다(D-106 — 알고 받아들인 위험, 레이트 리밋 P8-T02 전까지).
+
 ## 7. 첨부 저장소 (D-025·D-078)
 
 - 위치: `TASKFLOW_STORAGE_DIR`(풀스택 볼륨 `taskflow-fullstack-attachments` → `/var/lib/taskflow/attachments`). 이미지가 그 경로를 10001:10001 · 0750 으로 만들어 두고, 새 볼륨은
@@ -139,6 +150,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - ⚠ **잘못된·빈 DB 를 가리킨 채 삭제를 켜지 않는다** — 그러면 모든 파일이 고아로 보여 실행마다 상한만큼 지운다(브레이크는 P8-FIX-B8 예정). 복원 중에는 끈다(backup-recovery §3.2).
 - 단일 인스턴스 전제(같은 저장소를 두 인스턴스가 정리하지 않는다 — §10). 스케줄러 스레드는 마감 알림과 하나를 나눠 쓴다.
 - 검증: 단위·통합 테스트(실제 DB 행·1101 고아·링크·드라이런·상한·하한 — 백엔드 2291 중 28). **운영 저장소에서 켜 본 기록은 없다(미검증)**.
+- **빈 표 브레이크**(P8-FIX-B8, D-106): `attachments` 표에 행이 하나도 없는데 고아 후보가 나오면 지우지 않는다 — WARN 한 줄(키·경로 없이) + 드라이런처럼 보고만(실행 로그 `orphan-cleanup run: … deletionRefused=true …`). 잘못된·빈 DB 를 가리킨 채 켜도 파일을 지우지 않는다. 저장소 루트를 읽지 못하면 WARN 한 줄과 `storageRootUnreadable=true`(빈 저장소처럼 보이지 않게). 실패 로그에는 근본 원인 클래스가 실린다.
 
 ## 8. 마감 알림 작업 (D-073·D-074)
 

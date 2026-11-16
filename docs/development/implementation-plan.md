@@ -397,7 +397,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 
 | ID | 목표 | 담당 | 선행 | 위험 | 병렬 | E2E |
 |---|---|---|---|---|---|---|
-| P8-T01 | 응답 압축·바이트 단위 응답 상한 | backend-engineer | — | 중간 | 가능(C-8 yml·계약) | 게이트만 |
+| P8-T01 | 응답 압축·바이트 단위 응답 상한 | backend-engineer | — | 중간 | 가능(C-8 yml·계약) | 게이트만 · ✅ 10차 완료(D-106 — 후속 P8-FIX-B9) |
 | P8-T02 | 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량 | backend-engineer (+ frontend 2단계) | **P8-D02** | 높음 | C-8 yml·계약 | 게이트만 |
 | P8-T03 | P7-S-04 조치(D-092 에서 고른 안) | backend-engineer | **P8-D01** (Option 2 면 + T02) | 높음 | C-8 T08·계약 | 게이트만 |
 | P8-T04 | 운영 DB TLS(`sslMode`) | devops-engineer | — | 중간 | 가능 | 게이트만 |
@@ -431,9 +431,11 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 8차 완료(D-104) |
 | P8-FIX-B7 | 8차 리뷰 후속 — prod `forward-headers-strategy` 덮기 거부(FIX-B6 R2 medium)·형제 속성 철자 테스트·import 목록 고정·스캔 한계 | backend-engineer | FIX-B6(완료) | 낮음 | 가능 | 게이트만 · ✅ 9차 완료(D-105) |
 | P8-FIX-F1 | 8차 점검 결함 — 접근성: en 접근 이름(DEF-20261110-01)·담당자별 표 키보드 스크롤(DEF-20261113-03)·라우트 h1 포커스(DEF-20261113-05 — NFR-083 P0) | frontend-engineer | T12(완료) | 중간 | C-8 FIX-F2 와 순차 | **독점** · ✅ 9차 완료(D-105 — DEF 3건 해결) |
-| P8-FIX-F2 | 8차 점검 결함 — 좁은 화면·터치: 터치 대상 44px(DEF-20261113-01 — NFR-104 P0)·태블릿 내비 접기(DEF-20261113-02 — NFR-102 P0)·간트 막대 탭(DEF-20261113-04 — NFR-103)·상태 메뉴 ↓ 되돌림(DEF-20261114-01 — 9차) | frontend-engineer | FIX-F1 | 중간 | C-8 FIX-F1 과 순차 | **독점** |
-| P8-FIX-B8 | 9차 리뷰 후속(백엔드) — 고아 청소 빈 DB 대량 삭제 브레이크(T22 R1)·실패 로그 근본 원인·읽을 수 없는 루트 WARN·두 작업 등록 테스트·공유 참조 스캔 `package-info`(FIX-B7 R2) | backend-engineer | T22·FIX-B7(완료) | 낮음 | 가능 | 게이트만 |
+| P8-FIX-F2 | 8차 점검 결함 — 좁은 화면·터치: 터치 대상 44px(DEF-20261113-01 — NFR-104 P0)·태블릿 내비 접기(DEF-20261113-02 — NFR-102 P0)·간트 막대 탭(DEF-20261113-04 — NFR-103)·상태 메뉴 ↓ 되돌림(DEF-20261114-01 — 9차) | frontend-engineer | FIX-F1 | 중간 | C-8 FIX-F1 과 순차 | **독점** · ✅ 10차 완료(D-106 — DEF 4건 해결, 후속 P8-FIX-F4) |
+| P8-FIX-B8 | 9차 리뷰 후속(백엔드) — 고아 청소 빈 DB 대량 삭제 브레이크(T22 R1)·실패 로그 근본 원인·읽을 수 없는 루트 WARN·두 작업 등록 테스트·공유 참조 스캔 `package-info`(FIX-B7 R2) | backend-engineer | T22·FIX-B7(완료) | 낮음 | 가능 | 게이트만 · ✅ 10차 완료(D-106) |
 | P8-FIX-F3 | 9차 리뷰 후속(프런트·E2E) — 라우트 포커스 규칙 다듬기·테스트 보강(FIX-F1 R1~R5)·긴 점검 테스트 여유·분할(c2 R1·R2)·E2E 런처 고아 청소 스위치 고정(T22 c2 I2) | frontend-engineer | FIX-F2 | 낮음~중간 | C-8 FIX-F2 와 순차 | **독점** |
+| P8-FIX-B9 | 10차 리뷰 후속(백엔드) — 대댓글 예산 HTTP 테스트의 추가 컨텍스트(T01 R2 — E-7)·압축 테스트 보강·테스트 전용 생성자·측정 테스트 자리(R4~R7) | backend-engineer | T01(완료) | 낮음 | 가능 | 게이트만 |
+| P8-FIX-F4 | 10차 리뷰 후속(프런트·E2E) — 1280px 경계의 포커스·열린 메뉴 Escape(F2 c3 R2)·1280 프레임 측정(R1)·보조 터치 대상·보조 기술 클릭·Mantine 의존 표기(R4)·비밀번호 칸 나머지 세 화면 | frontend-engineer | FIX-F3 | 낮음~중간 | C-8 FIX-F3 와 순차 | **독점** |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -452,6 +454,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · `Content-Encoding: gzip` 단언(JSON)과 비압축 단언(첨부 바이너리·제외 경로) · 가드(압축 끄기·제외 빼기 → 빨강) · 계약을 바꿨다면 승인 기록과 드리프트 테스트 녹색
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(C-8 yml·계약 묶음 제외) · E2E 개발 중 불필요(게이트만 — C-6)
+- 결과(D-106): ✅ 10차 완료 — main `6e670d0`·`31f9d53`. 압축은 앱 한 곳(json·problem+json, 2 KB 이상), csrf 응답(76 B)은 크기 규칙으로 비압축(제외 필터 없음 — 실제 HTTP 고정 테스트·가드 3), 대댓글 미리보기 바이트 예산 1 MiB(64 KiB~16 MiB), 계약은 설명만. 리뷰 APPROVE(R1~R9) — R1 압축 CPU 비용은 알고 받아들인 위험(main 재측정 최악 p50 20.4 → 276.4 ms), R2·R4~R7 → P8-FIX-B9. 게이트 8/8.
 
 **P8-T02 — 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량** ⏸ 결정 대기(P8-D02 / D-093)
 - 작업 ID: P8-T02
@@ -947,6 +950,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 세 DEF 의 E2E 가 표시 없이 녹색(ko·en) · 1280×800 기존 E2E 그대로 녹색 · 전체 E2E unexpected 0·flaky 0 · 가드(접는 기준을 되돌림 → NFR-102 빨강)
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(① 은 화면 전체의 밀도) · 병렬: C-8 P8-FIX-F1 과 순차 · **E2E 독점**
+- 결과(D-106): ✅ 10차 완료 — main `ee383cc`..`0f8785d`(8 커밋, fast-forward). ①~④ 해결(DEF-20261113-01·02·04·DEF-20261114-01), E2E `test.fail()` 0 — 전체 113 모두 통과. 리뷰 cycle 2 REQUEST_CHANGES(1280 경계에 남는 열린 메뉴·비밀번호 버튼이 칸 밖으로) → cycle 3 고침 → APPROVE(info 7), 게이트 8/8. Queen 결정: `p8-viewports.spec.ts` 에 테스트 2개 추가(카드 문구 밖 — 사용자에게 알림). 후속 P8-FIX-F4.
 
 **P8-FIX-B8 — 9차 리뷰 후속(백엔드): 고아 파일 청소 안전 브레이크·실패 로그·공유 참조 스캔 보강** (9차 P8-T22 리뷰 R1·R3·R4·R7 · P8-FIX-B7 리뷰 R2 — D-105)
 - 작업 ID: P8-FIX-B8
@@ -961,6 +965,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 가드(① 브레이크 빼기 → 빈 표 테스트 빨강, ⑤ package-info 검사 빼기 → 스크래치 가드 빨강) · 기존 단언 완화 없음
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(삭제를 더 보수적으로) · 병렬 가능 · E2E 게이트만
+- 결과(D-106): ✅ 10차 완료 — main `ffe28ac`·`b77310d`·`8e76a24`. 빈 표 브레이크(WARN·`deletionRefused`, 삭제 try 밖)·실패 로그 근본 원인·읽지 못한 루트 WARN(`storageRootUnreadable`)·두 작업 함께 켠 컨텍스트·`package-info` 스캔. 리뷰 APPROVE, 게이트 8/8. Queen 가드(main): 브레이크 빼기 → 단위 3·통합 1 빨강.
 
 **P8-FIX-F3 — 9차 리뷰 후속(프런트엔드·E2E): 라우트 포커스 규칙 다듬기·테스트 보강·긴 점검 테스트 여유** (9차 P8-FIX-F1 리뷰 cycle 1 R1~R5 · cycle 2 R1·R2 — D-105)
 - 작업 ID: P8-FIX-F3
@@ -976,6 +981,34 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음~중간(② 는 모든 화면 전환) · 병렬: C-8 FIX-F2 와 순차 · **E2E 독점**
 
+**P8-FIX-B9 — 10차 리뷰 후속(백엔드): 대댓글 예산 HTTP 테스트의 추가 컨텍스트·압축 테스트 보강·테스트 전용 생성자·측정 테스트 자리** (10차 P8-T01 리뷰 R2·R4·R5·R6·R7 — D-106)
+- 작업 ID: P8-FIX-B9
+- 목표: ① (R2 — E-7) `CommentReplyPreviewBudgetHttpSecurityTest` 가 속성 재정의로 Spring 컨텍스트를 하나 더 띄운다 → 재정의를 빼고 기본 예산(`reply-preview-bytes` 1 MiB)에 맞춘 픽스처로 같은 단언(리뷰어 권고 첫째 안) — 컨텍스트 수가 줄었음을 테스트 보고서로 보인다 ② (R4) 퍼센트 인코딩 테스트의 200 아닌 분기: 본문이 `1f 8b` 로 시작하면 풀고 나서 토큰을 찾는다 · `routed >= 0`(실패할 수 없는 단언)을 `routed >= 1` 로(실측 6) ③ (R5) `CommentSettings(int)`·`defaults()` 는 테스트만 쓴다 → 생성자를 지우고 테스트 호출부를 2-인자로(또는 Javadoc 에 테스트 편의임을 적는다 — 작업자가 고르고 보고) ④ (R6) `headerTableOfTheMeasuredResponses`(기록만 하는 측정, 요청 약 40건)를 `perfTest` 쪽으로 옮기거나 지운다 ⑤ (R7, 선택) 빨간 실행의 실패 메시지에 테스트용 CSRF 토큰이 실리지 않게 — csrf 응답은 상태와 길이로만 설명한다
+- 선행: P8-T01(완료)
+- 담당: backend-engineer
+- 수정 가능 파일: `BT/security/**` · `BT/collaboration/**` · `BT/performance/**` · `BE/collaboration/application/CommentSettings.java`(③) · `BE/collaboration/infrastructure/config/**`(③ 의 호출부만)
+- 수정 금지 파일: C-1 · 계약 · `WEB/**` · `RES/application*.yml`(압축·예산 값 그대로) · 기존 단언(완화 금지 — ② 는 강화)
+- 입력: D-106 · P8-T01 리뷰 `JF/runtime/reports/T-20261114-190510-0cc2/artifacts/review-c2-101207-fa90.json` · Queen 결정 `JF/runtime/reports/queen-wave10/t01-queen-decisions.md` §10.3
+- 산출물: 항목마다 고침 + 가드
+- 테스트 명령: `cd apps/api && ./gradlew clean build`
+- 완료 조건: 녹색 · 테스트 수 보고(줄어든 것은 ④ 로 옮긴 것만) · 가드(G2 `min-response-size: 64B` → `ResponseCompressionHttpSecurityTest` 빨강, G4 예산 자르기 빼기 → ① 의 테스트 빨강) · 빨간 실행의 출력은 보고·메모에 옮기지 않는다(실패한 테스트 이름과 수만)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(테스트 구조) · 병렬 가능(C-8 yml·계약 밖) · E2E 게이트만
+
+**P8-FIX-F4 — 10차 리뷰 후속(프런트엔드·E2E): 1280px 경계의 포커스·열린 메뉴 Escape·보조 터치 대상·Mantine 의존 표기** (10차 P8-FIX-F2 리뷰 cycle 3 R1·R2·R3·R4 · Queen 결정 7.2 ⑥⑦ — D-106)
+- 작업 ID: P8-FIX-F4
+- 목표: ① (R2) 메뉴 버튼이 포커스를 가진 채 1280px 를 넘어 사라지면 포커스가 `body` 로 떨어진다 · 1280 미만에서 포커스된 링크가 `inert` 가 된다 → 포커스를 내비게이션의 같은 링크나 메뉴 버튼으로 옮긴다 + 열린 메뉴 층의 Escape 닫기(포커스는 메뉴 버튼으로) ② (R1) 정확히 1280px 에서 전체 폭 내비게이션 층이 한 프레임도 그려지지 않음을 측정으로(창 폭을 1280 으로 바꾸는 동안 매 애니메이션 프레임의 navbar 폭) — 그려지면 고친다 ③ (Queen 7.2 ⑥) 44px 규칙이 덮지 않는 보조 대상(여러 줄 입력·다중 선택·닫기 버튼·페이지 넘김·메뉴 항목)의 측정표 → 주요 대상으로 볼 것을 Queen 과 정해 덮는다 ④ (Queen 7.2 ⑦) 보조 기술의 클릭(포인터 이벤트 없는 `click`)으로 간트 막대가 대화상자를 여는지 — 단위 테스트 ⑤ (R4) `global.css` 주석에 기대는 Mantine 9.7.3 클래스·변수 이름과 판을 적는다 ⑥ (R3) 비밀번호 보기 버튼이 눌린 상태에서 칸 테두리 1px 와 겹치는지 스크린숏으로 보고 겹치면 고친다 ⑦ 비밀번호 칸 측정을 가입·재설정 확인·비밀번호 변경 화면으로 넓힌다
+- 선행: P8-FIX-F3(같은 레이아웃·E2E 파일 — 순차, C-8)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/app/**` · `WEB/src/features/timeline/**`(④) · `WEB/src/features/auth/PasswordField.tsx`(⑥) · `WEB/tests/**` · `WEB/e2e/**`(단언 추가·테스트 추가 — 단언 완화 금지) · testing-strategy §11·§13.9
+- 수정 금지 파일: C-1 · `apps/api/**` · 계약 · i18n 문자열(새 문구가 필요하면 Queen 승인) · 의존성 · `WEB/playwright.config.ts` · `WEB/e2e/support/start-api.ts` · 데스크톱(≥1280) 배치를 바꾸는 변경(스크린숏 비교 없이)
+- 입력: D-106 · P8-FIX-F2 리뷰 `JF/runtime/reports/T-20261114-190505-a2c8/artifacts/review-c3-092952-dac3.json` · Queen 결정 `JF/runtime/reports/queen-wave10/f2-queen-decisions.md` §7.2·§11
+- 산출물: 고침 + 테스트 + 측정표
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · `cd apps/web && npm run e2e`(C-6)
+- 완료 조건: 녹색 · 전체 E2E unexpected 0·flaky 0 · 1280 px 크기표가 앞뒤 같다 · 가드(① 포커스 옮기기 빼기 → 새 테스트 빨강)
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음~중간(① 은 모든 화면의 앱 셸) · 병렬: C-8 FIX-F3 와 순차 · **E2E 독점**
+
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
 | 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
@@ -990,8 +1023,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **7차** ✅ | **P8-T13 1단계** ∥ P8-FIX-B4 ∥ P8-FIX-B5 | T13(E2E 독점 — 다른 둘은 게이트만) | 2026-11-10 완료 — main `b87b1a2`(D-103). Firefox·WebKit 내려받기 승인 없음 → 스모크 미검증. 새로 연 것: P8-FIX-B6 |
 | **8차** ✅ | **P8-T12** ∥ P8-T16 1단계 ∥ P8-FIX-B6 | T12(E2E 독점 — 다른 둘은 게이트만) | 2026-11-13 완료 — main `a8752dd`(D-104). 주간 사용량 한도로 11-10 → 11-13 멈춤(재개 — 끝난 단계는 다시 하지 않음). 새로 연 것: P8-FIX-B7·P8-FIX-F1·P8-FIX-F2 |
 | **9차** ✅ | **P8-FIX-B7** ∥ **P8-FIX-F1** ∥ P8-T22 | FIX-F1(E2E 독점 — 다른 둘은 게이트만) | 2026-11-14 완료 — main `535a814`(D-105). Docker 멈춤(06:43 — `docker desktop restart`, 사용자 승인)·게이트 실패 2(부하 시간 초과 → FIX-F1 cycle 2 / 카드 밖 DEF-20261114-01 → T22 cycle 2 무변경). 새로 연 것: P8-FIX-B8·P8-FIX-F3·FIX-F2 ④ |
-| 10차(제안) | **P8-FIX-F2** ∥ **P8-FIX-B8** ∥ P8-T01 | FIX-F2(E2E 독점 — 다른 둘은 게이트만) | FIX-F2 는 P0 NFR 결함(NFR-102·104)·NFR-103 + 게이트를 흔드는 DEF-20261114-01 · FIX-B8 은 T22 삭제를 켜기 전에 있어야 할 빈 DB 브레이크 · T01 은 계약 변경(Queen 승인 순서 — 계약 → 백엔드 → 프런트) · FIX-B8 은 yml·계약을 바꾸지 않아 T01 과 C-8 겹침 없음 |
-| 11차(후보) | P8-FIX-F3 · P8-T18 | FIX-F3(E2E 독점) | FIX-F3 ← FIX-F2(같은 레이아웃·E2E 파일) · T18 ← T17(완료 — 최종본은 게이트 직전) |
+| **10차** ✅ | **P8-FIX-F2** ∥ **P8-FIX-B8** ∥ P8-T01 | FIX-F2(E2E 독점 — 다른 둘은 게이트만) | 2026-11-16 완료 — main `31f9d53`(D-106). FIX-F2 리뷰 REQUEST_CHANGES → cycle 3(재시도 2/2)·Queen 세션 한 번 교체(컨텍스트 압축 반복)·사용량 대기 두 번. 새로 연 것: P8-FIX-B9·P8-FIX-F4 |
+| 11차(제안) | **P8-FIX-F3** ∥ **P8-FIX-B9** ∥ P8-T18 | FIX-F3(E2E 독점 — 다른 둘은 게이트만) | FIX-F3 ← FIX-F2(완료 — 같은 레이아웃·E2E 파일) · FIX-B9 는 테스트와 `CommentSettings` 만(yml·계약 밖 — C-8 겹침 없음) · T18 ← T17(완료 — 초안, 최종본은 게이트 직전) |
+| 12차(후보) | P8-FIX-F4 | FIX-F4(E2E 독점) | FIX-F4 ← FIX-F3(같은 앱 셸·E2E 파일) |
 | 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · P8-FIX-B2 ⑤(← D-097) · **P8-T26**(← D-100, T21 과 순차) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
