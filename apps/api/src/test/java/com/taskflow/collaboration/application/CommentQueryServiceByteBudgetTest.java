@@ -149,7 +149,8 @@ class CommentQueryServiceByteBudgetTest {
         page(List.of(a, b), previews);
         when(reader.attachmentsOf(eq(TASK), anyCollection())).thenReturn(Map.of());
 
-        PageResult<CommentThreadView> byDefault = new CommentQueryService(comments, reader, CommentSettings.defaults())
+        PageResult<CommentThreadView> byDefault = new CommentQueryService(comments, reader,
+                new CommentSettings(CommentSettings.DEFAULT_REPLY_PREVIEW_SIZE, CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES))
                 .listByTask(VIEWER, TASK, 0, 20, SortDirection.ASC);
         PageResult<CommentThreadView> unbounded = service(CommentSettings.MAX_REPLY_PREVIEW_BYTES)
                 .listByTask(VIEWER, TASK, 0, 20, SortDirection.ASC);
@@ -164,9 +165,10 @@ class CommentQueryServiceByteBudgetTest {
 
     @Test
     void theByteBudgetMustStayWithinSixtyFourKibibytesAndSixteenMebibytes() {
-        assertThat(CommentSettings.defaults().replyPreviewBytes()).isEqualTo(1_048_576L);
-        assertThat(CommentSettings.defaults().replyPreviewSize()).isEqualTo(5);
-        assertThat(new CommentSettings(3).replyPreviewBytes()).as("바이트를 주지 않으면 기본값").isEqualTo(1_048_576L);
+        assertThat(CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES).isEqualTo(1_048_576L);
+        assertThat(CommentSettings.DEFAULT_REPLY_PREVIEW_SIZE).isEqualTo(5);
+        assertThat(new CommentSettings(3, CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES).replyPreviewBytes())
+                .as("기본 바이트 상한은 정본 생성자가 그대로 받는다").isEqualTo(1_048_576L);
         for (long valid : List.of(65_536L, 1_048_576L, 16_777_216L)) {
             assertThat(new CommentSettings(5, valid).replyPreviewBytes()).isEqualTo(valid);
         }

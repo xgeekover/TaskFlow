@@ -43,7 +43,8 @@ class CommentQueryServiceTest {
 
     private final CommentRepository comments = mock(CommentRepository.class);
     private final CommentReader reader = mock(CommentReader.class);
-    private final CommentQueryService service = new CommentQueryService(comments, reader, new CommentSettings(3));
+    private final CommentQueryService service = new CommentQueryService(comments, reader,
+            new CommentSettings(3, CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES));
 
     @Test
     @SuppressWarnings("unchecked")
@@ -103,13 +104,15 @@ class CommentQueryServiceTest {
 
     @Test
     void thePreviewSizeMustStayWithinOnePageOfReplies() {
-        assertThat(CommentSettings.defaults().replyPreviewSize()).isEqualTo(5);
+        assertThat(CommentSettings.DEFAULT_REPLY_PREVIEW_SIZE).isEqualTo(5);
         for (int valid : List.of(1, 5, 100)) {
-            assertThat(new CommentSettings(valid).replyPreviewSize()).isEqualTo(valid);
+            assertThat(new CommentSettings(valid, CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES).replyPreviewSize())
+                    .isEqualTo(valid);
         }
         for (int invalid : List.of(-1, 0, 101, 500)) {
             org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
-                    .isThrownBy(() -> new CommentSettings(invalid)).as("%d", invalid)
+                    .isThrownBy(() -> new CommentSettings(invalid, CommentSettings.DEFAULT_REPLY_PREVIEW_BYTES))
+                    .as("%d", invalid)
                     .withMessageContaining("reply-preview-size");
         }
     }

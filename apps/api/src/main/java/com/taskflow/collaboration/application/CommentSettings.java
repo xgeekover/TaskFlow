@@ -40,13 +40,4 @@ public record CommentSettings(int replyPreviewSize, long replyPreviewBytes) {
                     + " ~ " + MAX_REPLY_PREVIEW_BYTES + " 바이트(64 KiB ~ 16 MiB)여야 한다 (D-106): " + replyPreviewBytes);
         }
     }
-
-    /** 바이트 상한은 기본값({@value #DEFAULT_REPLY_PREVIEW_BYTES}). */
-    public CommentSettings(int replyPreviewSize) {
-        this(replyPreviewSize, DEFAULT_REPLY_PREVIEW_BYTES);
-    }
-
-    public static CommentSettings defaults() {
-        return new CommentSettings(DEFAULT_REPLY_PREVIEW_SIZE, DEFAULT_REPLY_PREVIEW_BYTES);
-    }
 }
