@@ -9,8 +9,10 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { NotFoundPage } from './NotFoundPage';
 
 /**
- * Root `errorElement`: replaces React Router's developer error screen with a
- * human-readable one. Technical details go to the console only.
+ * The `errorElement` of the pathless boundary child under RootLayout (`routes.tsx`), so error screens show inside
+ * the root route and its route focus (NFR-083) holds for them; the root route keeps it only as the last resort for
+ * an error in RootLayout itself. Replaces React Router's developer error screen with a human-readable one.
+ * Technical details go to the console only.
  */
 export function RouteErrorPage() {
   const error = useRouteError();

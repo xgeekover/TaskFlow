@@ -19,14 +19,22 @@ function pageTitle(): HTMLElement | null {
   return title?.textContent?.trim() ? title : null;
 }
 
+/** The user's own input while a title is awaited: a key or a pointer pressed (see `focusTaken`). */
+const USER_INPUT = ['keydown', 'pointerdown'] as const;
+
 /**
- * Whether something already holds the focus on purpose, so the title must not take it: the focus has moved since the
- * page changed (`start` — where it was then) to an element that is neither the body nor `main` itself — the new page
- * focused a control, or the user moved on (into the content, the header, the navigation …) while the page was
- * loading — or it sits in an open dialog. The followed link that is still on screen and still focused (it survived the
- * change, e.g. the same page with new params) has not moved: the title takes the focus from it.
+ * Whether something already holds the focus on purpose, so the title must not take it:
+ * - it sits in an open dialog;
+ * - it has moved since the page changed (`start` — where it was then) into the content (`main`, not `main` itself):
+ *   the new page focused a control there (`autoFocus`, a ref), or the user did;
+ * - it has moved since the page changed to an element outside `main` (the header, the navigation …) and the user
+ *   pressed a key or a pointer since then (`userInput`): the user moved on while the page was loading. Without such
+ *   input the move was a script's — a library giving the focus back (Mantine's `Menu` returns it to the menu button
+ *   10 ms after closing, `returnFocus`) — and the title takes the focus.
+ * The followed link that is still on screen and still focused (it survived the change, e.g. the same page with new
+ * params) has not moved: the title takes the focus from it.
  */
-function focusTaken(start: Element | null): boolean {
+function focusTaken(start: Element | null, userInput: boolean): boolean {
   const focused = document.activeElement;
   if (!(focused instanceof HTMLElement) || focused === document.body) {
     return false;
@@ -34,7 +42,10 @@ function focusTaken(start: Element | null): boolean {
   if (focused.closest('[role="dialog"], [aria-modal="true"]') !== null) {
     return true;
   }
-  return focused !== start && focused.tagName !== 'MAIN';
+  if (focused === start || focused.tagName === 'MAIN') {
+    return false;
+  }
+  return focused.closest('main') !== null || userInput;
 }
 
 interface Title {
@@ -54,9 +65,11 @@ interface Title {
  *   title), the focus stays on the tab or link that was used;
  * - back and forward to another page count like following a link;
  * - the title may appear only after the page's data has arrived: it is waited for (at most {@link ROUTE_FOCUS_WAIT_MS});
- * - focus that has moved since the page changed — the new page or the user put it somewhere (content, header,
- *   navigation) — or that sits in a dialog, is left alone; a dialog's own focus handling (trap, return to its trigger)
- *   is untouched. The followed link itself, still focused, does not count (see `focusTaken`).
+ * - focus that sits in a dialog, or that has moved since the page changed into the content (the new page or the user
+ *   put it there), is left alone; so is focus the user moved elsewhere (header, navigation) with a key or a pointer
+ *   while the title was awaited. A script's move outside the content — a library's focus return, e.g. Mantine's menu
+ *   giving the focus back to its button after an item was followed — does not count, nor does the followed link
+ *   itself, still focused (see `focusTaken`). A dialog's own focus handling (trap, return to its trigger) is untouched.
  * The h1 shows the focus ring when the browser shows it (`:focus-visible` — after a keyboard action; `app/global.css`).
  * Error screens show inside the root route (the route error boundary is its pathless child — `routes.tsx`), so these
  * rules hold for them too.
@@ -64,6 +77,10 @@ interface Title {
  * Under `<StrictMode>` (`main.tsx` — the dev server and the E2E run development React) the effect of the first page
  * runs twice on mount; the second run finds `settled` already true and its own title as the previous one, so it is the
  * same-title rule that keeps the first load from focusing the h1 there.
+ *
+ * The key and pointer listeners (capture phase, on `document`) live only while a title is awaited: added with the
+ * observer, removed by `stop` — when the title came, the wait ran out or the effect is cleaned up (the next path, an
+ * unmount, StrictMode's double run).
  */
 export function useRouteFocus(): void {
   const { pathname } = useLocation();
@@ -88,9 +105,17 @@ export function useRouteFocus(): void {
     const previous = shown.current;
     let observer: MutationObserver | undefined;
     let timer: number | undefined;
+    /** Whether the user pressed a key or a pointer since the path changed (while the title is awaited). */
+    let userInput = false;
+    const noteUserInput = () => {
+      userInput = true;
+    };
     const stop = () => {
       observer?.disconnect();
       window.clearTimeout(timer);
+      for (const type of USER_INPUT) {
+        document.removeEventListener(type, noteUserInput, true);
+      }
     };
 
     const arrived = (): boolean => {
@@ -103,7 +128,7 @@ export function useRouteFocus(): void {
       settled.current = true;
       shown.current = { element, text };
       const sameTitle = previous !== null && previous.element === element && previous.text === text;
-      if (moveFocus && !sameTitle && !focusTaken(start.current)) {
+      if (moveFocus && !sameTitle && !focusTaken(start.current, userInput)) {
         if (!element.hasAttribute('tabindex')) {
           element.setAttribute('tabindex', '-1');
         }
@@ -113,6 +138,9 @@ export function useRouteFocus(): void {
     };
 
     if (!arrived()) {
+      for (const type of USER_INPUT) {
+        document.addEventListener(type, noteUserInput, true);
+      }
       observer = new MutationObserver(() => {
         arrived();
       });
