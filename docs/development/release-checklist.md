@@ -18,7 +18,7 @@
 | 통과 기준(브리프 §11 Phase 8 — 항목 이름만) | 이 문서 |
 |---|---|
 | 빌드 | (b) G1·G7 |
-| 필수 테스트 | (b) G1·G2·G4~G10, (c) |
+| 필수 테스트 | (b) G1·G2·G4~G10·G16·G17, (c) |
 | 중요 보안 결함 | (d) |
 | 새 DB 설치·마이그레이션 | (c) |
 | 실행 방법 문서 | (f) — `docs/operations/` 세 문서 |
@@ -41,8 +41,10 @@
 | G11 | `npm run e2e:render` | `apps/web` | exit 0 — **기록만**(게이트 아님 — testing-strategy §13.8.1) | | | | D-096 — Queen 측정(P8-T10) |
 | G12 | `REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <repo>/contracts/openapi.yaml` | 저장소 밖 스크래치 디렉터리(docs/api/README §13 — 저장소에 `package.json` 을 만들지 않는다) | 오류 0. 경고 `info-license` 1 은 알려진 것((g) L6) | | | | docs/api/README §13 — 2026-10-25 오류 0 · 경고 1(D-049·D-050 판 계약 — 그 뒤 계약 설명이 바뀌었다, D-106) |
 | G13 | compose 풀스택 — testing-strategy §3.4.1 의 명령: `docker compose --profile fullstack up -d --wait --build` → installation §3.1 확인 → `compose.e2e.yml` 을 덧붙여 다시 `up` → `E2E_BASE_URL=http://localhost:8088 npm run e2e` → 풀스택만 정리(`docker compose down` 금지) | main 체크아웃 루트(worktree 금지 — §3.4.1) | 기동 exit 0 · 서비스 3 healthy · E2E 전체 통과 · 정리 뒤 풀스택 컨테이너·네트워크 0, 개발 `mariadb`·`mailpit` 그대로 | | | | D-106 — 풀스택 기동·nginx 8088 응답 확인(E2E 아님) · 풀스택 E2E 는 D-101 — 30/30 |
-| G14 | CI 워크플로 `.github/workflows/ci.yml` — 로컬: 잡 4개(web·api·contract·e2e)의 명령을 같은 순서로(testing-strategy §13.9) + actionlint(`rhysd/actionlint:1.7.12 -no-color` — 실행 형태는 게이트가 증거에 적는다) | 저장소 루트 | actionlint 오류 0 · 잡마다의 명령이 G1·G4~G8·G12 와 같고 모두 exit 0 | | | | D-104 — actionlint 0 |
+| G14 | CI 워크플로 `.github/workflows/ci.yml` — 로컬: 잡 4개(web·api·contract·e2e)의 명령을 같은 순서로(testing-strategy §13.9) + actionlint(`rhysd/actionlint:1.7.12 -no-color` — 실행 형태는 게이트가 증거에 적는다) | 저장소 루트 | actionlint 오류 0 · 잡마다의 명령이 G1·G4~G8·G12 와 **같은 뜻**이고 모두 exit 0. 차이(ci.yml): `./gradlew build`(`clean build` 아님) · `npm run e2e`(JSON 보고서 없음) · Redocly 는 저장소 루트에서 `npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml` | | | | D-104 — actionlint 0 |
 | G15 | CI 워크플로의 **GitHub 원격 실행** | GitHub | 잡 4개 녹색. **지금은 실행할 수 없다** — 원격 저장소가 없다(push 필요 — 사람). 원격이 생기기 전에는 "미실행" 으로 두고 (g) L4 | | | | 기록 없음 — 원격 미실행(README "CI", ci.yml 머리 주석, D-104) |
+| G16 | 추적성 점검(P-12) | 저장소 전체(테스트 태그) | 모든 TS·E2E ID 와 그 AC 에 태그된 테스트가 1개 이상이고 ID 마다 최신 실행 결과가 기록돼 있다(testing-strategy §13.9) | | | | testing-strategy §13.9.1 #14 — 2026-11-08 base `0d10b94`(P8-T23 — D-101) |
+| G17 | testing-strategy §13.9.1 판정 표와 빈칸 T23-G01~G17 다시 대조(P8-T24 카드 "게이트 직전에 다시 대조") | 문서 대조 | 빈칸마다 "해결(출처)" 또는 "남음 — 한계로 기록" | | | | testing-strategy §13.9.1 — 2026-11-08 판정 재료(게이트 판정 아님, D-101) |
 
 ## (c) 신규 설치·마이그레이션
 
@@ -76,6 +78,7 @@
 | 운영 DB `TASKFLOW_DB_SSL_MODE` 의 약한 값 허용 여부 | **D-097 결정 대기** | current-status "미해결 위험·이슈", D-097 |
 | 운영 HTTPS 앞단 정의·검증 없음(prod 쿠키 `Secure`) | 미검증 — P8-T20/T21 후보 | operations §11 |
 | 운영 구성의 메일 경로 분리(풀스택 api 가 개발 mariadb 와 같은 `default` 네트워크에도 붙는다) | 운영 구성에서 분리할 것 | operations §11, D-101 |
+| 운영 악성 파일 검사 없음 — 서버는 압축을 풀지 않아 ZIP·OOXML 내용물을 보지 않는다(막는 것은 확장자 거부 목록·형식 이중 검사) | MVP 밖 · 운영 과제(`MalwareScanner` 포트 — 문서화만) | current-status "미해결 위험·이슈"(ZIP 내부 실행 파일 행), ADR-008 §3.4·§3.10, D-050 |
 | 빌드 스크립트 클래스패스의 commons-lang3 3.16.0 MODERATE(CI 는 경고만) | 카드로 올릴지 **사용자 결정** | current-status "미해결 위험·이슈"(Java 의존성 행), D-104 |
 | P8-T20 1단계가 재지 않은 범위(P8-S-01 할당 분해·nginx 연결 고갈·브라우저 디코드 폭탄·다중 인스턴스 실행 등) | 미검증 | security-review P8-9 |
 
@@ -145,7 +148,7 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | # | 한계 | 영향·상태 | 출처 |
 |---|---|---|---|
 | L1 | 레이트 리밋 카운터가 **메모리에만**(단일 인스턴스 고정 창) | 재시작·재생성하면 비워진다. 여러 인스턴스면 한도가 인스턴스 수만큼 는다(다중 인스턴스는 공유 저장소 필요) | ADR-005 §3.6·§5, D-031, operations §11 |
-| L2 | `@Scheduled` 작업(마감 알림·고아 파일 정리)의 **단일 인스턴스 가정** | 여러 인스턴스면 인스턴스마다 돈다(결과는 dedupe 로 안전 — ShedLock 미도입). api 는 한 번에 하나만 띄운다 | D-032, ADR-012 §3.10, operations §7.1·§8·§10 |
+| L2 | 마감 알림 작업(`@Scheduled`)의 **단일 인스턴스 가정** | 여러 인스턴스면 인스턴스마다 돈다 — 중복 알림은 dedupe 키로 막지만 비용이 인스턴스 수만큼 는다(ShedLock 미도입). api 는 한 번에 하나만 띄운다. 고아 파일 정리·첨부 저장소는 L24 | D-032, ADR-012 §3.10, security-review P8-2 #13, operations §8·§10 |
 | L3 | P2(추후)로 남긴 것 — 실시간 WebSocket·외부 서비스 연동·고급 자동화·반복 Task·고급 보고서·포트폴리오 관리. 범위 밖 — 물리 삭제 API·미가입자 초대·워크스페이스 보관·팀 삭제·사용자 정의 필드 값 필터/정렬·계정 탈퇴·감사 로그 화면. P2 로 표시된 FR — 저장된 뷰(FR-033) | 만들지 않았다 | requirements-v1 §3A.1·§3A.2·§5.2(FR-033) |
 | L4 | CI 를 GitHub 에서 실행한 적이 없다 | 원격 저장소 없음 — push 필요(사람). 워크플로는 로컬 명령·actionlint 로만 확인 | README "CI", ci.yml 머리 주석, current-status "외부 승인·자격 증명이 필요한 작업", D-104 |
 | L5 | 운영 SMTP 자격 증명 없음 | 실제 SMTP(인증·TLS·SPF/DKIM)로 보낸 적이 없다 — 개발은 Mailpit | current-status "외부 승인·자격 증명이 필요한 작업", operations §11 |
@@ -160,13 +163,18 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | L14 | Firefox·WebKit 스모크를 실행하지 않았다 | 프로젝트는 정의됨(opt-in). 브라우저 내려받기가 승인되지 않았다 | testing-strategy §13.9, D-103, D-106 |
 | L15 | 고아 첨부 파일 정리를 실제 저장소에서 켠 적이 없다 | 기본 꺼짐·켜도 드라이런. 빈 표 브레이크는 있음(D-106) | operations §7.1, current-status "미해결 위험·이슈"(첨부 고아 파일 행), D-105 |
 | L16 | 로그 보존 기간, 백업 주기·보존 기간·보관 위치 | **결정 대기**(사용자). 지금은 로그 회전(10m × 3)만 | operations §2·§11, backup-recovery §7, D-098, D-102 |
-| L17 | 결정 대기 — D-092(P7-S-04 → P8-T03) · D-093(쓰기·업로드 레이트 리밋·첨부 용량 → P8-T02) · D-094(작업자 커밋 방식 — 기본값 B 로 진행) · D-097(`sslMode`) · D-100(`__Host-` → P8-T26) · 그 밖 current-status "다음 작업" ⏸ 목록 — Docker 정리(D-101) · T17 리허설 덤프·tar(D-102) · Playwright Firefox·WebKit 내려받기 · jf/* 브랜치 · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104) · T01 R1 후속 ① `listComments` `size`(계약 — D-106) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | current-status "다음 작업" ⏸, D-092·D-093·D-094·D-097·D-100, D-105·D-106 "사용자 결정으로 남긴 것" |
+| L17 | 결정 대기 — D-092(P7-S-04 → P8-T03) · D-093(쓰기·업로드 레이트 리밋·첨부 용량 → P8-T02) · D-094(작업자 커밋 방식 — 기본값 B 로 진행) · D-097(`sslMode`) · D-100(`__Host-` → P8-T26) · 그 밖 current-status "다음 작업" ⏸ 목록 — Docker 정리(D-103) · T17 리허설 덤프·tar(D-102) · Playwright Firefox·WebKit 내려받기 · jf/* 브랜치 · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104) · T01 R1 후속 ① `listComments` `size`(계약 — D-106) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | current-status "다음 작업" ⏸, D-092·D-093·D-094·D-097·D-100, D-105·D-106 "사용자 결정으로 남긴 것" |
 | L18 | 첨부 용량·쓰기 레이트 리밋 없음 | 개수 상한(Task 100·댓글 10)만 — D-093 대기 | current-status "미해결 위험·이슈"(첨부 용량 행), D-093 |
 | L19 | HTTPS 앞단 없음 | prod 쿠키가 `Secure` 라 `localhost` 밖의 http 로는 로그인이 유지되지 않는다 | operations §11, testing-strategy §3.4.1 |
 | L20 | 느린 연결(slowloris) — nginx `limit_conn`·짧은 시간 제한 없음(P8-S-02) | 연결 고갈 미측정 | security-review P8-3·P8-9, operations §11 |
 | L21 | 새 마이그레이션이 있는 업그레이드와 되돌리기 | 미검증(V1~V9 뿐). 무중단 배포 없음 — 업그레이드 동안 잠깐 멈춘다 | operations §10 |
 | L22 | 백업 — 암호화·오프호스트·Linux 호스트·운영 DB·시점 복구(binlog)·큰 데이터 시간·손상본 보존 블록 | 미검증 | backup-recovery §7 |
 | L23 | Linux 호스트(Docker Engine)·amd64 에서 실행하지 않았다 | 설치·운영·백업 기록은 Docker Desktop(macOS arm64)에서만 | backup-recovery 머리말·§7, D-102 |
+| L24 | 고아 파일 정리와 첨부 저장소의 **단일 인스턴스 전제** | 정리는 같은 저장소를 두 인스턴스가 정리하지 않는다는 전제다 — 여러 인스턴스에서 안전하다는 출처는 없다. 첨부는 로컬 파일 저장소라 인스턴스가 여럿이면 모두 같은 볼륨을 써야 한다(로컬 FS 는 단일 인스턴스 가정) | operations §7.1·§10, security-review P8-2 #13, ADR-008 §5 |
+| L25 | 칸반 열 안 수동 순서(드래그 재정렬, FR-065) | P1 이지만 **Phase 미배정** — API 가 계약에 생길 때까지 열 안 순서는 규칙 정렬 | requirements-v1 §3A.1·A-10(D-041 C-02) |
+| L26 | 운영 CA 교체 절차 | **미검증** — 이 저장소에 운영 CA·PKI 가 없다(확인 순서는 제안만) | operations §4, current-status "미해결 위험·이슈"(운영 문서·백업/복구 행), D-101, D-102 |
+| L27 | 운영 배포·도메인·클라우드 | 범위 밖 — 사용자 승인 필요. 이 저장소의 배포 정의는 로컬 compose 풀스택뿐(운영 배포 정의 아님 — testing-strategy §3.4.1) | current-status "외부 승인·자격 증명이 필요한 작업", testing-strategy §3.4.1 |
+| L28 | (정보) Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만 — 실제 적용·테스트는 정상 | current-status "미해결 위험·이슈", D-038 |
 
 ## (h) 태그 절차
 
