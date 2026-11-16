@@ -147,7 +147,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - **기본 꺼짐**: `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED=true` 로 켠다(꺼져 있으면 트리거·스케줄링 빈이 없다). **켜도 드라이런**(`dry-run: true`) — 지울 키를 INFO 로 보고만 한다. 로그(`orphan-cleanup run: dryRun=…, scanned=…, wouldDelete=…`)와 키 목록을 확인한 뒤 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_DRYRUN=false` 로 실제 삭제.
 - **안전장치**: 유예 `grace-period` 기본 `PT24H`(하한 `PT1H` — 이보다 최근에 수정된 파일은 건드리지 않는다, 진행 중 업로드 보호) · 실행당 상한 `max-deletions-per-run` 500(하한 1 — 나머지는 다음 실행) · 링크를 따라가지 않고 저장소 루트 밖·저장소가 쓰지 않은 이름은 건너뛴다 · 지우기 직전 다시 확인 · 로그는 저장 키와 수만(원래 파일명 없음). 하한을 어긴 값·잘못된 cron 은 **꺼져 있어도 기동 거부**.
 - **시각**: `cron` 기본 `0 30 3 * * *` — **UTC 고정**(서버 시간대와 무관) = **KST 12:30**. 한국 새벽에 돌리려면 `0 30 18 * * *`(= KST 03:30, 환경 변수 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_CRON`).
-- ⚠ **잘못된·빈 DB 를 가리킨 채 삭제를 켜지 않는다** — 그러면 모든 파일이 고아로 보여 실행마다 상한만큼 지운다(브레이크는 P8-FIX-B8 예정). 복원 중에는 끈다(backup-recovery §3.2).
+- ⚠ **잘못된·빈 DB 를 가리킨 채 삭제를 켜지 않는다** — 그러면 모든 파일이 고아로 보여 실행마다 상한만큼 지운다(P8-FIX-B8 의 빈 표 브레이크가 `attachments` 표가 비어 있을 때는 막는다 — 아래 "빈 표 브레이크". 행이 남아 있는 다른 DB 는 막지 못한다). 복원 중에는 끈다(backup-recovery §3.2).
 - 단일 인스턴스 전제(같은 저장소를 두 인스턴스가 정리하지 않는다 — §10). 스케줄러 스레드는 마감 알림과 하나를 나눠 쓴다.
 - 검증: 단위·통합 테스트(실제 DB 행·1101 고아·링크·드라이런·상한·하한 — 백엔드 2291 중 28). **운영 저장소에서 켜 본 기록은 없다(미검증)**.
 - **빈 표 브레이크**(P8-FIX-B8, D-106): `attachments` 표에 행이 하나도 없는데 고아 후보가 나오면 지우지 않는다 — WARN 한 줄(키·경로 없이) + 드라이런처럼 보고만(실행 로그 `orphan-cleanup run: … deletionRefused=true …`). 잘못된·빈 DB 를 가리킨 채 켜도 파일을 지우지 않는다. 저장소 루트를 읽지 못하면 WARN 한 줄과 `storageRootUnreadable=true`(빈 저장소처럼 보이지 않게). 실패 로그에는 근본 원인 클래스가 실린다.
