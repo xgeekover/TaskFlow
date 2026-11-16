@@ -21,138 +21,146 @@ export const routes: RouteObject[] = [
     id: 'root',
     path: '/',
     Component: RootLayout,
+    // The last resort, for an error of RootLayout itself; every other error shows inside it (the child below).
     errorElement: <RouteErrorPage />,
     hydrateFallbackElement: <FullPageLoader />,
     children: [
       {
-        Component: AuthLayout,
+        // The route error boundary: a pathless child, so an error screen shows inside RootLayout and the focus rules
+        // of a page change (NFR-083) apply to it — its title takes the focus, the next page change is no first load.
+        errorElement: <RouteErrorPage />,
         children: [
           {
-            Component: GuestOnlyRoute,
+            Component: AuthLayout,
             children: [
               {
-                path: 'login',
-                lazy: async () => ({ Component: (await import('@/pages/auth/LoginPage')).LoginPage }),
+                Component: GuestOnlyRoute,
+                children: [
+                  {
+                    path: 'login',
+                    lazy: async () => ({ Component: (await import('@/pages/auth/LoginPage')).LoginPage }),
+                  },
+                  {
+                    path: 'register',
+                    lazy: async () => ({ Component: (await import('@/pages/auth/RegisterPage')).RegisterPage }),
+                  },
+                ],
               },
               {
-                path: 'register',
-                lazy: async () => ({ Component: (await import('@/pages/auth/RegisterPage')).RegisterPage }),
+                path: 'password-reset',
+                lazy: async () => ({
+                  Component: (await import('@/pages/auth/PasswordResetRequestPage')).PasswordResetRequestPage,
+                }),
+              },
+              {
+                // The mail link is `${TASKFLOW_APP_BASE_URL}/password-reset/confirm#token=…` (D-044; built by the API's
+                // PasswordResetMailComposer — keep both paths equal).
+                path: 'password-reset/confirm',
+                lazy: async () => ({
+                  Component: (await import('@/pages/auth/PasswordResetConfirmPage')).PasswordResetConfirmPage,
+                }),
               },
             ],
           },
           {
-            path: 'password-reset',
-            lazy: async () => ({
-              Component: (await import('@/pages/auth/PasswordResetRequestPage')).PasswordResetRequestPage,
-            }),
-          },
-          {
-            // The mail link is `${TASKFLOW_APP_BASE_URL}/password-reset/confirm#token=…` (D-044; built by the API's
-            // PasswordResetMailComposer — keep both paths equal).
-            path: 'password-reset/confirm',
-            lazy: async () => ({
-              Component: (await import('@/pages/auth/PasswordResetConfirmPage')).PasswordResetConfirmPage,
-            }),
-          },
-        ],
-      },
-      {
-        Component: AppLayout,
-        children: [
-          {
-            index: true,
-            lazy: async () => ({ Component: (await import('@/pages/dashboard/DashboardPage')).DashboardPage }),
-          },
-          {
-            path: 'my-tasks',
-            lazy: async () => ({ Component: (await import('@/pages/my-tasks/MyTasksPage')).MyTasksPage }),
-          },
-          {
-            path: 'workspaces',
-            lazy: async () => ({
-              Component: (await import('@/pages/workspaces/WorkspaceListPage')).WorkspaceListPage,
-            }),
-          },
-          {
-            path: 'workspaces/:workspaceId',
-            lazy: async () => ({
-              Component: (await import('@/pages/workspaces/WorkspaceDetailPage')).WorkspaceDetailPage,
-            }),
-          },
-          {
-            // Projects are listed per workspace; the workspace is part of the path (FR-011, A-14).
-            path: 'workspaces/:workspaceId/projects',
-            lazy: async () => ({ Component: (await import('@/pages/projects/ProjectListPage')).ProjectListPage }),
-          },
-          {
-            path: 'projects',
-            lazy: async () => ({ Component: (await import('@/pages/projects/ProjectsRedirect')).ProjectsRedirect }),
-          },
-          {
-            path: 'projects/:projectId',
+            Component: AppLayout,
             children: [
               {
                 index: true,
+                lazy: async () => ({ Component: (await import('@/pages/dashboard/DashboardPage')).DashboardPage }),
+              },
+              {
+                path: 'my-tasks',
+                lazy: async () => ({ Component: (await import('@/pages/my-tasks/MyTasksPage')).MyTasksPage }),
+              },
+              {
+                path: 'workspaces',
                 lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectOverviewPage')).ProjectOverviewPage,
+                  Component: (await import('@/pages/workspaces/WorkspaceListPage')).WorkspaceListPage,
                 }),
               },
               {
-                path: 'list',
+                path: 'workspaces/:workspaceId',
                 lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectTaskListPage')).ProjectTaskListPage,
+                  Component: (await import('@/pages/workspaces/WorkspaceDetailPage')).WorkspaceDetailPage,
                 }),
               },
               {
-                path: 'board',
-                lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectBoardPage')).ProjectBoardPage,
-                }),
+                // Projects are listed per workspace; the workspace is part of the path (FR-011, A-14).
+                path: 'workspaces/:workspaceId/projects',
+                lazy: async () => ({ Component: (await import('@/pages/projects/ProjectListPage')).ProjectListPage }),
               },
               {
-                path: 'timeline',
-                lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectTimelinePage')).ProjectTimelinePage,
-                }),
+                path: 'projects',
+                lazy: async () => ({ Component: (await import('@/pages/projects/ProjectsRedirect')).ProjectsRedirect }),
               },
               {
-                path: 'milestones',
-                lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectMilestonesPage')).ProjectMilestonesPage,
-                }),
+                path: 'projects/:projectId',
+                children: [
+                  {
+                    index: true,
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectOverviewPage')).ProjectOverviewPage,
+                    }),
+                  },
+                  {
+                    path: 'list',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectTaskListPage')).ProjectTaskListPage,
+                    }),
+                  },
+                  {
+                    path: 'board',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectBoardPage')).ProjectBoardPage,
+                    }),
+                  },
+                  {
+                    path: 'timeline',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectTimelinePage')).ProjectTimelinePage,
+                    }),
+                  },
+                  {
+                    path: 'milestones',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectMilestonesPage')).ProjectMilestonesPage,
+                    }),
+                  },
+                  {
+                    path: 'settings/fields',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/projects/ProjectFieldSettingsPage')).ProjectFieldSettingsPage,
+                    }),
+                  },
+                  {
+                    // A task address inside its project (AC-344) is the task screen.
+                    path: 'tasks/:taskId',
+                    lazy: async () => ({
+                      Component: (await import('@/pages/tasks/ProjectTaskRedirect')).ProjectTaskRedirect,
+                    }),
+                  },
+                ],
               },
               {
-                path: 'settings/fields',
-                lazy: async () => ({
-                  Component: (await import('@/pages/projects/ProjectFieldSettingsPage')).ProjectFieldSettingsPage,
-                }),
-              },
-              {
-                // A task address inside its project (AC-344) is the task screen.
                 path: 'tasks/:taskId',
+                lazy: async () => ({ Component: (await import('@/pages/tasks/TaskDetailPage')).TaskDetailPage }),
+              },
+              {
+                path: 'notifications',
                 lazy: async () => ({
-                  Component: (await import('@/pages/tasks/ProjectTaskRedirect')).ProjectTaskRedirect,
+                  Component: (await import('@/pages/notifications/NotificationsPage')).NotificationsPage,
                 }),
+              },
+              {
+                path: 'settings',
+                lazy: async () => ({ Component: (await import('@/pages/settings/SettingsPage')).SettingsPage }),
               },
             ],
           },
-          {
-            path: 'tasks/:taskId',
-            lazy: async () => ({ Component: (await import('@/pages/tasks/TaskDetailPage')).TaskDetailPage }),
-          },
-          {
-            path: 'notifications',
-            lazy: async () => ({
-              Component: (await import('@/pages/notifications/NotificationsPage')).NotificationsPage,
-            }),
-          },
-          {
-            path: 'settings',
-            lazy: async () => ({ Component: (await import('@/pages/settings/SettingsPage')).SettingsPage }),
-          },
+          { path: '*', Component: NotFoundPage },
         ],
       },
-      { path: '*', Component: NotFoundPage },
     ],
   },
 ];

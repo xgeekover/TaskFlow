@@ -1,5 +1,6 @@
 import { type QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { createMemoryRouter, type RouteObject } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { beforeAll } from 'vitest';
@@ -45,25 +46,38 @@ export function createTestQueryClient(): QueryClient {
   return queryClient;
 }
 
-/** Renders the real providers and route tree (or a variant of it) at `location`. */
-export function renderRoute(location: TestLocation, routes: RouteObject[] = appRoutes) {
+/**
+ * Renders the real providers and route tree (or a variant of it) at `location`. `strict` wraps it in `<StrictMode>`
+ * like `src/main.tsx` (its double mount effect runs in development — the dev server and the E2E — not in a build).
+ */
+export function renderRoute(
+  location: TestLocation,
+  routes: RouteObject[] = appRoutes,
+  { strict = false }: { strict?: boolean } = {},
+) {
   const queryClient = createTestQueryClient();
   const router = createMemoryRouter(routes, { initialEntries: [location] });
-  const view = render(
+  const app = (
     <AppProviders queryClient={queryClient} env="test">
       <RouterProvider router={router} />
-    </AppProviders>,
+    </AppProviders>
   );
+  const view = render(strict ? <StrictMode>{app}</StrictMode> : app);
   return { router, queryClient, ...view };
 }
 
-/** The real root route (error element, hydrate fallback) with test-specific children. */
+/**
+ * The real root route (its last-resort error element, hydrate fallback) and its pathless child that shows error
+ * screens inside the root (the route error boundary) with test-specific children under that child.
+ */
 export function withRootRoute(children: RouteObject[]): RouteObject[] {
   const [root] = appRoutes;
-  if (!root || root.index) {
-    throw new Error('The app route tree must start with a non-index root route.');
+  const [boundary, ...others] = root?.children ?? [];
+  const isBoundary = boundary !== undefined && !boundary.index && boundary.path === undefined && !!boundary.errorElement;
+  if (!root || root.index || !isBoundary || others.length > 0) {
+    throw new Error('The app route tree must start with a non-index root route whose only child is the error boundary.');
   }
-  return [{ ...root, children }];
+  return [{ ...root, children: [{ ...boundary, children }] }];
 }
 
 /** Collapses the narrow no-break spaces some ICU versions put into formatted dates and times. */
