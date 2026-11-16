@@ -62,21 +62,24 @@ const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { le
 
 /**
  * An element's focus ring, read the way K-7 reads one (p8-keyboard.spec.ts `FOCUS_STEP`): whether it matches
- * `:focus-visible`, and its outline (the ring of a scroll box — `.tf-scroll-region:focus-visible`, app/global.css).
- * Runs in the page (`evaluate` — the e2e project has no DOM types, hence the casts).
+ * `:focus-visible`, and its outline (the ring of a scroll box — `.tf-scroll-region:focus-visible`, app/global.css):
+ * whether one is drawn (a style other than `none`, a width above 0) and how. The offset is left out — it alone draws
+ * nothing. Runs in the page (`evaluate` — the e2e project has no DOM types, hence the casts).
  */
 function ring(element: unknown): Ring {
-  type Outline = Record<'outlineStyle' | 'outlineWidth' | 'outlineColor' | 'outlineOffset', string>;
+  type Outline = Record<'outlineStyle' | 'outlineWidth' | 'outlineColor', string>;
   const view = globalThis as unknown as { getComputedStyle(element: unknown): Outline };
   const s = view.getComputedStyle(element);
   return {
     focusVisible: (element as { matches(selector: string): boolean }).matches(':focus-visible'),
-    outline: [s.outlineStyle, s.outlineWidth, s.outlineColor, s.outlineOffset].join(' | '),
+    drawn: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0,
+    outline: [s.outlineStyle, s.outlineWidth, s.outlineColor].join(' | '),
   };
 }
 
 interface Ring {
   focusVisible: boolean;
+  drawn: boolean;
   outline: string;
 }
 
@@ -410,6 +413,7 @@ async function otherScreens(
       // Its keyboard stop shows a ring (P8-FIX-F1 review c1-R5): :focus-visible after Tab, an outline unlike the resting one.
       const focused = await byAssignee.evaluate(ring);
       expect(focused.focusVisible, 'the focused box matches :focus-visible after Tab').toBe(true);
+      expect(focused.drawn, `the focused box draws an outline (${focused.outline})`).toBe(true);
       expect(focused.outline, `the focused box's outline differs from its resting one (${resting.outline})`).not.toBe(resting.outline);
       await page.keyboard.press('ArrowRight');
       await expect.poll(scrolled, { message: '→ on the focused box scrolls the table sideways' }).toBeGreaterThan(0);
@@ -475,8 +479,10 @@ test.describe('P8-T12 viewports', () => {
         `${size.name} ${label}: the core functions of NFR-103 work, the page never scrolls sideways, no control breaks`,
         { tag: [size.tag, '@NFR-065'] },
         async ({ page, t, lang, newApi }, testInfo) => {
-          // Phone only: the core functions at 360×740 take ~33 s of the 60 s budget at normal load (tablet ~27 s, under half); headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
-          test.slow(size.name === 'phone', 'core functions at 360×740 take more than half of the 60 s budget at normal load');
+          // Both sizes run the same core functions and take about half of the 60 s budget or more (testing-strategy 30 s
+          // rule) — P8-FIX-F3 runs 2026-11-16 (ko / en, load 4–17): phone 360×740 37.8 / 34.7, 37.9 / 35.6, 34.5 / 33.2 s;
+          // tablet 1024×768 34.3 / 30.2, 33.1 / 29.6, 29.0 / 28.0 s (mean 32.1 / 29.3). Headroom for a loaded machine.
+          test.slow(true, 'the core functions take more than half of the 60 s budget at normal load (both sizes)');
           await coreFunctions(page, { t, lang, newApi }, testInfo);
         },
       );

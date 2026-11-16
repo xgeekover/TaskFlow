@@ -14,7 +14,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
-import type { Locator, Page, Route, TestInfo } from '@playwright/test';
+import type { APIRequestContext, Locator, Page, Route, TestInfo } from '@playwright/test';
 
 import {
   addProjectMember,
@@ -198,6 +198,50 @@ const PROJECT_VIEWS = [
   },
 ] as const;
 
+type Me = Awaited<ReturnType<typeof register>>;
+
+/** An account of the test's own, signed up in the test's language (its browser is signed in as it). */
+async function signUp(page: Page, lang: Language, testInfo: TestInfo, ko: string, en: string) {
+  const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+  const account = newAccount('p8', testInfo, lang === 'ko' ? ko : en);
+  const me = await register(page.request, account, { locale: lang, timeZone });
+  return { account, me, timeZone };
+}
+
+/** One task of mine due in a week, in the default project of my personal workspace (SCR-04 and SCR-05 with data). */
+async function taskOfMineDueInAWeek(page: Page, lang: Language, account: TestAccount, me: Me): Promise<string> {
+  const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+  const { today } = await dashboardOverview(page.request);
+  const title = named(lang, '주간 보고 작성', 'Write the weekly report', account);
+  await createTask(page.request, personal?.id ?? '', { title, assigneeId: me.id, dueDate: addDays(today, 7) });
+  return title;
+}
+
+/**
+ * SCR-14~16's world: me, and a colleague whose team workspace and project I am a member of, with a task of theirs
+ * that has no comments and no attachments yet (`empty`).
+ */
+async function seedTaskWorld(page: Page, newApi: () => Promise<APIRequestContext>, lang: Language, testInfo: TestInfo) {
+  const { account, me, timeZone } = await signUp(page, lang, testInfo, '담당', 'Assignee');
+  const otherApi = await newApi();
+  const other = newAccount('p8', testInfo, lang === 'ko' ? '동료' : 'Colleague');
+  await register(otherApi, other, { locale: lang, timeZone });
+  const workspace = await createTeamWorkspace(otherApi, named(lang, '고객 팀', 'Customer team', other));
+  await addWorkspaceMember(otherApi, workspace.id, account.email);
+  const project = await createProject(otherApi, { workspaceId: workspace.id, name: named(lang, '고객 지원', 'Customer support', other) });
+  await addProjectMember(otherApi, project.id, me.id, 'MEMBER');
+  const title = named(lang, '문의 답변', 'Answer the request', other);
+  const empty = await createTask(otherApi, project.id, { title });
+  return { account, me, other, otherApi, project, title, empty };
+}
+
+/** A task assigned to me by someone else, with their comment: a notification (TASK_ASSIGNED) and a comment thread. */
+async function assignedWithComment(otherApi: APIRequestContext, project: Project, me: Me, other: TestAccount, lang: Language) {
+  const assigned = await createTask(otherApi, project.id, { title: named(lang, '견적 확인', 'Check the quote', other), assigneeId: me.id });
+  await createComment(otherApi, assigned.id, lang === 'ko' ? '오늘 안에 부탁드립니다.' : 'By today, please.');
+  return assigned;
+}
+
 test.describe('P8-T12 screen sweep', () => {
   test(
     'SCR-01~03 and the error pages: signed-out screens, their loading, error, rate-limit and no-permission states',
@@ -329,15 +373,13 @@ test.describe('P8-T12 screen sweep', () => {
     },
   );
 
+  // SCR-04~07, one test per screen (P8-FIX-F3 — was one sweep of four screens marked `test.slow()`, review c2-R2: a
+  // tripled budget hides a 2–3× drift). Each screen signs up an account of its own and allows the same API errors.
   test(
-    'SCR-04~07: dashboard, my tasks, workspaces and projects — empty, with data, loading, server error, member, 404',
-    { tag: ['@NFR-064', '@SCR-04', '@SCR-05', '@SCR-06', '@SCR-07'] },
-    async ({ page, newApi, t, lang, watch }, testInfo) => {
-      // Four screens through six states in one test: ~43 s of the 60 s budget at normal load; headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
-      test.slow();
-      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
-      const account = newAccount('p8', testInfo, lang === 'ko' ? '점검' : 'Sweep');
-      const me = await register(page.request, account, { locale: lang, timeZone });
+    'SCR-04 dashboard: empty, loading, server error, with data',
+    { tag: ['@NFR-064', '@SCR-04'] },
+    async ({ page, t, lang, watch }, testInfo) => {
+      const { account, me } = await signUp(page, lang, testInfo, '점검', 'Sweep');
       watch.allowApiError('GET', new RegExp(`^/api/v1/(dashboard/${ID}|projects|workspaces|workspaces/${ID})$`), 500);
       const main = page.getByRole('main');
 
@@ -357,6 +399,23 @@ test.describe('P8-T12 screen sweep', () => {
           ready: empty,
         });
       });
+
+      await test.step('SCR-04 with data: one task of mine due in a week', async () => {
+        await taskOfMineDueInAWeek(page, lang, account, me);
+        await page.goto('/');
+        await expect(main.getByRole('region', { name: t('dashboard:summary.title'), exact: true }).getByRole('definition').first()).toHaveText('1');
+        await checkState(page, lang, 'SCR-04 dashboard with data');
+      });
+    },
+  );
+
+  test(
+    'SCR-05 my tasks: empty, loading, server error, with data',
+    { tag: ['@NFR-064', '@SCR-05'] },
+    async ({ page, t, lang, watch }, testInfo) => {
+      const { account, me } = await signUp(page, lang, testInfo, '점검', 'Sweep');
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(dashboard/${ID}|projects|workspaces|workspaces/${ID})$`), 500);
+      const main = page.getByRole('main');
 
       await test.step('SCR-05 my tasks: nothing assigned, loading, server error', async () => {
         await page.goto('/my-tasks');
@@ -378,18 +437,22 @@ test.describe('P8-T12 screen sweep', () => {
         });
       });
 
-      await test.step('SCR-04 and SCR-05 with data: one task of mine due in a week', async () => {
-        const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
-        const { today } = await dashboardOverview(page.request);
-        const title = named(lang, '주간 보고 작성', 'Write the weekly report', account);
-        await createTask(page.request, personal?.id ?? '', { title, assigneeId: me.id, dueDate: addDays(today, 7) });
-        await page.goto('/');
-        await expect(main.getByRole('region', { name: t('dashboard:summary.title'), exact: true }).getByRole('definition').first()).toHaveText('1');
-        await checkState(page, lang, 'SCR-04 dashboard with data');
+      await test.step('SCR-05 with data: one task of mine due in a week', async () => {
+        const title = await taskOfMineDueInAWeek(page, lang, account, me);
         await page.goto('/my-tasks');
         await expect(main.getByRole('rowheader', { name: title })).toBeVisible();
         await checkState(page, lang, 'SCR-05 my tasks with data');
       });
+    },
+  );
+
+  test(
+    'SCR-06 workspaces: no team yet, the personal one, loading, server error, 404, a team as owner and as a member',
+    { tag: ['@NFR-064', '@SCR-06'] },
+    async ({ page, newApi, t, lang, watch }, testInfo) => {
+      const { account, me, timeZone } = await signUp(page, lang, testInfo, '점검', 'Sweep');
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(dashboard/${ID}|projects|workspaces|workspaces/${ID})$`), 500);
+      const main = page.getByRole('main');
 
       await test.step('SCR-06 workspaces: no team workspace yet, the personal one, loading, server error, 404', async () => {
         await page.goto('/workspaces');
@@ -430,32 +493,44 @@ test.describe('P8-T12 screen sweep', () => {
         await expect(main.getByText(t('workspace:members.manageHint'))).toBeVisible();
         await expect(main.getByRole('button', { name: t('workspace:members.add'), exact: true })).toHaveCount(0);
         await checkState(page, lang, 'SCR-06 team workspace member no permission');
+      });
+    },
+  );
 
-        await test.step('SCR-07 projects: the team workspace has none, loading, server error, 404', async () => {
-          await page.goto(`/workspaces/${team.id}/projects`);
-          await expect(h1(page, t('pages:projects.title'))).toBeVisible();
-          const empty = main.getByRole('heading', { name: t('project:list.emptyTitle') });
-          await expect(empty).toBeVisible();
-          await checkState(page, lang, 'SCR-07 projects empty');
-          await loadingState(page, t, lang, {
-            screen: 'SCR-07 projects',
-            address: `/workspaces/${team.id}/projects`,
-            path: /^\/api\/v1\/projects$/,
-            ready: empty,
-          });
-          await serverErrorState(page, t, lang, {
-            screen: 'SCR-07 projects',
-            address: `/workspaces/${team.id}/projects`,
-            path: /^\/api\/v1\/projects$/,
-            ready: empty,
-          });
-          await page.goto(`/workspaces/${me.personalWorkspaceId}/projects`);
-          await expect(main.getByRole('link', { name: (await workspaceProjects(page.request, me.personalWorkspaceId))[0]?.name ?? '' })).toBeVisible();
-          await checkState(page, lang, 'SCR-07 projects with data');
-          await page.goto(`/workspaces/${randomUUID()}/projects`);
-          await expectInaccessible(page, t);
-          await checkState(page, lang, 'SCR-07 projects unknown workspace 404');
+  test(
+    'SCR-07 projects: a team workspace with none, loading, server error, with data, an unknown workspace (404)',
+    { tag: ['@NFR-064', '@SCR-07'] },
+    async ({ page, t, lang, watch }, testInfo) => {
+      const { account, me } = await signUp(page, lang, testInfo, '점검', 'Sweep');
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(dashboard/${ID}|projects|workspaces|workspaces/${ID})$`), 500);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/workspaces/${ID}(/projects)?$`), 404);
+      const main = page.getByRole('main');
+      const team = await createTeamWorkspace(page.request, named(lang, '디자인 팀', 'Design team', account));
+
+      await test.step('SCR-07 projects: the team workspace has none, loading, server error, 404', async () => {
+        await page.goto(`/workspaces/${team.id}/projects`);
+        await expect(h1(page, t('pages:projects.title'))).toBeVisible();
+        const empty = main.getByRole('heading', { name: t('project:list.emptyTitle') });
+        await expect(empty).toBeVisible();
+        await checkState(page, lang, 'SCR-07 projects empty');
+        await loadingState(page, t, lang, {
+          screen: 'SCR-07 projects',
+          address: `/workspaces/${team.id}/projects`,
+          path: /^\/api\/v1\/projects$/,
+          ready: empty,
         });
+        await serverErrorState(page, t, lang, {
+          screen: 'SCR-07 projects',
+          address: `/workspaces/${team.id}/projects`,
+          path: /^\/api\/v1\/projects$/,
+          ready: empty,
+        });
+        await page.goto(`/workspaces/${me.personalWorkspaceId}/projects`);
+        await expect(main.getByRole('link', { name: (await workspaceProjects(page.request, me.personalWorkspaceId))[0]?.name ?? '' })).toBeVisible();
+        await checkState(page, lang, 'SCR-07 projects with data');
+        await page.goto(`/workspaces/${randomUUID()}/projects`);
+        await expectInaccessible(page, t);
+        await checkState(page, lang, 'SCR-07 projects unknown workspace 404');
       });
     },
   );
@@ -616,29 +691,19 @@ test.describe('P8-T12 screen sweep', () => {
     },
   );
 
+  // SCR-14~17, one test per screen (P8-FIX-F3 — was one sweep of four screens marked `test.slow()`, review c2-R2). Each
+  // screen seeds a world of its own (`seedTaskWorld` — a colleague's task in a project I am a member of) and allows the
+  // same API errors as the sweep did.
   test(
-    'SCR-14~17: task, comments and attachments, notifications, settings — with data, empty, archived, loading, server error, 404',
-    { tag: ['@NFR-064', '@SCR-14', '@SCR-15', '@SCR-16', '@SCR-17'] },
+    'SCR-14 task: with no comments or attachments, loading, server error, 404, archived',
+    { tag: ['@NFR-064', '@SCR-14'] },
     async ({ page, newApi, t, lang, watch }, testInfo) => {
-      // Four screens through six states in one test: ~34 s of the 60 s budget at normal load; headroom for a loaded machine (P8-FIX-F1 gate 2026-11-14).
-      test.slow();
-      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
-      const account = newAccount('p8', testInfo, lang === 'ko' ? '담당' : 'Assignee');
-      const me = await register(page.request, account, { locale: lang, timeZone });
-      const otherApi = await newApi();
-      const other = newAccount('p8', testInfo, lang === 'ko' ? '동료' : 'Colleague');
-      await register(otherApi, other, { locale: lang, timeZone });
-      const workspace = await createTeamWorkspace(otherApi, named(lang, '고객 팀', 'Customer team', other));
-      await addWorkspaceMember(otherApi, workspace.id, account.email);
-      const project = await createProject(otherApi, { workspaceId: workspace.id, name: named(lang, '고객 지원', 'Customer support', other) });
-      await addProjectMember(otherApi, project.id, me.id, 'MEMBER');
-      const title = named(lang, '문의 답변', 'Answer the request', other);
-      const empty = await createTask(otherApi, project.id, { title });
+      const { otherApi, title, empty } = await seedTaskWorld(page, newApi, lang, testInfo);
       watch.allowApiError('GET', new RegExp(`^/api/v1/(tasks/${ID}(/[a-z]+)?|notifications|auth/me)$`), 500);
       watch.allowApiError('GET', new RegExp(`^/api/v1/tasks/${ID}$`), 404);
       const main = page.getByRole('main');
 
-      await test.step('SCR-14 and SCR-15: a task with no comments and no attachments; loading, server error, 404', async () => {
+      await test.step('SCR-14 a task with no comments and no attachments; loading, server error, 404', async () => {
         await page.goto(`/tasks/${empty.id}`);
         await expect(h1(page, title)).toBeVisible();
         const discussion = main.getByRole('region', { name: t('comment:sectionTitle'), exact: true });
@@ -657,30 +722,70 @@ test.describe('P8-T12 screen sweep', () => {
           path: new RegExp(`^/api/v1/tasks/${empty.id}$`),
           ready: h1(page, title),
         });
+        await page.goto(`/tasks/${randomUUID()}`);
+        await expectInaccessible(page, t);
+        await checkState(page, lang, 'SCR-14 task unknown id 404');
+      });
+
+      await test.step('SCR-14 an archived task: the banner, nothing editable', async () => {
+        await archiveTask(otherApi, empty.id);
+        await page.goto(`/tasks/${empty.id}`);
+        await expect(main.getByText(t('task:detail.archivedBanner'))).toBeVisible();
+        await expect(main.getByRole('textbox', { name: t('task:form.title'), exact: true })).toBeDisabled();
+        await checkState(page, lang, 'SCR-14 task archived');
+      });
+    },
+  );
+
+  test(
+    'SCR-15 comments and attachments: none, the comments failing (server error), with a comment',
+    { tag: ['@NFR-064', '@SCR-15'] },
+    async ({ page, newApi, t, lang, watch }, testInfo) => {
+      const { me, other, otherApi, project, title, empty } = await seedTaskWorld(page, newApi, lang, testInfo);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(tasks/${ID}(/[a-z]+)?|notifications|auth/me)$`), 500);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/tasks/${ID}$`), 404);
+      const main = page.getByRole('main');
+
+      await test.step('SCR-15 a task with no comments and no attachments; its comments failing (server error)', async () => {
+        await page.goto(`/tasks/${empty.id}`);
+        await expect(h1(page, title)).toBeVisible();
+        const discussion = main.getByRole('region', { name: t('comment:sectionTitle'), exact: true });
+        await expect(discussion.getByText(t('comment:list.empty'))).toBeVisible();
+        await expect(main.getByText(t('attachment:empty'))).toBeVisible();
         await serverErrorState(page, t, lang, {
           screen: 'SCR-15 comments',
           address: `/tasks/${empty.id}`,
           path: new RegExp(`^/api/v1/tasks/${empty.id}/comments$`),
           ready: discussion.getByText(t('comment:list.empty')),
         });
-        await page.goto(`/tasks/${randomUUID()}`);
-        await expectInaccessible(page, t);
-        await checkState(page, lang, 'SCR-14 task unknown id 404');
       });
 
-      await test.step('SCR-15 with a comment and SCR-16 notifications: none, one unread, loading, server error', async () => {
+      await test.step('SCR-15 with a comment by someone else', async () => {
+        const assigned = await assignedWithComment(otherApi, project, me, other, lang);
+        await page.goto(`/tasks/${assigned.id}`);
+        await expect(main.getByRole('article')).toHaveCount(1);
+        await checkState(page, lang, 'SCR-15 comments with data');
+      });
+    },
+  );
+
+  test(
+    'SCR-16 notifications: none, one unread, loading, server error',
+    { tag: ['@NFR-064', '@SCR-16'] },
+    async ({ page, newApi, t, lang, watch }, testInfo) => {
+      const { me, other, otherApi, project } = await seedTaskWorld(page, newApi, lang, testInfo);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(tasks/${ID}(/[a-z]+)?|notifications|auth/me)$`), 500);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/tasks/${ID}$`), 404);
+      const main = page.getByRole('main');
+
+      await test.step('SCR-16 notifications: none, one unread, loading, server error', async () => {
         await page.goto('/notifications');
         await expect(h1(page, t('pages:notifications.title'))).toBeVisible();
         const none = main.getByText(t('notification:empty'));
         await expect(none).toBeVisible();
         await checkState(page, lang, 'SCR-16 notifications empty');
 
-        // A task assigned to me by someone else: a notification (TASK_ASSIGNED) and a comment thread with data.
-        const assigned = await createTask(otherApi, project.id, { title: named(lang, '견적 확인', 'Check the quote', other), assigneeId: me.id });
-        await createComment(otherApi, assigned.id, lang === 'ko' ? '오늘 안에 부탁드립니다.' : 'By today, please.');
-        await page.goto(`/tasks/${assigned.id}`);
-        await expect(main.getByRole('article')).toHaveCount(1);
-        await checkState(page, lang, 'SCR-15 comments with data');
+        await assignedWithComment(otherApi, project, me, other, lang);
         await page.goto('/notifications');
         // An item's own "mark as read" (its name starts with it — Korean "모두 읽음으로 표시", mark all, contains it too).
         const item = main.getByRole('button', { name: startingWith(t('notification:markRead')) }).first();
@@ -694,14 +799,17 @@ test.describe('P8-T12 screen sweep', () => {
           ready: item,
         });
       });
+    },
+  );
 
-      await test.step('SCR-14 an archived task: the banner, nothing editable', async () => {
-        await archiveTask(otherApi, empty.id);
-        await page.goto(`/tasks/${empty.id}`);
-        await expect(main.getByText(t('task:detail.archivedBanner'))).toBeVisible();
-        await expect(main.getByRole('textbox', { name: t('task:form.title'), exact: true })).toBeDisabled();
-        await checkState(page, lang, 'SCR-14 task archived');
-      });
+  test(
+    'SCR-17 settings: the form, a wrong current password (400), the session check failing (500)',
+    { tag: ['@NFR-064', '@SCR-17'] },
+    async ({ page, t, lang, watch }, testInfo) => {
+      const { account } = await signUp(page, lang, testInfo, '담당', 'Assignee');
+      watch.allowApiError('GET', new RegExp(`^/api/v1/(tasks/${ID}(/[a-z]+)?|notifications|auth/me)$`), 500);
+      watch.allowApiError('GET', new RegExp(`^/api/v1/tasks/${ID}$`), 404);
+      const main = page.getByRole('main');
 
       await test.step('SCR-17 settings: the form, a wrong current password (400), the session check failing (500)', async () => {
         await page.goto('/settings');
