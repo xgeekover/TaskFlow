@@ -496,6 +496,9 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         await page.keyboard.press('Enter');
         await expect(page).toHaveURL('/settings');
         await expect(h1(page, t('pages:settings.title'))).toBeVisible();
+        // NFR-083: Mantine gives the focus back to the menu button 10 ms after the menu closed — a library's move, not
+        // the user's; the new page's title still takes the focus (P8-FIX-F3 review c1-R1).
+        await expect(h1(page, t('pages:settings.title')), 'the settings title has the focus').toBeFocused();
       });
 
       await test.step('the assignee combobox of a new task: ↓ opens, ↓ walks, Enter picks, Esc closes only the list', async () => {
