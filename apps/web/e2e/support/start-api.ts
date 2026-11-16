@@ -585,6 +585,7 @@ async function main(): Promise<void> {
     TASKFLOW_STORAGE_DIR: store,
     // D-074: no due-date notifications appearing in the middle of a run (the job is proven by integration tests).
     TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED: 'false',
+    TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED: 'false',
   };
   log(`JDK ${JAVA_MAJOR} from ${source}: ${java}`);
   log(`jar: ${jar}`);

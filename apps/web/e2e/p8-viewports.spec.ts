@@ -60,6 +60,26 @@ import { addDays, apiResponseTo, startingWith, statusNameIn, tabTo } from './sup
 
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 
+/**
+ * An element's focus ring, read the way K-7 reads one (p8-keyboard.spec.ts `FOCUS_STEP`): whether it matches
+ * `:focus-visible`, and its outline (the ring of a scroll box — `.tf-scroll-region:focus-visible`, app/global.css).
+ * Runs in the page (`evaluate` — the e2e project has no DOM types, hence the casts).
+ */
+function ring(element: unknown): Ring {
+  type Outline = Record<'outlineStyle' | 'outlineWidth' | 'outlineColor' | 'outlineOffset', string>;
+  const view = globalThis as unknown as { getComputedStyle(element: unknown): Outline };
+  const s = view.getComputedStyle(element);
+  return {
+    focusVisible: (element as { matches(selector: string): boolean }).matches(':focus-visible'),
+    outline: [s.outlineStyle, s.outlineWidth, s.outlineColor, s.outlineOffset].join(' | '),
+  };
+}
+
+interface Ring {
+  focusVisible: boolean;
+  outline: string;
+}
+
 /** A data name in the test's language — ASCII in English, so the Hangul scan sees only the chrome. */
 function named(lang: Language, ko: string, en: string, suffix: string): string {
   return `${lang === 'ko' ? ko : en} ${suffix}`;
@@ -384,7 +404,13 @@ async function otherScreens(
       });
       expect(widths.scrollWidth, 'the table is wider than its box here').toBeGreaterThan(widths.clientWidth);
       expect(await scrolled(), 'not scrolled yet').toBe(0);
+      await expect(byAssignee, 'not focused before the Tab walk').not.toBeFocused();
+      const resting = await byAssignee.evaluate(ring);
       await tabTo(page, byAssignee, 60);
+      // Its keyboard stop shows a ring (P8-FIX-F1 review c1-R5): :focus-visible after Tab, an outline unlike the resting one.
+      const focused = await byAssignee.evaluate(ring);
+      expect(focused.focusVisible, 'the focused box matches :focus-visible after Tab').toBe(true);
+      expect(focused.outline, `the focused box's outline differs from its resting one (${resting.outline})`).not.toBe(resting.outline);
       await page.keyboard.press('ArrowRight');
       await expect.poll(scrolled, { message: '→ on the focused box scrolls the table sideways' }).toBeGreaterThan(0);
     } else {
