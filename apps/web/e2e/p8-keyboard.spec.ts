@@ -63,6 +63,30 @@ async function shiftTabTo(page: Page, target: Locator, max = 40): Promise<void> 
   await expect(target, `reached with at most ${max} Shift+Tab presses`).toBeFocused({ timeout: 1_000 });
 }
 
+/**
+ * Lets the page run the zero-delay timers queued so far (two fresh 0 ms timers run after them). Mantine 9.7.3 finishes
+ * some key presses in such timers: its focus trap re-checks a Tab out of a native date input there (and moves the focus
+ * to the control after the date when it finds it elsewhere), its combobox moves the option index when the list opens.
+ * Under load a key sent before them lands on another control (DEF-20261116-01: the Enter meant for "Create" reached
+ * "Cancel", which closes the dialog). A person's next key comes after them, so the steps that depend on one wait.
+ */
+async function settled(page: Page): Promise<void> {
+  await page.evaluate('new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0))');
+}
+
+/** Like `tabTo`, but the page settles (see `settled`) after each Tab before the focus is read. */
+async function tabToSettled(page: Page, target: Locator, max: number): Promise<void> {
+  for (let presses = 0; presses < max; presses += 1) {
+    await settled(page);
+    if (await hasFocus(target)) {
+      return;
+    }
+    await page.keyboard.press('Tab');
+  }
+  await settled(page);
+  await expect(target, `reached with at most ${max} Tab presses`).toBeFocused({ timeout: 1_000 });
+}
+
 /** Presses Tab once per target: each must take the focus in this order. */
 async function expectTabOrder(page: Page, targets: readonly { name: string; locator: Locator }[]): Promise<void> {
   for (const [index, { name, locator }] of targets.entries()) {
@@ -508,8 +532,14 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         await page.keyboard.press('Enter');
         const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
         await expect(dialog).toBeVisible();
+        const titleBox = dialog.getByRole('textbox', { name: t('task:form.title'), exact: true });
         const assignee = dialog.getByRole('combobox', { name: t('task:form.assignee'), exact: true });
-        await tabTo(page, assignee, 30);
+        // DEF-20261116-01: a settled dialog before the walk — its first field has the focus (the focus trap's initial
+        // focus) and the assignee is enabled (the members came), so the walk is title → description → status → assignee
+        // and does not pass the date inputs.
+        await expect(titleBox, 'the dialog gives its first field the focus').toBeFocused();
+        await expect(assignee, 'the assignee select is enabled once the members came').toBeEnabled();
+        await tabToSettled(page, assignee, 30);
         await page.keyboard.press('ArrowDown');
         await expect(assignee).toHaveAttribute('aria-expanded', 'true');
         await expect(page.getByRole('listbox').getByRole('option').first()).toBeVisible();
@@ -522,6 +552,9 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
           reached = ((await highlighted.textContent()) ?? '').includes(other.displayName);
         }
         expect(reached, 'the colleague is reached with ↓').toBe(true);
+        // The combobox moves its option index in 0 ms timers when the list opens: Enter only after they ran.
+        await settled(page);
+        await expect(highlighted, 'the colleague is still the highlighted option').toContainText(other.displayName);
         await page.keyboard.press('Enter');
         // The option names the member and their email (src/features/tasks/member-options.ts).
         await expect(assignee).toHaveValue(startingWith(other.displayName));
@@ -531,10 +564,23 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         await expect(page.getByRole('listbox')).toBeHidden();
         await expect(dialog, 'Esc closed the list, not the dialog').toBeVisible();
         await expect(assignee).toBeFocused();
-        await tabTo(page, dialog.getByRole('textbox', { name: t('task:form.title'), exact: true }), 30);
+        // A closing dialog is still visible during its transition, but closing resets the form at once: the picked
+        // colleague stays only while the dialog stays open.
+        await settled(page);
+        await expect(assignee, 'Esc kept the dialog and its form (the colleague is still picked)').toHaveValue(
+          startingWith(other.displayName),
+        );
+        await expect(dialog, 'the dialog is still open once the page settled').toBeVisible();
+        await tabToSettled(page, titleBox, 30);
         const title = lang === 'ko' ? '키보드로 맡긴 업무' : 'Assigned by keyboard';
         await page.keyboard.type(title);
-        await tabTo(page, dialog.getByRole('button', { name: t('task:form.submit'), exact: true }), 40);
+        const submit = dialog.getByRole('button', { name: t('task:form.submit'), exact: true });
+        await tabToSettled(page, submit, 40);
+        // DEF-20261116-01: the Tab out of the due date is re-checked by the focus trap in a 0 ms timer; Enter only once
+        // that ran and "Create" still has the focus (the Enter of the failure reached "Cancel").
+        await settled(page);
+        await expect(submit, 'the focus trap left the focus on "Create"').toBeFocused();
+        await expect(titleBox, 'the typed title is still there').toHaveValue(title);
         const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${project.id}/tasks`, () =>
           page.keyboard.press('Enter'),
         );
