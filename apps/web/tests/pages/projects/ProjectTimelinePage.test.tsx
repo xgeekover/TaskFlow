@@ -283,6 +283,33 @@ describe('project timeline (SCR-11)', () => {
     await noDialog();
   });
 
+  it('opens the dialog on a click with no pointer events before it — the one an assistive technology sends (DEF-20261113-04)', async () => {
+    await openTimeline();
+
+    fireEvent.click(bar('업무 A'));
+
+    const dialog = await screen.findByRole('dialog', { name: '일정 변경: 업무 A' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('a viewer\'s bar opens no date dialog on a click with no pointer events before it: it follows its link to the task (D-013a)', async () => {
+    const { api, router } = await openTimeline({ shown: project({ myRole: 'VIEWER' }) });
+    // The task page the link leads to stays loading: only the address matters here.
+    api.on('GET', '/tasks/:taskId', async () => {
+      await new Promise<void>(() => undefined);
+      return json({});
+    });
+    const link = within(grid()).getByRole('link', { name: /^업무 A,/ });
+
+    fireEvent.click(link);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/tasks/${timelineTask('A').id}`));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('checks start ≤ due in the dialog and shows the server 422 next to the due date (INVALID_SCHEDULE)', async () => {
     const { api, user } = await openTimeline();
     await user.dblClick(bar('업무 A'));

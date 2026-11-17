@@ -114,6 +114,12 @@ export const GanttRow = memo(function GanttRow({
   const tap = useRef<number | null>(null);
   /** A tap ended on the bar: its click, which the browser sends after the pointer events, opens the dialog. */
   const tapArmed = useRef(false);
+  /**
+   * A primary press came since the last click, so the next click is that press's own: it opens the dialog only when a
+   * tap armed it (a single mouse click opens nothing; the mouse opens by double click). A click without such a press —
+   * the one an assistive technology sends, with no pointer events before it — opens the dialog, as Enter does.
+   */
+  const pressed = useRef(false);
   const [preview, setPreview] = useState<{ start: number; due: number; dragging: boolean } | null>(null);
   const { task } = row;
   const start = preview?.start ?? row.start;
@@ -135,6 +141,7 @@ export const GanttRow = memo(function GanttRow({
     if (event.button !== 0 || !editable) {
       return;
     }
+    pressed.current = true;
     if (event.pointerType !== 'mouse') {
       // Touch and pen scroll the chart; a tap opens the date dialog instead (NFR-103 — dates by dialog on mobile).
       tap.current = event.pointerId;
@@ -285,7 +292,9 @@ export const GanttRow = memo(function GanttRow({
               }
             }}
             onClick={() => {
-              if (tapArmed.current) {
+              const fromPress = pressed.current;
+              pressed.current = false;
+              if (tapArmed.current || !fromPress) {
                 tapArmed.current = false;
                 onOpen(task);
               }
