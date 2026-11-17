@@ -45,14 +45,22 @@ h1[tabindex='-1']:focus-visible {
    and only the box takes the larger of the two values, so a control already larger keeps its size, and labels and
    icons stay centred (a button's inner box is `height: 100%`, so `min-height` alone would leave the label at the top).
    Covered: buttons, action icons (the show/hide button of a password field among them), the menu button (burger),
-   single-line text and select fields, and password fields with their show/hide button inside the field. Not covered:
-   textareas (Mantine sizes them itself — `--input-size: auto` — and they are taller anyway), multi-select and pills
-   boxes, close buttons, pagination controls and menu items — not primary targets.
+   single-line text and select fields, password fields with their show/hide button inside the field, and the secondary
+   targets (P8-FIX-F4, F3): menu items (the user menu, the board card's status menu), the close buttons of modals and
+   drawers (44 × 44, the X keeps its size), pagination controls (44 × 44 — the page buttons wrap, Mantine's `Group`)
+   and multi-select / pills boxes (at least 44 tall, the pills and the typed text centred). Measured only, not covered:
+   textareas (Mantine sizes them itself — `--input-size: auto` — and they are taller anyway: 57 px and more) and the
+   pills' remove buttons inside a covered box (24 × 22; Backspace in the box removes the last pill — an equivalent
+   control, and a larger X would crowd the pill). Other close buttons (a clearable field's clear button, notifications)
+   are not changed.
    Measured against Mantine 9.7.3. The rules rely on its internals: the static class names `.mantine-Button-root`,
-   `.mantine-ActionIcon-root`, `.mantine-Burger-root`, `.mantine-Input-input`, `.mantine-PasswordInput-input` and
-   `.mantine-PasswordInput-wrapper`; the component variables `--button-height` (falling back to `--button-height-sm`),
-   `--ai-size`, `--burger-size`, `--input-size`, `--input-height`, `--input-right-section-width` and
-   `--input-right-section-size` (with the theme's `--mantine-spacing-xs` and `--mantine-scale`); and they win against
+   `.mantine-ActionIcon-root`, `.mantine-Burger-root`, `.mantine-Input-input`, `.mantine-PasswordInput-input`,
+   `.mantine-PasswordInput-wrapper`, `.mantine-Menu-item` (also on `Menu.RadioItem`), `.mantine-Modal-close`,
+   `.mantine-Drawer-close`, `.mantine-Pagination-control`, `.mantine-MultiSelect-input` and `.mantine-PillsInput-input`;
+   the component variables `--button-height` (falling back to `--button-height-sm`), `--ai-size`, `--burger-size`,
+   `--input-size`, `--input-height`, `--input-right-section-width`, `--input-right-section-size`, `--cb-size`,
+   `--cb-icon-size` (Mantine's 70 % of the button) and `--pagination-control-size` (with the theme's
+   `--mantine-spacing-xs` and `--mantine-scale`); and they win against
    Mantine's rules of the same specificity by import order alone (src/main.tsx imports this file after Mantine's style
    sheets). An upgrade that renames any of these drops a rule without an error: after a Mantine upgrade, re-run the
    touch tests of e2e/p8-viewports.spec.ts (describe 'phone 360×740 touch targets') and check this list. */
@@ -97,5 +105,33 @@ h1[tabindex='-1']:focus-visible {
       var(--input-right-section-width, calc(var(--input-height) - calc(0.125rem * var(--mantine-scale)))),
       var(--tf-touch-target)
     );
+  }
+
+  /* Secondary targets (F3). A menu item is a flex row with its label centred, so a minimum height is enough. */
+  .mantine-Menu-item {
+    min-height: var(--tf-touch-target);
+  }
+
+  /* Mantine draws the X at 70 % of the button: fixed to 70 % of Mantine's own size, so only the box grows. */
+  .mantine-Modal-close,
+  .mantine-Drawer-close {
+    --cb-icon-size: calc(var(--cb-size) * 0.7);
+    width: max(var(--cb-size), var(--tf-touch-target));
+    height: max(var(--cb-size), var(--tf-touch-target));
+  }
+
+  .mantine-Pagination-control {
+    min-width: max(var(--pagination-control-size), var(--tf-touch-target));
+    height: max(var(--pagination-control-size), var(--tf-touch-target));
+  }
+
+  /* A multi-select box is a `div` that grows with its pills (`height: auto`); as a column flex box its pill row stays
+     centred when the minimum makes it taller. */
+  .mantine-MultiSelect-input,
+  .mantine-PillsInput-input {
+    min-height: max(var(--input-height), var(--tf-touch-target));
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
   }
 }

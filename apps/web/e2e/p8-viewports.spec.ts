@@ -633,6 +633,69 @@ test.describe('P8-T12 viewports', () => {
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
       },
     );
+
+    test(
+      'NFR-104 the secondary touch targets reach 44 px: a menu item, a dialog close button, the pagination controls, a multi-select box',
+      { tag: ['@NFR-104'] },
+      async ({ page, t, lang, watch }, testInfo) => {
+        // P8-FIX-F4 (F3): the touch-target rule of src/app/global.css also covers the secondary targets — menu items
+        // (min-height), the close buttons of dialogs (44 × 44), pagination controls (44 × 44) and multi-select / pills
+        // boxes (min-height). One example of each kind on a screen where it occurs. Textareas and the pills' remove
+        // buttons are measured only (the comment above the rule says why) and not asserted here.
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        const account = newAccount('p8v', testInfo, lang === 'ko' ? '보조 대상' : 'Secondary');
+        const main = page.getByRole('main');
+        const me = await register(page.request, account, { locale: lang, timeZone });
+        const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+        const projectId = personal?.id ?? '';
+        // One more task than a list page holds (TASKS_PAGE_SIZE 20), so the list shows its pagination.
+        for (let i = 1; i <= 21; i += 1) {
+          await createTask(page.request, projectId, { title: named(lang, '쪽 채움', 'Page filler', `${account.suffix}-${i}`) });
+        }
+
+        await page.goto('/');
+        await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+        await page.getByRole('banner').getByRole('button', { name: t('common:header.userMenu'), exact: true }).click();
+        const menu = page.getByRole('menu');
+        await expect(menu).toBeVisible();
+        const sizes = await targetSizes([{ name: 'menu item (user menu: settings)', locator: menu.getByRole('menuitem', { name: t('common:header.accountSettings') }) }]);
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+
+        await page.goto(`/projects/${projectId}`);
+        await expect(h1(page, personal?.name ?? '')).toBeVisible();
+        await main.getByRole('button', { name: t('task:list.create'), exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
+        await expect(dialog).toBeVisible();
+        sizes.push(...(await targetSizes([{ name: 'close button (new task dialog)', locator: dialog.getByRole('button', { name: t('common:actions.close'), exact: true }) }])));
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        await page.goto(`/projects/${projectId}/list`);
+        const pages = main.getByRole('navigation', { name: t('task:list.pagination') });
+        await expect(pages).toBeVisible();
+        const controls = pages.getByRole('button');
+        await expect(controls, 'previous, page 1, page 2, next').toHaveCount(4);
+        for (let i = 0; i < 4; i += 1) {
+          sizes.push(...(await targetSizes([{ name: `pagination control ${i + 1} of 4`, locator: controls.nth(i) }])));
+        }
+        // The box is the `div` around the pills and the typed text (the combobox is the text input inside it).
+        const priority = main.getByRole('combobox', { name: t('task:filters.priority') });
+        sizes.push(
+          ...(await targetSizes([
+            {
+              name: 'multi-select box (list filter: priority)',
+              locator: priority.locator('xpath=ancestor::div[contains(concat(" ", @class, " "), " mantine-MultiSelect-input ")][1]'),
+            },
+          ])),
+        );
+
+        await testInfo.attach('secondary touch targets 360×740', { body: JSON.stringify(sizes, null, 2), contentType: 'application/json' });
+        expect(sizes.filter((size) => size.width === 0), 'every secondary target was found on its screen').toEqual([]);
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+        expect(tooSmall(sizes), 'secondary touch targets below 44×44 CSS px (NFR-104, F3)').toEqual([]);
+      },
+    );
   });
 
   test.describe('phone 360×740 gantt tap', () => {
