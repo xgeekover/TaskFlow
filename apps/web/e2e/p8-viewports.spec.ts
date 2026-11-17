@@ -48,6 +48,7 @@ import {
 import { pngFile } from './support/files';
 import { expect, test, type Translate } from './support/fixtures';
 import { type Language, translate } from './support/i18n';
+import { mailTo, readMail, redactToken } from './support/mail';
 import {
   checkLayout,
   PHONE,
@@ -463,6 +464,71 @@ async function otherScreens(
   });
 }
 
+/** One password field read against conditions (i)–(iii) of the sign-in password test (CSS px, 0.1 px). */
+interface PasswordFit {
+  field: string;
+  /** (i) the field box's height. */
+  height: number;
+  /** (ii) the show/hide button's smaller side. */
+  toggle: number;
+  /** (ii) how far the button reaches out of the field box on its worst side (0 or less = inside). */
+  outside: number;
+  /** (iii) how far the typed text (the real input's box minus its end padding) reaches past the button's left edge. */
+  textPastToggle: number;
+}
+
+/**
+ * The password fields named by `labels` on the open screen, measured the way the sign-in test 'NFR-104 the password
+ * field …' measures its one field. A screen with two or three password fields has as many show/hide buttons of the same
+ * name, so each button is looked up inside its own field's wrapper (the real input's grandparent).
+ */
+async function passwordFits(page: Page, t: Translate, screen: string, labels: readonly string[]): Promise<PasswordFit[]> {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const fits: PasswordFit[] = [];
+  for (const label of labels) {
+    const password = page.getByRole('textbox', { name: label, exact: true });
+    const toggle = password.locator('xpath=../..').getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+    const [fieldBox, toggleBox, inputBox, paddingEnd] = await Promise.all([
+      password.locator('xpath=..').boundingBox(),
+      toggle.boundingBox(),
+      password.boundingBox(),
+      password.evaluate((input: unknown) => {
+        const view = globalThis as unknown as { getComputedStyle: (element: unknown) => { paddingInlineEnd: string } };
+        return Number.parseFloat(view.getComputedStyle(input).paddingInlineEnd);
+      }),
+    ]);
+    const field = `${screen}: ${label}`;
+    if (!fieldBox || !toggleBox || !inputBox) {
+      fits.push({ field, height: 0, toggle: 0, outside: Number.NaN, textPastToggle: Number.NaN });
+      continue;
+    }
+    fits.push({
+      field,
+      height: round(fieldBox.height),
+      toggle: round(Math.min(toggleBox.width, toggleBox.height)),
+      outside: round(
+        Math.max(
+          fieldBox.y - toggleBox.y,
+          toggleBox.x + toggleBox.width - (fieldBox.x + fieldBox.width),
+          toggleBox.y + toggleBox.height - (fieldBox.y + fieldBox.height),
+          fieldBox.x - toggleBox.x,
+        ),
+      ),
+      textPastToggle: round(inputBox.x + inputBox.width - paddingEnd - toggleBox.x),
+    });
+  }
+  return fits;
+}
+
+/** The fits that miss (i)–(iii) with the sign-in test's 0.5 px tolerance (NaN — a box not found — misses too). */
+function passwordMisfits(fits: readonly PasswordFit[]): PasswordFit[] {
+  const target = 44;
+  const tolerance = 0.5;
+  return fits.filter(
+    (fit) => !(fit.height >= target - tolerance && fit.toggle >= target - tolerance && fit.outside <= tolerance && fit.textPastToggle <= tolerance),
+  );
+}
+
 // `byAssigneeScrolls`: whether the "by assignee" table of SCR-08 scrolls sideways in its box at this size (`otherScreens`).
 const SIZES = [
   { name: 'tablet', viewport: TABLET, tag: '@NFR-102', byAssigneeScrolls: false },
@@ -630,6 +696,77 @@ test.describe('P8-T12 viewports', () => {
         await toggle.tap();
         await expect(password, 'a second tap hides it again').toHaveAttribute('type', 'password');
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+      },
+    );
+
+    test(
+      'NFR-104 the password fields of sign-up, the password-reset confirmation and the password change are at least 44 px tall and hold their 44×44 show/hide buttons, the text ending before them',
+      { tag: ['@NFR-104'] },
+      async ({ page, newApi, t, lang, watch }, testInfo) => {
+        // P8-FIX-F4 (F7): conditions (i)–(iii) of the sign-in test above on the other seven password fields — sign-up
+        // (2), the reset confirmation opened from the reset mail (2) and the password change in the settings (3).
+        // The sign-in test stays as it is. The passwords are the fixed test strings of support/api.ts.
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        const fits: PasswordFit[] = [];
+        const measure = async (screen: string, labels: readonly string[]) => {
+          for (const label of labels) {
+            await expect(page.getByRole('textbox', { name: label, exact: true }), `${screen}: ${label}`).toHaveAttribute('type', 'password');
+          }
+          await expect
+            .poll(async () => passwordMisfits(await passwordFits(page, t, screen, labels)), {
+              message: `${screen}: password fields missing (i) 44 px tall, (ii) a 44×44 show/hide button inside the field, (iii) the text ending before it`,
+            })
+            .toEqual([]);
+          fits.push(...(await passwordFits(page, t, screen, labels)));
+        };
+
+        await test.step('SCR-02 sign-up: password, password confirmation', async () => {
+          await page.goto('/register');
+          await expect(h1(page, t('pages:register.title'))).toBeVisible();
+          await measure('SCR-02 sign-up', [t('auth:fields.password'), t('auth:fields.passwordConfirm')]);
+        });
+
+        await test.step('SCR-03 reset confirmation from the reset mail: new password, its confirmation', async () => {
+          // A signed-out page: the account is registered through its own request context.
+          const resetAccount = newAccount('p8v', testInfo, lang === 'ko' ? '재설정' : 'Reset');
+          await register(await newApi(), resetAccount, { locale: lang, timeZone });
+          await page.goto('/password-reset');
+          await expect(h1(page, t('pages:passwordReset.title'))).toBeVisible();
+          await page.getByRole('textbox', { name: t('auth:fields.email'), exact: true }).fill(resetAccount.email);
+          await page.getByRole('button', { name: t('auth:passwordReset.submit'), exact: true }).click();
+          await expect(page.getByRole('status').filter({ hasText: t('auth:passwordReset.sent') })).toBeVisible();
+          await expect
+            .poll(async () => (await mailTo(resetAccount.email)).length, { message: 'reset mail in Mailpit', timeout: 15_000 })
+            .toBe(1);
+          const [summary] = await mailTo(resetAccount.email);
+          const link = /\S*\/password-reset\/confirm\S*/.exec((await readMail(summary?.ID ?? '')).Text)?.[0] ?? '';
+          // The link holds a live token: only its redacted form may reach an assertion message, and the page follows it
+          // from inside (the screen then drops the token from the address).
+          expect(redactToken(link), 'the reset link of the mail').toMatch(/\/password-reset\/confirm#token=<token>$/);
+          await page.evaluate((href) => {
+            (globalThis as unknown as { location: { assign: (url: string) => void } }).location.assign(href);
+          }, link);
+          const newPassword = page.getByRole('textbox', { name: t('auth:fields.newPassword'), exact: true });
+          await expect(newPassword).toBeVisible();
+          await measure('SCR-03 reset confirmation', [t('auth:fields.newPassword'), t('auth:fields.newPasswordConfirm')]);
+          // Spend the token (a kept failure trace then holds no live link): set a new fixed test password.
+          await newPassword.fill(`${resetAccount.password}-new`);
+          await page.getByRole('textbox', { name: t('auth:fields.newPasswordConfirm'), exact: true }).fill(`${resetAccount.password}-new`);
+          await page.getByRole('button', { name: t('auth:passwordResetConfirm.submit'), exact: true }).click();
+          await expect(h1(page, t('pages:login.title'))).toBeVisible();
+        });
+
+        await test.step('SCR-17 password change in the settings: current, new, confirmation', async () => {
+          const account = newAccount('p8v', testInfo, lang === 'ko' ? '비밀번호 변경' : 'Password change');
+          await register(page.request, account, { locale: lang, timeZone });
+          await page.goto('/settings');
+          await expect(h1(page, t('pages:settings.title'))).toBeVisible();
+          await measure('SCR-17 password change', [t('settings:password.current'), t('settings:password.new'), t('settings:password.confirm')]);
+        });
+
+        await testInfo.attach('password fields 360×740', { body: JSON.stringify(fits, null, 2), contentType: 'application/json' });
+        expect(fits.map((fit) => fit.field), 'seven password fields measured').toHaveLength(7);
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
       },
     );

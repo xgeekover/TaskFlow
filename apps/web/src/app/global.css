@@ -45,7 +45,8 @@ h1[tabindex='-1']:focus-visible {
    and only the box takes the larger of the two values, so a control already larger keeps its size, and labels and
    icons stay centred (a button's inner box is `height: 100%`, so `min-height` alone would leave the label at the top).
    Covered: buttons, action icons (the show/hide button of a password field among them), the menu button (burger),
-   single-line text and select fields, password fields with their show/hide button inside the field, and the secondary
+   single-line text and select fields, password fields with their show/hide button inside the field (46 px, the button
+   between the field's borders, also while pressed — F6), and the secondary
    targets (P8-FIX-F4, F3): menu items (the user menu, the board card's status menu), the close buttons of modals and
    drawers (44 × 44, the X keeps its size), pagination controls (44 × 44 — the page buttons wrap, Mantine's `Group`)
    and multi-select / pills boxes (at least 44 tall, the pills and the typed text centred). Measured only, not covered:
@@ -55,7 +56,8 @@ h1[tabindex='-1']:focus-visible {
    are not changed.
    Measured against Mantine 9.7.3. The rules rely on its internals: the static class names `.mantine-Button-root`,
    `.mantine-ActionIcon-root`, `.mantine-Burger-root`, `.mantine-Input-input`, `.mantine-PasswordInput-input`,
-   `.mantine-PasswordInput-wrapper`, `.mantine-Menu-item` (also on `Menu.RadioItem`), `.mantine-Modal-close`,
+   `.mantine-PasswordInput-wrapper`, `.mantine-PasswordInput-visibilityToggle` with `.mantine-active` (its 1 px press
+   shift under `:active`), `.mantine-Menu-item` (also on `Menu.RadioItem`), `.mantine-Modal-close`,
    `.mantine-Drawer-close`, `.mantine-Pagination-control`, `.mantine-MultiSelect-input` and `.mantine-PillsInput-input`;
    the component variables `--button-height` (falling back to `--button-height-sm`), `--ai-size`, `--burger-size`,
    `--input-size`, `--input-height`, `--input-right-section-width`, `--input-right-section-size`, `--cb-size`,
@@ -95,9 +97,13 @@ h1[tabindex='-1']:focus-visible {
   /* A password field's box is a `div` (the real input fills it), so the rule above does not reach it; its show/hide
      button sits in the right section beside that box. The box grows like a text field, and the right section becomes
      at least as wide as the 44 px button — Mantine derives the real input's end padding from the same variable — so
-     the button lies inside the field and the typed text ends before it. */
+     the button lies inside the field and the typed text ends before it.
+     Why 46 px, not 44 (P8-FIX-F4, F6): the right section stays 1 px clear of the box's top and bottom border
+     (Mantine: `top: 1px; bottom: 1px`), so the 44 px button lies between the two 1 px borders only in a box of
+     44 + 2 × 1 px. In a 44 px box it overlapped both borders, and its background — painted while it is pressed — hid
+     the bottom border (measured at 360 × 740 touch: 39 of 41 border columns under the button). */
   .mantine-PasswordInput-input {
-    height: max(var(--input-size), var(--tf-touch-target));
+    height: max(var(--input-size), calc(var(--tf-touch-target) + 2 * calc(0.0625rem * var(--mantine-scale))));
   }
 
   .mantine-PasswordInput-wrapper {
@@ -105,6 +111,13 @@ h1[tabindex='-1']:focus-visible {
       var(--input-right-section-width, calc(var(--input-height) - calc(0.125rem * var(--mantine-scale)))),
       var(--tf-touch-target)
     );
+  }
+
+  /* Why no press shift (F6): Mantine moves a pressed control 1 px down (`.mantine-active:active`); in the 46 px box
+     that still put the pressed button's last row on the field's bottom border (37 of 41 columns). The pressed
+     background stays as the feedback of the press. */
+  .mantine-PasswordInput-visibilityToggle.mantine-active:active {
+    transform: none;
   }
 
   /* Secondary targets (F3). A menu item is a flex row with its label centred, so a minimum height is enough. */
