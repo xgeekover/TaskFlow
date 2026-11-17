@@ -24,10 +24,15 @@ const MAIN_CONTENT_ID = 'main-content';
 const NAV_FOLD_WIDTH = '80em';
 
 /**
- * Escape is left to these: inside a dialog, a menu or a list box, or on a control whose popup is open (a combobox or a
- * menu button with `aria-expanded="true"`), Escape closes that popup and not the navigation layer.
+ * Escape is left to these: inside a dialog, a menu or a list box, or on a popup trigger whose popup is open
+ * (`aria-haspopup` not `false` and `aria-expanded="true"` — Mantine 9.7.3's Combobox / Select input carries `listbox`,
+ * its Menu target `menu`, its Popover target `dialog`), Escape closes that popup and not the navigation layer. An
+ * expanded disclosure button (`aria-expanded` without a popup, e.g. a section's show/hide toggle) has no Escape of its
+ * own: there Escape folds the layer.
  */
-const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-expanded="true"]';
+const OWN_ESCAPE =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ' +
+  '[aria-haspopup]:not([aria-haspopup="false"]):not([aria-haspopup=""])[aria-expanded="true"]';
 
 /** The navigation's link of the current page (`aria-current`, MainNavigation), else its first link. */
 function navigationLinkToFocus(navbar: HTMLElement | null): HTMLElement | null {

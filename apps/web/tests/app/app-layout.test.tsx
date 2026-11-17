@@ -1,7 +1,12 @@
+import { Button, Modal, TextInput } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import { useState } from 'react';
+import type { RouteObject } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { AppLayout } from '@/app/layouts/AppLayout';
 import { changeLanguage } from '@/i18n/i18n';
 import koCommon from '@/i18n/ko/common.json';
 import koPages from '@/i18n/ko/pages.json';
@@ -10,7 +15,7 @@ import koWorkspace from '@/i18n/ko/workspace.json';
 import { installEmptyDashboard } from '../support/fake-dashboard';
 import { installFakeApi } from '../support/fake-api';
 import { PERSONAL_WORKSPACE, teamWorkspace } from '../support/fixtures';
-import { renderRoute } from '../test-utils';
+import { renderRoute, withRootRoute } from '../test-utils';
 
 /**
  * NFR-102 (DEF-20261113-02): the signed-in shell (`AppLayout`) folds its main navigation behind the menu button below
@@ -70,8 +75,43 @@ function windowWidth(width: number): void {
   });
 }
 
-async function signedInShell(path = '/', title = koPages.dashboard.title) {
-  renderRoute(path);
+const SHELL_TEST_TITLE = '셸 시험 페이지';
+const DIALOG_TITLE = '시험 대화 상자';
+
+/**
+ * A page inside the real shell with what the app's pages hold behind an open navigation layer: an expanded disclosure
+ * button (`aria-expanded` without `aria-haspopup`, like the field-options or milestone-tasks toggles) and a button that
+ * opens a Mantine `Modal` (`role="dialog"`).
+ */
+function ShellTestPage() {
+  const [detailsShown, setDetailsShown] = useState(true);
+  const [dialogOpened, dialog] = useDisclosure(false);
+  return (
+    <>
+      <h1>{SHELL_TEST_TITLE}</h1>
+      <button
+        type="button"
+        aria-expanded={detailsShown}
+        aria-controls="shell-test-details"
+        onClick={() => setDetailsShown((shown) => !shown)}
+      >
+        세부 사항
+      </button>
+      {detailsShown ? <p id="shell-test-details">세부 사항 내용</p> : null}
+      <Button onClick={dialog.open}>대화 상자 열기</Button>
+      <Modal opened={dialogOpened} onClose={dialog.close} title={DIALOG_TITLE}>
+        <TextInput label="이름" data-autofocus />
+      </Modal>
+    </>
+  );
+}
+
+const shellTestRoutes: RouteObject[] = withRootRoute([
+  { Component: AppLayout, children: [{ path: 'shell-test', Component: ShellTestPage }] },
+]);
+
+async function signedInShell(path = '/', title = koPages.dashboard.title, routes?: RouteObject[]) {
+  renderRoute(path, routes);
   await screen.findByRole('heading', { level: 1, name: title });
   return {
     banner: screen.getByRole('banner'),
@@ -250,6 +290,44 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
       await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
       expect(close).toHaveAttribute('aria-expanded', 'true');
       expect(navigation).not.toHaveAttribute('inert');
+    });
+
+    // R2 of the P8-FIX-F4 cycle-1 review: only popup triggers keep their Escape; an expanded disclosure button has none.
+    it('1024 px, layer open, focus on an expanded disclosure button (no popup): Escape folds the navigation and puts the focus on the menu button', async () => {
+      windowWidth(1024);
+      const user = userEvent.setup();
+      const { banner, navigation } = await signedInShell('/shell-test', SHELL_TEST_TITLE, shellTestRoutes);
+      await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+      const disclosure = screen.getByRole('button', { name: '세부 사항' });
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      expect(disclosure).not.toHaveAttribute('aria-haspopup');
+      act(() => disclosure.focus());
+
+      await user.keyboard('{Escape}');
+      const open = within(banner).getByRole('button', { name: '메뉴 열기' });
+      expect(open).toHaveAttribute('aria-expanded', 'false');
+      expect(navigation).toHaveAttribute('inert');
+      expect(open).toHaveFocus();
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    // R5 of the P8-FIX-F4 cycle-1 review: the `role="dialog"` exclusion, with a Mantine Modal opened over the layer.
+    it('1024 px, layer open: Escape in a Mantine Modal closes only the dialog, the navigation stays open', async () => {
+      windowWidth(1024);
+      const user = userEvent.setup();
+      const { banner, navigation } = await signedInShell('/shell-test', SHELL_TEST_TITLE, shellTestRoutes);
+      await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+      const close = within(banner).getByRole('button', { name: '메뉴 닫기' });
+
+      await user.click(screen.getByRole('button', { name: '대화 상자 열기' }));
+      const dialog = await screen.findByRole('dialog', { name: DIALOG_TITLE });
+      await waitFor(() => expect(within(dialog).getByRole('textbox', { name: '이름' })).toHaveFocus());
+
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: DIALOG_TITLE })).not.toBeInTheDocument());
+      expect(close).toHaveAttribute('aria-expanded', 'true');
+      expect(navigation).not.toHaveAttribute('inert');
+      expect(close).not.toHaveFocus();
     });
   });
 });
