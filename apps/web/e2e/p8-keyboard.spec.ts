@@ -355,6 +355,67 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
   );
 
   test(
+    'DEF-20261116-01 the new-task dialog: two Tabs at once from the due date\'s last stop — the focus trap\'s late re-check leaves the focus on "Create", Enter creates the task',
+    { tag: ['@NFR-082', '@SCR-09'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const account = newAccount('p8k', testInfo, lang === 'ko' ? '경쟁' : 'Race');
+      const me = await register(page.request, account, { locale: lang, timeZone });
+      const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+      const projectId = personal?.id ?? '';
+      const title = named(lang, '탭 두 번으로 만든 업무', 'Made by two Tabs', account.suffix);
+      await page.goto(`/projects/${projectId}`);
+      await expect(h1(page, personal?.name ?? '')).toBeVisible();
+      const create = page.getByRole('main').getByRole('button', { name: t('task:list.create'), exact: true });
+      const dialog = page.getByRole('dialog', { name: t('task:form.createTitle') });
+      const titleBox = dialog.getByRole('textbox', { name: t('task:form.title'), exact: true });
+      const due = dialog.getByLabel(t('task:form.dueDate'), { exact: true });
+      const cancel = dialog.getByRole('button', { name: t('common:actions.cancel'), exact: true });
+      const submit = dialog.getByRole('button', { name: t('task:form.submit'), exact: true });
+
+      await tabTo(page, create, 60);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeVisible();
+      await expect(titleBox, 'the dialog gives its first field the focus').toBeFocused();
+      await page.keyboard.type(title);
+      // The due date's own Tab stops (Chromium: its segments and the calendar button), counted from the one the Tab from
+      // the start date enters to the Tab that leaves it for "Cancel" — each press read once the page settled.
+      await tabToSettled(page, due, 40);
+      let stops = 0;
+      while (!(await hasFocus(cancel))) {
+        expect(stops, 'Tab presses inside the due date').toBeLessThan(12);
+        expect(await hasFocus(due), `the due date keeps the focus after ${stops} Tab presses`).toBe(true);
+        await page.keyboard.press('Tab');
+        stops += 1;
+        await settled(page);
+      }
+      testInfo.annotations.push({ type: 'due date Tab stops', description: String(stops) });
+      // Round the trap once more to the due date's first stop, then on to its last one — settled walks.
+      await tabToSettled(page, due, 40);
+      for (let stop = 1; stop < stops; stop += 1) {
+        await page.keyboard.press('Tab');
+        await settled(page);
+      }
+      expect(await hasFocus(due), "the walk is on the due date's last stop").toBe(true);
+      // The race, forced: the Tab out of the due date (the browser moves the focus to "Cancel"; Mantine 9.7.3's trap
+      // queues its 0 ms re-check) and the next Tab (the trap's own move, "Cancel" → "Create") are handled before that
+      // re-check runs. One settle lets it run; the focus has to stay where the second Tab put it.
+      await Promise.all([page.keyboard.press('Tab'), page.keyboard.press('Tab')]);
+      await settled(page);
+      const focused = String(await page.evaluate('document.activeElement?.textContent?.trim() ?? ""'));
+      expect(await hasFocus(submit), `the focus is on "Create" once the re-check ran (it is on "${focused}")`).toBe(true);
+      await expect(titleBox, 'the typed title is still there').toHaveValue(title);
+      const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${projectId}/tasks`, () =>
+        page.keyboard.press('Enter'),
+      );
+      expect(created.status()).toBe(201);
+      await expect(dialog).toBeHidden();
+      await expect(h1(page, title), 'the new task is shown (its page opens)').toBeVisible();
+      expect((await projectTasks(page.request, projectId)).map((task) => task.title)).toEqual([title]);
+    },
+  );
+
+  test(
     'K-3 the board: the card\'s "change status" → Enter → ↓ → Enter moves it (FR-064)',
     { tag: ['@NFR-082', '@SCR-10'] },
     async ({ page, newApi, t, lang }, testInfo) => {

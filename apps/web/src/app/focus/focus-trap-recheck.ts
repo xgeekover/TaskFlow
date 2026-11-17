@@ -1,0 +1,156 @@
+import { useEffect } from 'react';
+
+/** The content of an open modal: Mantine's `ModalBase` (Modal, Drawer) puts its focus trap on this element. */
+const MODAL = '[role="dialog"][aria-modal="true"]';
+
+/** Keys that move no focus by themselves — the Shift of a Shift+Tab goes down (and may repeat) before its Tab. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'OS']);
+
+/** A Tab the trap let through to the browser, and so re-checks in a 0 ms timer. */
+interface Recheck {
+  event: KeyboardEvent;
+  /** The open modal the Tab was pressed in. */
+  dialog: Element;
+  /** `waiting` until the timer queued right before the trap's re-check ran, then `running` until the one right after. */
+  phase: 'waiting' | 'running';
+  /** Tab / Shift+Tab presses that came after this Tab, before its re-check ran. */
+  laterTabs: number;
+  /** Any other key (not a modifier) or a pointer press after this Tab — the user's own move, never undone. */
+  otherInput: boolean;
+  /** Where the focus was right before the re-check ran: where the later Tabs put it. */
+  before: Element | null;
+  timers: number[];
+}
+
+/**
+ * DEF-20261116-01 (testing-strategy §11): Mantine 9.7.3's focus trap (`@mantine/hooks` `use-focus-trap`, a keydown
+ * listener on `document` in the bubble phase calling `scopeTab`) does not prevent a Tab or Shift+Tab whose active
+ * element has native tab stops (an `input` of type date, time, datetime-local, month or week; audio, video …). It lets
+ * the browser move the focus and queues a 0 ms timer that, if the focus is then neither on that element nor on the
+ * next one in the trap's order (`candidates[0]`), moves it there. A second Tab handled before that timer (a busy page,
+ * a quick user) is undone by it: the focus goes back one stop, and the Enter meant for "Create" reaches "Cancel" — the
+ * typed form is lost (the gate failures of Phase 8 waves 11 and 12; forced in the E2E test `DEF-20261116-01 the
+ * new-task dialog …`). Upstream (9.8.1) has the same code; this guard is the app's side of it, for every Mantine modal
+ * (task, schedule, project, milestone and custom-field dates) without touching the dialogs or Mantine.
+ *
+ * How: for a Tab inside an open modal, a 0 ms timer is queued in the capture phase on `window` — before the trap's
+ * listener queues its re-check — and, when the Tab reached `window` unprevented (so the trap let it through and queued
+ * that re-check), a second one in the bubble phase — after it. Timers of the same delay run in the order they were
+ * queued, so the two bracket the re-check: the first notes where the focus is, the second sees whether the re-check
+ * moved it. It is put back on the noted element only when
+ * - at least one Tab / Shift+Tab came after the Tab that queued the re-check, before the re-check ran (the race), and
+ * - no other key (modifiers aside) or pointer press came after that Tab — nor any input at all inside the bracket, so
+ *   the noted element is still where the user's keys left the focus — and
+ * - the noted element is still connected, not disabled, inside the same modal, which is still open.
+ * Without a later Tab the re-check stands, as Mantine meant it (a Tab that the browser sent elsewhere — out of the trap
+ * — is still brought to the next control). Only the re-check's own move is undone, whatever the later Tab was (a Tab
+ * the trap moved itself, or another Tab the browser moved), and the guard needs no list of the native-tab-stop types:
+ * a Tab inside a modal that reaches `window` unprevented is one the trap let through.
+ *
+ * Nothing is prevented, stopped or delayed: the listeners only read the key and the focus, and no other key and no
+ * page outside a modal is touched. The listeners and pending timers go when the app unmounts (the hook lives in
+ * `RootLayout`); the timers of a dialog that closes run once, 0 ms later, and find nothing to do.
+ *
+ * The limit: the put-back runs in the timer right after the re-check, so for that one timer turn the focus is where the
+ * re-check moved it. A key handled in between (Chromium may run input before the next timer) is the user's own move
+ * and turns the guard off for that re-check — then the focus stays where Mantine left it, as without the guard.
+ */
+export function useFocusTrapRecheckGuard(): void {
+  useEffect(() => {
+    /** The re-checks queued by the trap that have not run yet (their second timer is pending). */
+    const pending = new Set<Recheck>();
+    /** The Tab being dispatched, between its capture-phase and bubble-phase listener. */
+    let dispatched: Recheck | undefined;
+
+    const forget = (recheck: Recheck) => {
+      pending.delete(recheck);
+      for (const timer of recheck.timers) {
+        window.clearTimeout(timer);
+      }
+    };
+
+    const putBack = (recheck: Recheck) => {
+      pending.delete(recheck);
+      const { before, dialog } = recheck;
+      if (recheck.phase !== 'running' || recheck.laterTabs === 0 || recheck.otherInput) {
+        return;
+      }
+      if (!(before instanceof HTMLElement) || before === document.activeElement || !before.isConnected) {
+        return;
+      }
+      if (!dialog.isConnected || !dialog.matches(MODAL) || !dialog.contains(before) || before.matches(':disabled')) {
+        return;
+      }
+      before.focus();
+    };
+
+    /** Every key and pointer press, before anything else sees it (capture phase on `window`). */
+    const noteInput = (event: KeyboardEvent | PointerEvent) => {
+      const key = event instanceof KeyboardEvent ? event.key : undefined;
+      if (key !== undefined && MODIFIER_KEYS.has(key)) {
+        return;
+      }
+      for (const recheck of pending) {
+        if (key === 'Tab' && recheck.phase === 'waiting') {
+          recheck.laterTabs += 1;
+        } else {
+          recheck.otherInput = true;
+        }
+      }
+      if (key !== 'Tab') {
+        return;
+      }
+      const dialog = document.activeElement?.closest(MODAL);
+      if (!dialog) {
+        return;
+      }
+      const recheck: Recheck = {
+        event: event as KeyboardEvent,
+        dialog,
+        phase: 'waiting',
+        laterTabs: 0,
+        otherInput: false,
+        before: null,
+        timers: [],
+      };
+      // Queued before the trap's listener queues its re-check, so it runs right before that re-check.
+      recheck.timers.push(
+        window.setTimeout(() => {
+          recheck.phase = 'running';
+          recheck.before = document.activeElement;
+        }, 0),
+      );
+      dispatched = recheck;
+    };
+
+    /** The same Tab, after the trap's listener on `document` has seen it (bubble phase on `window`). */
+    const noteTab = (event: KeyboardEvent) => {
+      const recheck = dispatched;
+      if (recheck?.event !== event) {
+        return;
+      }
+      dispatched = undefined;
+      if (event.defaultPrevented) {
+        // The trap (or the control) moved the focus itself: no re-check was queued.
+        forget(recheck);
+        return;
+      }
+      pending.add(recheck);
+      // Queued after the trap's re-check, so it runs right after it.
+      recheck.timers.push(window.setTimeout(() => putBack(recheck), 0));
+    };
+
+    window.addEventListener('keydown', noteInput, true);
+    window.addEventListener('pointerdown', noteInput, true);
+    window.addEventListener('keydown', noteTab);
+    return () => {
+      window.removeEventListener('keydown', noteInput, true);
+      window.removeEventListener('pointerdown', noteInput, true);
+      window.removeEventListener('keydown', noteTab);
+      for (const recheck of [...pending, ...(dispatched ? [dispatched] : [])]) {
+        forget(recheck);
+      }
+      dispatched = undefined;
+    };
+  }, []);
+}
