@@ -520,6 +520,23 @@ async function passwordFits(page: Page, t: Translate, screen: string, labels: re
   return fits;
 }
 
+/**
+ * P8-FIX-F4 (F6): how far the show/hide button of the password field `label` lies inside the field box's top and bottom
+ * edges (px, rounded to 0.1; 0 or less = on or past the edge, NaN = a box not found). The box's 1 px borders are its
+ * outer rows, so a button 0.5 px or more inside both edges leaves them visible.
+ */
+async function toggleInsets(page: Page, t: Translate, label: string): Promise<{ top: number; bottom: number }> {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const password = page.getByRole('textbox', { name: label, exact: true });
+  const toggle = password.locator('xpath=../..').getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+  const [fieldBox, toggleBox] = await Promise.all([password.locator('xpath=..').boundingBox(), toggle.boundingBox()]);
+  if (!fieldBox || !toggleBox) return { top: Number.NaN, bottom: Number.NaN };
+  return {
+    top: round(toggleBox.y - fieldBox.y),
+    bottom: round(fieldBox.y + fieldBox.height - (toggleBox.y + toggleBox.height)),
+  };
+}
+
 /** The fits that miss (i)–(iii) with the sign-in test's 0.5 px tolerance (NaN — a box not found — misses too). */
 function passwordMisfits(fits: readonly PasswordFit[]): PasswordFit[] {
   const target = 44;
@@ -725,6 +742,46 @@ test.describe('P8-T12 viewports', () => {
           await page.goto('/register');
           await expect(h1(page, t('pages:register.title'))).toBeVisible();
           await measure('SCR-02 sign-up', [t('auth:fields.password'), t('auth:fields.passwordConfirm')]);
+
+          // P8-FIX-F4 (F6): the show/hide button lies inside the field's top and bottom borders — at least 0.5 px from
+          // the box's edges — at rest and while pressed: the 46 px box (44 + 2 × 1 px border) and "no press shift" of the
+          // touch rule in src/app/global.css. In a 44 px box, or with Mantine's 1 px press shift, the pressed button's
+          // background hid the bottom border. One field stands for all (one rule for every password field).
+          const label = t('auth:fields.password');
+          const toggle = page
+            .getByRole('textbox', { name: label, exact: true })
+            .locator('xpath=../..')
+            .getByRole('button', { name: t('auth:passwordToggle'), exact: true });
+          const inside = (insets: { top: number; bottom: number }) => Math.min(insets.top, insets.bottom);
+          await expect
+            .poll(async () => inside(await toggleInsets(page, t, label)), {
+              message: 'SCR-02 sign-up: how far the show/hide button at rest lies inside the field box (px, the smaller of top and bottom)',
+            })
+            .toBeGreaterThanOrEqual(0.5);
+          const rest = await toggleInsets(page, t, label);
+          const box = await toggle.boundingBox();
+          expect(box, 'SCR-02 sign-up: the show/hide button has a box').not.toBeNull();
+          await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+          await page.mouse.down();
+          // Mantine moves a pressed control in a transition: read once the press styles have settled.
+          await expect
+            .poll(
+              () =>
+                toggle.evaluate((element: unknown) => {
+                  const button = element as { matches: (selector: string) => boolean; getAnimations: () => unknown[] };
+                  return button.matches(':active') && button.getAnimations().length === 0;
+                }),
+              { message: 'SCR-02 sign-up: the show/hide button is pressed (mouse button held) and its press styles settled' },
+            )
+            .toBe(true);
+          const pressed = await toggleInsets(page, t, label);
+          await page.mouse.up();
+          await testInfo.attach('show/hide button insets 360×740', {
+            body: JSON.stringify({ field: `SCR-02 sign-up: ${label}`, rest, pressed }, null, 2),
+            contentType: 'application/json',
+          });
+          expect(inside(pressed), 'SCR-02 sign-up: how far the pressed show/hide button lies inside the field box (px, the smaller of top and bottom)').toBeGreaterThanOrEqual(0.5);
+          await expect(toggle, 'SCR-02 sign-up: the press released over the button shows the password').toHaveAttribute('aria-pressed', 'true');
         });
 
         await test.step('SCR-03 reset confirmation from the reset mail: new password, its confirmation', async () => {
