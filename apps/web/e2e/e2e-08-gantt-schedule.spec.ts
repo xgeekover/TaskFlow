@@ -39,10 +39,11 @@ import {
   dragWithMouse,
   escapeRegExp,
   requestsDuring,
+  settled,
   shownDate,
   startingWith,
   statusNameIn,
-  tabTo,
+  tabToSettled,
 } from './support/ui';
 
 /** The account's zone: not Los Angeles, so in that run the browser's today and the server's differ most hours. */
@@ -214,10 +215,16 @@ async function ganttFlow(
     const next = { startDate: day(9), dueDate: day(13) };
     // `fill` puts a whole date into the native input (what typing the three segments does); Tab goes on from there.
     await start.fill(next.startDate);
-    await tabTo(page, due);
+    // DEF-20261116-01: both walks Tab out of a native date input, which Mantine's focus trap re-checks in a 0 ms timer
+    // (a late re-check can move the focus after it was read) — read the focus only once the page settled.
+    await tabToSettled(page, due, 12);
     await due.fill(next.dueDate);
     const save = dialog.getByRole('button', { name: t('common:actions.save'), exact: true });
-    await tabTo(page, save);
+    await tabToSettled(page, save, 12);
+    await settled(page);
+    await expect(save, 'the focus trap left the focus on "Save"').toBeFocused();
+    await expect(start, 'the new start date is still there').toHaveValue(next.startDate);
+    await expect(due, 'the new due date is still there').toHaveValue(next.dueDate);
     const saved = await apiResponseTo(page, 'PATCH', `/api/v1/tasks/${api.id}/schedule`, () =>
       page.keyboard.press('Enter'),
     );

@@ -83,6 +83,32 @@ export async function tabTo(page: Page, target: Locator, max = 12): Promise<numb
   return max;
 }
 
+/**
+ * Lets the page run the zero-delay timers queued so far (two fresh 0 ms timers run after them). Mantine 9.7.3 finishes
+ * some key presses in such timers: its focus trap re-checks a Tab (or Shift+Tab) out of a native date input there (and
+ * moves the focus to the control after the date when it finds it elsewhere), its combobox moves the option index when
+ * the list opens. Under load a key sent before them lands on another control (DEF-20261116-01: the Enter meant for
+ * "Create" reached "Cancel", which closes the dialog). A person's next key comes after them, so the steps that depend
+ * on one wait — every keyboard walk out of a date input inside a Mantine dialog uses `tabToSettled`, then `settled` and
+ * a check that the target still has the focus right before its Enter or Space.
+ */
+export async function settled(page: Page): Promise<void> {
+  await page.evaluate('new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0))');
+}
+
+/** Like `tabTo`, but the page settles (see `settled`) after each Tab before the focus is read. */
+export async function tabToSettled(page: Page, target: Locator, max: number): Promise<void> {
+  for (let presses = 0; presses < max; presses += 1) {
+    await settled(page);
+    if (await hasFocus(target)) {
+      return;
+    }
+    await page.keyboard.press('Tab');
+  }
+  await settled(page);
+  await expect(target, `reached with at most ${max} Tab presses`).toBeFocused({ timeout: 1_000 });
+}
+
 /** The options of a combobox's dropdown, opened by a click (Mantine renders it in a portal, one open at a time). */
 export async function openOptions(page: Page, combobox: Locator): Promise<Locator> {
   await combobox.click();

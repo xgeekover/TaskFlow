@@ -35,7 +35,16 @@ import {
 import { pngFile } from './support/files';
 import { expect, test } from './support/fixtures';
 import { type Language, translate } from './support/i18n';
-import { addDays, apiResponseTo, hasFocus, startingWith, statusNameIn, tabTo } from './support/ui';
+import {
+  addDays,
+  apiResponseTo,
+  hasFocus,
+  settled,
+  startingWith,
+  statusNameIn,
+  tabTo,
+  tabToSettled,
+} from './support/ui';
 
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 
@@ -61,30 +70,6 @@ async function shiftTabTo(page: Page, target: Locator, max = 40): Promise<void> 
     await page.keyboard.press('Shift+Tab');
   }
   await expect(target, `reached with at most ${max} Shift+Tab presses`).toBeFocused({ timeout: 1_000 });
-}
-
-/**
- * Lets the page run the zero-delay timers queued so far (two fresh 0 ms timers run after them). Mantine 9.7.3 finishes
- * some key presses in such timers: its focus trap re-checks a Tab out of a native date input there (and moves the focus
- * to the control after the date when it finds it elsewhere), its combobox moves the option index when the list opens.
- * Under load a key sent before them lands on another control (DEF-20261116-01: the Enter meant for "Create" reached
- * "Cancel", which closes the dialog). A person's next key comes after them, so the steps that depend on one wait.
- */
-async function settled(page: Page): Promise<void> {
-  await page.evaluate('new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0))');
-}
-
-/** Like `tabTo`, but the page settles (see `settled`) after each Tab before the focus is read. */
-async function tabToSettled(page: Page, target: Locator, max: number): Promise<void> {
-  for (let presses = 0; presses < max; presses += 1) {
-    await settled(page);
-    if (await hasFocus(target)) {
-      return;
-    }
-    await page.keyboard.press('Tab');
-  }
-  await settled(page);
-  await expect(target, `reached with at most ${max} Tab presses`).toBeFocused({ timeout: 1_000 });
 }
 
 /** Presses Tab once per target: each must take the focus in this order. */
@@ -340,16 +325,26 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         await page.keyboard.press('Shift+Tab');
         expect(await focusInside(dialog), `still inside after Shift+Tab × ${press}`).toBe(true);
       }
-      await tabTo(page, titleBox, 40);
+      // DEF-20261116-01: the walks below pass the native date inputs, whose Tab out the focus trap re-checks in a 0 ms
+      // timer — so each walk reads the focus only once the page settled (see `settled`).
+      await tabToSettled(page, titleBox, 40);
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await expect(create, 'the focus is back on the button that opened the dialog').toBeFocused();
 
       await page.keyboard.press('Enter');
       await expect(dialog).toBeVisible();
-      await tabTo(page, titleBox, 40);
+      await expect(titleBox, 'the dialog gives its first field the focus').toBeFocused();
+      await tabToSettled(page, titleBox, 40);
       await page.keyboard.type(title);
-      await tabTo(page, dialog.getByRole('button', { name: t('task:form.submit'), exact: true }), 40);
+      const submit = dialog.getByRole('button', { name: t('task:form.submit'), exact: true });
+      await tabToSettled(page, submit, 40);
+      // The gate failure of P8-FIX-F4 cycle 1 (ko): the Tab out of the due date and the next one came within one timer
+      // turn, the trap's late re-check pulled the focus back to "Cancel" and the Enter cancelled the dialog. Enter only
+      // once the page settled and "Create" still has the focus.
+      await settled(page);
+      await expect(submit, 'the focus trap left the focus on "Create"').toBeFocused();
+      await expect(titleBox, 'the typed title is still there').toHaveValue(title);
       const created = await apiResponseTo(page, 'POST', `/api/v1/projects/${projectId}/tasks`, () =>
         page.keyboard.press('Enter'),
       );
@@ -414,9 +409,15 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       const due = dialog.getByLabel(t('timeline:dialog.dueDate'), { exact: true });
       await expect(start).toBeFocused();
       await start.fill(next.startDate);
-      await tabTo(page, due);
+      // DEF-20261116-01: both walks Tab out of a native date input, which the focus trap re-checks in a 0 ms timer.
+      await tabToSettled(page, due, 12);
       await due.fill(next.dueDate);
-      await tabTo(page, dialog.getByRole('button', { name: t('common:actions.save'), exact: true }));
+      const save = dialog.getByRole('button', { name: t('common:actions.save'), exact: true });
+      await tabToSettled(page, save, 12);
+      await settled(page);
+      await expect(save, 'the focus trap left the focus on "Save"').toBeFocused();
+      await expect(start, 'the new start date is still there').toHaveValue(next.startDate);
+      await expect(due, 'the new due date is still there').toHaveValue(next.dueDate);
       const saved = await apiResponseTo(page, 'PATCH', `/api/v1/tasks/${task.id}/schedule`, () => page.keyboard.press('Enter'));
       expect(saved.status()).toBe(200);
       await expect(dialog).toBeHidden();
