@@ -42,7 +42,9 @@ interface Recheck {
  * - no other key (modifiers aside) or pointer press came after that Tab — nor any input at all inside the bracket, so
  *   the noted element is still where the user's keys left the focus — and
  * - the noted element is still connected, not disabled, and inside the same modal element, which is still connected
- *   and still matches `MODAL` (a modal in its exit transition still does, so a closing modal is accepted too).
+ *   and still matches `MODAL` (a modal in its exit transition still does, so a closing modal is accepted too). The
+ *   `:disabled` check is a defence: `focus()` on a disabled control does nothing (jsdom: the P8-FIX-F6 probe, run;
+ *   browsers: the HTML focusable-area rules, not run), so leaving it out changes nothing a test can see.
  * Without a later Tab the re-check stands, as Mantine meant it (a Tab that the browser sent elsewhere — out of the trap
  * — is still brought to the next control). The put-back works whatever the later Tab was (a Tab the trap moved itself,
  * or another Tab the browser moved), and the guard needs no list of the native-tab-stop types: a Tab inside a modal

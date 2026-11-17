@@ -135,6 +135,30 @@ describe('the guard against the focus trap\'s stale re-check of a Tab out of a n
     expect(cancel, "Mantine's re-check works as before: the control after the date input").toHaveFocus();
   });
 
+  it('a Tab out of the date input that the browser sent to a later control inside the dialog, no second key: the re-check still stands', async () => {
+    renderDialogPage();
+    const { date, cancel, create } = await openedDialog();
+    await onDate(date);
+
+    expect(pressTab(create), 'the trap leaves the Tab out of the date input to the browser').toBe(true);
+    expect(create).toHaveFocus();
+    await settle();
+    expect(cancel, 'no later Tab, so no race: the move inside the dialog is not put back over the re-check').toHaveFocus();
+  });
+
+  it('a Tab out of the date input sent out of the dialog, then a second Tab from outside before the re-check: nothing is put back outside the dialog', async () => {
+    renderDialogPage();
+    const { date, cancel, outside } = await openedDialog();
+    await onDate(date);
+
+    expect(pressTab(outside), 'the trap leaves the Tab out of the date input to the browser').toBe(true);
+    expect(outside).toHaveFocus();
+    expect(pressTab(null), 'the trap leaves a Tab from outside its dialog alone (and queues no re-check)').toBe(true);
+    expect(outside, 'the modelled browser moves nothing: the focus is still outside the dialog').toHaveFocus();
+    await settle();
+    expect(cancel, 'the focus noted before the re-check was outside the dialog: the re-check is not undone').toHaveFocus();
+  });
+
   it('a pointer press between the second Tab and the re-check: the guard leaves the re-check alone (Tab only)', async () => {
     renderDialogPage();
     const { date, cancel, create } = await openedDialog();
