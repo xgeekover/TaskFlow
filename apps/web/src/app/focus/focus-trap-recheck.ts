@@ -41,19 +41,31 @@ interface Recheck {
  * - at least one Tab / Shift+Tab came after the Tab that queued the re-check, before the re-check ran (the race), and
  * - no other key (modifiers aside) or pointer press came after that Tab — nor any input at all inside the bracket, so
  *   the noted element is still where the user's keys left the focus — and
- * - the noted element is still connected, not disabled, inside the same modal, which is still open.
+ * - the noted element is still connected, not disabled, and inside the same modal element, which is still connected
+ *   and still matches `MODAL` (a modal in its exit transition still does, so a closing modal is accepted too).
  * Without a later Tab the re-check stands, as Mantine meant it (a Tab that the browser sent elsewhere — out of the trap
- * — is still brought to the next control). Only the re-check's own move is undone, whatever the later Tab was (a Tab
- * the trap moved itself, or another Tab the browser moved), and the guard needs no list of the native-tab-stop types:
- * a Tab inside a modal that reaches `window` unprevented is one the trap let through.
+ * — is still brought to the next control). The put-back works whatever the later Tab was (a Tab the trap moved itself,
+ * or another Tab the browser moved), and the guard needs no list of the native-tab-stop types: a Tab inside a modal
+ * that reaches `window` unprevented is one the trap let through.
  *
  * Nothing is prevented, stopped or delayed: the listeners only read the key and the focus, and no other key and no
  * page outside a modal is touched. The listeners and pending timers go when the app unmounts (the hook lives in
  * `RootLayout`); the timers of a dialog that closes run once, 0 ms later, and find nothing to do.
  *
- * The limit: the put-back runs in the timer right after the re-check, so for that one timer turn the focus is where the
- * re-check moved it. A key handled in between (Chromium may run input before the next timer) is the user's own move
- * and turns the guard off for that re-check — then the focus stays where Mantine left it, as without the guard.
+ * The limits:
+ * - The put-back runs in the timer right after the re-check, so for that one timer turn the focus is where the
+ *   re-check moved it. A key handled in between (Chromium may run input before the next timer) is the user's own move
+ *   and turns the guard off for that re-check — then the focus stays where Mantine left it, as without the guard.
+ * - The put-back undoes any focus move between its two timers, not only the re-check's: it puts the focus back where
+ *   it was when the first timer ran. In the app today only Mantine's re-check moves the focus there (code reading,
+ *   review R1), but a move in that window that comes from no key or pointer press — a timer queued by another listener
+ *   between the capture phase on `window` and the trap's listener in the same Tab, a React scheduler task, a fetch
+ *   callback — would be undone too.
+ *
+ * Where the guard stands down: a listener that runs after the trap's and prevents the Tab, or stops it before the
+ * guard's bubble-phase listener on `window` sees it (a bubble listener on `document` added after the trap's, a bubble
+ * listener on `window` added before `RootLayout`'s), leaves Mantine's re-check queued but no put-back. The result is
+ * Mantine's behaviour, never a wrong move; nothing in the app does this today (code reading, review R3).
  */
 export function useFocusTrapRecheckGuard(): void {
   useEffect(() => {
