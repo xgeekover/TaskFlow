@@ -802,11 +802,15 @@ test.describe('P8-T12 viewports', () => {
           // The link holds a live token: only its redacted form may reach an assertion message, and the page follows it
           // from inside (the screen then drops the token from the address). The link is an `evaluate` argument, so a kept
           // failure trace (`retain-on-failure`) holds the live link until the token is spent — it is spent whatever the
-          // outcome (P8-FIX-F4 review R3): by the screen's form on the passing path, otherwise from the Node side.
-          expect(redactToken(link), 'the reset link of the mail').toMatch(/\/password-reset\/confirm#token=<token>$/);
+          // outcome (P8-FIX-F4 review R3): by the screen's form on the passing path, otherwise from the Node side in the
+          // finally, also when the link's redaction format fails (it is checked inside the try — P8-FIX-F5, review R1).
+          // Limit: a test-level timeout may stop the finally before the Node-side spend runs (Playwright then tears the
+          // fixtures down, `newApi` among them) — the finally's annotations say whether the spend ran, failed or did not
+          // finish.
           const nextPassword = `${resetAccount.password}-new`;
           let spentByScreen = false;
           try {
+            expect(redactToken(link), 'the reset link of the mail').toMatch(/\/password-reset\/confirm#token=<token>$/);
             await page.evaluate((href) => {
               (globalThis as unknown as { location: { assign: (url: string) => void } }).location.assign(href);
             }, link);
@@ -821,15 +825,32 @@ test.describe('P8-T12 viewports', () => {
             spentByScreen = true;
           } finally {
             if (!spentByScreen) {
-              // The step failed after the mail came (the follow, the measurement or the submit — the page may be gone):
-              // spend the token through the reset-confirm API with the same fixed password. The test's own failure stays
-              // the reported one; the outcome (204, or 400 once the screen had spent it) is noted, never the token.
-              let outcome: string;
+              // The step failed after the mail came (the link's redaction format, the follow, the measurement or the
+              // submit — the page may be gone): spend the token through the reset-confirm API with the same fixed
+              // password. The test's own failure stays the reported one. The annotations hold a status only, never the
+              // token or the link. A test-level timeout may stop this finally before the Node-side spend runs or answers:
+              // the first annotation is pushed before the spend, so a report without the second one shows that the spend
+              // did not finish. The second one is the HTTP status (204, or 400 once the screen had spent it), "not run"
+              // when the mail held no link with a token, or "failed" when the request threw.
+              testInfo.annotations.push({
+                type: 'SCR-03 reset token: Node-side spend started',
+                description: 'a test-level timeout may stop it before it runs — no "spent from the Node side" annotation = not finished',
+              });
+              let token = '';
               try {
-                const token = new URLSearchParams(new URL(link).hash.slice(1)).get('token') ?? '';
-                outcome = String(await confirmPasswordReset(await newApi(), token, nextPassword));
+                token = new URLSearchParams(new URL(link).hash.slice(1)).get('token') ?? '';
               } catch {
-                outcome = 'the reset-confirm request failed';
+                // Not a URL (no link in the mail): nothing to spend.
+              }
+              let outcome: string;
+              if (token === '') {
+                outcome = 'not run — the mail held no reset link with a token';
+              } else {
+                try {
+                  outcome = String(await confirmPasswordReset(await newApi(), token, nextPassword));
+                } catch {
+                  outcome = 'failed — the reset-confirm request failed';
+                }
               }
               testInfo.annotations.push({ type: 'SCR-03 reset token spent from the Node side', description: outcome });
             }
