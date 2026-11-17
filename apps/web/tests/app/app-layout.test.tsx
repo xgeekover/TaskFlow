@@ -1,9 +1,11 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { changeLanguage } from '@/i18n/i18n';
+import koCommon from '@/i18n/ko/common.json';
 import koPages from '@/i18n/ko/pages.json';
+import koWorkspace from '@/i18n/ko/workspace.json';
 
 import { installEmptyDashboard } from '../support/fake-dashboard';
 import { installFakeApi } from '../support/fake-api';
@@ -68,9 +70,9 @@ function windowWidth(width: number): void {
   });
 }
 
-async function signedInShell() {
-  renderRoute('/');
-  await screen.findByRole('heading', { level: 1, name: koPages.dashboard.title });
+async function signedInShell(path = '/', title = koPages.dashboard.title) {
+  renderRoute(path);
+  await screen.findByRole('heading', { level: 1, name: title });
   return {
     banner: screen.getByRole('banner'),
     navigation: screen.getByRole('navigation', { name: '주 메뉴', hidden: true }),
@@ -138,5 +140,116 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
     windowWidth(1024);
     expect(within(banner).getByRole('button', { name: '메뉴 열기' })).toHaveAttribute('aria-expanded', 'false');
     expect(navigation).toHaveAttribute('inert');
+  });
+
+  // F1 of P8-FIX-F4 (R2 of the F2 cycle-3 review): the focus at the fold threshold is never dropped to `body`, and
+  // Escape closes the opened navigation layer below it. The browser side (Chromium) is e2e/p8-viewports.spec.ts.
+  describe('the focus at the 1280 px threshold and Escape for the opened layer (P8-FIX-F4)', () => {
+    it.each([
+      { menu: 'opened', path: '/', title: koPages.dashboard.title, current: '대시보드' },
+      { menu: 'folded', path: '/my-tasks', title: koPages.myTasks.title, current: '내 업무' },
+    ])(
+      '1024 → 1280 px with the focus on the menu button ($menu): the focus goes to the link of the current page',
+      async ({ menu, path, title, current }) => {
+        windowWidth(1024);
+        const user = userEvent.setup();
+        const { banner, navigation } = await signedInShell(path, title);
+        const open = within(banner).getByRole('button', { name: '메뉴 열기' });
+        if (menu === 'opened') {
+          await user.click(open);
+        } else {
+          act(() => open.focus());
+        }
+        expect(within(banner).getByRole('button', { name: /메뉴 (열기|닫기)/ })).toHaveFocus();
+
+        windowWidth(1280);
+        expect(within(banner).queryByRole('button', { name: /메뉴 (열기|닫기)/ })).not.toBeInTheDocument();
+        expect(within(navigation).getByRole('link', { name: current })).toHaveFocus();
+      },
+    );
+
+    it('1280 → 1024 px with the focus on a navigation link: the focus goes to the menu button (the link is inert)', async () => {
+      windowWidth(1280);
+      const { banner, navigation } = await signedInShell();
+      const link = within(navigation).getByRole('link', { name: '내 업무' });
+      act(() => link.focus());
+      expect(link).toHaveFocus();
+
+      windowWidth(1024);
+      expect(navigation).toHaveAttribute('inert');
+      expect(within(banner).getByRole('button', { name: '메뉴 열기' })).toHaveFocus();
+    });
+
+    it('the focus elsewhere stays where it is across the threshold (1024 → 1280 → 1024 px)', async () => {
+      windowWidth(1024);
+      const { banner } = await signedInShell();
+      const appName = within(banner).getByRole('link', { name: koCommon.appName });
+      act(() => appName.focus());
+
+      windowWidth(1280);
+      expect(appName).toHaveFocus();
+      windowWidth(1024);
+      expect(appName).toHaveFocus();
+    });
+
+    it.each(['the menu button', 'a navigation link'])(
+      '1024 px, layer open, focus on %s: Escape folds the navigation and puts the focus on the menu button',
+      async (focusOn) => {
+        windowWidth(1024);
+        const user = userEvent.setup();
+        const { banner, navigation } = await signedInShell();
+        await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+        if (focusOn === 'a navigation link') {
+          act(() => within(navigation).getByRole('link', { name: '내 업무' }).focus());
+        }
+
+        await user.keyboard('{Escape}');
+        const open = within(banner).getByRole('button', { name: '메뉴 열기' });
+        expect(open).toHaveAttribute('aria-expanded', 'false');
+        expect(navigation).toHaveAttribute('inert');
+        expect(open).toHaveFocus();
+      },
+    );
+
+    it('Escape with the layer closed (1024 px) or at 1280 px does nothing', async () => {
+      windowWidth(1024);
+      const user = userEvent.setup();
+      const { banner, navigation } = await signedInShell();
+      const open = within(banner).getByRole('button', { name: '메뉴 열기' });
+      act(() => open.focus());
+      await user.keyboard('{Escape}');
+      expect(open).toHaveAttribute('aria-expanded', 'false');
+      expect(open).toHaveFocus();
+      expect(navigation).toHaveAttribute('inert');
+
+      windowWidth(1280);
+      const link = within(navigation).getByRole('link', { name: '내 업무' });
+      act(() => link.focus());
+      await user.keyboard('{Escape}');
+      expect(link).toHaveFocus();
+      expect(navigation).not.toHaveAttribute('inert');
+    });
+
+    it('1024 px, layer open: Escape in the user menu or in the workspace list closes only that popup', async () => {
+      windowWidth(1024);
+      const user = userEvent.setup();
+      const { banner, navigation } = await signedInShell();
+      await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+      const close = within(banner).getByRole('button', { name: '메뉴 닫기' });
+
+      await user.click(within(banner).getByRole('button', { name: koCommon.header.userMenu }));
+      await screen.findByRole('menu');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      expect(close).toHaveAttribute('aria-expanded', 'true');
+      expect(navigation).not.toHaveAttribute('inert');
+
+      await user.click(within(navigation).getByRole('combobox', { name: koWorkspace.switcher.label }));
+      await screen.findByRole('listbox');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+      expect(close).toHaveAttribute('aria-expanded', 'true');
+      expect(navigation).not.toHaveAttribute('inert');
+    });
   });
 });

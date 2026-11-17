@@ -1,6 +1,6 @@
 import { Anchor, AppShell, Burger, Flex } from '@mantine/core';
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
-import { useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
@@ -22,6 +22,19 @@ const MAIN_CONTENT_ID = 'main-content';
  * query, the AppShell navbar breakpoint and the menu button.
  */
 const NAV_FOLD_WIDTH = '80em';
+
+/**
+ * Escape is left to these: inside a dialog, a menu or a list box, or on a control whose popup is open (a combobox or a
+ * menu button with `aria-expanded="true"`), Escape closes that popup and not the navigation layer.
+ */
+const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-expanded="true"]';
+
+/** The navigation's link of the current page (`aria-current`, MainNavigation), else its first link. */
+function navigationLinkToFocus(navbar: HTMLElement | null): HTMLElement | null {
+  return (
+    navbar?.querySelector<HTMLElement>('a[aria-current="page"]') ?? navbar?.querySelector<HTMLElement>('a[href]') ?? null
+  );
+}
 
 /** Signed-in application shell. Nothing inside renders until a session is confirmed (`RequireAuth`). */
 export function AppLayout() {
@@ -57,6 +70,51 @@ function AppShellLayout() {
   // A folded navbar is only moved off-screen; `inert` also removes it from the tab order.
   const navHidden = !isDesktop && !navOpened;
 
+  const navbarRef = useRef<HTMLDivElement>(null);
+  const burgerRef = useRef<HTMLButtonElement | null>(null);
+  /** The menu button had the focus when it left the document (at the fold width): the focus fell to `body` with it. */
+  const burgerLeftFocused = useRef(false);
+  const attachBurger = useCallback((burger: HTMLButtonElement | null) => {
+    burgerRef.current = burger;
+    // React calls this cleanup while the button is still in the document, right before it removes the button.
+    return () => {
+      burgerLeftFocused.current = burger !== null && burger.ownerDocument.activeElement === burger;
+      burgerRef.current = null;
+    };
+  }, []);
+
+  // The focus at the fold threshold, after the DOM changed and before paint. Reaching the fold width with the focus on
+  // the menu button (which is not rendered there), the focus goes into the navigation instead of to `body`; going
+  // below it with the focus in the navigation (folded, so `inert`), the focus goes to the menu button.
+  useLayoutEffect(() => {
+    if (isDesktop) {
+      if (!burgerLeftFocused.current) return;
+      burgerLeftFocused.current = false;
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body) navigationLinkToFocus(navbarRef.current)?.focus();
+    } else if (navbarRef.current?.contains(document.activeElement)) {
+      burgerRef.current?.focus();
+    }
+  }, [isDesktop]);
+
+  // Below the fold width the opened navigation is a layer: Escape closes it and gives the focus to the menu button.
+  // The listener is on the document in the capture phase, so it sees the page as it was when the key was pressed
+  // (before any popup's own Escape handling changed it), and it is there only while the layer is open.
+  const layerOpen = navOpened && !isDesktop;
+  useEffect(() => {
+    if (!layerOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const popup = target?.closest(OWN_ESCAPE);
+      if (popup && popup !== burgerRef.current) return;
+      closeNav();
+      burgerRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [layerOpen, closeNav]);
+
   return (
     <AppShell
       header={{ height: 56 }}
@@ -80,6 +138,7 @@ function AppShellLayout() {
             {/* Only where the navigation folds: the same query as the navbar's (`hiddenFrom` takes breakpoint keys only). */}
             {isDesktop ? null : (
               <Burger
+                ref={attachBurger}
                 opened={navOpened}
                 onClick={toggleNav}
                 size="sm"
@@ -99,7 +158,7 @@ function AppShellLayout() {
           </Flex>
         </Flex>
       </AppShell.Header>
-      <AppShell.Navbar id={NAVBAR_ID} aria-label={tNav('label')} p="xs" inert={navHidden}>
+      <AppShell.Navbar ref={navbarRef} id={NAVBAR_ID} aria-label={tNav('label')} p="xs" inert={navHidden}>
         <MainNavigation onNavigate={closeNav} />
       </AppShell.Navbar>
       <AppShell.Main id={MAIN_CONTENT_ID} tabIndex={-1}>

@@ -737,6 +737,44 @@ test.describe('P8-T12 viewports', () => {
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
       },
     );
+
+    test(
+      'NFR-102 Escape folds the opened navigation onto the menu button; across 1280 px the focus moves between the menu button and the navigation',
+      { tag: ['@NFR-102'] },
+      async ({ page, t, lang, watch }, testInfo) => {
+        // F1 of P8-FIX-F4 (R2 of the F2 cycle-3 review): from 1280 px up the menu button is not rendered, and below it a
+        // folded navigation is inert, so a focus on either would fall to body at the threshold; below 1280 px the
+        // opened navigation is a layer that Escape closes.
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        await register(page.request, newAccount('p8v', testInfo, lang === 'ko' ? '태블릿' : 'Tablet'), { locale: lang, timeZone });
+        await page.goto('/');
+        await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+        const banner = page.getByRole('banner');
+        const nav = page.getByRole('navigation', { name: t('nav:label') });
+        const openButton = banner.getByRole('button', { name: t('nav:open'), exact: true });
+        const closeButton = banner.getByRole('button', { name: t('nav:close'), exact: true });
+        const currentLink = nav.getByRole('link', { name: t('nav:items.dashboard'), exact: true });
+
+        await openButton.click();
+        await expect(closeButton).toHaveAttribute('aria-expanded', 'true');
+        await expect(nav, 'the opened navigation is on screen at 1024 px').toBeInViewport();
+        await nav.getByRole('link', { name: t('nav:items.myTasks'), exact: true }).focus();
+        await page.keyboard.press('Escape');
+        await expect(openButton, 'Escape folds the opened navigation').toHaveAttribute('aria-expanded', 'false');
+        await expect(nav, 'the navigation is folded away').not.toBeInViewport();
+        await expect(openButton, 'after Escape the focus is on the menu button').toBeFocused();
+
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(openButton, 'no menu button at 1280 px').toHaveCount(0);
+        await expect(currentLink).toHaveAttribute('aria-current', 'page');
+        await expect(currentLink, 'at 1280 px the focus is on the link of the current page, not on body').toBeFocused();
+
+        await page.setViewportSize(TABLET);
+        await expect(nav, 'back at 1024 px the navigation is folded away').not.toBeInViewport();
+        await expect(openButton, 'back at 1024 px the focus is on the menu button, not on body').toBeFocused();
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+      },
+    );
   });
 
   test.describe('200% zoom', () => {
