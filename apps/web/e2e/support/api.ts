@@ -208,6 +208,15 @@ export async function register(
   return apiPost<CurrentUser>(request, '/auth/register', body, 201);
 }
 
+/**
+ * Spends a password-reset token (contract `confirmPasswordReset`) and resolves the status whatever it is: 204, or 400
+ * `PASSWORD_RESET_TOKEN_INVALID` when it was spent already. For a test that must not leave a live token behind; the
+ * token never goes into a message.
+ */
+export async function confirmPasswordReset(request: APIRequestContext, token: string, newPassword: string): Promise<number> {
+  return (await write(request, 'POST', '/auth/password-reset/confirm', { token, newPassword })).status();
+}
+
 export async function currentUser(request: APIRequestContext): Promise<CurrentUser> {
   return apiGet<CurrentUser>(request, '/auth/me');
 }

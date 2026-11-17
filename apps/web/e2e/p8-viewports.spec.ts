@@ -29,6 +29,7 @@ import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/tes
 import {
   addProjectMember,
   addWorkspaceMember,
+  confirmPasswordReset,
   createComment,
   createCustomField,
   createMilestone,
@@ -799,19 +800,40 @@ test.describe('P8-T12 viewports', () => {
           const [summary] = await mailTo(resetAccount.email);
           const link = /\S*\/password-reset\/confirm\S*/.exec((await readMail(summary?.ID ?? '')).Text)?.[0] ?? '';
           // The link holds a live token: only its redacted form may reach an assertion message, and the page follows it
-          // from inside (the screen then drops the token from the address).
+          // from inside (the screen then drops the token from the address). The link is an `evaluate` argument, so a kept
+          // failure trace (`retain-on-failure`) holds the live link until the token is spent — it is spent whatever the
+          // outcome (P8-FIX-F4 review R3): by the screen's form on the passing path, otherwise from the Node side.
           expect(redactToken(link), 'the reset link of the mail').toMatch(/\/password-reset\/confirm#token=<token>$/);
-          await page.evaluate((href) => {
-            (globalThis as unknown as { location: { assign: (url: string) => void } }).location.assign(href);
-          }, link);
-          const newPassword = page.getByRole('textbox', { name: t('auth:fields.newPassword'), exact: true });
-          await expect(newPassword).toBeVisible();
-          await measure('SCR-03 reset confirmation', [t('auth:fields.newPassword'), t('auth:fields.newPasswordConfirm')]);
-          // Spend the token (a kept failure trace then holds no live link): set a new fixed test password.
-          await newPassword.fill(`${resetAccount.password}-new`);
-          await page.getByRole('textbox', { name: t('auth:fields.newPasswordConfirm'), exact: true }).fill(`${resetAccount.password}-new`);
-          await page.getByRole('button', { name: t('auth:passwordResetConfirm.submit'), exact: true }).click();
-          await expect(h1(page, t('pages:login.title'))).toBeVisible();
+          const nextPassword = `${resetAccount.password}-new`;
+          let spentByScreen = false;
+          try {
+            await page.evaluate((href) => {
+              (globalThis as unknown as { location: { assign: (url: string) => void } }).location.assign(href);
+            }, link);
+            const newPassword = page.getByRole('textbox', { name: t('auth:fields.newPassword'), exact: true });
+            await expect(newPassword).toBeVisible();
+            await measure('SCR-03 reset confirmation', [t('auth:fields.newPassword'), t('auth:fields.newPasswordConfirm')]);
+            // Spend the token through the screen: a new fixed test password.
+            await newPassword.fill(nextPassword);
+            await page.getByRole('textbox', { name: t('auth:fields.newPasswordConfirm'), exact: true }).fill(nextPassword);
+            await page.getByRole('button', { name: t('auth:passwordResetConfirm.submit'), exact: true }).click();
+            await expect(h1(page, t('pages:login.title'))).toBeVisible();
+            spentByScreen = true;
+          } finally {
+            if (!spentByScreen) {
+              // The step failed after the mail came (the follow, the measurement or the submit — the page may be gone):
+              // spend the token through the reset-confirm API with the same fixed password. The test's own failure stays
+              // the reported one; the outcome (204, or 400 once the screen had spent it) is noted, never the token.
+              let outcome: string;
+              try {
+                const token = new URLSearchParams(new URL(link).hash.slice(1)).get('token') ?? '';
+                outcome = String(await confirmPasswordReset(await newApi(), token, nextPassword));
+              } catch {
+                outcome = 'the reset-confirm request failed';
+              }
+              testInfo.annotations.push({ type: 'SCR-03 reset token spent from the Node side', description: outcome });
+            }
+          }
         });
 
         await test.step('SCR-17 password change in the settings: current, new, confirmation', async () => {
