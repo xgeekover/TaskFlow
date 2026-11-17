@@ -47,7 +47,15 @@ h1[tabindex='-1']:focus-visible {
    Covered: buttons, action icons (the show/hide button of a password field among them), the menu button (burger),
    single-line text and select fields, and password fields with their show/hide button inside the field. Not covered:
    textareas (Mantine sizes them itself — `--input-size: auto` — and they are taller anyway), multi-select and pills
-   boxes, close buttons, pagination controls and menu items — not primary targets. */
+   boxes, close buttons, pagination controls and menu items — not primary targets.
+   Measured against Mantine 9.7.3. The rules rely on its internals: the static class names `.mantine-Button-root`,
+   `.mantine-ActionIcon-root`, `.mantine-Burger-root`, `.mantine-Input-input`, `.mantine-PasswordInput-input` and
+   `.mantine-PasswordInput-wrapper`; the component variables `--button-height` (falling back to `--button-height-sm`),
+   `--ai-size`, `--burger-size`, `--input-size`, `--input-height`, `--input-right-section-width` and
+   `--input-right-section-size` (with the theme's `--mantine-spacing-xs` and `--mantine-scale`); and they win against
+   Mantine's rules of the same specificity by import order alone (src/main.tsx imports this file after Mantine's style
+   sheets). An upgrade that renames any of these drops a rule without an error: after a Mantine upgrade, re-run the
+   touch tests of e2e/p8-viewports.spec.ts (describe 'phone 360×740 touch targets') and check this list. */
 @media (max-width: 47.99375em), (pointer: coarse) {
   :root {
     --tf-touch-target: 44px;
