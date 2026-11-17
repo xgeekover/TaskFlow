@@ -19,7 +19,10 @@ function pageTitle(): HTMLElement | null {
   return title?.textContent?.trim() ? title : null;
 }
 
-/** The user's own input while a title is awaited: a key or a pointer pressed (see `focusTaken`). */
+/**
+ * The user's own input while a title is awaited: a key or a pointer pressed. It counts as the user's move only when the
+ * focus is somewhere else after it than where it was at the press (see `focusTaken` and the effect below).
+ */
 const USER_INPUT = ['keydown', 'pointerdown'] as const;
 
 /**
@@ -28,13 +31,15 @@ const USER_INPUT = ['keydown', 'pointerdown'] as const;
  * - it has moved since the page changed (`start` — where it was then) into the content (`main`, not `main` itself):
  *   the new page focused a control there (`autoFocus`, a ref), or the user did;
  * - it has moved since the page changed to an element outside `main` (the header, the navigation …) and the user
- *   pressed a key or a pointer since then (`userInput`): the user moved on while the page was loading. Without such
- *   input the move was a script's — a library giving the focus back (Mantine's `Menu` returns it to the menu button
- *   10 ms after closing, `returnFocus`) — and the title takes the focus.
+ *   moved it (`userMoved`): a key or a pointer pressed while the page was loading, after which the focus was no longer
+ *   where it had been at the press. A press that moves no focus (a bare Shift or Ctrl — screen reader users press Ctrl
+ *   to stop the speech —, a scroll key) is not a move, and a move without a press is a script's — a library giving the
+ *   focus back (Mantine's `Menu` returns it to the menu button 10 ms after closing, `returnFocus`): in both cases the
+ *   title takes the focus.
  * The followed link that is still on screen and still focused (it survived the change, e.g. the same page with new
  * params) has not moved: the title takes the focus from it.
  */
-function focusTaken(start: Element | null, userInput: boolean): boolean {
+function focusTaken(start: Element | null, userMoved: boolean): boolean {
   const focused = document.activeElement;
   if (!(focused instanceof HTMLElement) || focused === document.body) {
     return false;
@@ -45,7 +50,7 @@ function focusTaken(start: Element | null, userInput: boolean): boolean {
   if (focused === start || focused.tagName === 'MAIN') {
     return false;
   }
-  return focused.closest('main') !== null || userInput;
+  return focused.closest('main') !== null || userMoved;
 }
 
 interface Title {
@@ -68,8 +73,9 @@ interface Title {
  * - focus that sits in a dialog, or that has moved since the page changed into the content (the new page or the user
  *   put it there), is left alone; so is focus the user moved elsewhere (header, navigation) with a key or a pointer
  *   while the title was awaited. A script's move outside the content — a library's focus return, e.g. Mantine's menu
- *   giving the focus back to its button after an item was followed — does not count, nor does the followed link
- *   itself, still focused (see `focusTaken`). A dialog's own focus handling (trap, return to its trigger) is untouched.
+ *   giving the focus back to its button after an item was followed — does not count, nor does a press that moved no
+ *   focus, nor the followed link itself, still focused (see `focusTaken`). A dialog's own focus handling (trap,
+ *   return to its trigger) is untouched.
  * The h1 shows the focus ring when the browser shows it (`:focus-visible` — after a keyboard action; `app/global.css`).
  * Error screens show inside the root route (the route error boundary is its pathless child — `routes.tsx`), so these
  * rules hold for them too.
@@ -105,10 +111,26 @@ export function useRouteFocus(): void {
     const previous = shown.current;
     let observer: MutationObserver | undefined;
     let timer: number | undefined;
-    /** Whether the user pressed a key or a pointer since the path changed (while the title is awaited). */
-    let userInput = false;
+    /**
+     * Where the focus was at the user's last key or pointer press while the title is awaited (`undefined` — none yet;
+     * the listeners run in the capture phase on `document`, before the press's own focus change).
+     */
+    let focusAtPress: Element | null | undefined;
+    /**
+     * Whether the focus has moved after one of those presses — the user moved it. Checked at the next press and when
+     * the title comes, so a move that follows its press later (a menu opened by Enter or a click on its already
+     * focused button, which focuses its first item from a timer) counts too, and a press after which the focus stays
+     * (Shift, Ctrl) does not.
+     */
+    let userMoved = false;
+    const noteMove = () => {
+      if (focusAtPress !== undefined && document.activeElement !== focusAtPress) {
+        userMoved = true;
+      }
+    };
     const noteUserInput = () => {
-      userInput = true;
+      noteMove();
+      focusAtPress = document.activeElement;
     };
     const stop = () => {
       observer?.disconnect();
@@ -128,7 +150,8 @@ export function useRouteFocus(): void {
       settled.current = true;
       shown.current = { element, text };
       const sameTitle = previous !== null && previous.element === element && previous.text === text;
-      if (moveFocus && !sameTitle && !focusTaken(start.current, userInput)) {
+      noteMove();
+      if (moveFocus && !sameTitle && !focusTaken(start.current, userMoved)) {
         if (!element.hasAttribute('tabindex')) {
           element.setAttribute('tabindex', '-1');
         }

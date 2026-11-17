@@ -1,7 +1,7 @@
 import { Menu } from '@mantine/core';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, type RouteObject, useParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,6 +118,24 @@ function ShellStartPage() {
   );
 }
 
+/** What `HeaderFocusPage`'s layout effect left focused (to see that it ran). */
+let focusedByScript: Element | null = null;
+/**
+ * A new page whose title is there at once and which focuses a header control by script in a layout effect — after the
+ * change of page was recorded (`start`), before the route focus's own effect runs (F3 cycle-2 review R2).
+ */
+function HeaderFocusPage() {
+  useLayoutEffect(() => {
+    document.querySelector<HTMLElement>('header button')?.focus();
+    focusedByScript = document.activeElement;
+  }, []);
+  return (
+    <main>
+      <h1>머리글을 포커스하는 화면</h1>
+    </main>
+  );
+}
+
 /**
  * A header with a menu like the app's user menu (`UserMenu` — a Mantine `Menu` whose items are router links). When the
  * menu closes, Mantine gives the focus back to the menu button 10 ms later if it finds the focus on the body or still
@@ -215,6 +233,7 @@ const testRoutes: RouteObject[] = withRootRoute([
     children: [
       { path: 'start', Component: ShellStartPage },
       { path: 'late', Component: LatePage },
+      { path: 'header-focus', Component: HeaderFocusPage },
     ],
   },
   {
@@ -470,6 +489,66 @@ describe('a change of page moves the focus to the new page\'s title (NFR-083)', 
     await waitFor(() => expect(document.activeElement).toBe(title('늦은 화면')));
   });
 
+  /** Follows the header menu's late item with the pointer and waits until Mantine has given the focus back. */
+  async function followLateMenuItem(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '머리글 메뉴' }));
+    await user.click(await screen.findByRole('menuitem', { name: '메뉴의 늦은 화면' }));
+    expect(await screen.findByText('불러오는 중')).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: '머리글 메뉴' });
+    await waitFor(() => expect(document.activeElement, 'Mantine gave the focus back to the menu button').toBe(button));
+    return button;
+  }
+
+  it.each([
+    ['Shift', '{Shift}'],
+    ['Ctrl — screen reader users press it to stop the speech', '{Control}'],
+  ])('a key that moves no focus (%s), pressed after Mantine gave the focus back to the menu button, is not the user\'s move: the late title takes the focus', async (_, key) => {
+    const user = userEvent.setup();
+    renderRoute('/menu/start', testRoutes);
+    await screen.findByRole('heading', { level: 1, name: '메뉴 첫 화면' });
+    const button = await followLateMenuItem(user);
+
+    await user.keyboard(key);
+    expect(document.activeElement, 'the key moved no focus').toBe(button);
+
+    act(() => showLateTitle());
+
+    await waitFor(() => expect(document.activeElement).toBe(title('늦은 화면')));
+  });
+
+  it('the user opens the header menu again by Enter on its button (focused already — the menu focuses its item from a timer) while a late title is awaited: the focus stays in the menu', async () => {
+    const user = userEvent.setup();
+    renderRoute('/menu/start', testRoutes);
+    await screen.findByRole('heading', { level: 1, name: '메뉴 첫 화면' });
+    await followLateMenuItem(user);
+
+    await user.keyboard('{Enter}');
+    const menu = await screen.findByRole('menu');
+    await waitFor(() => expect(menu).toContainElement(document.activeElement as HTMLElement));
+    const item = document.activeElement;
+
+    act(() => showLateTitle());
+
+    const h1 = await screen.findByRole('heading', { level: 1, name: '늦은 화면' });
+    await act(() => Promise.resolve());
+    expect(document.activeElement).toBe(item);
+    expect(h1).not.toHaveAttribute('tabindex');
+  });
+
+  it('a title that is there at once takes the focus from a header control the new page focused by script in a layout effect', async () => {
+    focusedByScript = null;
+    const { router } = renderRoute('/shell/start', testRoutes);
+    await screen.findByRole('heading', { level: 1, name: '셸 첫 화면' });
+
+    await act(() => router.navigate('/shell/header-focus'));
+
+    const h1 = await screen.findByRole('heading', { level: 1, name: '머리글을 포커스하는 화면' });
+    expect(focusedByScript, 'the new page\'s layout effect focused the header control').toBe(
+      screen.getByRole('button', { name: '머리글 단추' }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+
   it('listens for keys and pointers only while a title is awaited — none is left after it came, after StrictMode\'s double run or an unmount', async () => {
     const added = vi.spyOn(document, 'addEventListener');
     const removed = vi.spyOn(document, 'removeEventListener');
@@ -609,6 +688,40 @@ describe(`the wait for a late title is bounded (ROUTE_FOCUS_WAIT_MS = ${ROUTE_FO
     await act(() => router.navigate('/second'));
 
     await waitFor(() => expect(document.activeElement).toBe(title('둘째 화면')));
+  });
+
+  it('the key and pointer listeners are removed when the next path comes while a title is awaited and when the wait runs out', async () => {
+    const added = vi.spyOn(document, 'addEventListener');
+    const removed = vi.spyOn(document, 'removeEventListener');
+    const inputListeners = (calls: unknown[][]) =>
+      calls.filter(([type, , options]) => (type === 'keydown' || type === 'pointerdown') && options === true);
+    const listening = () => {
+      const left = inputListeners(added.mock.calls);
+      for (const [type, listener] of inputListeners(removed.mock.calls)) {
+        const index = left.findIndex(([t, l]) => t === type && l === listener);
+        if (index >= 0) {
+          left.splice(index, 1);
+        }
+      }
+      return left.map(([type]) => type).sort();
+    };
+    const { router } = renderRoute('/first', testRoutes);
+    await screen.findByRole('heading', { level: 1, name: '첫 화면' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    await act(() => router.navigate('/late'));
+    expect(screen.getByText('불러오는 중')).toBeInTheDocument();
+    expect(listening()).toEqual(['keydown', 'pointerdown']);
+
+    await act(() => router.navigate('/shell/late'));
+    expect(screen.getByText('불러오는 중')).toBeInTheDocument();
+    expect(inputListeners(added.mock.calls), 'the second wait listens too').toHaveLength(4);
+    expect(listening(), 'the next path while waiting: only the second wait\'s listeners are left').toEqual(['keydown', 'pointerdown']);
+
+    act(() => {
+      vi.advanceTimersByTime(ROUTE_FOCUS_WAIT_MS);
+    });
+    expect(listening(), 'the wait ran out').toEqual([]);
   });
 });
 
