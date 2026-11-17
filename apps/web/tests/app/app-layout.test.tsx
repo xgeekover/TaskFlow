@@ -311,6 +311,35 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
       expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     });
 
+    // R4 of the P8-FIX-F4 cycle-2 review: `aria-haspopup` "false" and "" mean no popup (WAI-ARIA), so the two `:not(…)`
+    // clauses of OWN_ESCAPE leave such an expanded control without an Escape of its own. No app element or Mantine 9.7.3
+    // component renders these values (React's types do not even allow ""), so the case sets the attribute on the page's
+    // expanded disclosure button.
+    it.each(['false', ''])(
+      '1024 px, layer open, focus on an expanded control with aria-haspopup="%s" (no popup): Escape folds the navigation and puts the focus on the menu button',
+      async (hasPopup) => {
+        windowWidth(1024);
+        const user = userEvent.setup();
+        const { banner, navigation } = await signedInShell('/shell-test', SHELL_TEST_TITLE, shellTestRoutes);
+        await user.click(within(banner).getByRole('button', { name: '메뉴 열기' }));
+        const control = screen.getByRole('button', { name: '세부 사항' });
+        act(() => {
+          control.setAttribute('aria-haspopup', hasPopup);
+          control.focus();
+        });
+        expect(control).toHaveAttribute('aria-expanded', 'true');
+        expect(control).toHaveAttribute('aria-haspopup', hasPopup);
+        expect(control).toHaveFocus();
+
+        await user.keyboard('{Escape}');
+        const open = within(banner).getByRole('button', { name: '메뉴 열기' });
+        expect(open).toHaveAttribute('aria-expanded', 'false');
+        expect(navigation).toHaveAttribute('inert');
+        expect(open).toHaveFocus();
+        expect(control).toHaveAttribute('aria-expanded', 'true');
+      },
+    );
+
     // R5 of the P8-FIX-F4 cycle-1 review: the `role="dialog"` exclusion, with a Mantine Modal opened over the layer.
     it('1024 px, layer open: Escape in a Mantine Modal closes only the dialog, the navigation stays open', async () => {
       windowWidth(1024);

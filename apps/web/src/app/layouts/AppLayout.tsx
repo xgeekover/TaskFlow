@@ -112,6 +112,10 @@ function AppShellLayout() {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       const target = event.target instanceof Element ? event.target : null;
       const popup = target?.closest(OWN_ESCAPE);
+      // The menu-button exception changes nothing with today's markup: the menu button carries `aria-expanded` but no
+      // `aria-haspopup` (Mantine 9.7.3's Burger renders none, nor does this layout), so neither it nor an ancestor
+      // matches OWN_ESCAPE and Escape on it folds the layer anyway. It stays as a defence (P8-FIX-F5, review R3): should
+      // the menu button ever get `aria-haspopup`, Escape on it must still fold the layer it opened.
       if (popup && popup !== burgerRef.current) return;
       closeNav();
       burgerRef.current?.focus();
