@@ -135,8 +135,10 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static final int V10_READ_WARMUP = 10;
     private static final int V10_READ_RUNS = 100;
     private static final int V10_BULK_REPEATS = 5;
-    /** 토큰 상한 보존량(P8-FIX-B3 R5) — 낮춘 상한 후보(리뷰 권고 "20,000 도 3배 넘는 여유")와 동시 요청 수. */
-    private static final long RETENTION_LOWER_LIMIT = 20_000;
+    /**
+     * 토큰 상한 보존량(P8-FIX-B3 R5)의 동시 요청 수. 1단계의 둘째 열(낮춘 상한 후보 20,000)은 P8-T21 ⑦ 로 설정된 상한과 같아져 뺐다(D-102 —
+     * {@link #recordsTheHeapRetainedByATreeValueNearTheTokenLimit}).
+     */
     private static final int RETENTION_CONCURRENCY = 16;
 
     /** 접근 프로젝트 수 축(P7-S-04) — 피해자 V 의 접근 프로젝트 총수. */
@@ -203,7 +205,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         plans = new QueryPlans(database.name);
         oracle = new DashboardOracle(jdbcTemplate);
         dueSoonDays = taskSettings.dueSoonDays();
-        report = new PerformanceReport(getClass().getSimpleName(), "대표 규모 성능 — NFR-121·122·123 (P7-T03 1·2단계 · P8-T09 1단계)");
+        report = new PerformanceReport(getClass().getSimpleName(), "대표 규모 성능 — NFR-121·122·123 (P7-T03 1·2단계 · P8-T09 1·2단계)");
         explain = new PerformanceReport(getClass().getSimpleName() + "-plans",
                 "대표 규모 — 측정한 요청이 보낸 SQL 의 실행 계획 (P7-T03 1·2단계)");
         report.environment(PerformanceEnvironment.describe(jdbcTemplate));
@@ -641,6 +643,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 LIST_DEFAULT_SORT_HINT);
         String lastPage100 = statement(plans.capture(() -> m.get(TaskApi.tasksPath(p101.toString()) + "?size=100&page="
                 + lastPage(p101, 100)).expect(200)), "ORDER BY t.created_at DESC, t.id DESC LIMIT");
+        assertThat(lastPage100).as("Q12 — size 100 마지막 페이지도 같은 고정 (P8-T08 ① — 1단계 리뷰 R1)")
+                .contains(LIST_DEFAULT_SORT_HINT);
         compare("리스트 마지막 페이지 기본 정렬 — listTasks P101 size=100 page=" + lastPage(p101, 100) + " (Q12 고정 — OFFSET "
                 + PerformanceReport.number(lastPage(p101, 100) * 100L) + ")", lastPage100, "FROM tasks t", LIST_DEFAULT_SORT_HINT);
 
@@ -1050,6 +1054,10 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
      * 아님 — 3단계는 Queen 승인 뒤) 같은 요청을 세 단계로 잰다: <b>A 없음 → B 있음 → A′ 없음(다시)</b>. 단계마다 같은 대상·같은 순서이고 쓰기는
      * 단계 안에서 되돌린다(재지 않음) — 그래서 단계마다 읽는 데이터가 같고(응답이 A 와 같은지 단언), 추정값 B − (A + A′)/2 가 단계 사이의 일정한
      * 흐름(load·캐시)을 지운다. A 와 A′ 의 차이가 곧 잡음의 크기다.
+     * <p>쓰기 되돌리기는 단계 안(재고 난 바로 뒤)과 {@code finally}(best effort — {@link #revertBestEffort}, 1단계 리뷰 R2) 두 곳에서 한다:
+     * 단언이 단계 중간에 던져도 그 단계의 쓰기(마감일·상태·만든 P103 Task·보관한 부모)를 되돌린 뒤 V10 후보를 지운다. finally 의 되돌리기마저
+     * 실패하면(앱이 응답하지 않는 등 — 보고서 메모에 남긴다) 측정 DB {@code taskflow_representative} 는 그 단계의 쓰기가 남은 채다 — 같은
+     * 실행의 Order 13 은 새로 읽은 version 과 손대지 않은 TEXT 필드를 써 영향이 없고, 다음 실행이 DB 를 지우고 다시 만든다.
      * <ul>
      *   <li>쓰기(HTTP — 측정 사용자 M, 활성 2,500 P101): Task 생성(대표 400 P103 — 만든 것은 재지 않고 바로 보관해 읽기 범위에 넣지 않는다)·수정
      *       ({@code dueDate} +1일 — 인덱스 열)·상태 변경(진행 전 ↔ 진행 중 — {@code status_category})·보관 연쇄(하위 Task 가 있는 부모 — 매번
@@ -1091,6 +1099,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 + " 같은 대상·같은 순서, 쓰기 워밍업 " + WARMUP + " + 순차 " + RUNS + " · 읽기 워밍업 " + V10_READ_WARMUP + " + 순차 "
                 + V10_READ_RUNS + ")");
         SoftAssertions soft = new SoftAssertions();
+        List<Runnable> reverts = new ArrayList<>();
+        List<String> revertFailures = new ArrayList<>();
         try {
             for (String phase : phases) {
                 if (phase.startsWith("A ")) {
@@ -1135,7 +1145,10 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                     }
                     readPlans.computeIfAbsent(read.operation(), key -> new LinkedHashMap<>()).put(phase, access);
                 }
-                for (WriteOp write : v10Writes(targets, phase)) {
+                List<WriteOp> writes = v10Writes(targets, phase);
+                reverts.clear();
+                writes.forEach(write -> reverts.add(write.revert()));
+                for (WriteOp write : writes) {
                     Sample sample = measure(write.operation(), WARMUP, RUNS, write.status(), write.call());
                     String check = write.check().apply(sample.last());
                     write.revert().run();
@@ -1163,10 +1176,15 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 }
             }
         } finally {
-            if (v10.exists()) {
-                v10.drop();
+            try {
+                revertBestEffort(reverts, revertFailures);
+            } finally {
+                if (v10.exists()) {
+                    v10.drop();
+                }
             }
         }
+        assertThat(revertFailures).as("끝 — finally 의 쓰기 되돌리기 (성공 경로에서는 바꿀 것이 없다) 실패 없음").isEmpty();
         assertThat(v10.exists()).as("끝 — 측정 DB 의 tasks 인덱스는 V1~V9 그대로").isFalse();
         assertThat(v10.secondaryIndexes()).as("끝 — 보조 인덱스 목록이 처음과 같다").isEqualTo(secondary);
         v10Summary(samples, verbs, bulks, readPlans, v10Picks, phases, created, dropped, pages, v10.pageSize());
@@ -1232,6 +1250,22 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private record WriteOp(String operation, int status, java.util.function.IntFunction<HttpBrowser.Response> call,
             java.util.function.Supplier<Runnable> single, Runnable revert,
             java.util.function.Function<HttpBrowser.Response, String> check) {
+    }
+
+    /**
+     * 마지막으로 시작한 단계의 쓰기 되돌리기를 모두 한 번 더(1단계 리뷰 R2) — 되돌리기는 조건부라(단계 시작에 읽은 원래 값과 다를 때만
+     * PATCH, 아직 활성인 "V10 측정" Task 만 보관, 보관된 부모만 복원) 성공 경로에서는 읽기만 하고, 단계 중간에 실패한 실행에서는 그 단계의
+     * 쓰기를 되돌린다. 하나가 실패해도 나머지를 하고 원래 실패를 가리지 않는다(실패는 모아 보고서 메모로 — 성공 경로에서는 단언).
+     */
+    private void revertBestEffort(List<Runnable> reverts, List<String> failures) {
+        for (Runnable revert : reverts) {
+            try {
+                revert.run();
+            } catch (RuntimeException | AssertionError e) {
+                failures.add(e.getClass().getSimpleName() + ": " + QueryPlans.abbreviate(String.valueOf(e.getMessage()), 200));
+            }
+        }
+        failures.forEach(failure -> report.note("V10 기록 — finally 의 쓰기 되돌리기 실패 (측정 DB 가 바뀐 채 남을 수 있다): " + failure));
     }
 
     private List<WriteOp> v10Writes(V10Targets targets, String phase) {
@@ -1411,8 +1445,11 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
     /**
      * 로그인한 사용자 하나가 사용자 정의 필드 값({@code customFieldValues[].value} — 앱이 {@code JsonNode} 트리로 받는다)에 토큰 상한 근처의
-     * 트리를 넣으면 요청 하나가 힙에 얼마나 붙잡는가(P8-FIX-B3 R5 — "몇 MB 로 추정", 미검증). 모양마다 토큰 상한 그대로(봉투 포함
-     * {@code MAX_TOKENS})와 낮춘 상한 후보 20,000 에서 잰다({@link TokenLimitRetention} — 앱의 {@link JsonMapper}·실제 HTTP). HTTP 는
+     * 트리를 넣으면 요청 하나가 힙에 얼마나 붙잡는가(P8-FIX-B3 R5 — "몇 MB 로 추정", 미검증). 모양마다 <b>설정된</b> 토큰 상한 하나(봉투 포함
+     * {@code JsonInputConfiguration.MAX_TOKENS} — 리플렉션으로 읽는다, P8-T21 ⑦ 뒤 20,000)에서 잰다({@link TokenLimitRetention} — 앱의
+     * {@link JsonMapper}·실제 HTTP). 1단계(상한 100,000 시절)는 "상한 그대로 · 낮춘 후보 20,000" 두 열이었는데 ⑦ 뒤 두 열이 같은 20,000 을
+     * 재게 돼(D-102) 둘째 열을 뺐다: 100,000 토큰 문서는 앱의 매퍼가 더는 읽지 않아(HTTP 도 {@code MALFORMED_REQUEST}) 그 열을 남기려면 이
+     * 실험만의 매퍼(Jackson 내부 필드를 바꾸는 리플렉션)가 필요하고, 그 수치는 1단계 기록(할당·보존은 결정적 — 실행 A = B)에 있다. HTTP 는
      * TEXT 필드에 트리를 보내 400 {@code VALIDATION_FAILED} 로 거부되는 경로다(트리는 거부 전에 다 만들어진다 — 데이터는 바뀌지 않는다).
      * 상한 + 1 토큰은 400 {@code MALFORMED_REQUEST} 여야 한다(상한이 이 컨텍스트에서 켜져 있다는 대조 — 단언). 끝으로 가장 큰 모양
      * {@value #RETENTION_CONCURRENCY} 개를 동시에 보내 OOM 이 없는지와 GC 를 본다(판정 아님).
@@ -1428,7 +1465,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         String path = TaskApi.taskPath(task.toString());
         Class<?> requestType = TokenLimitRetention.updateRequestType();
         report.table("기록 — 토큰 상한 근처의 트리 값 보존량 (P8-FIX-B3 R5, 측정만 — 문서 상한 2 MiB·문자열 65,536·깊이 32·토큰 "
-                        + PerformanceReport.number(maxTokens) + "; JVM 최대 힙 " + PerformanceReport.number(TokenLimitRetention.maxHeap()
+                        + PerformanceReport.number(maxTokens) + " = 설정된 상한 MAX_TOKENS (P8-T21 ⑦ — 1단계의 100,000 열은 §12 1단계 기록,"
+                        + " D-102); JVM 최대 힙 " + PerformanceReport.number(TokenLimitRetention.maxHeap()
                         / 1048576) + " MiB)", "모양", "문서 토큰", "본문 B", "읽기 할당 MB (앱 매퍼 → 요청 DTO — 그 스레드)",
                 "요청 DTO 보존 MB (GC 뒤 ÷ " + TokenLimitRetention.HELD + ")", "읽기 ms (최소)", "HTTP 상태 · code", "HTTP ms (중앙값)",
                 "HTTP 한 번의 JVM 전체 할당 MB (최소 — 클라이언트 포함)");
@@ -1441,22 +1479,20 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         String worstShape = "";
         byte[] worstBody = null;
         for (TokenLimitRetention.Shape shape : TokenLimitRetention.shapes()) {
-            for (long documentTokens : new long[] {maxTokens, RETENTION_LOWER_LIMIT}) {
-                String value = shape.json().apply((int) (documentTokens - TokenLimitRetention.ENVELOPE_TOKENS));
-                String body = TokenLimitRetention.updateBody(version, field.toString(), value);
-                long tokens = TokenLimitRetention.tokens(jsonMapper, body);
-                assertThat(tokens).as(shape.name() + " — 문서 토큰 ≤ 상한").isLessThanOrEqualTo(maxTokens);
-                TokenLimitRetention.Measured measured = TokenLimitRetention.measure(jsonMapper, body, requestType);
-                HttpOutcome http = httpAllocation(path, body, 400);
-                assertThat(http.code()).as(shape.name() + " — 상한 안의 문서는 읽힌다(형식 오류가 아니다)").isNotEqualTo("MALFORMED_REQUEST");
-                report.row(shape.name(), PerformanceReport.number(tokens), PerformanceReport.number(measured.documentBytes()),
-                        mb(measured.allocated()), mb(measured.retained()), String.format(Locale.ROOT, "%.1f", measured.parseMillis()),
-                        http.status() + " " + http.code(), String.format(Locale.ROOT, "%.1f", http.medianMillis()), mb(http.allocated()));
-                if (documentTokens == maxTokens && measured.retained() > worstRetained) {
-                    worstRetained = measured.retained();
-                    worstShape = shape.name();
-                    worstBody = body.getBytes(StandardCharsets.UTF_8);
-                }
+            String value = shape.json().apply((int) (maxTokens - TokenLimitRetention.ENVELOPE_TOKENS));
+            String body = TokenLimitRetention.updateBody(version, field.toString(), value);
+            long tokens = TokenLimitRetention.tokens(jsonMapper, body);
+            assertThat(tokens).as(shape.name() + " — 문서 토큰 ≤ 상한").isLessThanOrEqualTo(maxTokens);
+            TokenLimitRetention.Measured measured = TokenLimitRetention.measure(jsonMapper, body, requestType);
+            HttpOutcome http = httpAllocation(path, body, 400);
+            assertThat(http.code()).as(shape.name() + " — 상한 안의 문서는 읽힌다(형식 오류가 아니다)").isNotEqualTo("MALFORMED_REQUEST");
+            report.row(shape.name(), PerformanceReport.number(tokens), PerformanceReport.number(measured.documentBytes()),
+                    mb(measured.allocated()), mb(measured.retained()), String.format(Locale.ROOT, "%.1f", measured.parseMillis()),
+                    http.status() + " " + http.code(), String.format(Locale.ROOT, "%.1f", http.medianMillis()), mb(http.allocated()));
+            if (measured.retained() > worstRetained) {
+                worstRetained = measured.retained();
+                worstShape = shape.name();
+                worstBody = body.getBytes(StandardCharsets.UTF_8);
             }
         }
         String over = TokenLimitRetention.updateBody(version, field.toString(), TokenLimitRetention.shapes().getFirst().json()

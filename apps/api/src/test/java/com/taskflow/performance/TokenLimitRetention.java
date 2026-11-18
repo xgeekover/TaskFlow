@@ -10,7 +10,8 @@ import java.util.function.IntFunction;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * JSON 요청 본문의 토큰 상한(P8-FIX-B3 — {@code JsonInputConfiguration.MAX_TOKENS} = 100,000) 근처에서 <b>트리로 받는 값</b>(사용자 정의 필드
+ * JSON 요청 본문의 토큰 상한(P8-FIX-B3 — {@code JsonInputConfiguration.MAX_TOKENS}: 처음 100,000, P8-T21 ⑦ 뒤 20,000 — 테스트는 값을
+ * 리플렉션으로 읽어 설정된 상한에서 잰다) 근처에서 <b>트리로 받는 값</b>(사용자 정의 필드
  * 값 {@code customFieldValues[].value} — {@code JsonNode})이 힙에 얼마나 남는가(FIX-B3 리뷰 R5 → P8-T09, 측정만 — 상한을 바꾸는 것은
  * P8-T21·Queen 결정).
  *
