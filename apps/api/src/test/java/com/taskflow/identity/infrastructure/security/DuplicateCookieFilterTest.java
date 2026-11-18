@@ -2,6 +2,9 @@ package com.taskflow.identity.infrastructure.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +14,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -105,45 +109,126 @@ class DuplicateCookieFilterTest {
         assertThat(secure.expiryHeaders(SESSION, oversizedFirst)).containsExactly(SESSION + "=; Max-Age=0; Path=/api; Secure");
     }
 
+    /**
+     * P8-FIX-B10 (리뷰 R2, 선택 (b)) — 운영 이름 {@code __Host-TASKFLOW_SESSION}·{@code __Host-XSRF-TOKEN} 의 중복도 감지·값 버림·세션
+     * 끝냄이 그대로이고, 비정본 변종의 지우는 줄도 그대로 보낸다(접두사 규칙을 지키지 않는 클라이언트에서는 그 줄이 변종을 지운다). 그 줄은 모두
+     * {@code Path} 가 {@code /} 가 아니거나 {@code Domain} 이 있다 — 접두사 규칙을 지키는 브라우저가 버리는 줄이고, 로그는 그렇게 말한다
+     * ("expired" 가 아니라 보낸 줄 수 + 접두사 안내). 개발 이름이면 안내가 없다.
+     */
+    @Test
+    void hostPrefixedNamesKeepTheDefenceAndTheExpiryHeadersAndTheLogSaysWhatWasSent() throws Exception {
+        String session = "__Host-TASKFLOW_SESSION";
+        String csrf = "__Host-XSRF-TOKEN";
+        Cookie[] cookies = duplicates(session, csrf);
+        Logged<Filtered> run = logged(() -> filter(session, csrf, true, "/api/v1/auth/me", "app.taskflow.test", cookies));
+        Filtered filtered = run.result();
+
+        assertThat(Arrays.stream(filtered.forwarded().getCookies()).map(Cookie::getName)).as("두 이름의 값은 모두 버린다")
+                .containsExactly("other");
+        assertThat(sessionIds(session, cookies)).as("제시된 세션은 끝난다").hasSize(2).allMatch(id -> sessions.findById(id) == null);
+        for (String name : List.of(session, csrf)) {
+            List<String> expiries = filtered.setCookies().stream().filter(header -> header.startsWith(name + "=; Max-Age=0; "))
+                    .toList();
+            assertThat(expiries).as("%s 지우는 줄", name).hasSize(DuplicateCookieFilter.MAX_EXPIRED_VARIANTS)
+                    .allMatch(header -> header.endsWith("; Secure"))
+                    .as("%s — 모두 Path 가 / 가 아니거나 Domain 이 있다(접두사 규칙상 버려지는 줄)", name)
+                    .allMatch(header -> !path(header).equals("/") || header.contains("; Domain="));
+        }
+        assertThat(filtered.setCookies()).hasSize(2 * DuplicateCookieFilter.MAX_EXPIRED_VARIANTS);
+        assertThat(run.lines()).as("INFO 한 줄").singleElement().satisfies(line -> assertThat(line)
+                .contains("2 presented session id(s) deleted if present")
+                .contains((2 * DuplicateCookieFilter.MAX_EXPIRED_VARIANTS) + " expiry header(s) sent for non-canonical variants"
+                        + " (browsers that enforce the __Host- prefix ignore those for __Host- names)")
+                .contains(session + " x2", csrf + " x2").doesNotContain("expired", "planted", "victim"));
+
+        Cookie[] plain = duplicates(SESSION, CSRF);
+        Logged<Filtered> development = logged(() -> filter(SESSION, CSRF, false, "/api/v1/auth/me", "app.taskflow.test", plain));
+        assertThat(development.result().setCookies()).hasSize(2 * DuplicateCookieFilter.MAX_EXPIRED_VARIANTS);
+        assertThat(development.lines()).singleElement().satisfies(line -> assertThat(line)
+                .contains((2 * DuplicateCookieFilter.MAX_EXPIRED_VARIANTS) + " expiry header(s) sent for non-canonical variants: ")
+                .doesNotContain("__Host-"));
+
+        assertThat(List.of("__Host-XSRF-TOKEN", "__host-XSRF-TOKEN", "__HOST-x")).allMatch(DuplicateCookieFilter::isHostPrefixed);
+        assertThat(List.of("XSRF-TOKEN", "__Secure-x", "_Host-x", "__Host")).noneMatch(DuplicateCookieFilter::isHostPrefixed);
+    }
+
     // ── 도우미 ─────────────────────────────────────────────────────────────────────────
 
     /** 필터가 넘긴 요청과 응답에 쓴 {@code Set-Cookie} 원문(쓴 순서). */
     private record Filtered(HttpServletRequest forwarded, List<String> setCookies) {
     }
 
+    /** 실행 결과와 그동안 이 필터가 남긴 로그 줄(형식을 채운 메시지). */
+    private record Logged<T>(T result, List<String> lines) {
+    }
+
+    private interface Action<T> {
+        T run() throws Exception;
+    }
+
+    private static <T> Logged<T> logged(Action<T> action) throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(DuplicateCookieFilter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            T result = action.run();
+            return new Logged<>(result, appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList());
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
     private DuplicateCookieFilter filter(boolean secure) {
+        return filter(SESSION, CSRF, secure);
+    }
+
+    private DuplicateCookieFilter filter(String sessionName, String csrfName, boolean secure) {
         DefaultCookieSerializer serializer = new DefaultCookieSerializer();
-        serializer.setCookieName(SESSION);
-        return new DuplicateCookieFilter(SESSION, CSRF, serializer, sessions, secure);
+        serializer.setCookieName(sessionName);
+        return new DuplicateCookieFilter(sessionName, csrfName, serializer, sessions, secure);
     }
 
     private Filtered filter(boolean secure, String uri, String host, Cookie... cookies) throws Exception {
+        return filter(SESSION, CSRF, secure, uri, host, cookies);
+    }
+
+    private Filtered filter(String sessionName, String csrfName, boolean secure, String uri, String host, Cookie... cookies)
+            throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
         request.setServerName(host);
         request.setCookies(cookies);
         RecordingResponse response = new RecordingResponse();
         MockFilterChain chain = new MockFilterChain();
-        filter(secure).doFilter(request, response, chain);
+        filter(sessionName, csrfName, secure).doFilter(request, response, chain);
         return new Filtered((HttpServletRequest) chain.getRequest(), List.copyOf(response.setCookies));
     }
 
-    /** 저장소에 있는 세션 둘(값 = base64 세션 ID)의 쿠키, 같은 이름의 CSRF 쿠키 둘, 다른 쿠키 하나. */
     private Cookie[] duplicates() {
+        return duplicates(SESSION, CSRF);
+    }
+
+    /** 저장소에 있는 세션 둘(값 = base64 세션 ID)의 쿠키, 같은 이름의 CSRF 쿠키 둘, 다른 쿠키 하나. */
+    private Cookie[] duplicates(String sessionName, String csrfName) {
         List<Cookie> cookies = new ArrayList<>();
         for (int i = 0; i < 2; i++) {
             MapSession session = sessions.createSession();
             sessions.save(session);
-            cookies.add(new Cookie(SESSION,
+            cookies.add(new Cookie(sessionName,
                     Base64.getEncoder().encodeToString(session.getId().getBytes(StandardCharsets.US_ASCII))));
         }
-        cookies.add(new Cookie(CSRF, "planted"));
-        cookies.add(new Cookie(CSRF, "victim"));
+        cookies.add(new Cookie(csrfName, "planted"));
+        cookies.add(new Cookie(csrfName, "victim"));
         cookies.add(new Cookie("other", "kept"));
         return cookies.toArray(Cookie[]::new);
     }
 
     private static List<String> sessionIds(Cookie[] cookies) {
-        return Arrays.stream(cookies).filter(cookie -> cookie.getName().equals(SESSION))
+        return sessionIds(SESSION, cookies);
+    }
+
+    private static List<String> sessionIds(String sessionName, Cookie[] cookies) {
+        return Arrays.stream(cookies).filter(cookie -> cookie.getName().equals(sessionName))
                 .map(cookie -> new String(Base64.getDecoder().decode(cookie.getValue()), StandardCharsets.US_ASCII)).toList();
     }
 

@@ -15,6 +15,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +49,14 @@ class ProductionHostPrefixCookieHttpSecurityTest extends IntegrationTest {
     private static final String SESSION = ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME;
     private static final String CSRF = ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME;
     private static final String ME = "/api/v1/auth/me";
+    /**
+     * {@code __Host-XSRF-TOKEN} 지우는 줄의 속성(실행으로 확인 — Spring Security 7.1.2 가 서블릿 {@code Cookie}(maxAge 0)로 넘기고 Tomcat 의
+     * {@code Rfc6265CookieProcessor} 가 쓴다: {@code Max-Age} 없이 1970-01-01T00:00:10Z 의 {@code Expires} 만).
+     */
+    private static final String[] CSRF_DELETION = {"expires=1970-01-01T00:00:10Z", "path=/", "secure", "samesite=lax"};
+    /** {@code __Host-TASKFLOW_SESSION} 지우는 줄의 속성(실행으로 확인 — Spring Session 4.1.1 {@code DefaultCookieSerializer} 가 직접 쓴다). */
+    private static final String[] SESSION_DELETION = {"max-age=0", "expires=1970-01-01T00:00:00Z", "path=/", "secure", "httponly",
+            "samesite=lax"};
 
     /** prod 필수 변수의 자리 값({@link ForwardedClientIpHttpSecurityTest} 와 같은 값) + 아무도 믿지 않는 신뢰 대역(TEST-NET-1). */
     @DynamicPropertySource
@@ -109,6 +119,39 @@ class ProductionHostPrefixCookieHttpSecurityTest extends IntegrationTest {
         assertThat(displayName(account.id())).as("거부된 쓰기는 부작용 없음").isEqualTo("p8t26 written");
     }
 
+    /**
+     * P8-FIX-B10 (리뷰 R1) — <b>지우는 줄</b>도 {@code __Host-} 규칙의 속성을 갖는다: 그렇지 않으면 브라우저가 그 줄을 버려 쿠키가 남는다.
+     * 가입·로그인의 CSRF 회전({@code __Host-XSRF-TOKEN} 지움)과 {@code POST /auth/logout} 의 두 이름 지움 — 속성 정확히
+     * {@link #CSRF_DELETION}·{@link #SESSION_DELETION}, Domain 없음. 지우는 줄의 값은 비어 있다.
+     */
+    @Test
+    void deletionHeadersOfTheHostPrefixedCookiesCarryTheHostRulesOnRotationAndLogout() {
+        Account account = register("p8fixb10 deletion");
+        assertThat(deletionAttributes(account.registered(), CSRF)).as("%s 지움 — 가입의 회전", CSRF)
+                .containsExactlyInAnyOrder(CSRF_DELETION);
+
+        Jar browser = new Jar();
+        browser.send("GET", "/api/v1/auth/csrf", null);
+        Raw login = browser.send("POST", "/api/v1/auth/login",
+                "{\"email\":\"" + account.email() + "\",\"password\":\"" + account.password() + "\"}");
+        assertThat(login.status()).as("로그인 — %s", login.code()).isEqualTo(200);
+        assertThat(deletionAttributes(login, CSRF)).as("%s 지움 — 로그인의 회전", CSRF)
+                .containsExactlyInAnyOrder(CSRF_DELETION);
+        assertThat(deletionNames(login)).as("로그인은 세션을 지우지 않는다").doesNotContain(SESSION);
+        String session = browser.cookies.get(SESSION);
+
+        browser.send("GET", "/api/v1/auth/csrf", null);
+        Raw logout = browser.send("POST", "/api/v1/auth/logout", null);
+        assertThat(logout.status()).as("로그아웃 — %s", logout.code()).isEqualTo(204);
+        assertThat(deletionAttributes(logout, SESSION)).as("%s 지움 — 로그아웃", SESSION)
+                .containsExactlyInAnyOrder(SESSION_DELETION);
+        assertThat(deletionAttributes(logout, CSRF)).as("%s 지움 — 로그아웃", CSRF)
+                .containsExactlyInAnyOrder(CSRF_DELETION);
+        assertThat(deletionNames(logout)).as("개발 이름은 지우지도 않는다").doesNotContain("XSRF-TOKEN", "TASKFLOW_SESSION");
+        assertThat(browser.cookies).as("지우는 줄을 받은 쿠키 저장소").doesNotContainKeys(SESSION, CSRF);
+        assertThat(raw("GET", ME, SESSION + "=" + session, null, null).status()).as("로그아웃한 세션").isEqualTo(401);
+    }
+
     /** P8-T06 의 중복 처리가 운영 이름에 걸린다: 같은 {@code __Host-} 세션 쿠키 둘 → 401·두 세션 끝남, 같은 {@code __Host-} CSRF 쿠키 둘 → 403·세션 유지. */
     @Test
     void duplicateHostPrefixedSessionOrCsrfCookiesAreTreatedAsDuplicates() {
@@ -169,6 +212,30 @@ class ProductionHostPrefixCookieHttpSecurityTest extends IntegrationTest {
         assertThat(lines.size()).as("Set-Cookie %s 줄 수", name).isEqualTo(1);
         return Arrays.stream(lines.getFirst().split(";")).skip(1).map(String::strip).map(part -> part.toLowerCase(Locale.ROOT))
                 .toList();
+    }
+
+    /**
+     * 그 이름의 <b>지우는</b> {@code Set-Cookie} 줄(값이 빈 줄) 하나의 속성(소문자) — 줄이 정확히 하나여야 한다. {@code Expires} 는 날짜를
+     * 읽어 {@code expires=<ISO 순간>} 으로 쓴다(Tomcat·Spring Session 의 날짜 표기가 달라도 같은 순간이면 같게).
+     */
+    private static List<String> deletionAttributes(Raw raw, String name) {
+        List<String> lines = raw.setCookies().stream().filter(line -> line.split(";", 2)[0].equals(name + "=")).toList();
+        assertThat(lines.size()).as("지우는 Set-Cookie %s 줄 수", name).isEqualTo(1);
+        return Arrays.stream(lines.getFirst().split(";")).skip(1).map(String::strip)
+                .map(part -> part.regionMatches(true, 0, "expires=", 0, "expires=".length()) ? expires(part)
+                        : part.toLowerCase(Locale.ROOT))
+                .toList();
+    }
+
+    private static String expires(String attribute) {
+        ZonedDateTime date = ZonedDateTime.parse(attribute.substring("expires=".length()), DateTimeFormatter.RFC_1123_DATE_TIME);
+        return "expires=" + date.toInstant();
+    }
+
+    /** 지우는 줄(값이 빈 줄)의 이름들. */
+    private static List<String> deletionNames(Raw raw) {
+        return raw.setCookies().stream().map(line -> line.split(";", 2)[0]).filter(pair -> pair.endsWith("="))
+                .map(pair -> pair.substring(0, pair.length() - 1)).toList();
     }
 
     private static List<String> cookieNames(Raw raw) {

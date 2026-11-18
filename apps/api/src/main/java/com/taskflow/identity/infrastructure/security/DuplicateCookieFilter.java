@@ -51,8 +51,14 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  *       낼 수 있었다(리뷰 R1). <b>정본은 지우지 않는다</b> — 정본만 지워지고 공격자 것이 남으면 공격자 쿠키 하나만 남아 더는 감지할 수 없다.
  *       못 지운 변종(깊은 경로·긴 경로·예산 밖)이 남으면 다음 요청도 같은 규칙으로 버려진다(실패는 닫힌 쪽).
  *       {@code Domain=<요청 호스트>}·IP 호스트의 도메인 변종은 지우지 않는다 — 같은 호스트만 심을 수 있는 좌표이고, 같은 호스트는 정본
- *       자체를 덮어쓸 수 있어(감지 불가) 운영 배치 규칙으로 막는다(ADR-005 §6).</li>
- *   <li>INFO 한 줄 — 이름과 개수만. 쿠키 값·세션 ID·토큰·경로는 남기지 않는다.</li>
+ *       자체를 덮어쓸 수 있어(감지 불가) 운영 배치 규칙으로 막는다(ADR-005 §6).
+ *       <br><b>{@code __Host-} 이름(운영 프로필 — P8-T26)</b>: 지우는 줄은 모두 {@code Path} 가 {@code /} 가 아니거나 {@code Domain} 이 있어,
+ *       {@code __Host-} 접두사 규칙을 지키는 브라우저는 그 줄을 <b>모두 버린다</b>(아무것도 지우지 않는다 — RFC 6265bis 의 접두사 규칙, 스펙
+ *       읽기). 그런 브라우저는 그런 변종을 애초에 저장하지 않으므로 같은 {@code __Host-} 이름 둘을 보내지도 않는다 — 운영에서 둘이 오는 것은
+ *       접두사 규칙을 지키지 않는 클라이언트(그 줄이 실제로 변종을 지운다)나 손으로 만든 요청(줄이 상관없다)이다. 그래서 줄은 그대로 보낸다
+ *       (P8-FIX-B10 선택 (b), 리뷰 R2 — 바이트 상한은 같다). 로그는 "보낸 지우는 줄" 수를 남기고, {@code __Host-} 이름이 있으면 접두사
+ *       규칙을 지키는 브라우저가 그 줄을 버린다고 덧붙인다 — 변종이 지워졌다고 하지 않는다.</li>
+ *   <li>INFO 한 줄 — 이름과 개수만(끝낸 세션 수·보낸 지우는 줄 수). 쿠키 값·세션 ID·토큰·경로는 남기지 않는다.</li>
  * </ol>
  * 이름은 대소문자를 구분해 센다(두 소비자도 {@code String#equals} 로 찾는다). 원본 {@code Cookie} 머리는 그대로 두지만 두 이름을 읽는
  * 곳은 모두 {@link HttpServletRequest#getCookies()} 를 쓴다.
@@ -82,6 +88,7 @@ final class DuplicateCookieFilter implements Filter {
     /** 지우는 줄의 값 밖 바이트 — {@code Set-Cookie: } 와 CRLF(앞단 버퍼가 세는 것). */
     private static final int SET_COOKIE_LINE_OVERHEAD = HttpHeaders.SET_COOKIE.length() + ": ".length() + "\r\n".length();
     private static final String HANDLED = DuplicateCookieFilter.class.getName() + ".HANDLED";
+    private static final String HOST_PREFIX = "__Host-";
     private static final Logger log = LoggerFactory.getLogger(DuplicateCookieFilter.class);
 
     private final String sessionCookieName;
@@ -163,8 +170,15 @@ final class DuplicateCookieFilter implements Filter {
         }
         StringJoiner names = new StringJoiner(", ");
         duplicated.forEach((name, count) -> names.add(name + " x" + count));
+        String hostPrefixNote = duplicated.keySet().stream().anyMatch(DuplicateCookieFilter::isHostPrefixed)
+                ? " (browsers that enforce the __Host- prefix ignore those for __Host- names)" : "";
         log.info("Duplicate cookie names in one request; values ignored, {} presented session id(s) deleted if present, "
-                + "{} non-canonical variant(s) expired: {}", ended, expired, names);
+                + "{} expiry header(s) sent for non-canonical variants{}: {}", ended, expired, hostPrefixNote, names);
+    }
+
+    /** {@code __Host-} 접두사(브라우저처럼 대소문자 무시 — RFC 6265bis). */
+    static boolean isHostPrefixed(String name) {
+        return name.regionMatches(true, 0, HOST_PREFIX, 0, HOST_PREFIX.length());
     }
 
     /**
