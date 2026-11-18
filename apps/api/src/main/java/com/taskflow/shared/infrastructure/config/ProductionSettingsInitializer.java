@@ -11,6 +11,7 @@ import org.springframework.boot.web.server.autoconfigure.ServerProperties.Forwar
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
 /**
@@ -212,11 +213,29 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             bound = null;
         }
         if (!required.equals(bound)) {
-            throw new IllegalStateException(property + " 는 prod 에서 " + required + " 만 받는다(없음·빈 값·다른 값 거부) — 운영 세션·CSRF 쿠키는 "
-                    + "__Host- 접두사 이름이고 항상 Secure 다(D-100). __Host- 쿠키는 Secure·Path=/·Domain 없음일 때만 브라우저가 받는다 — 이름을 "
-                    + "바꾸면 형제·상위 도메인이 심은 쿠키를 막지 못하고, Secure 를 끄면 브라우저가 쿠키를 버려 로그인이 깨진다. "
-                    + "application-prod.yml 의 값을 덮어쓰지 않는다 (P8-T26)");
+            throw cookiePinRefusal(property, required, "(P8-T26)");
         }
+    }
+
+    /**
+     * 소비자 쪽 고정(P8-FIX-B2 ⑫ — P8-T26 리뷰 R3): prod 에서 쿠키 빈이 받은 값({@code @Value})이 {@code required} 가 아니면 빈 생성을 거부한다.
+     * 이 초기화기의 {@link Binder} 검사는 기동 전에 돌아 서블릿 컨텍스트 매개변수({@code server.servlet.context-parameters.[…]})를 보지 못한다 —
+     * Boot 는 내장 Tomcat 을 만든 뒤에야 그 매개변수를 {@code servletContextInitParams} 원천(application-prod.yml 보다 앞)으로 채우고, 그 뒤에
+     * 만들어지는 빈의 {@code @Value} 는 그 값을 받는다(실제 prod 기동으로 확인 — {@code ProductionCookieNameContextParameterHttpSecurityTest}).
+     * 오류에는 속성 이름과 받는 값만 적는다(받은 값은 적지 않는다).
+     */
+    public static <T> T requireInProduction(Environment environment, String property, T value, T required) {
+        if (environment.matchesProfiles(PRODUCTION_PROFILE) && !required.equals(value)) {
+            throw cookiePinRefusal(property, required, "(P8-T26, P8-FIX-B2 ⑫ — 빈이 받은 값)");
+        }
+        return value;
+    }
+
+    private static IllegalStateException cookiePinRefusal(String property, Object required, String reference) {
+        return new IllegalStateException(property + " 는 prod 에서 " + required + " 만 받는다(없음·빈 값·다른 값 거부) — 운영 세션·CSRF 쿠키는 "
+                + "__Host- 접두사 이름이고 항상 Secure 다(D-100). __Host- 쿠키는 Secure·Path=/·Domain 없음일 때만 브라우저가 받는다 — 이름을 "
+                + "바꾸면 형제·상위 도메인이 심은 쿠키를 막지 못하고, Secure 를 끄면 브라우저가 쿠키를 버려 로그인이 깨진다. "
+                + "application-prod.yml 의 값을 덮어쓰지 않는다 " + reference);
     }
 
     /**

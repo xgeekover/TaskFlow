@@ -2,9 +2,11 @@ package com.taskflow.identity.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
 import java.util.List;
+import com.taskflow.shared.infrastructure.config.ProductionSettingsInitializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
@@ -170,10 +172,15 @@ public class SecurityConfiguration {
     /**
      * CSRF 토큰 저장소 — 쿠키 이름은 {@link #CSRF_COOKIE_NAME_PROPERTY}(개발 {@code XSRF-TOKEN}·운영 {@code __Host-XSRF-TOKEN}, JS 가 읽음 —
      * HttpOnly 아님), 헤더 {@code X-XSRF-TOKEN}, {@code Path=/}(컨텍스트 경로 없음), Domain 없음, SameSite=Lax, 운영 Secure.
+     * prod 에서 받은 이름·Secure 가 고정 값이 아니면 빈 생성을 거부한다(P8-FIX-B2 ⑫ — 서블릿 컨텍스트 매개변수는 기동 전 검사를 비켜간다).
      */
     @Bean
     CsrfTokenRepository csrfTokenRepository(@Value("${" + CSRF_COOKIE_NAME_PROPERTY + "}") String csrfCookieName,
-            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
+            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies, Environment environment) {
+        ProductionSettingsInitializer.requireInProduction(environment, CSRF_COOKIE_NAME_PROPERTY, csrfCookieName,
+                ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME);
+        ProductionSettingsInitializer.requireInProduction(environment, ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
+                secureCookies, Boolean.TRUE);
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookieName(csrfCookieName);
         repository.setCookieCustomizer(cookie -> cookie.secure(secureCookies).sameSite("Lax"));

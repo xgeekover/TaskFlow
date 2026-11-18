@@ -2,10 +2,12 @@ package com.taskflow.identity.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
 import java.util.EnumSet;
+import com.taskflow.shared.infrastructure.config.ProductionSettingsInitializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.session.SessionRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
@@ -26,9 +28,14 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 @Configuration(proxyBeanMethods = false)
 public class SessionCookieConfiguration {
 
+    /** prod 에서 받은 이름·Secure 가 고정 값이 아니면 빈 생성을 거부한다(P8-FIX-B2 ⑫ — 서블릿 컨텍스트 매개변수는 기동 전 검사를 비켜간다). */
     @Bean
     DefaultCookieSerializer cookieSerializer(@Value("${server.servlet.session.cookie.name}") String cookieName,
-            @Value("${server.servlet.session.cookie.secure:false}") boolean secure) {
+            @Value("${server.servlet.session.cookie.secure:false}") boolean secure, Environment environment) {
+        ProductionSettingsInitializer.requireInProduction(environment, ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY,
+                cookieName, ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME);
+        ProductionSettingsInitializer.requireInProduction(environment, ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
+                secure, Boolean.TRUE);
         DefaultCookieSerializer serializer = new DefaultCookieSerializer();
         serializer.setCookieName(cookieName);
         serializer.setCookiePath("/");
