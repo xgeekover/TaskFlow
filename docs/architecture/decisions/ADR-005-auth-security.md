@@ -92,6 +92,12 @@
 | `requestPasswordReset` | `reset:ip:<ip>` / `reset:account:<정규화 제출 이메일>` | 10회/시간 / 3회/시간 |
 | `changePassword` | `password-change:account:<사용자>`(D-044) | 5회/15분 |
 | `addWorkspaceMember` | `member-add:actor:<요청한 OWNER·ADMIN>`(D-013a — 가입 여부 확인 남용 완화) | 30회/10분 |
+| `createComment`(대댓글 포함) | `comment-create:user:<요청한 사용자>`(D-093, P8-T02) | 20회/분 |
+| `uploadTaskAttachment`·`uploadCommentAttachment` | `attachment-upload:user:<요청한 사용자>`(두 업로드 공용) | 10회/분 |
+| `createTask`(빠른 추가·하위 Task 포함) | `task-create:user:<요청한 사용자>` | 60회/분 |
+| `createProject`(가입·워크스페이스 생성 때의 기본 프로젝트는 세지 않음) | `project-create:user:<요청한 사용자>`(D-092) | 20회/시간 |
+
+- **쓰기 한도 넷(P8-T02 — D-112)**: 창이 이미 차 있으면 요청 형식 판정 다음, 자원·역할·상태·도메인 판정 **앞**에서 세지 않는 검사(`RateLimiter.check`)가 429 — 일하기 전에 거절한다. 세는 것은 맨 끝의 `acquireForWrite` 이고 트랜잭션에 묶여 **커밋된 쓰기만** 센다(롤백되면 되돌림) — 다른 이유로 거절된 요청은 한도를 쓰지 않는다. 업로드의 두 호출은 attachment 가 identity 를 쓸 수 없어(AR-07) `task.application.TaskAttachments` 를 거친다.
 
 - 계정 키는 **정규화된 이메일**(trim + `toLowerCase(Locale.ROOT)`) — 대소문자·공백만 바꾼 우회를 막는다. `Locale.ROOT` 를 쓰지 않으면 터키어 로캘의 `I` 같은 변환 함정이 있다.
 - **`reset:account` 는 가입 여부와 관계없이 제출된 이메일로 센다**(D-049): 가입된 계정만 세면 같은 이메일로 4번째 요청에 429 가 나오는지로 가입 여부를 알아낼 수 있다 — 재설정 요청이 항상 202 인 것(D-012)과 같은 이유다.

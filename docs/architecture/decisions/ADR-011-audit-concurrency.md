@@ -103,6 +103,7 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 | Task 첨부 100(댓글 첨부 포함) · 부모 Task 당 하위 Task 200 | `tasks`(첨부는 그 Task, 하위 Task 는 부모 — `PARENT_ARCHIVED` 와 같은 잠금) |
 | Task 당 의존성 100 | `projects`(의존성 변경은 이미 프로젝트 행으로 직렬화 — ADR-009 §3.2) |
 | 최상위 댓글당 대댓글 500 · 댓글 첨부 10 | `task_comments`(부모 댓글 / 그 댓글 — `tasks` 다음) |
+| 워크스페이스 첨부 용량 2 GiB(바이트 합 — P8-T02, D-112) | `workspaces`(그 워크스페이스 — 두 업로드 트랜잭션의 **첫** 행 잠금, `ProjectAccessService.lockWorkspaceForUpdate` → `WorkspaceAccessService.lockForUpdate`; 그 뒤 projects(S) → tasks → task_comments. 워크스페이스 행을 잠그는 다른 경로도 모두 그것을 첫 잠금으로 잡는다 — 동시성 테스트·교착 테스트로 고정) |
 
 Phase 4 에서 구현하고 동시성 테스트로 고정한 행: 활성 상태 30·활성 사용자 정의 필드 50(`projects`), 필드당 활성 옵션 100(그 필드 행) — §8, D-061·D-062.
 

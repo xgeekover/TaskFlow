@@ -83,7 +83,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - **운영 CA 교체 절차: 미검증**(이 저장소에 운영 CA·PKI 가 없다). 확인해야 할 순서(제안): ① 새 CA 를 옛 CA 뒤에 이어 붙인 파일을 `TASKFLOW_DB_SSL_CA` 로 마운트하고 api 재기동
   (env 예시가 말하는 "옛+새 이어 붙이기") → ② DB 서버 인증서를 새 CA 가 서명한 것으로 바꾸고 DB 재시작 → ③ api 가 새 인증서로 붙는지 확인 → ④ 옛 CA 를 빼고 api 재기동.
   각 단계에서 api 가 실제로 붙는지(`information_schema.PROCESSLIST`·`Ssl_accepts`)와 실패 시 되돌리기를 운영 환경에서 시험해야 한다.
-- `TASKFLOW_DB_SSL_MODE` 약한 값은 기동에서 거부하기로 정했다(**D-097 = A** — D-110). 구현(P8-FIX-B2 ⑤) 전까지는 아직 받는다 — `verify-full` 만 쓴다.
+- `TASKFLOW_DB_SSL_MODE` 는 검증 모드(`verify-full`·`verify-ca` 와 드라이버 별칭)만 받는다 — 그 밖의 값이면 기동을 거부한다(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. **남은 위험(D-112)**: `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸거나, URL 에 끼워 넣는 DB 변수(`TASKFLOW_DB_SSL_CA` 등)에 `&…` 매개변수를 덧붙이면 이 검사를 거치지 않는다 — 운영에서 하지 않는다(덧붙이기 완화는 P8-FIX-B11).
 
 ## 5. 레이트 리밋 (D-047 — 현재 값)
 
@@ -103,7 +103,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   준 실행이 검증됐다(D-101). 창(`window`)을 환경 변수로 바꾸는 형태는 **미검증**.
 - 초과 = 429 `RATE_LIMITED`(D-101 기록 — 로그인 실패 401 × 20 → 21번째 429). 이 카드는 리밋을 다시 시험하지 않았다(시드가 운영 한도 안: 가입 2·로그인 2).
 - 카운터는 **api 메모리에만** 있다 — 재시작·재생성하면 비워지고, 인스턴스를 여러 개 띄우면 인스턴스마다 따로 센다(§10).
-- 🔧 **P8-T02 뒤 보완**: 쓰기·업로드 레이트 리밋과 첨부 용량 할당량(D-093 최소안 — D-110 에서 정함)은 P8-T02 가 더한다. 이 절은 그 카드가 끝난 뒤 키·값을 갱신한다.
+- **쓰기 한도**(P8-T02 — D-112, 사용자별 고정 창): 댓글 작성 20/분(`taskflow.rate-limit.comment-create-user`) · 첨부 올리기 10/분(Task·댓글 공용 — `attachment-upload-user`) · Task 생성 60/분(`task-create-user`) · 프로젝트 생성 20/시간(`project-create-user`) — 넘으면 429 + `Retry-After`. 환경 변수는 D-047 키와 같은 꼴(`TASKFLOW_RATELIMIT_COMMENTCREATEUSER_LIMIT` 등). 다른 이유로 거절된 요청·롤백된 쓰기는 세지 않는다. 같은 메모리 카운터라 재시작하면 비워지고 인스턴스마다 따로 센다(§10).
 
 ## 6. 신뢰 프록시 · 클라이언트 IP (D-099)
 
@@ -138,7 +138,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - api 컨테이너는 `read_only` 루트 + tmpfs `/tmp`(256m — multipart 임시) + 첨부 볼륨만 쓴다.
 - 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 경로(`/api/v1/{tasks|comments}/<id>/attachments`) `client_max_body_size 21m`,
   그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
-- 사용자·워크스페이스별 용량 할당량은 **아직 없다**(D-093 — 워크스페이스당 2 GiB 로 정함, D-110 · 구현 P8-T02). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
+- 워크스페이스 첨부 용량: 워크스페이스마다 삭제되지 않은 첨부 바이트 합 ≤ `TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA`(기본 2GB = 2 GiB — P8-T02, D-112), 넘으면 422. 보관된 프로젝트의 첨부도 센다, 사용자별 용량은 없다(한 구성원이 공유 워크스페이스 용량을 다 쓸 수 있다 — 설계대로). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
 - 백업 대상이다(backup-recovery §1).
 
 ### 7.1 고아 파일 정리 (P8-T22 — D-105)

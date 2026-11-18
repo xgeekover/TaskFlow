@@ -38,13 +38,13 @@
 |---|---|---|
 | DB·메일 기동/중지 | `docker compose up -d --wait` / `docker compose down` (저장소 루트) | 검증됨 (2026-10-25) |
 | compose 풀스택(이미지 — api·web·전용 DB) | `docker compose --profile fullstack up -d --wait --build` → http://localhost:8088 · E2E: `-f deploy/docker/fullstack/compose.e2e.yml` 을 덧붙여 다시 `up` 뒤 `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e` · 정리: `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` (⚠ 풀스택에는 `docker compose down` 금지 — 개발 DB 컨테이너까지 지운다, worktree 에서 `up` 금지 — testing-strategy §3.4.1) | 검증됨 — 신규 설치·E2E 30/30 (P8-T15, Queen main `832bd2a`, 2026-11-09) · 기동 재확인 Queen main `535a814`(2026-11-14 — prod `forward-headers-strategy` native 검사, D-105) |
-| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2333 테스트(Phase 8 15차 — main `c36d39a`, 2026-11-18 · P-21 오류 코드 보고 54/54) |
+| 백엔드 빌드·전체 테스트 | `cd apps/api && ./gradlew build` (`./gradlew test` 는 테스트만) | 검증됨 — 2364 테스트(Phase 8 16차 — main `6fbfae0`, 2026-11-19 · P-21 오류 코드 보고 54/54) |
 | 백엔드 성능 기록 | `cd apps/api && ./gradlew perfTest` (기본 빌드에서 빠진 `@Tag("performance")` — NFR-123, CI 게이트 아님) | 검증됨 — 21개(Phase 8 4차 — P8-T09 1단계가 V10·토큰 상한 기록 추가, 대표 규모 시드 `database/seed/`·NFR-122·123) |
 | 백엔드 실행 | `cd apps/api && ./gradlew bootRun` (compose DB 필요) / `./gradlew bootTestRun` (Testcontainers) | 검증됨 |
 | 프런트 의존성 | `cd apps/web && npm ci` | 검증됨 |
 | 프런트 개발 서버 | `cd apps/web && npm run dev` (5173, `/api` → 8090) | 검증됨 |
-| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 950 테스트(Phase 8 15차 — main `c36d39a`) |
-| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 133개(ko 66 + en 67 — 모든 흐름을 두 언어로, E2E-13 은 en 전용, P8-T12 화면·뷰포트·키보드 점검 포함 · Phase 8 15차, Queen main `c36d39a`) — 모두 통과(알려진 결함의 기대 실패 0 — `test.fail()` 규칙은 testing-strategy §11), axe serious/critical 0(원장 비어 있음). 평소 30 s 넘는 긴 테스트(핵심 기능 태블릿·폰, E2E-05)는 `test.slow()`(P8-FIX-F3 — 두 점검 묶음은 화면마다 나눴다). Firefox·WebKit 스모크는 `E2E_CROSS_BROWSER=1` 일 때만(브라우저 미설치 — 미검증). 대량 렌더 기록은 `npm run e2e:render`(게이트 아님) |
+| 프런트 빌드·린트·테스트·타입 | `npm run build` · `npm run lint` · `npm run test` · `npm run typecheck` | 검증됨 — 957 테스트(Phase 8 16차 — main `6fbfae0`) |
+| E2E (실제 스택) | 먼저 `docker compose up -d --wait`, 그다음 `cd apps/web && npm run e2e` — Playwright 가 전용 포트(API 8091·Vite 5174)와 전용 DB `taskflow_e2e`(매 기동 재생성, D-058)로 API jar(JDK 21, E2E 용 레이트 리밋 상향)와 Vite 를 띄우고 내린다. 반복 실행은 다른 터미널에 `npm run e2e:api` 를 띄워 두면 재사용 | 검증됨 — 133개(ko 66 + en 67 — 모든 흐름을 두 언어로, E2E-13 은 en 전용, P8-T12 화면·뷰포트·키보드 점검 포함 · Phase 8 16차, Queen main `6fbfae0`) — 모두 통과(알려진 결함의 기대 실패 0 — `test.fail()` 규칙은 testing-strategy §11), axe serious/critical 0(원장 비어 있음). 평소 30 s 넘는 긴 테스트(핵심 기능 태블릿·폰, E2E-05)는 `test.slow()`(P8-FIX-F3 — 두 점검 묶음은 화면마다 나눴다). Firefox·WebKit 스모크는 `E2E_CROSS_BROWSER=1` 일 때만(브라우저 미설치 — 미검증). 대량 렌더 기록은 `npm run e2e:render`(게이트 아님) |
 | E2E (빌드 산출물) | `cd apps/web && npm run e2e:preview` — 빌드 → API(8091·`taskflow_e2e`) → `vite preview`(별도 포트, `/api` → 8091) → 전체 E2E → 종료 | 검증됨 — 30개(Phase 7) |
 
 - 전역 `gradle` 을 쓰지 않는다 — 항상 `./gradlew` (래퍼 버전 고정).
