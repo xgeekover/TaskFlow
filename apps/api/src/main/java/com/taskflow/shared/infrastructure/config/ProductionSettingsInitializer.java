@@ -33,9 +33,17 @@ import org.springframework.util.StringUtils;
  * {@code verify-full}(이름 {@code VERIFY_FULL}, 별칭 {@code VERIFY_IDENTITY}·{@code 1}·{@code true} — 서명 + 호스트 이름),
  * {@code verify-ca}(이름·별칭 {@code VERIFY_CA} — 서명만)는 받고, {@code trust}(별칭 {@code REQUIRED} — 서버를 확인하지 않음)·{@code allow}
  * (TLS 없는 서버면 평문)·{@code disable}(별칭 {@code DISABLED}·{@code 0}·{@code false} — 평문)과 드라이버가 모르는 값은 모두 거부한다.
- * 받는 값은 {@link #VERIFYING_SSL_MODES}(앞뒤 공백을 자르고 대소문자 무시 — 잘리지 않은 값을 드라이버가 못 읽으면 연결이 실패할 뿐 약한
- * 모드가 되지 않는다). 읽는 값은 application-prod.yml 의 {@code sslMode=${TASKFLOW_DB_SSL_MODE}} 자리표시자가 풀리는 값과 같다
- * ({@code environment.getProperty} — 환경 변수·명령줄 모두). 오류에는 변수 이름과 받는 값만 적는다(받지 않은 값은 적지 않는다).
+ * 받는 값은 {@link #VERIFYING_SSL_MODES}(대소문자만 무시하고 <b>값 그대로</b> 맞춘다 — P8-FIX-B11 ②: application-prod.yml 은 자르지 않은
+ * 값을 {@code sslMode=} 에 넣고 드라이버도 자르지 않으므로 앞뒤 공백이 붙은 값은 첫 DB 연결에서 드라이버 오류(값을 담는다)로 늦게 실패한다 —
+ * 같은 클래스의 쿠키 고정처럼 기동 전에 거부한다). 읽는 값은 application-prod.yml 의 {@code sslMode=${TASKFLOW_DB_SSL_MODE}} 자리표시자가 풀리는
+ * 값과 같다({@code environment.getProperty} — 환경 변수·명령줄 모두). 오류에는 변수 이름과 받는 값만 적는다(받지 않은 값은 적지 않는다).
+ *
+ * <p>JDBC URL 에 그대로 들어가는 변수 {@link #DB_URL_VARIABLES}({@code TASKFLOW_DB_HOST}·{@code TASKFLOW_DB_PORT}·{@code TASKFLOW_DB_NAME}·
+ * {@code TASKFLOW_DB_SSL_CA})에 URL 구분자 {@code &}·{@code ?}·{@code #}·{@code ;} 가 있으면 기동을 거부한다(P8-FIX-B11 ① — P8-FIX-B2 리뷰 R1,
+ * D-112). Connector/J 3.5.11 은 {@code ?} 뒤 옵션을 {@code &} 로 나눠 같은 이름의 뒤 옵션이 앞 옵션을 이기므로({@code sslMode=} 뒤에 오는
+ * {@code serverSslCert=${TASKFLOW_DB_SSL_CA}} 에 {@code &sslMode=trust} 를 덧붙이면 드라이버는 trust 로 연결한다 — 테스트가 전제로 단언한다)
+ * 위 {@code sslMode} 검사를 비켜 간다. 배포 값(compose 풀스택·env 예시)과 테스트 값에는 이 문자가 없다. 오류에는 변수 이름만 적는다(값은 적지
+ * 않는다). URL 전체를 덮는 {@code spring.datasource.url}(예: {@code SPRING_DATASOURCE_URL})은 이 검사도 닿지 않는 받아들인 잔여 위험이다(D-112).
  *
  * <p>신뢰 프록시 대역 {@code TASKFLOW_TRUSTED_PROXIES}(P8-T25 — {@code server.tomcat.remoteip.internal-proxies})는 배포 망에 따라
  * 다르므로 기본값을 두지 않는다. 빈 값이면 Tomcat 은 아무도 믿지 않아 안전하지만 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 되므로
@@ -134,6 +142,16 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             "verify-full", "VERIFY_FULL", "VERIFY_IDENTITY", "1", "true",
             "verify-ca", "VERIFY_CA");
 
+    /**
+     * application-prod.yml 이 JDBC URL 에 값 그대로 넣는 변수 중 값의 뜻을 따로 검사하지 않는 넷(P8-FIX-B11 ① — {@code TASKFLOW_DB_SSL_MODE} 는
+     * {@link #VERIFYING_SSL_MODES} 로 본다). prod 는 이 값에 {@link #URL_DELIMITERS} 를 받지 않는다.
+     */
+    public static final List<String> DB_URL_VARIABLES = List.of(
+            "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_SSL_CA");
+
+    /** JDBC URL 의 구분자 — {@code ?} 옵션 시작, {@code &} 옵션 사이, {@code #} 조각, {@code ;} (P8-FIX-B11 ①). */
+    public static final String URL_DELIMITERS = "&?#;";
+
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
             "TASKFLOW_DB_SSL_MODE", "TASKFLOW_DB_SSL_CA",
@@ -165,7 +183,15 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             throw new IllegalStateException(
                     "prod 프로필에 필요한 환경 변수가 없거나 비어 있다 (D-036): " + String.join(", ", missing));
         }
-        String sslMode = environment.getProperty(DB_SSL_MODE).strip();
+        List<String> urlBreaking = DB_URL_VARIABLES.stream()
+                .filter(name -> environment.getProperty(name).chars().anyMatch(c -> URL_DELIMITERS.indexOf(c) >= 0))
+                .toList();
+        if (!urlBreaking.isEmpty()) {
+            throw new IllegalStateException("prod 프로필의 JDBC URL 변수에 URL 구분자(& ? # ;)가 있다: " + String.join(", ", urlBreaking)
+                    + " — application-prod.yml 은 이 값을 JDBC URL 에 그대로 넣으므로 옵션(예: sslMode)을 덧붙여 TLS 검사를 비켜 갈 수 있다. "
+                    + "호스트·포트·DB 이름·CA 파일 경로만 넣는다 (D-112, P8-FIX-B11 ①)");
+        }
+        String sslMode = environment.getProperty(DB_SSL_MODE);
         if (VERIFYING_SSL_MODES.stream().noneMatch(sslMode::equalsIgnoreCase)) {
             throw new IllegalStateException(DB_SSL_MODE + " 는 prod 에서 DB 서버 인증서를 검증하는 TLS 모드만 받는다 — verify-full(같은 뜻: "
                     + "VERIFY_FULL·VERIFY_IDENTITY·1·true) 또는 verify-ca(VERIFY_CA), 대소문자 무관. 다른 값은 서버를 확인하지 않거나 평문 연결을 "

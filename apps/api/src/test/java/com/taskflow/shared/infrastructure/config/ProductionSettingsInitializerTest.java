@@ -111,6 +111,8 @@ class ProductionSettingsInitializerTest {
         refused.put("verify full", "(모름)");
         refused.put("PREFERRED", "(모름)");
         refused.put("p8fixb2-unknown-mode", "(모름)");
+        // P8-FIX-B11 ②(P8-FIX-B2 리뷰 R2): 받는 철자에 앞뒤 공백이 붙은 값도 거부한다 — 드라이버는 그 값을 읽지 못한다(아래 전제).
+        PADDED_VERIFYING_SSL_MODES.forEach(padded -> refused.put(padded, "(모름)"));
         refused.forEach((value, driverReads) -> {
             assertThat(driverSslMode(value)).as("전제 — 드라이버는 '%s' 를 이렇게 읽는다", value).isEqualTo(driverReads);
             MockEnvironment environment = prodEnvironmentWithAllVariables();
@@ -122,16 +124,23 @@ class ProductionSettingsInitializerTest {
                     .hasMessageStartingWith(SSL_MODE_REFUSAL)
                     .hasMessageEndingWith("(D-097, P8-FIX-B2 ⑤)")
                     .hasNoCause();
-            if (value.strip().length() > 5) {
+            boolean paddedAcceptedSpelling = ProductionSettingsInitializer.VERIFYING_SSL_MODES.stream().anyMatch(value.strip()::equalsIgnoreCase);
+            if (value.strip().length() > 5 && !paddedAcceptedSpelling) {
                 assertThat(refusal.getMessage()).as("받지 않은 값은 오류에 적지 않는다: '%s'", value).doesNotContainIgnoringCase(value.strip());
             }
         });
+        for (String padded : PADDED_VERIFYING_SSL_MODES) {
+            assertThat(driverUrlSslMode(padded)).as("전제 — 드라이버 URL 해석도 '%s' 를 읽지 못한다(받으면 첫 DB 연결에서 실패할 값)", padded)
+                    .isEqualTo("(거부)");
+        }
     }
+
+    /** 받는 철자에 앞뒤 공백을 붙인 값(P8-FIX-B11 ② — 자르지 않고 거부한다). */
+    private static final List<String> PADDED_VERIFYING_SSL_MODES = List.of(" verify-full", "verify-ca ", "  VERIFY_IDENTITY  ");
 
     /**
      * P8-FIX-B2 ⑤ — 받는 값: 드라이버가 {@code VERIFY_FULL}·{@code VERIFY_CA} 로 읽는 철자 전부(값·enum 이름·별칭, 대소문자 무관 — 전제로 단언).
-     * 앞뒤 공백은 자르고 받는다: 드라이버의 URL 해석이 공백 붙은 값을 검증 모드로 읽거나 거부할 뿐 약한 모드로 읽지 않는다(전제로 단언). 목록의
-     * 철자는 모두 검증 모드다.
+     * 앞뒤 공백이 붙은 값은 받지 않는다(P8-FIX-B11 ② — 위 거부 테스트). 목록의 철자는 모두 검증 모드다.
      */
     @Test
     void prodProfileAcceptsTheVerifyingDatabaseTlsModesInEveryDriverSpelling() {
@@ -151,15 +160,6 @@ class ProductionSettingsInitializerTest {
             assertThatCode(() -> initializer.initialize(contextWith(environment))).as("TASKFLOW_DB_SSL_MODE = '%s'", value)
                     .doesNotThrowAnyException();
         });
-
-        for (String padded : List.of(" verify-full", "verify-ca ", "  VERIFY_IDENTITY  ")) {
-            assertThat(driverUrlSslMode(padded)).as("전제 — 드라이버 URL 해석은 '%s' 를 약한 모드로 읽지 않는다", padded)
-                    .isIn("VERIFY_FULL", "VERIFY_CA", "(거부)");
-            MockEnvironment environment = prodEnvironmentWithAllVariables();
-            environment.setProperty(ProductionSettingsInitializer.DB_SSL_MODE, padded);
-            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("TASKFLOW_DB_SSL_MODE = '%s'", padded)
-                    .doesNotThrowAnyException();
-        }
 
         assertThat(ProductionSettingsInitializer.VERIFYING_SSL_MODES).as("받는 목록은 모두 검증 모드")
                 .allSatisfy(mode -> assertThat(driverSslMode(mode)).isIn("VERIFY_FULL", "VERIFY_CA"));
@@ -194,6 +194,113 @@ class ProductionSettingsInitializerTest {
         assertThatThrownBy(() -> initializer.initialize(contextWith(commandLine))).as("명령줄 --TASKFLOW_DB_SSL_MODE=allow")
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith(SSL_MODE_REFUSAL);
+    }
+
+    /** P8-FIX-B11 ① 의 거부 오류 머리 — 변수 이름만 댄다(값은 적지 않는다). */
+    private static final String URL_DELIMITER_REFUSAL = "prod 프로필의 JDBC URL 변수에 URL 구분자(& ? # ;)가 있다: ";
+
+    /**
+     * P8-FIX-B11 ①(P8-FIX-B2 리뷰 R1 — D-112): JDBC URL 에 값 그대로 들어가는 변수 넷에 URL 구분자({@code & ? # ;})가 있으면 기동 거부 — 변수마다,
+     * 문자마다, 값의 앞·가운데·끝. 오류는 변수 이름만 대고 값은 적지 않는다. 여럿이면 모두 이름을 댄다. 대조: URL 에 들어가지 않는 변수(DB 암호 등)는
+     * 그 문자가 있어도 기동한다.
+     */
+    @Test
+    void prodProfileRefusesUrlDelimitersInTheVariablesTheJdbcUrlInterpolates() {
+        assertThat(ProductionSettingsInitializer.DB_URL_VARIABLES).as("전제 — 넷 모두 prod 필수 변수")
+                .isSubsetOf(ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION);
+        assertThat(ProductionSettingsInitializer.URL_DELIMITERS).isEqualTo("&?#;");
+        for (String name : ProductionSettingsInitializer.DB_URL_VARIABLES) {
+            for (char delimiter : ProductionSettingsInitializer.URL_DELIMITERS.toCharArray()) {
+                for (String value : List.of(delimiter + "p8fixb11", "p8fixb11" + delimiter + "sslMode=trust", "p8fixb11" + delimiter)) {
+                    MockEnvironment environment = prodEnvironmentWithAllVariables();
+                    environment.setProperty(name, value);
+
+                    Throwable refusal = catchThrowable(() -> initializer.initialize(contextWith(environment)));
+                    assertThat(refusal).as("%s 에 '%s'", name, delimiter)
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageStartingWith(URL_DELIMITER_REFUSAL + name + " — ")
+                            .hasMessageEndingWith("(D-112, P8-FIX-B11 ①)")
+                            .hasNoCause();
+                    assertThat(refusal.getMessage()).as("값은 오류에 적지 않는다 — %s 에 '%s'", name, delimiter)
+                            .doesNotContain("p8fixb11").doesNotContain("sslMode=trust");
+                }
+            }
+        }
+
+        MockEnvironment two = prodEnvironmentWithAllVariables();
+        two.setProperty("TASKFLOW_DB_SSL_CA", "/run/taskflow/db-ca.pem&sslMode=trust");
+        two.setProperty("TASKFLOW_DB_HOST", "db.internal?sslMode=trust");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(two))).as("둘이면 둘 다(목록 순서)")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(URL_DELIMITER_REFUSAL + "TASKFLOW_DB_HOST, TASKFLOW_DB_SSL_CA — ");
+
+        MockEnvironment notInTheUrl = prodEnvironmentWithAllVariables();
+        notInTheUrl.setProperty("TASKFLOW_DB_PASSWORD", "p8&fix?b11#pass;word");
+        notInTheUrl.setProperty("TASKFLOW_DB_USERNAME", "p8;fixb11");
+        assertThatCode(() -> initializer.initialize(contextWith(notInTheUrl))).as("대조 — URL 밖의 변수(DB 계정·암호)는 그 문자를 받는다")
+                .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-FIX-B11 ① — 실제 application-prod.yml: {@code serverSslCert=${TASKFLOW_DB_SSL_CA}} 는 {@code sslMode=} 뒤에 온다. CA 경로에
+     * {@code &sslMode=trust} 를 덧붙이면 URL 에 sslMode 가 둘이고 드라이버(Connector/J 3.5.11 {@code Configuration.parse})는 뒤의 trust 를 쓴다
+     * (전제 — 실행으로 확인, 드라이버가 바뀌면 전제가 먼저 빨개진다). 변수 {@code TASKFLOW_DB_SSL_MODE} 는 verify-full 이라 sslMode 검사는 통과하므로
+     * 구분자 거부가 이 길을 막는다. 호스트에 {@code ?} 를 넣는 길도 같다.
+     */
+    @Test
+    void aTlsModeAppendedToAJdbcUrlVariableOfTheRealProdYmlWouldWinAndIsRefused() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>(requiredVariables());
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        variables.putAll(Map.of("TASKFLOW_DB_HOST", "db.internal", "TASKFLOW_DB_PORT", "3306", "TASKFLOW_DB_NAME", "taskflow"));
+        variables.put("TASKFLOW_DB_SSL_CA", "/run/taskflow/db-ca.pem");
+        ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(driverSslModeOfUrl(bound(deployed, "spring.datasource.url"))).as("대조 — 덧붙이지 않으면 드라이버는 verify-full")
+                .isEqualTo("VERIFY_FULL");
+        assertThatCode(() -> initializer.initialize(contextWith(deployed))).as("대조 — 배포 꼴의 값은 기동").doesNotThrowAnyException();
+
+        variables.put("TASKFLOW_DB_SSL_CA", "/run/taskflow/db-ca.pem&sslMode=trust");
+        ConfigurableEnvironment appended = bootEnvironmentWithTheRealProdYml(variables);
+        String url = bound(appended, "spring.datasource.url");
+        assertThat(url).as("전제 — URL 에 sslMode 가 둘").contains("&sslMode=verify-full&").contains("&sslMode=trust&");
+        assertThat(driverSslModeOfUrl(url)).as("전제 — 드라이버는 뒤의 sslMode 를 쓴다").isEqualTo("TRUST");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(appended))).as("CA 경로에 덧붙인 sslMode")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(URL_DELIMITER_REFUSAL + "TASKFLOW_DB_SSL_CA — ");
+
+        variables.put("TASKFLOW_DB_SSL_CA", "/run/taskflow/db-ca.pem");
+        variables.put("TASKFLOW_DB_HOST", "db.internal:3306/taskflow?sslMode=trust#");
+        ConfigurableEnvironment host = bootEnvironmentWithTheRealProdYml(variables);
+        assertThatThrownBy(() -> initializer.initialize(contextWith(host))).as("호스트에 넣은 옵션")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(URL_DELIMITER_REFUSAL + "TASKFLOW_DB_HOST — ");
+    }
+
+    /**
+     * P8-FIX-B11 ① — 배포·실행기·테스트가 넣는 값은 그대로 기동한다(코드 읽기로 모은 값): {@code docker-compose.yml} api 서비스(fullstack-db·3306·
+     * taskflow_fullstack·/run/taskflow-db-ca/ca.pem), {@code deploy/env/taskflow.env.example}(localhost·3306·taskflow·/run/taskflow/db-ca.pem),
+     * E2E 실행기 {@code start-api.ts}(localhost·3306·taskflow_e2e), Testcontainers 의 호스트·포트와 임시 디렉터리의 CA 경로
+     * ({@code MariaDbTestContainer}·{@code ProductionDatabaseTlsSupport}), prod 프로필 테스트의 자리 값({@code BootLogging}·
+     * {@code ForwardedClientIpHttpSecurityTest}·이 클래스).
+     */
+    @Test
+    void theDeployedLauncherAndTestValuesOfTheJdbcUrlVariablesStillStart() {
+        String temporaryCa = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "junit-p8fixb11", "ca.pem").toString();
+        List<List<String>> valueSets = List.of(
+                List.of("fullstack-db", "3306", "taskflow_fullstack", "/run/taskflow-db-ca/ca.pem"),
+                List.of("localhost", "3306", "taskflow", "/run/taskflow/db-ca.pem"),
+                List.of("localhost", "3306", "taskflow_e2e", "/run/taskflow/db-ca.pem"),
+                List.of("127.0.0.1", "49153", "taskflow", temporaryCa),
+                List.of("localhost", "32768", "taskflow", temporaryCa),
+                List.of("p8t05-placeholder", "1025", "p8t05-placeholder", "p8t05-placeholder"),
+                List.of("p8t25-placeholder", "1025", "p8t25-placeholder", "p8t25-placeholder"),
+                List.of("set", "set", "set", "set"));
+        for (List<String> values : valueSets) {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            for (int i = 0; i < values.size(); i++) {
+                environment.setProperty(ProductionSettingsInitializer.DB_URL_VARIABLES.get(i), values.get(i));
+            }
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("값 묶음 %s", values).doesNotThrowAnyException();
+        }
     }
 
     /**
@@ -843,10 +950,14 @@ class ProductionSettingsInitializerTest {
      * 실패하면 "(거부)".
      */
     private static String driverUrlSslMode(String value) {
+        return driverSslModeOfUrl("jdbc:mariadb://db.internal:3306/taskflow?sslMode=" + value);
+    }
+
+    /** 드라이버가 JDBC URL 에서 읽는 모드 — {@code Configuration.parse(url).sslMode()}(연결하지 않는다), 해석이 실패하면 "(거부)". */
+    private static String driverSslModeOfUrl(String url) {
         try {
             Class<?> type = Class.forName("org.mariadb.jdbc.Configuration");
-            Object configuration = type.getMethod("parse", String.class)
-                    .invoke(null, "jdbc:mariadb://db.internal:3306/taskflow?sslMode=" + value);
+            Object configuration = type.getMethod("parse", String.class).invoke(null, url);
             return ((Enum<?>) type.getMethod("sslMode").invoke(configuration)).name();
         } catch (java.lang.reflect.InvocationTargetException e) {
             return "(거부)";
