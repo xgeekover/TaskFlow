@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from '@/api/csrf';
+import { CSRF_HEADER_NAME, HOST_CSRF_COOKIE_NAME, PLAIN_CSRF_COOKIE_NAME } from '@/api/csrf';
 import type { components } from '@/api/generated/schema';
 
 import { PERSONAL_WORKSPACE, USER } from './fixtures';
@@ -71,6 +71,22 @@ export function problem(
   });
 }
 
+/** Sets a CSRF cookie as the server would (a `__Host-` cookie only exists with `Secure` and `Path=/`). */
+export function setCsrfCookie(name: string, value: string): void {
+  document.cookie = `${name}=${value}; path=/${name.startsWith('__Host-') ? '; secure' : ''}`;
+}
+
+/**
+ * Removes both CSRF cookies. The global clean-up (`tests/setup.ts`) deletes cookies without `Secure`, which a
+ * `__Host-` cookie ignores — so a test that plants one calls this after itself.
+ */
+export function clearCsrfCookies(): void {
+  for (const name of [HOST_CSRF_COOKIE_NAME, PLAIN_CSRF_COOKIE_NAME]) {
+    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure`;
+    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  }
+}
+
 function compile(path: string): { pattern: RegExp; keys: string[] } {
   const keys: string[] = [];
   const source = path.replace(/:([A-Za-z]+)/g, (_, key: string) => {
@@ -85,6 +101,11 @@ export class FakeApi {
   readonly calls: ApiCall[] = [];
   private readonly routes: Route[] = [];
   private csrfIssued = 0;
+  /**
+   * The cookie `GET /auth/csrf` sets: the development/test name (the default), or the production profile's
+   * `__Host-XSRF-TOKEN` (P8-T26).
+   */
+  csrfCookieName: string = PLAIN_CSRF_COOKIE_NAME;
 
   /** Later registrations win, so a test can override a default handler. */
   on(method: Method, path: string, handler: Handler | Response): this {
@@ -107,7 +128,7 @@ export class FakeApi {
 
   issueCsrfToken(): Response {
     this.csrfIssued += 1;
-    document.cookie = `${CSRF_COOKIE_NAME}=${this.lastCsrfToken}; path=/`;
+    setCsrfCookie(this.csrfCookieName, this.lastCsrfToken);
     return json({ headerName: CSRF_HEADER_NAME, token: this.lastCsrfToken });
   }
 

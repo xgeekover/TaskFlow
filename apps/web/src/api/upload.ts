@@ -1,5 +1,5 @@
 import { api, API_BASE_URL } from './client';
-import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, readCookie } from './csrf';
+import { CSRF_HEADER_NAME, readCsrfToken } from './csrf';
 import { type ApiError, toApiError } from './errors';
 import type { paths } from './generated/schema';
 
@@ -9,8 +9,9 @@ import type { paths } from './generated/schema';
  * openapi-fetch client — with the same rules as that client (`./client.ts`, `./csrf.ts`):
  * - the same-origin relative path `/api/v1/…` only (D-012), cookies sent as for any same-origin request;
  * - the CSRF token in the `X-XSRF-TOKEN` **header** only, never a form field or the query (D-012a — the server ignores
- *   `_csrf` in a multipart body); a token is fetched first when the cookie has none, and a 403 `CSRF_INVALID` gets a
- *   new token and **one** more attempt;
+ *   `_csrf` in a multipart body), read by the client's rule (`readCsrfToken` — the cookie name the last token refresh
+ *   learned, else `__Host-XSRF-TOKEN` first); a token is fetched first when the cookie has none, and a 403
+ *   `CSRF_INVALID` gets a new token and **one** more attempt;
  * - every error status becomes an {@link ApiError} built from the problem body exactly like the client does, so a 401
  *   ends the session through the global mutation error handler (the upload runs inside a TanStack mutation).
  */
@@ -81,11 +82,6 @@ function parseHeaders(raw: string): Headers {
     }
   }
   return headers;
-}
-
-function csrfToken(): string | null {
-  // An empty value is what Spring writes when it clears the cookie; it is not a token.
-  return readCookie(CSRF_COOKIE_NAME) || null;
 }
 
 function substitute(template: string, params: Record<string, string>): string {
@@ -164,10 +160,10 @@ export async function uploadFile<P extends UploadPath>(
 ): Promise<UploadResult<P>> {
   const url = `${API_BASE_URL}${substitute(path, params as Record<string, string>)}`;
   // A token cookie must exist before a state-changing request (start-up bootstrap still running or failed).
-  if (!csrfToken()) {
+  if (!readCsrfToken()) {
     await api.csrf.ensure().catch(() => undefined);
   }
-  let answer = await send(url, file, csrfToken(), options);
+  let answer = await send(url, file, readCsrfToken(), options);
   let error: ApiError | null = isSuccess(answer) ? null : await toApiError(toResponse(answer));
   if (error?.status === 403 && error.code === 'CSRF_INVALID') {
     // Exactly one more attempt with a new token; whatever it answers is final (no loop).
@@ -175,7 +171,7 @@ export async function uploadFile<P extends UploadPath>(
       () => true,
       () => false,
     );
-    const token = csrfToken();
+    const token = readCsrfToken();
     if (refreshed && token) {
       answer = await send(url, file, token, options);
       error = isSuccess(answer) ? null : await toApiError(toResponse(answer));

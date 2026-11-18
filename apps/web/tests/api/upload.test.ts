@@ -1,12 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from '@/api/csrf';
+import { CSRF_HEADER_NAME, HOST_CSRF_COOKIE_NAME, PLAIN_CSRF_COOKIE_NAME } from '@/api/csrf';
 import { describeError } from '@/api/error-messages';
 import { ApiError } from '@/api/errors';
 import type { components } from '@/api/generated/schema';
 import { isUploadCancelled, uploadFile } from '@/api/upload';
 
-import { type ApiCall, installFakeApi, json, problem } from '../support/fake-api';
+import {
+  type ApiCall,
+  clearCsrfCookies,
+  installFakeApi,
+  json,
+  problem,
+  setCsrfCookie as plantCsrfCookie,
+} from '../support/fake-api';
 import { installFakeUploads } from '../support/fake-upload';
 import { USER } from '../support/fixtures';
 
@@ -36,7 +43,7 @@ function stored(call: ApiCall): Attachment {
 }
 
 function setCsrfCookie(value: string) {
-  document.cookie = `${CSRF_COOKIE_NAME}=${value}; path=/`;
+  document.cookie = `${PLAIN_CSRF_COOKIE_NAME}=${value}; path=/`;
 }
 
 describe('uploadFile — the multipart transport (XHR, D-012a)', () => {
@@ -242,6 +249,69 @@ describe('uploadFile — the multipart transport (XHR, D-012a)', () => {
 });
 
 /** The transport opens the XHR after an `await` (the CSRF token check): wait until the request exists. */
+
+describe("uploadFile — the CSRF cookie name follows the API client's rule (P8-T26)", () => {
+  afterEach(clearCsrfCookies);
+
+  /** A page load: fresh modules, so the upload's client has learned no cookie name yet. */
+  async function pageLoad() {
+    vi.resetModules();
+    return (await import('@/api/upload')).uploadFile;
+  }
+
+  function acceptOnlyTheIssuedToken(api: ReturnType<typeof installFakeApi>) {
+    api.on('POST', '/tasks/:taskId/attachments', (call) =>
+      call.headers.get(CSRF_HEADER_NAME) === api.lastCsrfToken ? json(stored(call), 201) : problem(403, 'CSRF_INVALID'),
+    );
+  }
+
+  it('sends the `__Host-XSRF-TOKEN` value when only that cookie exists (production)', async () => {
+    const upload = await pageLoad();
+    const api = installFakeApi();
+    api.csrfCookieName = HOST_CSRF_COOKIE_NAME;
+    const uploads = installFakeUploads(api);
+    plantCsrfCookie(HOST_CSRF_COOKIE_NAME, 'host-token');
+    api.on('POST', '/tasks/:taskId/attachments', (call) => json(stored(call), 201));
+
+    await upload('/tasks/{taskId}/attachments', { taskId: TASK_ID }, file());
+
+    expect(uploads.requests.map((request) => request.headers.get(CSRF_HEADER_NAME))).toEqual(['host-token']);
+    expect(api.callsTo('GET', '/auth/csrf')).toHaveLength(0);
+  });
+
+  it('beside a stale `__Host-` cookie (development) retries with the refreshed `XSRF-TOKEN`', async () => {
+    const upload = await pageLoad();
+    const api = installFakeApi();
+    const uploads = installFakeUploads(api);
+    plantCsrfCookie(HOST_CSRF_COOKIE_NAME, 'stale-host-token');
+    acceptOnlyTheIssuedToken(api);
+
+    await upload('/tasks/{taskId}/attachments', { taskId: TASK_ID }, file());
+
+    expect(uploads.requests.map((request) => request.headers.get(CSRF_HEADER_NAME))).toEqual([
+      'stale-host-token',
+      'csrf-token-1',
+    ]);
+  });
+
+  it('beside a planted `XSRF-TOKEN` (production) retries with the refreshed `__Host-` token, never the planted one', async () => {
+    const upload = await pageLoad();
+    const api = installFakeApi();
+    api.csrfCookieName = HOST_CSRF_COOKIE_NAME;
+    const uploads = installFakeUploads(api);
+    plantCsrfCookie(HOST_CSRF_COOKIE_NAME, 'stale-host-token');
+    plantCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'planted-token');
+    acceptOnlyTheIssuedToken(api);
+
+    await upload('/tasks/{taskId}/attachments', { taskId: TASK_ID }, file());
+
+    expect(uploads.requests.map((request) => request.headers.get(CSRF_HEADER_NAME))).toEqual([
+      'stale-host-token',
+      'csrf-token-1',
+    ]);
+  });
+});
+
 async function waitForRequest(uploads: ReturnType<typeof installFakeUploads>): Promise<void> {
   for (let attempt = 0; attempt < 50 && uploads.requests.length === 0; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));

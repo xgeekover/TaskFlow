@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiClient } from '@/api/client';
-import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from '@/api/csrf';
+import { CSRF_HEADER_NAME, HOST_CSRF_COOKIE_NAME, PLAIN_CSRF_COOKIE_NAME, readCookie } from '@/api/csrf';
 import { ApiError } from '@/api/errors';
 
-import { FakeApi, json, noContent, problem } from '../support/fake-api';
+import { clearCsrfCookies, FakeApi, json, noContent, problem, setCsrfCookie } from '../support/fake-api';
 
 const LOGIN_BODY = { email: 'member@example.com', password: 'correct horse battery' };
 
@@ -16,11 +16,11 @@ function setup() {
 }
 
 function plantCookie(value: string) {
-  document.cookie = `${CSRF_COOKIE_NAME}=${value}; path=/`;
+  document.cookie = `${PLAIN_CSRF_COOKIE_NAME}=${value}; path=/`;
 }
 
 afterEach(() => {
-  document.cookie = `${CSRF_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  document.cookie = `${PLAIN_CSRF_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
 });
 
 describe('CSRF handling of the API client', () => {
@@ -109,5 +109,109 @@ describe('CSRF handling of the API client', () => {
     await client.POST('/auth/logout');
 
     expect(server.callsTo('POST', '/auth/logout')[0]?.headers.has(CSRF_HEADER_NAME)).toBe(false);
+  });
+});
+
+describe('the CSRF cookie name: production `__Host-XSRF-TOKEN`, development `XSRF-TOKEN` (P8-T26)', () => {
+  afterEach(clearCsrfCookies);
+
+  /** A page load: fresh modules, so no cookie name has been learned yet. The fake server sets `issuedName`. */
+  async function pageLoad(issuedName: string) {
+    vi.resetModules();
+    const { createApiClient: createFreshClient } = await import('@/api/client');
+    const server = new FakeApi();
+    server.csrfCookieName = issuedName;
+    server.on('GET', '/auth/csrf', () => server.issueCsrfToken());
+    server.on('POST', '/auth/logout', noContent());
+    return { server, client: createFreshClient({ fetch: server.fetch }) };
+  }
+
+  /** Accepts only the token it issued last, like the server's double-submit check. */
+  function acceptOnlyTheIssuedToken(server: FakeApi) {
+    server.on('POST', '/auth/logout', (call) =>
+      call.headers.get(CSRF_HEADER_NAME) === server.lastCsrfToken ? noContent() : problem(403, 'CSRF_INVALID'),
+    );
+  }
+
+  function sentTokens(server: FakeApi): (string | null)[] {
+    return server.callsTo('POST', '/auth/logout').map((call) => call.headers.get(CSRF_HEADER_NAME));
+  }
+
+  it('sends the `__Host-XSRF-TOKEN` value when only that cookie exists (production)', async () => {
+    const { server, client } = await pageLoad(HOST_CSRF_COOKIE_NAME);
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, 'host-token');
+
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['host-token']);
+    expect(server.callsTo('GET', '/auth/csrf')).toHaveLength(0);
+  });
+
+  it('sends the `XSRF-TOKEN` value when only that cookie exists (development and test)', async () => {
+    const { server, client } = await pageLoad(PLAIN_CSRF_COOKIE_NAME);
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'plain-token');
+
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['plain-token']);
+    expect(server.callsTo('GET', '/auth/csrf')).toHaveLength(0);
+  });
+
+  it('reads `__Host-` first until a refresh answers, then keeps to `XSRF-TOKEN` beside a stale `__Host-` cookie', async () => {
+    // Development beside an earlier production-profile run on the same host: cookies ignore the port.
+    const { server, client } = await pageLoad(PLAIN_CSRF_COOKIE_NAME);
+    acceptOnlyTheIssuedToken(server);
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, 'stale-host-token');
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'stale-plain-token');
+
+    await client.POST('/auth/logout');
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['stale-host-token', 'csrf-token-1', 'csrf-token-1']);
+    expect(server.callsTo('GET', '/auth/csrf')).toHaveLength(1);
+    expect(readCookie(HOST_CSRF_COOKIE_NAME)).toBe('stale-host-token');
+    expect(readCookie(PLAIN_CSRF_COOKIE_NAME)).toBe('csrf-token-1');
+  });
+
+  it('never sends a planted `XSRF-TOKEN` once the refresh answer matched `__Host-XSRF-TOKEN` (production)', async () => {
+    const { server, client } = await pageLoad(HOST_CSRF_COOKIE_NAME);
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'planted-token');
+
+    await client.csrf.refresh();
+    await client.POST('/auth/logout');
+    // Spring empties the cookie when it clears the token: the planted plain cookie must not stand in for it.
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, '');
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['csrf-token-1', 'csrf-token-2']);
+    expect(server.callsTo('GET', '/auth/csrf')).toHaveLength(2);
+    expect(readCookie(PLAIN_CSRF_COOKIE_NAME)).toBe('planted-token');
+  });
+
+  it('never takes an empty value for a token, under either name', async () => {
+    const { server, client } = await pageLoad(PLAIN_CSRF_COOKIE_NAME);
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, '');
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'plain-token');
+
+    await client.POST('/auth/logout');
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, '');
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['plain-token', 'csrf-token-1']);
+    expect(server.callsTo('GET', '/auth/csrf')).toHaveLength(1);
+  });
+
+  it('goes back to `__Host-` first when no cookie holds the answered token', async () => {
+    const { server, client } = await pageLoad(PLAIN_CSRF_COOKIE_NAME);
+    await client.csrf.refresh();
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, 'host-token');
+    await client.POST('/auth/logout');
+    // An answer whose token no cookie holds (the cookie was not stored): nothing is learned from it.
+    server.on('GET', '/auth/csrf', json({ headerName: CSRF_HEADER_NAME, token: 'unmatched-token' }));
+
+    await client.csrf.refresh();
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual(['csrf-token-1', 'host-token']);
   });
 });

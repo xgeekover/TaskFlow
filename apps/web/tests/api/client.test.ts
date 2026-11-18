@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { API_BASE_URL, createApiClient } from '@/api/client';
-import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, readCookie } from '@/api/csrf';
+import { CSRF_HEADER_NAME, PLAIN_CSRF_COOKIE_NAME, readCookie } from '@/api/csrf';
 import { ApiError } from '@/api/errors';
 import type { components } from '@/api/generated/schema';
 
@@ -31,14 +31,14 @@ function lastRequest(requests: Request[]): Request {
 }
 
 function setCsrfCookie(value: string) {
-  document.cookie = `${CSRF_COOKIE_NAME}=${encodeURIComponent(value)}; path=/`;
+  document.cookie = `${PLAIN_CSRF_COOKIE_NAME}=${encodeURIComponent(value)}; path=/`;
 }
 
 const LOGIN_BODY = { email: 'member@example.com', password: 'correct horse battery' };
 
 describe('API client', () => {
   afterEach(() => {
-    document.cookie = `${CSRF_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+    document.cookie = `${PLAIN_CSRF_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   });
 
   it('calls the same-origin relative base path', async () => {
