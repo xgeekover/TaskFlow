@@ -58,6 +58,38 @@ class RateLimiterTest {
         limiter.acquire(RateLimitKey.LOGIN_IP, "198.51.100.1"); // 창 끝 = 새 창
     }
 
+    /**
+     * 세지 않는 이른 판정(P8-T02 리뷰 R2): 지금 창이 이미 찼을 때만 429(같은 Retry-After), 몇 번을 불러도 아무것도 세지 않고 창을 만들지
+     * 않는다(추적 키 0). 창이 끝나면 통과한다. 다른 대상·대상 없음은 판정하지 않는다.
+     */
+    @Test
+    void checkRefusesOnlyAFullWindowAndNeverCounts() {
+        RateLimiter limiter = limiter(2, Duration.ofMinutes(1), 100);
+        for (int i = 0; i < 5; i++) {
+            limiter.check(RateLimitKey.TASK_CREATE_USER, "u1");
+        }
+        assertThat(limiter.trackedKeys()).as("이른 판정은 창을 만들지 않는다").isZero();
+
+        limiter.acquire(RateLimitKey.TASK_CREATE_USER, "u1");
+        for (int i = 0; i < 5; i++) {
+            limiter.check(RateLimitKey.TASK_CREATE_USER, "u1"); // 1/2 — 통과, 세지 않는다
+        }
+        limiter.acquire(RateLimitKey.TASK_CREATE_USER, "u1"); // 이른 판정이 셌다면 여기서 429
+        clock.advance(Duration.ofSeconds(20));
+
+        assertThatThrownBy(() -> limiter.check(RateLimitKey.TASK_CREATE_USER, "u1"))
+                .isInstanceOfSatisfying(RateLimitExceededException.class,
+                        e -> assertThat(e.retryAfterSeconds()).isEqualTo(40));
+        limiter.check(RateLimitKey.TASK_CREATE_USER, "u2");
+        limiter.check(RateLimitKey.COMMENT_CREATE_USER, "u1");
+        limiter.check(RateLimitKey.TASK_CREATE_USER, null);
+        assertThat(limiter.trackedKeys()).isEqualTo(1);
+
+        clock.advance(Duration.ofSeconds(40));
+        limiter.check(RateLimitKey.TASK_CREATE_USER, "u1"); // 창 끝 = 통과
+        limiter.acquire(RateLimitKey.TASK_CREATE_USER, "u1");
+    }
+
     @Test
     void keysAreIndependentPerKeyAndSubject() {
         RateLimiter limiter = limiter(1, Duration.ofHours(1), 100);

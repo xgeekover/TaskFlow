@@ -31,7 +31,8 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * 워크스페이스 첨부 용량의 합 쿼리(D-092, P8-T02 F3·AC4 — {@code JdbcAttachmentRepository#sumActiveSizeByWorkspace}) — 계획(EXPLAIN·
  * ANALYZE)과 시간을 현실적인 크기에서 기록한다: 대상 워크스페이스 = 프로젝트 3·Task 60·첨부 행 5,000(삭제 1,000 포함),
- * 다른 워크스페이스(잡음) = Task 10·첨부 행 2,000. 첨부 행은 SQL 로 바로 넣는다(파일 없이 — 합은 파일을 읽지 않는다). 기록은
+ * 다른 워크스페이스(잡음) = Task 10·첨부 행 2,000 — 그리고 큰 데이터 점 하나(프로젝트 10·Task 500·첨부 행 50,000, 삭제 10,000 —
+ * 리뷰 R3, {@code attachment-workspace-usage-50k.txt}). 첨부 행은 SQL 로 바로 넣는다(파일 없이 — 합은 파일을 읽지 않는다). 기록은
  * {@code build/reports/performance/attachment-workspace-usage.txt}. 게이트 아님({@code @Tag("performance")} — {@code ./gradlew perfTest}).
  * 단언은 합의 정확성과 "첨부 표를 처음부터 끝까지 훑지 않는다"뿐 — 시간은 기록이다.
  */
@@ -63,11 +64,29 @@ class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
 
     @Test
     void sumOfActiveBytesAtAFewThousandRows() throws Exception {
-        ProjectWorld world = ProjectWorld.create(new TestApi(mockMvc), "perf-quota");
+        record("perf-quota", 3, 20, 5_000, 1_000, "attachment-workspace-usage.txt");
+    }
+
+    /**
+     * 큰 데이터 점(P8-T02 리뷰 R3): 프로젝트 10·Task 500·첨부 행 50,000(삭제 10,000 포함 — Task 하나에 활성 80, 개수 상한 100 안).
+     * 다음 단계(덮는 인덱스 또는 사용량 표)를 언제 해야 하는지 정하는 기록이다.
+     */
+    @Test
+    void sumOfActiveBytesAtFiftyThousandRows() throws Exception {
+        record("perf-quota50k", 10, 50, 50_000, 10_000, "attachment-workspace-usage-50k.txt");
+    }
+
+    /**
+     * 대상 워크스페이스(프로젝트 {@code projects}·프로젝트마다 Task {@code tasksPerProject}·첨부 행 {@code rows}, 그중 {@code deleted}
+     * 삭제) + 다른 워크스페이스(Task 10·첨부 행 2,000)를 만들고 합 쿼리의 계획과 시간을 기록한다.
+     */
+    private void record(String prefix, int projects, int tasksPerProject, int rows, int deleted, String reportName)
+            throws Exception {
+        ProjectWorld world = ProjectWorld.create(new TestApi(mockMvc), prefix);
         List<String> tasks = new ArrayList<>();
-        for (int p = 0; p < 3; p++) {
+        for (int p = 0; p < projects; p++) {
             String project = p == 0 ? world.p1() : ProjectWorld.createProject(world.manager1(), world.w1(), "perf P" + p);
-            for (int t = 0; t < 20; t++) {
+            for (int t = 0; t < tasksPerProject; t++) {
                 tasks.add(TaskApi.createTask(world.manager1(), project, "perf " + p + "-" + t));
             }
         }
@@ -76,7 +95,7 @@ class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
         for (int t = 0; t < 10; t++) {
             noiseTasks.add(TaskApi.createTask(world.outsider(), noiseProject, "noise " + t));
         }
-        long expected = insertRows(tasks, world.manager1().id(), 5_000, 1_000);
+        long expected = insertRows(tasks, world.manager1().id(), rows, deleted);
         insertRows(noiseTasks, world.outsider().id(), 2_000, 0);
         execute("ANALYZE TABLE projects, tasks, attachments");
 
@@ -96,7 +115,8 @@ class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
         Arrays.sort(nanos);
 
         List<String> report = new ArrayList<>();
-        report.add("attachment workspace usage sum — rows: target 5000 (1000 deleted), noise 2000; tasks 60 + 10");
+        report.add(String.format("attachment workspace usage sum — rows: target %d (%d deleted), noise 2000; tasks %d + 10",
+                rows, deleted, tasks.size()));
         report.add("sum(active bytes) = " + expected);
         report.add(String.format("timing ms (JdbcClient call, %d runs after %d warm-up): median %.3f, p95 %.3f, max %.3f",
                 RUNS, WARMUP, nanos[RUNS / 2] / 1e6, nanos[(int) (RUNS * 0.95) - 1] / 1e6, nanos[RUNS - 1] / 1e6));
@@ -106,7 +126,7 @@ class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
         report.addAll(analyze);
         String text = String.join(System.lineSeparator(), report) + System.lineSeparator();
         System.out.println(text);
-        write(text);
+        write(reportName, text);
 
         assertThat(explain).as("첨부 표를 처음부터 끝까지 훑지 않는다")
                 .noneMatch(row -> row.contains("table=a ") && row.contains("type=ALL "));
@@ -174,12 +194,12 @@ class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
         return lines;
     }
 
-    private static void write(String text) throws IOException {
+    private static void write(String name, String text) throws IOException {
         String dir = System.getProperty("taskflow.perf.report-dir");
         if (dir == null) {
             return;
         }
-        Path file = Path.of(dir, "attachment-workspace-usage.txt");
+        Path file = Path.of(dir, name);
         Files.createDirectories(file.getParent());
         Files.writeString(file, text, StandardCharsets.UTF_8);
     }

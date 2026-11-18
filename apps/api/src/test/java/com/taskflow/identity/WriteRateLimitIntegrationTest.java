@@ -93,6 +93,9 @@ class WriteRateLimitIntegrationTest extends IntegrationTest {
 
         assertLimited(CommentApi.create(actor, task, "21번째"), 60);
         assertLimited(CommentApi.createReply(actor, task, parent, "21번째 답글"), 60);
+        // 세지 않는 이른 판정(리뷰 R2): 한도가 찼으면 아무 일도 하기 전에 429 — 원래 404·422 였을 요청도
+        assertLimited(CommentApi.create(actor, UUID.randomUUID().toString(), "없는 Task"), 60);
+        assertLimited(CommentApi.createReply(actor, task, UUID.randomUUID().toString(), "없는 부모"), 60);
         assertThat(countComments(task)).isEqualTo(written);
 
         CommentApi.create(world.viewer1(), task, "다른 사용자").expectStatus(201);
@@ -132,6 +135,12 @@ class WriteRateLimitIntegrationTest extends IntegrationTest {
                 Map.of("title", "61번째", "assigneeId", actor.id())), 60);
         assertLimited(actor.browser().post(TaskApi.tasksPath(world.p1()),
                 Map.of("title", "61번째 하위", "parentTaskId", parent)), 60);
+        // 세지 않는 이른 판정(리뷰 R2): 한도가 찼으면 판정·잠금·INSERT 전에 429 — 원래 403·404·422 였을 요청도
+        assertLimited(actor.browser().post(TaskApi.tasksPath(readOnly), Map.of("title", "VIEWER")), 60);
+        assertLimited(actor.browser().post(TaskApi.tasksPath(UUID.randomUUID().toString()), Map.of("title", "없음")),
+                60);
+        assertLimited(actor.browser().post(TaskApi.tasksPath(world.p1()),
+                Map.of("title", "일정", "startDate", "2026-05-10", "dueDate", "2026-05-01")), 60);
         assertThat(countTasks(world.p1())).isEqualTo(before + 60);
 
         TaskApi.createTask(world.manager1(), world.p1(), "다른 사용자");
@@ -160,6 +169,11 @@ class WriteRateLimitIntegrationTest extends IntegrationTest {
 
         assertLimited(owner.browser().post("/api/v1/projects", Map.of("workspaceId", workspace, "name", "21번째")),
                 3600);
+        // 세지 않는 이른 판정(리뷰 R2): 한도가 찼으면 워크스페이스 잠금·INSERT 전에 429 — 원래 404·422 였을 요청도
+        assertLimited(owner.browser().post("/api/v1/projects",
+                Map.of("workspaceId", UUID.randomUUID().toString(), "name", "없음")), 3600);
+        assertLimited(owner.browser().post("/api/v1/projects", Map.of("workspaceId", workspace, "name", "일정",
+                "startDate", "2026-05-10", "dueDate", "2026-05-01")), 3600);
         assertThat(countProjects(workspace)).isEqualTo(before + 20);
 
         RegisteredUser member = api.register("rlprojectm");
@@ -192,6 +206,13 @@ class WriteRateLimitIntegrationTest extends IntegrationTest {
         Set<String> files = storedFiles();
         assertLimited(AttachmentApi.upload(actor.browser(), taskPath, "t.txt", TEXT), 60);
         assertLimited(AttachmentApi.uploadToComment(actor.browser(), open, "c.txt", TEXT), 60);
+        // 세지 않는 이른 판정(리뷰 R2): 한도가 찼으면 파일을 받기 전에 429 — 원래 415·404·403·422 였을 업로드도(파일을 읽지 않아
+        // 형식도 모른다, 리소스 판정도 하지 않는다). 저장소(임시 영역 포함)는 그대로다
+        assertLimited(AttachmentApi.upload(actor.browser(), taskPath, "run.exe", TEXT), 60);
+        assertLimited(AttachmentApi.upload(actor.browser(),
+                AttachmentApi.taskAttachmentsPath(UUID.randomUUID().toString()), "없음.txt", TEXT), 60);
+        assertLimited(AttachmentApi.uploadToComment(actor.browser(), others, "남.txt", TEXT), 60);
+        assertLimited(AttachmentApi.uploadToComment(actor.browser(), full, "11.txt", TEXT), 60);
         assertThat(countAttachments(task)).isEqualTo(attachments);
         assertThat(storedFiles()).isEqualTo(files);
         AttachmentApi.upload(world.manager1().browser(), taskPath, "다른 사용자.txt", TEXT).expectStatus(201);

@@ -162,7 +162,8 @@ public class TaskService {
     // ── 생성 ─────────────────────────────────────────────────────────────────────
 
     /**
-     * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: 404 → 403 → 409
+     * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: (한도가 이미 찼으면 맨 먼저 429 —
+     * 세지 않는 이른 판정, 아무 일도 하지 않는다) → 404 → 403 → 409
      * {@code PROJECT_ARCHIVED} → 상태 422 {@code INVALID_STATUS}(생략하면 기본 상태) → 부모(잠금) 422 {@code INVALID_PARENT_TASK} →
      * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT
      * → 사용자 정의 필드 422 → 429 {@code RATE_LIMITED}(쓰기 한도 {@code task-create:user} — 마지막, D-093: 429 면 위 INSERT 도
@@ -170,6 +171,8 @@ public class TaskService {
      */
     @Transactional
     public TaskDetailView create(UUID actorId, UUID projectId, NewTask draft) {
+        // 한도가 이미 찼으면 아무 일도 하기 전에 429(세지 않는다 — RateLimiter#check). 세는 것은 아래 마지막 판정이다.
+        rateLimiter.check(RateLimitKey.TASK_CREATE_USER, actorId.toString());
         projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
         StatusRef status = draft.statusId() == null ? workflow.defaultStatus(projectId)
                 : workflow.requireActiveStatus(projectId, draft.statusId());

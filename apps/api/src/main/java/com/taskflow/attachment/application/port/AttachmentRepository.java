@@ -33,19 +33,9 @@ public interface AttachmentRepository {
     int countActiveByComment(UUID taskId, UUID commentId);
 
     /**
-     * 그 프로젝트가 속한 워크스페이스 행을 배타 잠금한다(워크스페이스 첨부 용량의 직렬화 — D-092·ADR-011 §3.4, 순서는
-     * {@code AttachmentService} 설명 "워크스페이스 첨부 용량"). 프로젝트의 {@code workspace_id} 는 잠그지 않고 읽고(프로젝트는 워크스페이스를
-     * 옮기지 않는다) 워크스페이스 행만 기본 키로 {@code FOR UPDATE} 한다 — 프로젝트 행은 잠그지 않는다(그 행의 공유 잠금은 다음 단계
-     * {@code requireWritable} 의 몫). 호출자 트랜잭션 안에서만. 프로젝트나 워크스페이스가 없으면 비어 있다.
-     *
-     * @return 잠근 워크스페이스 ID
-     */
-    Optional<UUID> lockWorkspaceOfProject(UUID projectId);
-
-    /**
      * 그 워크스페이스의 모든 프로젝트(<b>보관된 프로젝트·Task 포함</b>)의 삭제되지 않은 첨부({@code deleted_at IS NULL}, 댓글 첨부 포함)
-     * 바이트 합 — 없으면 0. 잠그지 않는 읽기다: 경쟁에 안전하려면 {@link #lockWorkspaceOfProject} 뒤에 부른다(READ COMMITTED 라 잠금 뒤
-     * 문장은 먼저 커밋된 업로드를 본다 — ADR-011 §3.3).
+     * 바이트 합 — 없으면 0. 잠그지 않는 읽기다: 경쟁에 안전하려면 그 워크스페이스 행을 잠근 뒤에 부른다
+     * ({@code ProjectAccessService#lockWorkspaceForUpdate} — READ COMMITTED 라 잠금 뒤 문장은 먼저 커밋된 업로드를 본다, ADR-011 §3.3).
      */
     long sumActiveSizeByWorkspace(UUID workspaceId);
 

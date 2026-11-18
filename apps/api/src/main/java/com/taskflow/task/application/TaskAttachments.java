@@ -99,6 +99,19 @@ public class TaskAttachments {
         rateLimiter.acquireForWrite(RateLimitKey.ATTACHMENT_UPLOAD_USER, actorId.toString());
     }
 
+    /**
+     * 첨부 올리기 한도의 <b>세지 않는</b> 이른 판정 (P8-T02 리뷰 R2, {@link RateLimiter#check}) — attachment 의 두 업로드가 <b>아무 일도 하기
+     * 전에</b>(파일을 임시 파일로 받기 전, 404·403 판정·워크스페이스 행 잠금 전) 트랜잭션 밖에서 부른다. 지금 창이 이미 찼을 때만 429 를
+     * 던지고 아무것도 세지 않는다 — 세는 것은 여전히 트랜잭션 안의 마지막 판정 {@link #acquireUploadPermit} 이다. 그래서 한도를 다 쓴
+     * 사용자의 업로드는 파일 I/O·해시·워크스페이스 잠금·합 쿼리를 하지 않는다. 트랜잭션을 열지 않는다(파일 I/O 앞이다 — D-073). task
+     * 모듈에 있는 이유는 {@link #acquireUploadPermit} 과 같다(AR-07).
+     *
+     * @throws com.taskflow.shared.domain.RateLimitExceededException 지금 창이 이미 찼을 때(429 {@code RATE_LIMITED} + {@code Retry-After})
+     */
+    public void checkUploadLimit(UUID actorId) {
+        rateLimiter.check(RateLimitKey.ATTACHMENT_UPLOAD_USER, actorId.toString());
+    }
+
     /** {@code ATTACHMENT_ADDED} 한 건 — 이 트랜잭션이 잠근 Task 에만({@link #lockForAttachmentWrite}). */
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordAttachmentAdded(LockedTask task, UUID attachmentId, String fileName, UUID actorId, Instant at) {

@@ -105,24 +105,6 @@ public class JdbcAttachmentRepository implements AttachmentRepository, ActiveSto
     }
 
     /**
-     * 두 문장 — 잠그지 않는 {@code projects} 읽기(한 문장 JOIN 의 {@code FOR UPDATE} 는 프로젝트 행까지 배타 잠금해 같은 프로젝트의 모든
-     * Task 쓰기(프로젝트 행 공유 잠금)와 직렬화된다) → {@code workspaces} 기본 키 한 행 {@code FOR UPDATE}(잠글 행만 읽는 계획 —
-     * ADR-011 §3.4 ④).
-     */
-    @Override
-    public Optional<UUID> lockWorkspaceOfProject(UUID projectId) {
-        Optional<UUID> workspaceId = jdbc.sql("SELECT workspace_id FROM projects WHERE id = :projectId")
-                .param("projectId", projectId)
-                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "workspace_id"))
-                .optional();
-        return workspaceId.filter(id -> jdbc.sql("SELECT id FROM workspaces WHERE id = :id FOR UPDATE")
-                .param("id", id)
-                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
-                .optional()
-                .isPresent());
-    }
-
-    /**
      * {@code projects}(접두 {@code workspace_id} 인덱스) → {@code tasks}(접두 {@code project_id}) → {@code attachments}
      * ({@code ix_attachments__task_id_comment_id_created_at}) — 계획과 시간은 {@code AttachmentWorkspaceUsagePerformanceTest} 기록.
      */

@@ -31,11 +31,6 @@ public record AttachmentSettings(long maxFileSizeBytes, List<String> deniedExten
         deniedExtensions = deniedExtensions == null ? List.of() : List.copyOf(deniedExtensions);
     }
 
-    /** 워크스페이스 첨부 용량은 기본값(2 GiB). */
-    public AttachmentSettings(long maxFileSizeBytes, List<String> deniedExtensions) {
-        this(maxFileSizeBytes, deniedExtensions, DEFAULT_WORKSPACE_QUOTA_BYTES);
-    }
-
     public static AttachmentSettings defaults() {
         return new AttachmentSettings(DEFAULT_MAX_FILE_SIZE_BYTES, List.of(), DEFAULT_WORKSPACE_QUOTA_BYTES);
     }

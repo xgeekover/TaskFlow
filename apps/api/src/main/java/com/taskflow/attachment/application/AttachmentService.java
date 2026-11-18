@@ -48,7 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * ({@link #storeForComment}·{@link #softDeleteByComment} — {@code uploadCommentAttachment}·댓글 삭제 연쇄, D-073·ADR-008 §3.8).
  *
  * <h2>업로드 판정 순서 (계약 README §2.2·ADR-008 §3.3)</h2>
- * (presentation: 파일 파트 400) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
+ * (presentation: 파일 파트 400) → (올리기 한도가 이미 찼으면 맨 먼저 429 {@code RATE_LIMITED} — 세지 않는 이른 판정
+ * {@code TaskAttachments#checkUploadLimit}, 파일을 받지도 않는다) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
  * 검사 415 {@code FILE_TYPE_NOT_ALLOWED} → 리소스 404 → 역할 403(Task 첨부 MEMBER 이상 / 댓글 첨부는 그 작성자 — D-044) → 409
  * {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → (댓글) 409 {@code COMMENT_DELETED} → 422 {@code LIMIT_EXCEEDED}(댓글 10 →
  * Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함 → 워크스페이스 첨부 용량 — 아래) → 429 {@code RATE_LIMITED}(올리기 한도 {@code attachment-upload:user} —
@@ -57,6 +58,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <h2>처리 단계 (D-073 — ADR-008 §3.3 의 Proposed 확정)</h2>
  * <ol>
+ *   <li>(트랜잭션 밖, 세지 않음) 올리기 한도의 이른 판정 — 지금 창이 이미 찼으면 429, 아무 일도 하지 않는다(파일을 읽지도 임시 파일을
+ *       만들지도 않는다 — P8-T02 리뷰 R2). 세는 것은 5 의 마지막 판정이다</li>
  *   <li>(트랜잭션 밖) 저장소 안 임시 파일로 스트리밍 복사 + SHA-256 → 그 임시 파일을 바이트로 판별(머리·ZIP 중앙 디렉터리·텍스트 전체)</li>
  *   <li>(트랜잭션 밖, 잠그지 않음) 404 → 403 — 권한 없는 요청은 행 잠금을 잡지 않는다(D-066). 실패하면 임시 파일만 지운다</li>
  *   <li>(트랜잭션 밖) 서버가 만든 키({@code <aa>/<bb>/<id>})로 원자적 이동(같은 파일 시스템의 rename)</li>
@@ -64,9 +67,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       재판정·409) → Task 행 {@code FOR UPDATE}(409) → (댓글 행 {@code FOR UPDATE} — 409) → 개수 상한 422 → 워크스페이스 첨부 용량
  *       422 → 올리기 한도 429({@code TaskAttachments#acquireUploadPermit}) → 메타데이터 INSERT
  *       + 활동 이력 {@code ATTACHMENT_ADDED}</li>
- *   <li>4 가 실패하면(4xx·DB 오류·커밋 실패) 옮긴 파일을 지운다. 임시 파일은 어느 경우든 지운다(try-with-resources).</li>
+ *   <li>5 가 실패하면(4xx·DB 오류·커밋 실패) 옮긴 파일을 지운다. 임시 파일은 어느 경우든 지운다(try-with-resources).</li>
  * </ol>
- * 파일 I/O 가 트랜잭션 밖이라 큰 파일 동안 DB 커넥션을 쥐지 않는다(overview §7.1). 3 과 4 사이에 프로세스가 죽으면 메타데이터 없는
+ * 파일 I/O 가 트랜잭션 밖이라 큰 파일 동안 DB 커넥션을 쥐지 않는다(overview §7.1). 4 와 5 사이에 프로세스가 죽으면 메타데이터 없는
  * 파일이 남는다(데이터는 깨지지 않고 디스크만 쓴다 — 정리는 P2, D-025). 반대(메타데이터만 있고 파일 없음)는 이 순서에서 생기지 않는다.
  * 파일 내용·파일명은 로그에 남기지 않는다(ID·키만 — ADR-008 §6).
  *
@@ -77,7 +80,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code JdbcAttachmentRepository#sumActiveSizeByWorkspace}).
  * <ul>
  *   <li><b>직렬화</b>: Task 행 잠금은 Task 사이를 직렬화하지 않으므로(두 Task 에 동시에 올리면 둘 다 "아직 괜찮다"를 본다) 업로드
- *       트랜잭션은 <b>맨 먼저</b> 그 워크스페이스 행을 {@code FOR UPDATE} 로 잠근다({@code AttachmentRepository#lockWorkspaceOfProject}).
+ *       트랜잭션은 <b>맨 먼저</b> 그 워크스페이스 행을 {@code FOR UPDATE} 로 잠근다({@link ProjectAccessService#lockWorkspaceForUpdate} —
+ *       attachment 는 workspace 를 쓸 수 없어(ADR-001 §3.3) project → workspace 의 공개 API 로 잠근다).
  *       합을 늘리는 쓰기는 업로드 INSERT 뿐이고(삭제는 줄이기만 한다, 첨부·Task·프로젝트는 워크스페이스를 옮기지 않는다) 업로드는 모두 이
  *       잠금을 지나므로, 잠금 뒤의 합(READ COMMITTED — 먼저 커밋된 업로드를 본다)에 이 파일을 더한 값이 커밋 시점에도 맞다.</li>
  *   <li><b>잠금 순서</b>(ADR-011 §3.4 "workspaces → users → projects → … → tasks → task_comments"): 업로드는 workspaces(배타) →
@@ -140,6 +144,7 @@ public class AttachmentService {
     /** Task 에 파일 첨부 — MEMBER 이상(D-044). 트랜잭션 밖에서 부른다(파일 I/O — 클래스 설명 "처리 단계"). */
     public AttachmentView uploadToTask(UUID actorId, UUID taskId, UploadedFile file) {
         requireNoTransaction();
+        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 받기 전에 429(세지 않는다)
         try (Prepared prepared = prepare(file)) {
             ProjectAccess access = reader.locateTask(actorId, taskId);
             if (!access.isAtLeast(ProjectRole.MEMBER)) {
@@ -165,6 +170,7 @@ public class AttachmentService {
         requireNoTransaction();
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(target.commentId(), "target.commentId");
+        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 받기 전에 429(세지 않는다)
         try (Prepared prepared = prepare(file)) {
             UUID taskId = Objects.requireNonNull(target.resolveTaskId(), "target.resolveTaskId");
             UUID projectId = tasks.projectIdOf(taskId).orElseThrow(target::notFound);
@@ -319,8 +325,7 @@ public class AttachmentService {
         try {
             AttachmentView view = transactions.execute(status -> {
                 // 워크스페이스 행 — 이 트랜잭션의 첫 행 잠금(용량의 직렬화, 클래스 설명 "워크스페이스 첨부 용량")
-                UUID workspaceId = attachments.lockWorkspaceOfProject(target.projectId())
-                        .orElseThrow(target.notFound());
+                UUID workspaceId = lockWorkspace(target.projectId(), target.notFound());
                 requireWritable(actorId, target.projectId(), target.minimumRole(), target.notFound());
                 LockedTask task = lockTask(target.projectId(), target.taskId(), target.notFound());
                 if (target.comment() != null) {
@@ -368,6 +373,15 @@ public class AttachmentService {
             Supplier<DomainException> notFound) {
         try {
             return projectAccess.requireWritable(actorId, projectId, minimum);
+        } catch (DomainException e) {
+            throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
+        }
+    }
+
+    /** 워크스페이스 행 {@code FOR UPDATE}(project 의 공개 API) — 프로젝트가 없으면 그 경로 리소스의 404 본문으로 바꾼다. */
+    private UUID lockWorkspace(UUID projectId, Supplier<DomainException> notFound) {
+        try {
+            return projectAccess.lockWorkspaceForUpdate(projectId);
         } catch (DomainException e) {
             throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
         }

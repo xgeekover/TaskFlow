@@ -101,6 +101,8 @@ public class CommentService {
      */
     @Transactional
     public CommentView create(UUID actorId, UUID taskId, NewComment draft) {
+        // 한도가 이미 찼으면 아무 일도 하기 전에 429(세지 않는다 — RateLimiter#check). 세는 것은 아래 마지막 판정이다.
+        rateLimiter.check(RateLimitKey.COMMENT_CREATE_USER, actorId.toString());
         UUID projectId = reader.locateTask(actorId, taskId);
         projectAccess.requireWritable(actorId, projectId, ProjectRole.VIEWER);
         lockWritableTask(projectId, taskId, CommentErrors::taskNotFound);

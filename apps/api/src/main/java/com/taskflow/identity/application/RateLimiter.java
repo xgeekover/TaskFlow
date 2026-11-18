@@ -24,7 +24,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *       ({@link RateLimitExceededException}, {@code Retry-After} = 가장 늦게 풀리는 창까지 남은 초). 모두 여유가 있으면 모두 1씩
  *       올린다. 시도 전에 세므로 동시 요청이 한도를 넘지 않는다.</li>
  *   <li>{@link Permit#refund()} — 세지 않아야 할 결과(성공한 로그인)의 카운터를 되돌린다. 같은 창일 때만 되돌린다.</li>
- *   <li>{@link #acquireForWrite} — 쓰기 한도(D-093): 지금 트랜잭션이 커밋되지 않으면 스스로 되돌린다.</li>
+ *   <li>{@link #acquireForWrite} — 쓰기 한도(D-093): 지금 트랜잭션이 커밋되지 않으면 스스로 되돌린다. {@link #check} — 세지 않는
+ *       이른 판정(창이 이미 찼을 때만 429).</li>
  *   <li>메모리 상한: 추적하는 키가 {@link RateLimitRules#maxTrackedKeys()} 를 넘으면 끝난 창부터 지우고, 그래도 넘으면 가장 먼저
  *       끝나는 창부터 지운다. 지워진 키의 카운터는 처음부터 다시 센다 — 키를 대량으로 만들어 남의 카운터를 지우려면 IP 키 한도에
  *       먼저 걸린다(위험 수용, 보고서).</li>
@@ -107,6 +108,26 @@ public class RateLimiter {
         Permit permit = acquire(key, subject);
         TransactionSynchronizationManager.registerSynchronization(new RefundUnlessCommitted(permit));
         return permit;
+    }
+
+    /**
+     * 세지 않는 이른 판정 (P8-T02 리뷰 R2) — 쓰기 서비스가 <b>아무 일도 하기 전에</b>(판정·잠금·파일 받기·INSERT 전에) 부른다. 지금 창이
+     * 이미 한도에 찼을 때만 {@link #acquire} 와 같은 429 를 던지고, 어떤 카운터도 올리지 않으며 창을 새로 만들지도 않는다(추적 키가
+     * 늘지 않는다). 세는 것은 여전히 판정 순서의 마지막 {@link #acquireForWrite} 다 — 그래서 다른 이유로 거절된 요청은 한도를 쓰지 않고,
+     * 이 판정을 통과한 동시 요청끼리는 그 마지막 판정이 한도를 지킨다. 대상이 null 이면 판정하지 않는다({@link Request} 와 같다).
+     *
+     * @throws RateLimitExceededException 지금 창이 이미 한도에 찼을 때({@code Retry-After} = 창이 끝날 때까지 남은 초)
+     */
+    public synchronized void check(RateLimitKey key, String subject) {
+        Objects.requireNonNull(key, "key");
+        if (subject == null) {
+            return;
+        }
+        Window window = windows.get(key.code() + ":" + subject);
+        Instant now = clock.instant();
+        if (window != null && now.isBefore(window.end) && window.count >= rules.rule(key).limit()) {
+            throw new RateLimitExceededException(secondsUntil(now, window.end));
+        }
     }
 
     /** 트랜잭션이 끝날 때 커밋이 아니면(롤백·알 수 없음) 되돌린다. */

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.taskflow.attachment.application.AttachmentViews.AttachmentView;
@@ -27,10 +28,12 @@ import com.taskflow.shared.application.AuditLogService;
 import com.taskflow.shared.application.RequestOrigin;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.shared.domain.RateLimitExceededException;
 import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.task.application.TaskAttachments;
 import com.taskflow.task.application.TaskAttachments.LockedTask;
 import com.taskflow.workspace.domain.WorkspaceType;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -43,6 +46,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,6 +54,7 @@ import org.mockito.InOrder;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.InputStreamSource;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
@@ -90,9 +95,13 @@ class AttachmentServiceTest {
                 new TransactionTemplate(transactionManager), () -> ATTACHMENT,
                 Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults());
         when(reader.locateTask(ACTOR, TASK)).thenReturn(access(ProjectRole.MEMBER));
-        when(repository.lockWorkspaceOfProject(PROJECT)).thenAnswer(invocation -> {
+        doAnswer(invocation -> {
+            transactionManager.events.add("checkUploadLimit(tx=" + transactionManager.active + ")");
+            return null;
+        }).when(tasks).checkUploadLimit(ACTOR);
+        when(projectAccess.lockWorkspaceForUpdate(PROJECT)).thenAnswer(invocation -> {
             transactionManager.events.add("lockWorkspace(tx=" + transactionManager.active + ")");
-            return Optional.of(WORKSPACE);
+            return WORKSPACE;
         });
         when(projectAccess.requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER)).thenAnswer(invocation -> {
             transactionManager.events.add("requireWritable(tx=" + transactionManager.active + ")");
@@ -115,7 +124,8 @@ class AttachmentServiceTest {
 
         assertThat(view.id()).isEqualTo(ATTACHMENT);
         assertThat(transactionManager.events).containsExactly(
-                "stage(tx=false)", "commit(tx=false)", "begin", "lockWorkspace(tx=true)", "requireWritable(tx=true)",
+                "checkUploadLimit(tx=false)", "stage(tx=false)", "commit(tx=false)", "begin", "lockWorkspace(tx=true)",
+                "requireWritable(tx=true)",
                 "insert(tx=true)",
                 "commit-tx");
         assertThat(storage.staged.closed).isTrue();
@@ -173,7 +183,8 @@ class AttachmentServiceTest {
         assertThat(service.uploadToTask(ACTOR, TASK, upload("사진.png", png)).id()).isEqualTo(ATTACHMENT);
 
         InOrder order = inOrder(repository, projectAccess, tasks);
-        order.verify(repository).lockWorkspaceOfProject(PROJECT);
+        order.verify(tasks).checkUploadLimit(ACTOR);
+        order.verify(projectAccess).lockWorkspaceForUpdate(PROJECT);
         order.verify(projectAccess).requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER);
         order.verify(tasks).lockForAttachmentWrite(PROJECT, TASK);
         order.verify(repository).countActiveByTask(TASK);
@@ -199,18 +210,54 @@ class AttachmentServiceTest {
         assertThat(storage.deleted).containsExactly(storage.committedKey);
     }
 
-    /** 프로젝트가 그 사이 없어졌으면(워크스페이스를 잠글 수 없으면) 그 경로의 404 — 다른 행은 잠그지 않는다. */
+    /**
+     * 프로젝트가 그 사이 없어졌으면(project 의 공개 API 가 워크스페이스를 잠글 수 없어 404) 그 경로의 404 본문 — 다른 행은 잠그지 않는다.
+     */
     @Test
     void whenTheWorkspaceCannotBeLockedTheUploadIsNotFound() {
-        when(repository.lockWorkspaceOfProject(PROJECT)).thenReturn(Optional.empty());
+        when(projectAccess.lockWorkspaceForUpdate(PROJECT))
+                .thenThrow(new DomainException(ErrorCode.RESOURCE_NOT_FOUND, "Project was not found."));
 
         assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, upload("사진.png", Samples.png())))
-                .isInstanceOfSatisfying(DomainException.class,
-                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+                .isInstanceOfSatisfying(DomainException.class, e -> {
+                    assertThat(e.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+                    assertThat(e.getMessage()).isEqualTo(AttachmentErrors.taskNotFound().getMessage());
+                });
 
         verify(projectAccess, never()).requireWritable(any(), any(), any());
         verify(tasks, never()).lockForAttachmentWrite(any(), any());
         assertThat(storage.deleted).containsExactly(storage.committedKey);
+    }
+
+    /**
+     * 올리기 한도가 이미 찼으면(세지 않는 이른 판정 — 리뷰 R2) 파일을 <b>읽지도</b> 임시 파일을 만들지도 않고 429 — 404·403 판정,
+     * 워크스페이스 잠금, 트랜잭션, 세는 판정까지 아무것도 하지 않는다. Task 첨부와 댓글 첨부(댓글 판정도 하지 않는다) 둘 다.
+     */
+    @Test
+    void anUploadOverTheLimitIsRefusedBeforeTheFileIsReadOrStaged() {
+        doThrow(new RateLimitExceededException(42)).when(tasks).checkUploadLimit(ACTOR);
+        AtomicInteger opened = new AtomicInteger();
+        byte[] png = Samples.png();
+        InputStreamSource content = () -> {
+            opened.incrementAndGet();
+            return new ByteArrayInputStream(png);
+        };
+        CommentAttachmentTarget target = mock(CommentAttachmentTarget.class);
+        when(target.commentId()).thenReturn(COMMENT);
+
+        assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, new UploadedFile("사진.png", png.length, content)))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThatThrownBy(() -> service.storeForComment(ACTOR, new UploadedFile("사진.png", png.length, content),
+                target)).isInstanceOf(RateLimitExceededException.class);
+
+        assertThat(opened).as("파일 내용을 열지 않는다").hasValue(0);
+        assertThat(transactionManager.events).as("임시 파일도 트랜잭션도 없다").isEmpty();
+        verify(tasks, times(2)).checkUploadLimit(ACTOR);
+        assertThat(storage.staged).isNull();
+        assertThat(storage.committedKey).isNull();
+        verify(target, never()).resolveTaskId();
+        verify(tasks, never()).acquireUploadPermit(any());
+        verifyNoInteractions(reader, repository, projectAccess);
     }
 
     private AttachmentService serviceWithWorkspaceQuota(long quotaBytes) {

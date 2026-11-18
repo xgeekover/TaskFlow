@@ -3,11 +3,13 @@ package com.taskflow.project.application;
 import com.taskflow.project.application.port.ProjectMemberRepository;
 import com.taskflow.project.application.port.ProjectRepository;
 import com.taskflow.project.application.port.ProjectRepository.AccessRow;
+import com.taskflow.project.domain.Project;
 import com.taskflow.project.domain.ProjectMember;
 import com.taskflow.project.domain.ProjectPolicies;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.workspace.application.WorkspaceAccessService;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
@@ -35,10 +37,13 @@ public class ProjectAccessService {
 
     private final ProjectRepository projects;
     private final ProjectMemberRepository members;
+    private final WorkspaceAccessService workspaceAccess;
 
-    public ProjectAccessService(ProjectRepository projects, ProjectMemberRepository members) {
+    public ProjectAccessService(ProjectRepository projects, ProjectMemberRepository members,
+            WorkspaceAccessService workspaceAccess) {
         this.projects = projects;
         this.members = members;
+        this.workspaceAccess = workspaceAccess;
     }
 
     /** 읽을 수 있으면 그 판정(판정 없이 조회만 — 읽을 수 없거나 프로젝트가 없으면 비어 있다). */
@@ -102,6 +107,26 @@ public class ProjectAccessService {
         if (!projects.lockForUpdate(projectId)) {
             throw notFound();
         }
+    }
+
+    /**
+     * 그 프로젝트가 속한 <b>워크스페이스 행</b> 배타 잠금 — 워크스페이스 단위 집합 불변식(첨부 용량 — D-092, P8-T02)을 판정하는 상위 모듈
+     * (attachment)이 그 트랜잭션의 <b>첫</b> 행 잠금으로 부른다. 상위 모듈은 workspace 를 직접 쓸 수 없으므로(ADR-001 §3.3) 이 공개 API 가
+     * project → workspace 의 허용된 길로 {@link WorkspaceAccessService#lockForUpdate} 를 부른다 — 워크스페이스 행 잠금은 workspace 가 연다.
+     * 프로젝트의 {@code workspace_id} 는 잠그지 않고 읽는다(어떤 SQL 도 {@code projects.workspace_id} 를 바꾸지 않는다 — 프로젝트는
+     * 워크스페이스를 옮기지 않는다). 프로젝트 행은 잠그지 않는다 — 그 행의 공유 잠금은 다음 단계 {@link #requireWritable} 의 몫이고, 잠금
+     * 순서는 workspaces → users → projects → … → tasks(ADR-011 §3.4) 그대로다. 접근 판정은 하지 않는다(호출자가 트랜잭션 밖에서 먼저
+     * 판정하고, 잠근 뒤 {@link #requireWritable} 로 다시 판정한다). 호출자 트랜잭션 안에서만.
+     *
+     * @return 잠근 워크스페이스 ID
+     * @throws DomainException 404 — 프로젝트가 없을 때
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID lockWorkspaceForUpdate(UUID projectId) {
+        UUID workspaceId = projects.findById(projectId).map(Project::workspaceId)
+                .orElseThrow(ProjectAccessService::notFound);
+        workspaceAccess.lockForUpdate(workspaceId);
+        return workspaceId;
     }
 
     /**

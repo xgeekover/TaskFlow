@@ -100,12 +100,15 @@ public class ProjectService {
 
     /**
      * 프로젝트 생성 — 워크스페이스 구성원(OWNER·ADMIN·MEMBER)이면 누구나(D-013a, 403 없음). 생성자가 소유자이자 명시적 MANAGER,
-     * 같은 트랜잭션에서 프로젝트 설정과 기본 상태 4종(workflow — {@code ProjectCreated}). 판정 순서: 워크스페이스 비구성원 404 →
+     * 같은 트랜잭션에서 프로젝트 설정과 기본 상태 4종(workflow — {@code ProjectCreated}). 판정 순서: (한도가 이미 찼으면 맨 먼저 429 —
+     * 세지 않는 이른 판정, 아무 일도 하지 않는다) → 워크스페이스 비구성원 404 →
      * 일정 422 → 팀 422 → (INSERT) → 429 {@code RATE_LIMITED}(쓰기 한도 {@code project-create:user} — 마지막, D-093: 429 면
      * INSERT 도 롤백된다). 기본 프로젝트({@link DefaultProjectInitializer})는 사용자 요청이 아니라 세지 않는다.
      */
     @Transactional
     public ProjectView create(UUID actorId, ProjectDraft draft) {
+        // 한도가 이미 찼으면 아무 일도 하기 전에 429(세지 않는다 — RateLimiter#check). 세는 것은 아래 마지막 판정이다.
+        rateLimiter.check(RateLimitKey.PROJECT_CREATE_USER, actorId.toString());
         workspaceAccess.requireMember(actorId, draft.workspaceId());
         UUID projectId = creator.create(actorId, draft);
         // 쓰기 한도 — 판정 순서의 마지막(D-093): 위 404·422 로 거절된 요청은 세지 않고, 이 뒤의 실패로 롤백되면 되돌린다.
