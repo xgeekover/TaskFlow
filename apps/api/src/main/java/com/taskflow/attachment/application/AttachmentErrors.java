@@ -58,6 +58,12 @@ final class AttachmentErrors {
         return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The task already has the maximum number of attachments.");
     }
 
+    /** 워크스페이스 첨부 용량 초과(D-092 — 삭제되지 않은 첨부 바이트 합 + 이 파일 > 설정 용량). 합계·용량 값은 알리지 않는다. */
+    static DomainException workspaceQuotaExceeded() {
+        return new DomainException(ErrorCode.LIMIT_EXCEEDED,
+                "The workspace has reached its attachment storage limit.");
+    }
+
     static DomainException commentLimitExceeded() {
         return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The comment already has the maximum number of attachments.");
     }

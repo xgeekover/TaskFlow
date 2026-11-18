@@ -1,0 +1,186 @@
+package com.taskflow.performance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.taskflow.attachment.application.port.AttachmentRepository;
+import com.taskflow.attachment.domain.StorageKeys;
+import com.taskflow.shared.domain.IdGenerator;
+import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.ProjectWorld;
+import com.taskflow.support.api.TaskApi;
+import com.taskflow.support.api.TestApi;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 워크스페이스 첨부 용량의 합 쿼리(D-092, P8-T02 F3·AC4 — {@code JdbcAttachmentRepository#sumActiveSizeByWorkspace}) — 계획(EXPLAIN·
+ * ANALYZE)과 시간을 현실적인 크기에서 기록한다: 대상 워크스페이스 = 프로젝트 3·Task 60·첨부 행 5,000(삭제 1,000 포함),
+ * 다른 워크스페이스(잡음) = Task 10·첨부 행 2,000. 첨부 행은 SQL 로 바로 넣는다(파일 없이 — 합은 파일을 읽지 않는다). 기록은
+ * {@code build/reports/performance/attachment-workspace-usage.txt}. 게이트 아님({@code @Tag("performance")} — {@code ./gradlew perfTest}).
+ * 단언은 합의 정확성과 "첨부 표를 처음부터 끝까지 훑지 않는다"뿐 — 시간은 기록이다.
+ */
+@Tag("performance")
+class AttachmentWorkspaceUsagePerformanceTest extends IntegrationTest {
+
+    private static final String SUM_SQL = """
+            SELECT COALESCE(SUM(a.size_bytes), 0)
+              FROM projects p
+              JOIN tasks t ON t.project_id = p.id
+              JOIN attachments a ON a.task_id = t.id
+             WHERE p.workspace_id = ?
+               AND a.deleted_at IS NULL""";
+
+    private static final int WARMUP = 10;
+    private static final int RUNS = 100;
+
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    DataSource dataSource;
+
+    @Autowired
+    IdGenerator ids;
+
+    @Autowired
+    AttachmentRepository attachments;
+
+    @Test
+    void sumOfActiveBytesAtAFewThousandRows() throws Exception {
+        ProjectWorld world = ProjectWorld.create(new TestApi(mockMvc), "perf-quota");
+        List<String> tasks = new ArrayList<>();
+        for (int p = 0; p < 3; p++) {
+            String project = p == 0 ? world.p1() : ProjectWorld.createProject(world.manager1(), world.w1(), "perf P" + p);
+            for (int t = 0; t < 20; t++) {
+                tasks.add(TaskApi.createTask(world.manager1(), project, "perf " + p + "-" + t));
+            }
+        }
+        String noiseProject = ProjectWorld.createProject(world.outsider(), world.w2(), "perf noise");
+        List<String> noiseTasks = new ArrayList<>();
+        for (int t = 0; t < 10; t++) {
+            noiseTasks.add(TaskApi.createTask(world.outsider(), noiseProject, "noise " + t));
+        }
+        long expected = insertRows(tasks, world.manager1().id(), 5_000, 1_000);
+        insertRows(noiseTasks, world.outsider().id(), 2_000, 0);
+        execute("ANALYZE TABLE projects, tasks, attachments");
+
+        UUID workspaceId = world.w1Id();
+        assertThat(attachments.sumActiveSizeByWorkspace(workspaceId)).isEqualTo(expected);
+        List<String> explain = rows("EXPLAIN " + SUM_SQL, workspaceId);
+        List<String> analyze = rows("ANALYZE " + SUM_SQL, workspaceId);
+        for (int i = 0; i < WARMUP; i++) {
+            attachments.sumActiveSizeByWorkspace(workspaceId);
+        }
+        long[] nanos = new long[RUNS];
+        for (int i = 0; i < RUNS; i++) {
+            long started = System.nanoTime();
+            attachments.sumActiveSizeByWorkspace(workspaceId);
+            nanos[i] = System.nanoTime() - started;
+        }
+        Arrays.sort(nanos);
+
+        List<String> report = new ArrayList<>();
+        report.add("attachment workspace usage sum — rows: target 5000 (1000 deleted), noise 2000; tasks 60 + 10");
+        report.add("sum(active bytes) = " + expected);
+        report.add(String.format("timing ms (JdbcClient call, %d runs after %d warm-up): median %.3f, p95 %.3f, max %.3f",
+                RUNS, WARMUP, nanos[RUNS / 2] / 1e6, nanos[(int) (RUNS * 0.95) - 1] / 1e6, nanos[RUNS - 1] / 1e6));
+        report.add("EXPLAIN:");
+        report.addAll(explain);
+        report.add("ANALYZE:");
+        report.addAll(analyze);
+        String text = String.join(System.lineSeparator(), report) + System.lineSeparator();
+        System.out.println(text);
+        write(text);
+
+        assertThat(explain).as("첨부 표를 처음부터 끝까지 훑지 않는다")
+                .noneMatch(row -> row.contains("table=a ") && row.contains("type=ALL "));
+    }
+
+    /** {@code total} 행(그중 {@code deleted} 는 삭제됨)을 Task 들에 고르게 넣고, 삭제되지 않은 행의 바이트 합을 돌려준다. */
+    private long insertRows(List<String> taskIds, UUID uploader, int total, int deleted) throws SQLException {
+        long active = 0;
+        String now = "2026-11-18 00:00:00.000000"; // 픽스처 시각(UTC 문자열 — 시간대 변환 없음)
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try (PreparedStatement insert = connection.prepareStatement("""
+                    INSERT INTO attachments (id, task_id, comment_id, uploaded_by, file_name, storage_key, content_type,
+                                             size_bytes, sha256, deleted_at, deleted_by, created_at)
+                    VALUES (?, ?, NULL, ?, 'perf.txt', ?, 'text/plain', ?, ?, ?, ?, ?)""")) {
+                for (int i = 0; i < total; i++) {
+                    UUID id = ids.newId();
+                    long size = 1_000 + (i % 97) * 10_000L;
+                    boolean isDeleted = i < deleted;
+                    insert.setString(1, id.toString());
+                    insert.setString(2, taskIds.get(i % taskIds.size()));
+                    insert.setString(3, uploader.toString());
+                    insert.setString(4, StorageKeys.forAttachment(id));
+                    insert.setLong(5, size);
+                    insert.setBytes(6, new byte[32]);
+                    insert.setString(7, isDeleted ? now : null);
+                    insert.setString(8, isDeleted ? uploader.toString() : null);
+                    insert.setString(9, now);
+                    insert.addBatch();
+                    if (!isDeleted) {
+                        active += size;
+                    }
+                }
+                insert.executeBatch();
+            }
+            connection.commit();
+        }
+        return active;
+    }
+
+    private void execute(String sql) throws SQLException {
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.execute();
+        }
+    }
+
+    /** 한 문장의 결과 행을 "열=값 " 줄로. */
+    private List<String> rows(String sql, UUID workspaceId) throws SQLException {
+        List<String> lines = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, workspaceId.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                ResultSetMetaData meta = resultSet.getMetaData();
+                while (resultSet.next()) {
+                    StringBuilder line = new StringBuilder();
+                    for (int c = 1; c <= meta.getColumnCount(); c++) {
+                        line.append(meta.getColumnLabel(c)).append('=').append(resultSet.getString(c)).append(' ');
+                    }
+                    lines.add(line.toString());
+                }
+            }
+        }
+        return lines;
+    }
+
+    private static void write(String text) throws IOException {
+        String dir = System.getProperty("taskflow.perf.report-dir");
+        if (dir == null) {
+            return;
+        }
+        Path file = Path.of(dir, "attachment-workspace-usage.txt");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text, StandardCharsets.UTF_8);
+    }
+}

@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,6 +46,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ByteArrayResource;
@@ -67,6 +70,7 @@ class AttachmentServiceTest {
     private static final UUID TASK = UUID.fromString("0192f1a0-0000-7000-8000-00000000c001");
     private static final UUID ATTACHMENT = UUID.fromString("0192f1a0-0000-7000-8000-00000000d0e1");
     private static final UUID COMMENT = UUID.fromString("0192f1a0-0000-7000-8000-00000000f001");
+    private static final UUID WORKSPACE = UUID.fromString("0192f1a0-0000-7000-8000-00000000e001");
     private static final UUID SECOND = UUID.fromString("0192f1a0-0000-7000-8000-00000000d0e2");
     /** 로그 카나리 — 파일명은 어떤 로그에도 남지 않는다(ADR-008 §6). */
     private static final String FILE_NAME = "canary-비밀 보고서.pdf";
@@ -86,6 +90,10 @@ class AttachmentServiceTest {
                 new TransactionTemplate(transactionManager), () -> ATTACHMENT,
                 Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults());
         when(reader.locateTask(ACTOR, TASK)).thenReturn(access(ProjectRole.MEMBER));
+        when(repository.lockWorkspaceOfProject(PROJECT)).thenAnswer(invocation -> {
+            transactionManager.events.add("lockWorkspace(tx=" + transactionManager.active + ")");
+            return Optional.of(WORKSPACE);
+        });
         when(projectAccess.requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER)).thenAnswer(invocation -> {
             transactionManager.events.add("requireWritable(tx=" + transactionManager.active + ")");
             return access(ProjectRole.MEMBER);
@@ -107,7 +115,8 @@ class AttachmentServiceTest {
 
         assertThat(view.id()).isEqualTo(ATTACHMENT);
         assertThat(transactionManager.events).containsExactly(
-                "stage(tx=false)", "commit(tx=false)", "begin", "requireWritable(tx=true)", "insert(tx=true)",
+                "stage(tx=false)", "commit(tx=false)", "begin", "lockWorkspace(tx=true)", "requireWritable(tx=true)",
+                "insert(tx=true)",
                 "commit-tx");
         assertThat(storage.staged.closed).isTrue();
         assertThat(storage.deleted).isEmpty();
@@ -149,6 +158,66 @@ class AttachmentServiceTest {
 
         verify(repository, never()).insert(any());
         assertThat(storage.deleted).containsExactly(storage.committedKey);
+    }
+
+    /**
+     * 워크스페이스 첨부 용량(D-092): 정확히 용량이면 통과 — 판정 순서는 워크스페이스 행 잠금(첫 잠금) → 프로젝트 공유 잠금 → Task 행 →
+     * 개수 상한 → 용량(잠근 워크스페이스의 합) → 올리기 한도 → INSERT.
+     */
+    @Test
+    void workspaceQuotaIsJudgedUnderTheWorkspaceLockAfterTheCountCapsAndBeforeTheUploadPermit() {
+        byte[] png = Samples.png();
+        service = serviceWithWorkspaceQuota(1_000);
+        when(repository.sumActiveSizeByWorkspace(WORKSPACE)).thenReturn(1_000L - png.length);
+
+        assertThat(service.uploadToTask(ACTOR, TASK, upload("사진.png", png)).id()).isEqualTo(ATTACHMENT);
+
+        InOrder order = inOrder(repository, projectAccess, tasks);
+        order.verify(repository).lockWorkspaceOfProject(PROJECT);
+        order.verify(projectAccess).requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER);
+        order.verify(tasks).lockForAttachmentWrite(PROJECT, TASK);
+        order.verify(repository).countActiveByTask(TASK);
+        order.verify(repository).sumActiveSizeByWorkspace(WORKSPACE);
+        order.verify(tasks).acquireUploadPermit(ACTOR);
+        order.verify(repository).insert(any(Attachment.class));
+    }
+
+    /** 한 바이트라도 넘으면 422 {@code LIMIT_EXCEEDED} — INSERT 없음, 올리기 한도를 쓰지 않음, 옮긴 파일은 지운다. */
+    @Test
+    void oneByteOverTheWorkspaceQuotaIsRefusedWithoutUsingTheUploadPermit() {
+        byte[] png = Samples.png();
+        service = serviceWithWorkspaceQuota(1_000);
+        when(repository.sumActiveSizeByWorkspace(WORKSPACE)).thenReturn(1_000L - png.length + 1);
+
+        assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, upload("사진.png", png)))
+                .isInstanceOfSatisfying(DomainException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.LIMIT_EXCEEDED));
+
+        verify(repository, times(1)).sumActiveSizeByWorkspace(WORKSPACE);
+        verify(tasks, never()).acquireUploadPermit(any());
+        verify(repository, never()).insert(any());
+        assertThat(storage.deleted).containsExactly(storage.committedKey);
+    }
+
+    /** 프로젝트가 그 사이 없어졌으면(워크스페이스를 잠글 수 없으면) 그 경로의 404 — 다른 행은 잠그지 않는다. */
+    @Test
+    void whenTheWorkspaceCannotBeLockedTheUploadIsNotFound() {
+        when(repository.lockWorkspaceOfProject(PROJECT)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, upload("사진.png", Samples.png())))
+                .isInstanceOfSatisfying(DomainException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+
+        verify(projectAccess, never()).requireWritable(any(), any(), any());
+        verify(tasks, never()).lockForAttachmentWrite(any(), any());
+        assertThat(storage.deleted).containsExactly(storage.committedKey);
+    }
+
+    private AttachmentService serviceWithWorkspaceQuota(long quotaBytes) {
+        return new AttachmentService(repository, storage, reader, tasks, projectAccess, audit,
+                new TransactionTemplate(transactionManager), () -> ATTACHMENT,
+                Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC),
+                new AttachmentSettings(AttachmentSettings.DEFAULT_MAX_FILE_SIZE_BYTES, List.of(), quotaBytes));
     }
 
     @Test

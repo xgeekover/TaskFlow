@@ -213,6 +213,10 @@ taskflow:
   attachment:
     # 파일 하나의 상한(D-025) — spring.servlet.multipart.max-file-size 와 같은 변수. 정확히 이 크기는 허용, 넘으면 413.
     max-file-size: ${TASKFLOW_ATTACHMENT_MAX_FILE_SIZE:20MB}
+    # 워크스페이스 첨부 용량(D-092, P8-T02 F3) — 그 워크스페이스의 모든 프로젝트(보관 포함)의 삭제되지 않은 첨부 바이트 합 + 올리는 파일이
+    # 이 값 이하(정확히 이 값은 허용, 넘으면 422 LIMIT_EXCEEDED). 2GB = 2 GiB(2,147,483,648바이트 — Spring DataSize 는 1KB = 1024B).
+    # 1바이트보다 작으면 기동하지 않는다(AttachmentSettings).
+    workspace-quota: ${TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA:2GB}
     # 확장자 거부 목록(계약 uploadTaskAttachment — "전체 목록은 서버 설정", D-050). 계약에 적힌 21개는 이 목록과 상관없이 늘 거부한다
     # (FileTypePolicy.MINIMUM_DENIED_EXTENSIONS — 설정으로 더할 수만 있다). 허용되는 확장자는 판별 형식과 맞는 12개뿐이라(png·jpg·jpeg·
     # gif·webp·pdf·docx·xlsx·pptx·zip·txt·csv) 이 목록은 대응 표가 늘 때의 두 번째 방어선이다.

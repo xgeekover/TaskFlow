@@ -37,7 +37,9 @@ public class AttachmentConfiguration {
                         + ") 보다 커야 한다 — multipart 봉투 오버헤드 (D-025)");
             }
         }
-        return new AttachmentSettings(maxFileSize, properties.deniedExtensions());
+        long workspaceQuota = properties.workspaceQuota() == null ? AttachmentSettings.DEFAULT_WORKSPACE_QUOTA_BYTES
+                : properties.workspaceQuota().toBytes();
+        return new AttachmentSettings(maxFileSize, properties.deniedExtensions(), workspaceQuota);
     }
 
     @Bean
