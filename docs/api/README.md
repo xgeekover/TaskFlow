@@ -65,9 +65,16 @@
 | `requestPasswordReset` | `reset:ip` / `reset:account` | 10회/시간 / 3회/시간 |
 | `changePassword` | `password-change:account`(D-044) | 5회/15분 |
 | `addWorkspaceMember` | `member-add:actor` — 요청한 OWNER·ADMIN 기준(D-013a 의 "레이트 리밋으로 완화", D-047 로 확정) | 30회/10분 |
+| `createComment`(답글 포함) | `comment-create:user` — 요청한 사용자 기준(D-093) | 20회/1분 |
+| `uploadTaskAttachment`·`uploadCommentAttachment` | `attachment-upload:user` — 요청한 사용자 기준, **두 오퍼레이션이 한 한도를 함께 쓴다**(D-093) | 10회/1분 |
+| `createTask`(하위 Task·빠른 추가 포함 — Task 를 만드는 모든 요청) | `task-create:user` — 요청한 사용자 기준(D-093) | 60회/1분 |
+| `createProject` | `project-create:user` — 요청한 사용자 기준(D-093) | 20회/1시간 |
 
 - `reset:account` 는 **가입 여부와 관계없이 정규화한(앞뒤 공백 제거·소문자) 제출 이메일로 센다** — 429 가 나오는지로 가입 여부가 드러나지
   않게(D-049, 재설정 요청이 항상 202 인 것과 같은 이유 — D-012).
+- 쓰기 한도 넷(`comment-create:user`·`attachment-upload:user`·`task-create:user`·`project-create:user` — D-093, P8-T02)은 **판정 순서의 마지막**이다:
+  다른 이유(400·403·404·409·413·415·422 — 개수 상한·워크스페이스 첨부 용량 포함)로 거절될 요청은 한도를 쓰지 않고, 센 뒤 쓰기가 실패하면(롤백)
+  되돌린다 — 폼을 고쳐 다시 보내도 막히지 않는다. 429 이면 아무것도 쓰지 않는다. 환경 변수 이름은 완화 바인딩(예: `TASKFLOW_RATELIMIT_TASKCREATEUSER_LIMIT`).
 
 ## 2. 오류 응답
 
@@ -219,6 +226,7 @@
 | 프로젝트당 활성 마일스톤 | 500 | 보관되지 않은 마일스톤 | `createMilestone`, `restoreMilestone` | `listMilestones`(기본), `Timeline.milestones` | D-048 A-23 |
 | Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함**(§17.4-15) | `uploadTaskAttachment`, `uploadCommentAttachment` | `listTaskAttachments` | D-048 A-23 |
 | 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `uploadCommentAttachment` | `Comment.attachments` | D-048 A-23 |
+| 워크스페이스 첨부 용량 | 2 GiB = 2,147,483,648바이트(서버 설정) | 그 워크스페이스의 모든 프로젝트(**보관된 프로젝트 포함**)의 삭제되지 않은 첨부 바이트 합 + 올리는 파일 — PERSONAL 포함, 사용자별 용량은 없음 | `uploadTaskAttachment`, `uploadCommentAttachment` | (목록과 무관 — 저장 용량) | D-092 |
 | 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준) | `Task.subtasks` | D-049 |
 | 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 남으므로) | `createComment`(답글) | `listCommentReplies`(페이지 — `totalElements` = `CommentThread.replyCount`) | D-049 |
 | Task 당 의존성 | 100 | 그 Task 의 선행+후행 의존성 — 상대 Task 가 보관된 것 포함. 추가할 때 양쪽 Task 를 모두 검사 | `addTaskDependency` | `listTaskDependencies`(`predecessors`+`successors`) | D-049 |
@@ -363,7 +371,8 @@
      `zip`=ZIP(ZIP 바이트라도 `.zip` 만 — `.jar`·`.apk` 거부), 텍스트 바이트는 `txt`(→ `text/plain`)·`csv`(→ `text/csv`). 대소문자는 구분하지
      않고, 확장자가 없으면 맞지 않는 것으로 본다.
   - 서버는 압축을 풀지 않는다(ZIP·OOXML 의 내용물은 검사하지 않음). 운영 악성 파일 검사는 ADR-008(운영 과제). Phase 6 보안 검토 항목.
-- 개수 상한(§4.1): Task 하나의 첨부(댓글 첨부 포함) 100개, 댓글 하나의 첨부 10개 → 넘으면 422 `LIMIT_EXCEEDED`.
+- 개수 상한(§4.1): Task 하나의 첨부(댓글 첨부 포함) 100개, 댓글 하나의 첨부 10개, 그리고 워크스페이스 첨부 용량(기본 2 GiB — 보관된
+  프로젝트 포함, 삭제된 첨부 제외) → 넘으면 422 `LIMIT_EXCEEDED`(같은 코드 — D-092). 올리기 한도 `attachment-upload:user` 10회/1분(§1.3)은 그 뒤 429.
 - 미리보기(`…/preview`): 래스터 이미지(PNG·JPEG·GIF·WebP)만, 그 외 422 `PREVIEW_NOT_SUPPORTED`. 헤더 `Content-Disposition: inline; filename*=UTF-8''…`,
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`.
 - 다운로드(`…/download`): `Content-Disposition: attachment; filename*=UTF-8''…` + 같은 보안 헤더. 보관된 Task 의 첨부도 미리보기·다운로드 가능.
