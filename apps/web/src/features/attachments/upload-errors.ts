@@ -28,7 +28,8 @@ type ReasonKey =
 
 /**
  * The reason in this screen's words for the refusals SCR-15 names — 413 size, 415 type, 400 empty file or unusable
- * name, 422 count limit — and the other answers an upload can get; `null` leaves the error code's own message.
+ * name, 422 count limit or workspace storage (one text names both — the screen does not read `detail`, D-092) — and the
+ * other answers an upload can get; `null` leaves the error code's own message (e.g. 429 `RATE_LIMITED`, D-093).
  * A 413 is "too large" even without a problem body (a proxy may answer it before the application does).
  */
 export function uploadReasonKey(error: unknown, target: 'task' | 'comment'): ReasonKey | null {

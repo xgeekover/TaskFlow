@@ -66,8 +66,8 @@
       "empty": "An empty file (0 bytes) can't be uploaded.",
       "badName": "The file name has no usable characters. Rename the file and try again.",
       "malformed": "The request arrived broken and the server could not read it. Please try again.",
-      "taskLimit": "A task can have at most {{taskAttachmentsMax}} attachments, comment attachments included.",
-      "commentLimit": "A comment can have at most {{commentAttachmentsMax}} attachments, and a task at most {{taskAttachmentsMax}}, comment attachments included.",
+      "taskLimit": "A task can have at most {{taskAttachmentsMax}} attachments, comment attachments included, and the attachments of a workspace share a storage limit. One of these limits has been reached.",
+      "commentLimit": "A comment can have at most {{commentAttachmentsMax}} attachments and a task at most {{taskAttachmentsMax}}, comment attachments included, and the attachments of a workspace share a storage limit. One of these limits has been reached.",
       "commentDeleted": "The comment you were attaching to was deleted.",
       "accessDenied": "You don't have permission to attach this file.",
       "notFound": "The task or comment could not be found."

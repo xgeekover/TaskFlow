@@ -1,10 +1,13 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { CSRF_HEADER_NAME } from '@/api/csrf';
+import { ApiError } from '@/api/errors';
 import type { components } from '@/api/generated/schema';
-import { changeLanguage } from '@/i18n/i18n';
+import { uploadReasonKey } from '@/features/attachments/upload-errors';
+import { changeLanguage, i18n } from '@/i18n/i18n';
+import { LIMITS } from '@/lib/limits';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
 import { attachment, comment, installCollaboration, KIM, ME } from '../../support/fake-collaboration';
@@ -264,7 +267,14 @@ describe('task attachments (SCR-15, FR-221~229)', () => {
       '422 LIMIT_EXCEEDED',
       'one-too-many.png',
       () => problem(422, 'LIMIT_EXCEEDED'),
-      "'one-too-many.png' 파일을 올리지 못했습니다. 업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개입니다.",
+      "'one-too-many.png' 파일을 올리지 못했습니다. 업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개이고, 워크스페이스 하나의 첨부 저장 용량에도 한도가 있습니다. 둘 중 하나에 이르렀습니다.",
+    ],
+    [
+      // D-093: `attachment-upload:user` — the shared text of the code, like every other screen.
+      '429 RATE_LIMITED',
+      'burst.png',
+      () => problem(429, 'RATE_LIMITED'),
+      "'burst.png' 파일을 올리지 못했습니다. 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     ],
   ])('names the file when the server refuses it (%s)', async (_case, name, answer, message) => {
     const { api, user } = await openTask();
@@ -388,6 +398,29 @@ describe('task attachments (SCR-15, FR-221~229)', () => {
     expect(await within(section()).findByText('댓글 첨부')).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      '422 LIMIT_EXCEEDED — a count cap or the workspace storage (D-092)',
+      () => problem(422, 'LIMIT_EXCEEDED'),
+      "'열한째.png' 파일을 올리지 못했습니다. 댓글 하나의 첨부는 최대 10개, 업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개이고, 워크스페이스 하나의 첨부 저장 용량에도 한도가 있습니다. 이 중 하나에 이르렀습니다.",
+    ],
+    [
+      '429 RATE_LIMITED — one budget with the task uploads (D-093)',
+      () => problem(429, 'RATE_LIMITED'),
+      "'열한째.png' 파일을 올리지 못했습니다. 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+    ],
+  ])('names the file when the server refuses an upload to a comment (%s)', async (_case, answer, message) => {
+    const mine = comment({ author: ME, body: '내 의견' });
+    const { api, user } = await openTask({ comments: [mine] });
+    api.on('POST', '/comments/:commentId/attachments', answer);
+
+    const own = await screen.findByRole('article', { name: /^홍길동 님의 댓글/ });
+    await user.upload(fileInput(own), file('열한째.png', 10));
+
+    expect(await within(own).findByRole('alert')).toHaveTextContent(message);
+    expect(api.callsTo('POST', '/comments/:commentId/attachments')).toHaveLength(1);
+  });
+
   it('stops offering uploads to a comment that has its 10 files', async () => {
     const mine = comment({ author: ME, body: '내 의견' });
     const ten = Array.from({ length: 10 }, (_, index) =>
@@ -445,5 +478,38 @@ describe('file names next to the detected type (security-review P6-3 observation
     expect(facts).toBeVisible();
     expect(link.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(item).queryByText(/PDF/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the upload 422 text names the count caps and the workspace storage in both languages (D-092)', () => {
+  afterEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  // The server answers both with 422 LIMIT_EXCEEDED and the screen never reads `detail`: one text names every limit.
+  it.each([
+    [
+      'ko',
+      '업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개이고, 워크스페이스 하나의 첨부 저장 용량에도 한도가 있습니다. 둘 중 하나에 이르렀습니다.',
+      '댓글 하나의 첨부는 최대 10개, 업무 하나의 첨부는 댓글 첨부를 포함해 최대 100개이고, 워크스페이스 하나의 첨부 저장 용량에도 한도가 있습니다. 이 중 하나에 이르렀습니다.',
+    ],
+    [
+      'en',
+      'A task can have at most 100 attachments, comment attachments included, and the attachments of a workspace share a storage limit. One of these limits has been reached.',
+      'A comment can have at most 10 attachments and a task at most 100, comment attachments included, and the attachments of a workspace share a storage limit. One of these limits has been reached.',
+    ],
+  ] as const)('%s', async (language, taskText, commentText) => {
+    await changeLanguage(language);
+    const refusal = new ApiError({ status: 422, code: 'LIMIT_EXCEEDED' });
+    const reason = (target: 'task' | 'comment') => {
+      const key = uploadReasonKey(refusal, target);
+      if (key === null) {
+        throw new Error(`no reason of its own for a 422 on a ${target} upload`);
+      }
+      return i18n.t(`attachment:${key}`, LIMITS);
+    };
+
+    expect(reason('task')).toBe(taskText);
+    expect(reason('comment')).toBe(commentText);
   });
 });
