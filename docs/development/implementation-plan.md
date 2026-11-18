@@ -387,8 +387,8 @@ Phase 6 에서 넘겨받은 것의 배치: P6-S-02 마감 작업 비용 → P7-T
 
 | ID | 무엇을 정하나 | 기록 | 막는 카드 | 시점 |
 |---|---|---|---|---|
-| **P8-D01** | P7-S-04 — Option 1(범위를 SQL 로) vs Option 2(프로젝트 생성 레이트 리밋 + 워크스페이스당 상한) vs 조합·연기, Option 2 의 값·보관 포함 여부 | D-092(Proposed) | P8-T03 | 2차 이후 언제든 — 늦어도 T03 배정 전 |
-| **P8-D02** | 쓰기·업로드 레이트 리밋의 범위·한도, 사용자/워크스페이스 첨부 용량, 초과 오류 표현, 알림 증폭 대응 | D-093(Proposed) | P8-T02 (+ Option 2 의 T03) | T02 배정 전 |
+| **P8-D01** | P7-S-04 — Option 1(범위를 SQL 로) vs Option 2(프로젝트 생성 레이트 리밋 + 워크스페이스당 상한) vs 조합·연기, Option 2 의 값·보관 포함 여부 | D-092(Accepted — Option 2 를 줄인 안, D-110) | P8-T02(생성 리밋) · P8-T03 닫음 | 2차 이후 언제든 — 늦어도 T03 배정 전 |
+| **P8-D02** | 쓰기·업로드 레이트 리밋의 범위·한도, 사용자/워크스페이스 첨부 용량, 초과 오류 표현, 알림 증폭 대응 | D-093(Accepted — 최소안, D-110) | P8-T02 | T02 배정 전 |
 | **P8-D03** | 작업자 커밋 방식(B 덩어리마다 커밋·커밋마다 승인 / A 팩토리 기본) | D-094(Proposed) | 모든 실행 카드 | **1차 착수 전** |
 
 P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 본문에 있다. 결정이 나면 Queen 이 해당 D 를 Accepted 로 바꾸고 카드의 "결정 대기" 표시를 지운다.
@@ -398,8 +398,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | ID | 목표 | 담당 | 선행 | 위험 | 병렬 | E2E |
 |---|---|---|---|---|---|---|
 | P8-T01 | 응답 압축·바이트 단위 응답 상한 | backend-engineer | — | 중간 | 가능(C-8 yml·계약) | 게이트만 · ✅ 10차 완료(D-106 — 후속 P8-FIX-B9) |
-| P8-T02 | 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량 | backend-engineer (+ frontend 2단계) | **P8-D02** | 높음 | C-8 yml·계약 | 게이트만 |
-| P8-T03 | P7-S-04 조치(D-092 에서 고른 안) | backend-engineer | **P8-D01** (Option 2 면 + T02) | 높음 | C-8 T08·계약 | 게이트만 |
+| P8-T02 | 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량 (+ 프로젝트 생성 리밋 — D-092) | backend-engineer (+ frontend 2단계) | P8-D02 ✅(D-093 최소안 — D-110) | 높음 | C-8 yml·계약 | 게이트만 · 16차 예정 |
+| P8-T03 | P7-S-04 조치(D-092 에서 고른 안) | backend-engineer | P8-D01 ✅ | 높음 | C-8 T08·계약 | ⛔ 닫음(D-092 = Option 2 를 줄인 안 — 생성 리밋은 P8-T02, 상한·Option 1 은 릴리스 한계 — D-110) |
 | P8-T04 | 운영 DB TLS(`sslMode`) | devops-engineer | — | 중간 | 가능 | 게이트만 |
 | P8-T05 | 운영 로깅 정책·CR/LF 이스케이프 | devops-engineer (+ backend) | T04 | 중간 | C-8 yml | 게이트만 |
 | P8-T06 | 세션 쿠키 심기(계정 혼동) 방어 | backend-engineer | — | 높음 | C-8 T21 | 게이트만 · ✅ 4차 완료(D-099) |
@@ -423,9 +423,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
 | P8-FIX-B1 | `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500 (1차 리뷰 N2 — 기존 결함) | backend-engineer | — | 중간 | 가능 | 게이트만 |
 | P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 · ✅ 4차 완료(D-099) |
-| P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 · ✅ 6차 완료(①~④·⑥~⑧·⑩·⑪ — D-102, ⑤ 는 D-097 대기) |
+| P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 · ✅ 6차 완료(①~④·⑥~⑧·⑩·⑪ — D-102, ⑤ 는 D-097 = A(D-110) — 16차 예정) |
 | P8-FIX-B3 | JSON 요청 본문 상한 없음 → 비로그인 OOM·프로세스 종료 (3차 P8-T20 1단계 P8-S-01 — HIGH) | backend-engineer (+ devops) | — | 중간(모든 JSON 요청) | 가능(C-8 yml 밖) | 게이트만 · ✅ 3차 완료(D-098) |
-| P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ⏸ 결정 대기 |
+| P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ▶ D-100 = A(D-110) — 15차 제안 |
 | P8-FIX-B4 | 테스트 위생 — P-21 보고 사각(`METHOD_NOT_ALLOWED`)·perf 보고서 덮어쓰기·TS/AC 태그·V-10 `traceparent` (5차 T23 빈칸) | backend-engineer (+ qa) | — | 낮음 | 가능 | 게이트만 · ✅ 7차 완료(D-103) |
 | P8-FIX-B5 | 6차 리뷰 후속 — 이른 400 의 CORP(`QueryDecodingFilter`)·폼 상한 주석/테스트·신뢰 대역 값 검사 보강·스캔 테스트·prod 로그 첫 줄 | backend-engineer (+ devops) | T21·FIX-B2(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 7차 완료(D-103) |
 | P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 8차 완료(D-104) |
@@ -437,7 +437,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-B9 | 10차 리뷰 후속(백엔드) — 대댓글 예산 HTTP 테스트의 추가 컨텍스트(T01 R2 — E-7)·압축 테스트 보강·테스트 전용 생성자·측정 테스트 자리(R4~R7) | backend-engineer | T01(완료) | 낮음 | 가능 | 게이트만 · ✅ 11차 완료(D-107) |
 | P8-FIX-F4 | 10차 리뷰 후속(프런트·E2E) — 1280px 경계의 포커스·열린 메뉴 Escape(F2 c3 R2)·1280 프레임 측정(R1)·보조 터치 대상·보조 기술 클릭·Mantine 의존 표기(R4)·비밀번호 칸 나머지 세 화면 · (11차 추가) 라우트 포커스의 사용자 입력 판정(F3 c2 R1·R2)·K-6 en 흔들림(DEF-20261116-01) | frontend-engineer | FIX-F3(완료) | 낮음~중간 | C-8 FIX-F3 와 순차 | **독점** · ✅ 12차 완료(D-108 — 후속 P8-FIX-F5) |
 | P8-FIX-F5 | 12차 리뷰 후속(프런트·E2E) — 보조 기술의 간트 활성화 실기기 확인(F4 c1 R1 — 사람)·재설정 토큰 소비의 빈틈(c2 R1)·Esc 예외 정리(c2 R3·R4)·Mantine 포커스 가둠의 날짜 입력 Tab 경쟁(testing-strategy §11 열린 항목) | frontend-engineer (① 은 사람) | FIX-F4(완료) | 낮음~중간 | C-8 FIX-F4 와 순차 | **독점** · ✅ 13차 완료(D-109 — 후속 P8-FIX-F6) |
-| P8-FIX-F6 | 13차 리뷰 후속(프런트) — 간트 막대의 스크린 리더 누름(F5 ① — 사람의 결과에 따라 고침)·포커스 가둠 방어의 주석과 범위(F5 R1)·방어의 단위 경우(R2) | frontend-engineer (① 의 확인은 사람) | FIX-F5(완료) | 낮음 | C-8 FIX-F5 와 순차 | **독점** |
+| P8-FIX-F6 | 13차 리뷰 후속(프런트) — 간트 막대의 스크린 리더 누름(F5 ① — 사람의 결과에 따라 고침)·포커스 가둠 방어의 주석과 범위(F5 R1)·방어의 단위 경우(R2) | frontend-engineer (① 의 확인은 사람) | FIX-F5(완료) | 낮음 | C-8 FIX-F5 와 순차 | **독점** · ✅ 14차 완료(D-110 — 후속 P8-FIX-F7) |
+| P8-FIX-F7 | 14차 리뷰 후속(프런트 — 문구만) — 포커스 가둠 방어 주석·§11 의 알려진 경우에 `ErrorAlert` 포커스(c2 R1)·닫히는 모달 문장(c2 R2) | frontend-engineer | FIX-F6(완료) | 낮음 | 가능 | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -458,8 +459,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간 · 병렬 가능(C-8 yml·계약 묶음 제외) · E2E 개발 중 불필요(게이트만 — C-6)
 - 결과(D-106): ✅ 10차 완료 — main `6e670d0`·`31f9d53`. 압축은 앱 한 곳(json·problem+json, 2 KB 이상), csrf 응답(76 B)은 크기 규칙으로 비압축(제외 필터 없음 — 실제 HTTP 고정 테스트·가드 3), 대댓글 미리보기 바이트 예산 1 MiB(64 KiB~16 MiB), 계약은 설명만. 리뷰 APPROVE(R1~R9) — R1 압축 CPU 비용은 알고 받아들인 위험(main 재측정 최악 p50 20.4 → 276.4 ms), R2·R4~R7 → P8-FIX-B9. 게이트 8/8.
 
-**P8-T02 — 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량** ⏸ 결정 대기(P8-D02 / D-093)
+**P8-T02 — 쓰기·업로드 레이트 리밋 + 첨부 용량 할당량** ▶ 결정됨(D-093 최소안 + D-092 프로젝트 생성 리밋 — D-110)
 - 작업 ID: P8-T02
+- **확정(D-110 — D-093 최소안 + D-092 프로젝트 생성 리밋)**: 범위 = 댓글 작성·첨부 업로드(Task·댓글)·Task 생성·프로젝트 생성(Task 수정 등은 제한 안 함) · 사용자당 고정 창 — 댓글 분당 20·업로드 분당 10·Task 생성 분당 60·프로젝트 생성 시간당 20(설정값) · 첨부 용량 워크스페이스당 2 GiB(개인 포함, 사용자별 없음) · 오류 = 기존 429 `RATE_LIMITED` + `Retry-After`·422 `LIMIT_EXCEEDED` · 알림 묶기 없음. 프로젝트 생성 리밋 때문에 `BE/project/application/ProjectService.java`·`ProjectCreator.java` 의 생성 진입점은 수정 가능(P8-T03 을 닫았으므로 아래 수정 금지의 `BE/project/**` 에서 그 생성 경로만 뺀다) · `createProject` 계약에 429 추가(승인 순서)
 - 목표: D-093 에서 정한 범위·값으로 D-031 의 인메모리 고정 창 레이트 리밋을 쓰기 경로(댓글 작성 — 스팸·알림 증폭, Task·댓글 첨부 업로드, 정한 범위의 일반 쓰기)로 넓힌다 — 429 `RATE_LIMITED` + `Retry-After`. 사용자·워크스페이스 첨부 용량 할당량(삭제되지 않은 첨부 바이트 합, 업로드 경쟁에서도 초과 불가 — 기존 개수 상한의 잠금 순서 재사용). 2단계: 프런트 안내(429·용량 초과 문구, 업로드 UI).
 - 선행: P8-D02, 계약 변경 Queen 승인
 - 담당: backend-engineer (2단계 frontend-engineer)
@@ -472,7 +474,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 통합 방법: C-5 (계약 → 백엔드 → 프런트 순)
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음 · 병렬: C-8 yml·계약 묶음 제외 · E2E 게이트만(새 리밋이 E2E 를 깨지 않는지 게이트에서 확인)
 
-**P8-T03 — P7-S-04 조치** ⏸ 결정 대기(P8-D01 / D-092)
+**P8-T03 — P7-S-04 조치** ⛔ 닫음(D-092 — D-110)
 - 작업 ID: P8-T03
 - 목표: D-092 에서 고른 안을 구현한다. Option 1: 대시보드 범위를 SQL(반조인·서브쿼리 또는 project 소유 뷰)로 옮기고 일반 구성원의 `ACCESSIBLE` 비용을 줄인다(유효 역할 규칙은 계속 project 한 곳 — 방식은 solution-architect 검토·Queen 승인). Option 2: 프로젝트 생성 레이트 리밋 + 워크스페이스당 프로젝트 상한(P8-T02 의 리밋 기반 사용). 공통: P7-S-04 재현(`max_allowed_packet` 경계)을 뒤집는다.
 - 선행: P8-D01 · Option 2 면 P8-T02 병합
@@ -485,6 +487,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · `BT/security/DashboardAccessSecurityTest.java`·`BT/performance/DashboardOracle.java` 녹색 · 가드(범위 조건 빼기 → 빨강, Option 2 는 상한 판정 빼기 → 빨강) · 계약 변경 시 승인 기록
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(권한 판정) · 병렬: C-8(T08·계약) 제외 · E2E 게이트만
+- 결과(D-110): ⛔ 닫음 — D-092 = Option 2 를 줄인 안: 프로젝트 생성 레이트 리밋은 P8-T02 에서, 워크스페이스당 상한과 Option 1 은 릴리스 한계(P8-T18). 위 목표·파일 목록은 다시 열 때를 위해 남긴다.
 
 **P8-T04 — 운영 DB TLS**
 - 작업 ID: P8-T04
@@ -824,7 +827,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 **P8-FIX-B2 — 2차 리뷰 후속: 테스트 위생 + prod `sslMode` 허용 값(D-097)** (2차 P8-T04 리뷰 M1·M2·L1·L3, P8-FIX-B1 리뷰 R1 — D-096)
 - 작업 ID: P8-FIX-B2
 - 목표: ① `TestCertificateAuthority.keytool` 의 60초 타임아웃이 듣게 한다 — 지금은 `readAllBytes()` 가 `waitFor(60 s)` 보다 먼저라 keytool 이 멈추면 Gradle 이 끝없이 기다린다(stdin 을 닫거나 `/dev/null` 로, 출력은 파일·다른 스레드로, 시간 초과면 `destroyForcibly`) ② `ProductionDatabaseUrl` 의 쓰이지 않는 `withoutOptions`·`withHost` 를 지우거나 쓴다 ③ 두 TLS 통합 테스트 클래스 주석에 testing-strategy E-1/E-7 예외(공용 싱글턴을 쓰지 않는 이유·컨텍스트를 직접 만드는 이유)를 적는다 ④ `RejectedPathErrorPageValve.normalise()` 의 `Accept-Language` 제거 줄을 단독으로 지키는 단위 테스트(엔진 밸브 없이 — 로캘 11개·두 줄 → 다음 밸브가 헤더를 보지 않고 `getLocale()` 이 던지지 않는다) ⑤ **D-097 이 A 또는 C 일 때만**: `ProductionSettingsInitializer` 가 prod 의 `TASKFLOW_DB_SSL_MODE` 를 검증 모드(`verify-full`·`verify-ca` 와 같은 의미의 별칭)만 받고 나머지(별칭 포함 — `REQUIRED`=trust, `false`·`0`·`DISABLED`=disable, `allow`)는 변수 이름을 대고 기동 거부(C 면 결정된 탈출구 변수까지). D-097 이 B 면 ⑤ 대신 env 예시에 별칭과 의미를 적는다. ⑥~⑨ (3차 리뷰 후속 — D-098): ⑥ prod 프로필 컨텍스트를 띄우는 테스트의 로깅 보호(`LoggingSystem=none`·`BootLogging` 복원)를 공용 테스트 지원 한 곳으로(T05 R1) ⑦ `ProductionLoggingIntegrationTest` 의 정적 초기화 → `@BeforeAll`(T05 R4) ⑧ `DefaultLoggingIntegrationTest#sensitiveValuesNeverReachTheDefaultLog` 에 출력이 비지 않았다는 전제(T05 R5) ⑨ `JsonBodyReadLimitsHttpSecurityTest` 문서 초과 경우 (a) 의 할당 증거가 수정 전후를 가르게(FIX-B3 R2) — **D-101: P8-T21 ⑧ 로 옮김**(⑦ 토큰 상한이 같은 테스트 파일을 바꾼다 — 6차 병렬 충돌 방지). ⑩~⑪ (4차 리뷰 후속 — D-099): ⑩ **D-097 과 무관하게** `ProductionSettingsInitializer` 가 `TASKFLOW_TRUSTED_PROXIES` 의 항목마다 `/` 가 있는지(없으면 Tomcat 이 정규식으로 받는다)와 접두사 길이 0(`0.0.0.0/0`·`::/0`)을 거부 — `.*`·`0.0.0.0/0`·`::/0` 부정 테스트(T25 R1) ⑪ 주석 어긋남 고치기 — `BE/identity/application/RateLimitKey.java`·`BE/shared/application/RequestOrigin.java`("소켓 피어" → "컨테이너가 정한 클라이언트 IP — prod 는 신뢰 프록시의 XFF") · `apps/api/Dockerfile` 머리의 prod 필수 변수 목록에 `TASKFLOW_TRUSTED_PROXIES`(T25 R2 — 주석만).
-- 선행: 없음(①~④) · ⑤ 는 D-097 결정
+- 선행: 없음(①~④) · ⑤ 는 D-097 = A(D-110 — `verify-full`·`verify-ca` 와 그 별칭만 받고 나머지는 변수 이름을 대고 기동 거부)
 - 담당: backend-engineer
 - 수정 가능 파일: `BT/shared/infrastructure/persistence/{TestCertificateAuthority,ProductionDatabaseUrl,ProductionDatabaseTlsSupport,ProductionDatabaseTlsIntegrationTest,ProductionDatabaseTlsPlaintextServerIntegrationTest}.java` · `BT/security/RejectedPathErrorPageValveTest.java`(또는 같은 패키지의 새 테스트) · `BT/shared/infrastructure/logging/**`(⑥~⑧) · `BT/security/JsonBodyReadLimitsHttpSecurityTest.java`(⑨) · ⑤·⑩ 의 `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트·`deploy/env/taskflow.env.example` · ⑪ 의 `BE/identity/application/RateLimitKey.java`·`BE/shared/application/RequestOrigin.java`·`apps/api/Dockerfile`(주석만)
 - 수정 금지 파일: C-1 · `RES/application-prod.yml`(C-8 — T05·T25) · `RejectedPathErrorPageValve`·`AcceptLanguageRemovalValve` 의 동작
@@ -834,7 +837,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 가드 · 공용 싱글턴·prod yml 불변
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(⑤ 는 중간 — 운영 기동 조건) · 병렬 가능(C-8 prod yml 밖) · E2E 게이트만
-- 결과(D-102): ✅ 6차에 ①~④·⑥~⑧·⑩·⑪ 완료 — main `b7167f9`·`fe92aff`·`c3e77b2`·`a332584`(⑨ 는 T21 ⑧ 로 옮겨 끝남). **⑤ 만 남음(D-097 결정 뒤)**. 리뷰 R1·R3·R5·R6 → P8-FIX-B5.
+- 결과(D-102): ✅ 6차에 ①~④·⑥~⑧·⑩·⑪ 완료 — main `b7167f9`·`fe92aff`·`c3e77b2`·`a332584`(⑨ 는 T21 ⑧ 로 옮겨 끝남). **⑤ 만 남음 — D-097 = A(D-110), 16차 예정**. 리뷰 R1·R3·R5·R6 → P8-FIX-B5.
 
 **P8-FIX-B3 — JSON 요청 본문 상한 없음 → 비로그인 메모리 고갈(OOM)·프로세스 종료** (3차 P8-T20 1단계 P8-S-01 — HIGH, CONFIRMED)
 - 작업 ID: P8-FIX-B3
@@ -851,7 +854,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 JSON 요청) · 병렬: C-8 yml 밖 · E2E 게이트만
 - 결과(D-098): ✅ 3차 완료 — main `7f726ca`·`1751b3b`·`4eded07`. 차이: nginx `/api/` 는 1m 이 아니라 **2m**(카드의 가장 큰 요청 가정이 사용자 정의 필드 50개를 빠뜨림 — Queen 정정), 상한 = 문서 2 MiB·문자열 65,536·깊이 32·토큰 100,000.
 
-**P8-T26— 운영 쿠키 `__Host-` 접두사** ⏸ 결정 대기(D-100) (4차 P8-T06 리뷰 R2·R8 — D-099)
+**P8-T26— 운영 쿠키 `__Host-` 접두사** ▶ D-100 = A(D-110 — 15차 제안) (4차 P8-T06 리뷰 R2·R8 — D-099)
 - 작업 ID: P8-T26
 - 목표: D-100 이 A 일 때만 — prod 프로필의 세션·CSRF 쿠키 이름을 `__Host-` 접두사로(개발·테스트 이름 불변 — 프로필별), `DuplicateCookieFilter` 가 프로필의 실제 이름을 쓰는지 확인, 프런트가 CSRF 쿠키 이름을 하드코딩하지 않게(또는 두 이름을 안다), 계약·README 설명 갱신(승인 순서), 실제 HTTP 테스트(prod 이름 + `Secure`·`Path=/`·Domain 없음 단언, 형제 도메인 모양의 `__Host-` 쿠키는 브라우저가 거부한다는 전제는 문서로), T06 선택 테스트 R4(a) ERROR 디스패치·R4(c) 빈/따옴표 중복 값.
 - 선행: D-100 = A · P8-T06(완료) · P8-T21 과 순차(`SecurityConfiguration` — C-8)
@@ -861,7 +864,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 입력: D-012·D-012a·D-099·D-100 · T06 진행 메모 §5(영향 조사)·리뷰 R2·R8(`JF/runtime/reports/T-20261108-161533-bb24/`)
 - 산출물: 프로필별 쿠키 이름 + 테스트 + 문서
 - 테스트 명령: `cd apps/api && ./gradlew clean build` · `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
-- 완료 조건: 녹색 · prod 이름·속성 단언 · 개발 이름 불변 · E2E 30/30 · 가드(prod 이름 되돌리기 → 빨강)
+- 완료 조건: 녹색 · prod 이름·속성 단언 · 개발 이름 불변 · 전체 E2E unexpected 0·flaky 0 · 가드(prod 이름 되돌리기 → 빨강)
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(인증 — 배포 때 전체 로그아웃) · 병렬: C-8 prod yml·`SecurityConfiguration` 묶음 제외 · E2E 게이트
 
@@ -1044,6 +1047,21 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 전체 E2E unexpected 0·flaky 0 · ① 은 사람의 확인 결과가 기록됨(없으면 "미검증" 그대로) · ③ 의 새 단위 경우마다 가드(조건 지우기 → 빨강) · 강제 경쟁 E2E(F5)가 그대로 초록
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(② 를 좁히면 모든 Mantine 모달의 Tab — 중간) · 병렬: C-8 FIX-F5 와 순차 · **E2E 독점**
+- 결과(D-110): ✅ 14차 완료 — main `964adc2`..`25aada7`(4 커밋, fast-forward — 앱 동작 변화 없음). ① 사람의 결과 없음 → 실제 기기에서 미검증 그대로(§11 F1 행에 소스 읽기가 부분이었음 — R5) · ② 모듈 주석을 코드 그대로(둘째 한계와 그 알려진 경우 — 서버 오류의 포커스, 물러서는 경우, `use-focus-return`), 돌려놓기는 좁히지 않음(Queen 결정 — 사용자가 뒤집을 수 있다) · ③ `laterTabs === 0`·`dialog.contains` 단위 경우(가드로 빨강), `:disabled` 는 관찰할 수 없어 방어로. FE 941. 리뷰 c1 REQUEST_CHANGES(문구) → cycle 2 → c2 APPROVE. 후속 → P8-FIX-F7.
+
+**P8-FIX-F7 — 14차 리뷰 후속(프런트엔드 — 문구만): 포커스 가둠 방어의 주석과 §11** (14차 P8-FIX-F6 리뷰 c2 R1·R2·R3 — D-110)
+- 작업 ID: P8-FIX-F7
+- 목표: ① (c2 R1 low) 둘째 한계의 알려진 경우에 `ErrorAlert` 의 `focusOnShow` 효과(`WEB/src/components/ErrorAlert.tsx` — 필드에 놓이지 않는 오류, 날짜 입력이 있는 네 대화상자 모두)를 더하고, 포커스가 돌아오지 않는 자리에 폼 오류 알림도 — 모듈 주석과 testing-strategy §11 열린 항목 행 ② (c2 R2 low) "`window` 에 막히지 않고 닿은 Tab 은 가둠이 내보낸 것" 문장을 닫히는 중의 모달(가둠이 이미 꺼짐 — 재검사 예약이 없어 둘째 한계 밖에서는 할 일이 없다)까지 맞게, 머리 주석의 "an open modal"·"The open modal" 도 ③ (c2 R3 info — 선택) §13.9 P8-FIX-F6 가드 표의 줄 번호에 그때의 HEAD 번호를 함께. 주장은 모두 코드 읽기로 표시한다
+- 선행: P8-FIX-F6(완료)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/app/focus/focus-trap-recheck.ts`(주석 줄만 — 주석을 뺀 코드는 그대로) · testing-strategy §11·§13.9
+- 수정 금지 파일: C-1 · 그 밖 전부(실행 줄·단위 테스트·E2E·대화상자 컴포넌트·`ErrorAlert.tsx` 포함)
+- 입력: D-110 · 리뷰 `JF/runtime/reports/T-20261118-070202-44e2/artifacts/review-c2-092058-efdb.json`
+- 산출물: 주석·문서 문구
+- 테스트 명령: `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 녹색 · 주석을 뺀 모듈이 main 과 같음 · §11·§13.9 밖은 바뀌지 않음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: 가능(T26 과 파일이 겹치지 않음 — T26 은 testing-strategy·방어 모듈을 고치지 않는다) · E2E 게이트만
 
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
@@ -1063,9 +1081,11 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **11차** ✅ | **P8-FIX-F3** ∥ **P8-FIX-B9** ∥ P8-T18 | FIX-F3(E2E 독점 — 다른 둘은 게이트만) | 2026-11-17 완료 — main `815fa79`(D-107). FIX-F3 리뷰 R1 medium → cycle 2(재시도 1/2)·T18 리뷰 APPROVE 를 Queen 이 되돌림(AC2) → cycle 2·FIX-B9 게이트 1회차 실패(카드 밖 K-6 en — DEF-20261116-01) → cycle 2 무변경. 새로 연 것: P8-FIX-F4 ⑧⑨(D-108 에서 번호 바로잡음) |
 | **12차** ✅ | **P8-FIX-F4**(①~⑨) | FIX-F4(E2E 독점) | 2026-11-17 완료 — main `5a8574d`(D-108). 게이트 1회차 실패(K-2 ko — Mantine 포커스 가둠의 날짜 입력 Tab 경쟁, DEF-20261116-01 과 같은 길) → cycle 2(재시도 1/2)·범위 developer 다섯 + cycle 2 둘(S4 턴 한도 — S4b 가 이음). 새로 연 것: P8-FIX-F5 |
 | **13차** ✅ | **P8-FIX-F5**(①~④) | FIX-F5(E2E 독점) | 2026-11-18 완료 — main `5750e4a`(D-109). 게이트 1회차 통과·범위 developer 셋. ① 은 사람의 실기기 확인 대기(미검증). 새로 연 것: P8-FIX-F6 |
-| 14차(제안) | P8-FIX-F6(①~③) | FIX-F6(E2E 독점) | FIX-F6 ← FIX-F5(완료 — 같은 방어 모듈·간트·E2E 파일). ① 은 사람의 실기기 결과에 따라 |
-| 결정 뒤 | P8-T02(← D02) → P8-T03(← D01; Option 2 면 ← T02) · P8-T01 · P8-T21(← T20 1단계·T06) · P8-T22 · P8-FIX-B2 ⑤(← D-097) · **P8-T26**(← D-100, T21 과 순차) | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
-| 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T03·T08) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
+| **14차** ✅ | **P8-FIX-F6**(①~③) | FIX-F6(E2E 독점) | 2026-11-18 완료 — main `25aada7`(D-110). 리뷰 c1 REQUEST_CHANGES(R1 medium — 문구) → cycle 2(재시도 1/2, 문구만) → c2 APPROVE·게이트 cycle 2 통과. ① 은 사람의 결과 없음(미검증). 같은 날 사용자 결정 넷(D-092·D-093·D-097·D-100). 새로 연 것: P8-FIX-F7 |
+| 15차(제안) | P8-T26 ∥ P8-FIX-F7 | T26(E2E 독점 — FIX-F7 은 게이트만) | T26 ← D-100 A(D-110)·T21(완료). FIX-F7 = 14차 리뷰 c2 문구 |
+| 16차(예정) | P8-T02(D-093 최소안 + 프로젝트 생성 리밋) ∥ P8-FIX-B2 ⑤(D-097 A) | 게이트만 | B2 ⑤ 는 T26 과 `deploy/env/taskflow.env.example` 을 함께 고쳐 15차와 순차(C-8). P8-T03 은 D-092 결정으로 닫음 |
+| 결정 뒤 | ✅ 결정 넷(D-110) — P8-T02 → 16차 · P8-T03 닫음 · P8-T01·P8-T21·P8-T22 완료 · P8-FIX-B2 ⑤ → 16차 · **P8-T26** → 15차 | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
+| 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T08 — T03 닫음) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
 
 - 결정이 늦어지면 "결정 뒤" 줄만 밀리고 나머지는 그대로 진행한다. D-092 를 "연기"로 정하면 T03 은 릴리스 한계(T18)로 옮긴다.

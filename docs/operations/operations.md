@@ -83,7 +83,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - **운영 CA 교체 절차: 미검증**(이 저장소에 운영 CA·PKI 가 없다). 확인해야 할 순서(제안): ① 새 CA 를 옛 CA 뒤에 이어 붙인 파일을 `TASKFLOW_DB_SSL_CA` 로 마운트하고 api 재기동
   (env 예시가 말하는 "옛+새 이어 붙이기") → ② DB 서버 인증서를 새 CA 가 서명한 것으로 바꾸고 DB 재시작 → ③ api 가 새 인증서로 붙는지 확인 → ④ 옛 CA 를 빼고 api 재기동.
   각 단계에서 api 가 실제로 붙는지(`information_schema.PROCESSLIST`·`Ssl_accepts`)와 실패 시 되돌리기를 운영 환경에서 시험해야 한다.
-- `TASKFLOW_DB_SSL_MODE` 약한 값의 기동 거부 여부는 **D-097 사용자 결정 대기**.
+- `TASKFLOW_DB_SSL_MODE` 약한 값은 기동에서 거부하기로 정했다(**D-097 = A** — D-110). 구현(P8-FIX-B2 ⑤) 전까지는 아직 받는다 — `verify-full` 만 쓴다.
 
 ## 5. 레이트 리밋 (D-047 — 현재 값)
 
@@ -103,7 +103,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   준 실행이 검증됐다(D-101). 창(`window`)을 환경 변수로 바꾸는 형태는 **미검증**.
 - 초과 = 429 `RATE_LIMITED`(D-101 기록 — 로그인 실패 401 × 20 → 21번째 429). 이 카드는 리밋을 다시 시험하지 않았다(시드가 운영 한도 안: 가입 2·로그인 2).
 - 카운터는 **api 메모리에만** 있다 — 재시작·재생성하면 비워지고, 인스턴스를 여러 개 띄우면 인스턴스마다 따로 센다(§10).
-- 🔧 **P8-T02 뒤 보완**: 쓰기·업로드 레이트 리밋과 첨부 용량 할당량(D-093 — 사용자 결정 대기)은 P8-T02 가 더한다. 이 절은 그 카드가 끝난 뒤 키·값을 갱신한다.
+- 🔧 **P8-T02 뒤 보완**: 쓰기·업로드 레이트 리밋과 첨부 용량 할당량(D-093 최소안 — D-110 에서 정함)은 P8-T02 가 더한다. 이 절은 그 카드가 끝난 뒤 키·값을 갱신한다.
 
 ## 6. 신뢰 프록시 · 클라이언트 IP (D-099)
 
@@ -138,7 +138,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - api 컨테이너는 `read_only` 루트 + tmpfs `/tmp`(256m — multipart 임시) + 첨부 볼륨만 쓴다.
 - 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 경로(`/api/v1/{tasks|comments}/<id>/attachments`) `client_max_body_size 21m`,
   그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
-- 사용자·워크스페이스별 용량 할당량은 **없다**(D-093 사용자 결정 대기). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
+- 사용자·워크스페이스별 용량 할당량은 **아직 없다**(D-093 — 워크스페이스당 2 GiB 로 정함, D-110 · 구현 P8-T02). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
 - 백업 대상이다(backup-recovery §1).
 
 ### 7.1 고아 파일 정리 (P8-T22 — D-105)
@@ -169,7 +169,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - 모든 사용자를 강제로 로그아웃시키려면 `DELETE FROM SPRING_SESSION` — 복구 연습에서 실행(backup-recovery §3.2 ⑥, 0 · 0 확인 → 다음 요청 401 → 다시 로그인 정상).
 - 세션 행은 살아 있는 로그인과 같은 값이다(쿠키는 세션 ID 에서 나온다). 그래서 백업 덤프는 두 세션 테이블의 **데이터를 넣지 않는다**(구조만 — backup-recovery §2.1).
 - 같은 이름 쿠키가 두 개 이상 오면 그 이름의 값을 모두 버린다(P8-T06 `DuplicateCookieFilter` — D-099). 중복이 생기지 않는 쿠키 심기(형제 서브도메인·같은 호스트 다른 포트)는
-  남은 위험이다 — `__Host-` 접두사 채택 여부는 **D-100 사용자 결정 대기**(§10).
+  남은 위험이다 — `__Host-` 접두사는 운영에 채택하기로 정했다(**D-100 = A** — D-110, 구현 P8-T26 전까지는 남은 위험 그대로 — §10).
 
 ## 10. 업그레이드 절차
 
@@ -195,7 +195,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 | **단일 인스턴스 전제** — 레이트 리밋 카운터가 메모리에만 있다 | 재시작·재생성하면 비워진다. 여러 인스턴스면 한도가 인스턴스 수만큼 늘고 마감 알림이 중복 실행된다 | D-047·§5·§8 |
 | nginx 자체 오류(400·413·502)는 nginx 고정 HTML, **보안 헤더 없음** | JSON 2 MiB·업로드 21 MiB 초과(413)·잘못된 요청 줄(400)·api 없음(502)이 `text/html` 로 온다(입력 반사 없음) | P8-S-06(LOW) — nginx 카드 |
 | 느린 연결(slowloris) 대응 | nginx 가 본문을 버퍼링해 api 스레드는 쥐지 못한다. nginx 쪽 `limit_conn`·짧은 시간 제한은 없다(연결 고갈 미측정) | P8-S-02(LOW) |
-| 쿠키 심기 남은 위험 | 중복이 생기지 않는 심기(형제 서브도메인·같은 호스트 다른 포트)는 못 막는다 — 계정 혼동 | D-099 · **D-100 결정 대기**(`__Host-` 접두사) |
+| 쿠키 심기 남은 위험 | 중복이 생기지 않는 심기(형제 서브도메인·같은 호스트 다른 포트)는 못 막는다 — 계정 혼동 | D-099 · **D-100 = A**(`__Host-` 접두사 — D-110, 구현 P8-T26 전) |
 | 메일 네트워크 | 풀스택의 api 는 mailpit 때문에 개발 mariadb 와 같은 `default` 네트워크에도 붙는다(잘못된 DB 쓰기는 호스트 이름·verify-full·계정이 막는다). **운영 구성에서는 메일(SMTP)로 가는 길을 따로 두고 api 가 다른 DB 와 같은 네트워크에 있지 않게 한다** | D-101(P8-T15 리뷰 R5) |
 | Docker Desktop 의 클라이언트 IP | 모든 연결이 게이트웨이 주소 하나 → IP 기준 리밋 버킷 하나 | §6 — Linux 호스트 미검증 |
 | `docker compose down` | 풀스택에 쓰면 개발 `mariadb`·`mailpit` 까지 지운다 | installation §6 |
