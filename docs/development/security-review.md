@@ -1084,3 +1084,129 @@ T21 에 넣지 않은 새 강화 후보: P8-S-05(방화벽 400 헤더 — Queen 
 4. **nginx 카드(T25·T15 — C-8)** — P8-S-02(머리·본문 시간 제한, `limit_conn`), P8-S-06(`/api/` problem+json 오류 페이지 + 보안 헤더), P8-FIX-B3 ③ 과 같은 파일.
 5. **릴리스 문서** — 다중 인스턴스 한계 문구(S-03·D-053).
 6. **2단계** — compose 의 API 포트 비노출(P8-S-02 의 전제), Connector/J `permitRedirect=false`(선택 — P8-FIX-B2·D-097).
+
+
+---
+
+# Phase 8 (P8-T20) — 2단계: Phase 8 변경의 반증 검토
+
+> 작성: security-reviewer (P8-T20 2단계 — 팩토리 task `T-20261119-073318-ceec`) · 2026-11-19 · 기준 커밋 `9bd3ee9`(main) · worktree `JARVIS-Dev-Factory/runtime/worktrees/taskflow/T-20261119-073318-ceec`(브랜치 `jf/T-20261119-073318-ceec`) · 방식: 반증 — `.claude/skills/taskflow-security-review`.
+> 범위: 1단계 뒤에 병합된 Phase 8 변경(D-095…D-112 — P8-T01·T02·T04·T05·T06·T07·T14·T15·T16·T21·T22·T25·T26, P8-FIX-B1~B10)과 P8-T23 표가 이 단계로 넘긴 T23-G07(2단계 검토)·G12(보안 테스트 21 클래스의 가드 기록 지도)·G13(U-11 브라우저 디코드 폭탄). 작업자 두 명이 이어서 쓴다 — **S1**(덩어리 T20-A: P8-10~P8-16 — 기준선·영역 (a)~(k)·결함 표·테스트·가드·의존성), **S2**(덩어리 T20-B: P8-17~P8-20 — G12 지도·G13·남은 위험·넘길 것, 최종 빌드).
+> 운영 코드는 고치지 않았다 — 가드의 임시 변경은 스크래치 실행기(팩토리 `runtime/reports/T-20261119-073318-ceec/scratch/guard.py`)가 원래 바이트로 되돌렸다(회차마다 sha1 일치). Gradle 실행은 실행기 밖에서 그대로 보이게 돌렸다(스위트 한도). 기록된 남은 위험 D-112(데이터소스 URL 덮어쓰기·URL 변수 덧붙이기 — 덧붙이기 경로는 이번 차수 P8-FIX-B11 ① 이 완화), S-02·S-03·D-063·D-069 와 1단계의 P8-S-01~06 은 다시 보고하지 않는다.
+
+## P8-10. 기준선
+
+| 항목 | 결과 |
+|---|---|
+| `cd apps/api && ./gradlew test --tests 'com.taskflow.security.*'`(`9bd3ee9`, 07:39~07:41 KST) | **BUILD SUCCESSFUL in 1m 42s**, exit 0 — JUnit XML 49 파일(중첩 클래스는 따로 — 테스트 클래스 48) · **745 테스트, 실패·오류·건너뜀 0**(1단계 끝 699 → Phase 8 카드들이 더함) |
+| 의존성 파일 (`32e923e` 대비) | `apps/api/build.gradle` +2 줄뿐 — 둘 다 테스트 태스크의 `systemProperty`(P-21 보고서 경로, P8-FIX-B4). **좌표 변경 0**. `apps/web/package.json`·`package-lock.json` 변경 0 |
+| 1단계 뒤 운영 쪽 변경 | `git diff --stat 32e923e 9bd3ee9 -- apps/api/src/main deploy docker-compose.yml .github apps/api/Dockerfile apps/web/Dockerfile` = 59 파일 +2988 −174 — P8-11 의 영역 (a)~(k) 가 나눠 본다 |
+
+## P8-11. 영역별 가설·증거·판정 (T23-G07)
+
+증거 낱말: **실행**(이번에 돌린 새 테스트·명령) · **기존 테스트**(P8-10 기준선 745 녹색 안의 클래스 — 이번에 다시 돌렸다, 가드는 그 카드의 기록) · **코드 읽기** · **설정 읽기** · **바이트코드 읽기**(1단계 기록 인용 — 좌표가 같다).
+
+| # | 영역 (카드·결정) | 가설 (반증하려 한 것) | 증거 | 판정 |
+|---|---|---|---|---|
+| a1 | P8-T02 쓰기 한도의 키 (D-093) | 한도 키가 워크스페이스·프로젝트마다라서 워크스페이스를 늘리면 한도가 는다 | **실행** `Phase8Stage2WriteLimitSecurityTest#theProjectCreateLimitIsOneBucketPerUserAcrossAllOfTheirWorkspaces` — 두 워크스페이스에 10개씩(= 20) 만든 뒤 A·B·새로 만든 C 모두 429 `RATE_LIMITED`(`Retry-After` 1~3600), 프로젝트 수 그대로. 코드 읽기: 네 한도 모두 주체가 `actorId`(`ProjectService.java:111·115`, `TaskService.java:175·206`, `CommentService.java:105·112`, `TaskAttachments.java:99·112`) | **NOT-A-DEFECT** |
+| a2 | 여러 계정 | 계정을 늘려 사용자별 한도를 곱한다 | 코드 읽기: 가입은 `register:ip` 10회/1시간(`RateLimitRules.defaults`) — IP 를 여럿 가진 공격자만 곱한다. 사용자별 한도는 설계 범위(D-093), IP 위조는 (g) | **NOT-A-DEFECT**(설계 범위) |
+| a3 | 세지 않는 이른 판정 ↔ 세는 판정 | `check` 를 함께 지난 동시 요청들이 `acquireForWrite` 에서 한도를 넘긴다 | 코드 읽기 `RateLimiter.java:64-125`: `acquire` 가 `synchronized` 안에서 `count >= limit` 을 다시 보고 넘으면 던진다 — 세는 단계에서 정확히 한도까지. 남는 것은 비용(일을 한 뒤의 429 — 업로드는 파일 이동·해시 뒤)뿐이고 T02 리뷰 c2 N1·N2 로 기록됨 | **NOT-A-DEFECT** |
+| a4 | 트랜잭션에 묶인 되돌림 | 커밋된 쓰기가 세기를 빠져나가거나, 거절된 요청이 세어진다 | 코드 읽기: 되돌림은 `afterCompletion(status != STATUS_COMMITTED)` 뿐(`RateLimiter` `RefundUnlessCommitted`) — 커밋되면 남는다. 트랜잭션 밖 호출은 `IllegalStateException`(조용히 세지 않는 길 없음). 기존 테스트 `WriteRateLimitIntegrationTest`(넷 — 404·400·422·403·415 로 거절된 요청은 세지 않는다, 창이 지나면 다시). `STATUS_UNKNOWN`(커밋 결과를 모름)이면 되돌린다 = 한 번 덜 센다 — 휴리스틱 실패에서만 | **NOT-A-DEFECT** |
+| a5 | 업로드 공용 키 | Task 첨부·댓글 첨부가 따로 세어 한도가 두 배다 | 기존 테스트 `WriteRateLimitIntegrationTest#attachmentUploadLimitIsSharedByBothUploadsSkipsRefusedRequestsAndResetsWithTheWindow`. 코드 읽기: 두 업로드가 `task.application.TaskAttachments` 한 곳을 지난다 | **NOT-A-DEFECT** |
+| a6 | 워크스페이스 첨부 용량의 경쟁 (D-092) | 한 워크스페이스의 다른 Task·다른 프로젝트로 동시에 올려 용량을 넘긴다 | 기존 테스트 `AttachmentWorkspaceQuotaIntegrationTest#twoConcurrentUploadsToTwoTasksOfOneWorkspaceAtTheEdgeLetExactlyOneIn`(16차 Queen 가드 — 용량 검사를 끄면 5/7 빨강). 코드 읽기: 첫 잠금이 프로젝트가 아니라 **워크스페이스 행** `FOR UPDATE`(`ProjectAccessService.lockWorkspaceForUpdate`) → 다른 프로젝트의 업로드도 같은 줄에 선다 | **NOT-A-DEFECT** |
+| a7 | 보관 프로젝트 | 프로젝트를 보관하면 용량에서 빠져 다시 채울 수 있다 | 기존 테스트 `AttachmentWorkspaceQuotaIntegrationTest#deletedAttachmentsDoNotCountArchivedProjectsDoAndAnotherWorkspaceIsUnaffected` | **NOT-A-DEFECT** |
+| a8 | 기본 프로젝트 = 세지 않는 길 | 워크스페이스 생성(쓰기 한도 없음 — 사용자당 100개 상한 `WorkspacePolicies.MAX_WORKSPACES_PER_USER` 뿐)마다 세지 않는 기본 프로젝트가 생겨 프로젝트 한도를 비켜 간다 | **실행** `Phase8Stage2WriteLimitSecurityTest#creatingTeamWorkspacesAddsNoUncountedProjectsAfterTheLimitIsFull` — 한도가 찬 사용자가 팀 워크스페이스 3개를 만들어도 프로젝트 0. 코드 읽기: `DefaultProjectInitializer.java:37`(PERSONAL 만), `WorkspaceService.createTeamWorkspace`(TEAM 고정), PERSONAL 은 가입 때 하나(DB 부분 유니크 — D-041 P-05, 가입은 IP 한도) | **NOT-A-DEFECT** |
+| a9 | 워크스페이스를 건너는 이동 | Task·첨부를 다른 워크스페이스로 옮겨 용량·한도를 비켜 간다 | 코드 읽기: Task 수정은 `projectId` 를 바꿀 수 없다(`TaskRequests.java:160` — 보내면 400), 첨부·댓글을 옮기는 오퍼레이션이 없다(`@PostMapping`·`@PatchMapping` 목록) | **NOT-A-DEFECT**(이동 경로 없음) |
+| b | P8-T01 응답 압축 — BREACH (D-106) | 압축되는 응답에 비밀(CSRF 토큰·재설정 링크·세션 ID)과 공격자가 반사시키는 입력이 함께 실린다 | 설정 읽기 `application.yml:95`(`min-response-size: 2KB`, mime = `application/json`·`application/problem+json` 만). 코드 읽기: 응답 본문에 실리는 비밀은 `GET /auth/csrf` 의 `token` 하나(`IdentityResponses.CsrfTokenResponse` — 76 B, 길이가 선언되고 2 KB 아래라 압축 안 됨). 재설정 링크는 메일로만, 세션 ID 는 `Set-Cookie` 머리(본문 압축 밖). 기존 테스트 `ResponseCompressionHttpSecurityTest#csrfTokenResponseIsNotCompressedForAcceptEncodingGzip`·`#csrfTokenResponseHasNoTransferEncodingGzipForTe`·`#percentEncodedCsrfPathsAreNotRoutedToTheHandlerOrAnsweredUncompressed`. 남는 것: 2 KB 넘는 목록 응답은 압축되고 같은 워크스페이스 사용자가 쓴 글이 실린다 — 그 응답에 자격 증명은 없고(피해자가 볼 수 있는 업무 데이터뿐), 교차 사이트 하위 요청에는 `SameSite=Lax` 쿠키가 실리지 않는다 | **NOT-A-DEFECT** — 압축 응답에 비밀이 없다. 업무 데이터의 길이 오라클(MITM + 최상위 이동 + 반사가 모두 필요)은 재지 않았다 — UNVERIFIED |
+| c | P8-T04 + P8-FIX-B2 ⑤ DB TLS (D-097·D-112) — 1단계 넘길 것 #6 | 검증 모드를 강제해도 Connector/J redirect 로 자격 증명이 검증 안 된 호스트로 간다 | 설정 읽기 `application-prod.yml:22` — URL 에 `permitRedirect` 없음(드라이버 기본). 바이트코드 읽기(1단계 P8-2 #11, `mariadb-java-client` 3.5.11 그대로): redirect 는 이미 검증된 TLS 연결의 OK 패킷으로만 오고, 새 연결은 `sslMode`·`serverSslCert`·`fallbackToSystemTrustStore=false` 를 상속한다. ⑤ 로 prod `sslMode` 는 검증 모드만(기존 테스트 `ProductionSettingsInitializerTest`) → redirect 대상도 같은 CA·(verify-full 이면) 호스트 이름으로 검증된다. 남는 것: 진짜(또는 같은 CA 가 서명한) 서버가 자격 증명을 다른 인증 호스트로 보내게 할 수 있다. D-112 남은 위험은 다시 보고하지 않는다 | **NOT-A-DEFECT** · 선택적 다층 방어 `permitRedirect=false` 는 여전히 권고(P8-20) |
+| d | P8-T05 로그 (D-098, D-027·D-080) | 공격자 값의 CR/LF·제어 문자가 새 로그 줄을 만들거나, 비밀번호·토큰·쿠키 값·재설정 링크·`Authorization` 이 로그에 남는다 | 설정 읽기 `logback-spring.xml` — prod = Boot ECS `StructuredLogEncoder`(JSON 문자열 이스케이프), prod 아님 = Boot 기본 패턴(이스케이프 없음 — 파일 머리 주석이 "수집하는 로그에는 쓰지 않는다"로 기록한 선택). 코드 읽기 — 요청 값을 싣는 로그 호출 전부(grep `log.(info\|warn\|error)` × request·header·cookie·token·password·email): `GlobalExceptionHandler.java:55·129·140`(메서드 + `getRequestURI()` — 디코드하지 않은 원문이라 CR/LF 바이트가 들어갈 수 없다), `DuplicateCookieFilter.java:175`(쿠키 **이름**만 — 값 없음, 머리 값이라 CR/LF 없음), `PasswordResetMailDispatcher.java:57·71`(사용자 ID + 예외 **종류**만 — 수신 주소·링크 없음). 접근 로그 설정 없음. P8-T05·D-080 의 로그 테스트는 기준선 녹색 안 | **NOT-A-DEFECT**(코드 읽기) |
+| e | P8-T06 + P8-T26 + P8-FIX-B10 쿠키 심기·`__Host-`·`DuplicateCookieFilter` (D-100·D-111·D-112) | 형제·상위 도메인이 세션·CSRF 쿠키를 심거나, 대소문자 변종·지우는 줄로 필터를 비켜 간다 | 기존 테스트: `SessionCookieTossingHttpSecurityTest`, `SessionCookieNameIsolationTest`, `ProductionHostPrefixCookieHttpSecurityTest`, `ProductionCookieNameContextParameterHttpSecurityTest`(이 둘은 이번 차수 P8-FIX-B11 소유 — 손대지 않음). 코드 읽기: prod 이름 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN`(`application-prod.yml`) — 브라우저는 `Secure`·`Path=/`·Domain 없음일 때만 이 이름을 받으므로 형제 도메인이 같은 이름을 심을 수 없다. `__HOST-…` 같은 대소문자 변종은 서버의 이름 비교(대소문자 구별)에서 다른 이름이라 심어도 읽히지 않는다. 이름·`Secure` 를 덮어쓰면 기동 거부(`ProductionSettingsInitializer` — ⑫ 컨텍스트 매개변수 경로 포함). 비정본 `__Host-` 지우는 줄은 규칙을 무시하는 클라이언트에서만 효과(D-112 — 동작 불변) | **NOT-A-DEFECT** |
+| f | P8-T07 경로 오류 형식 + P8-FIX-B1 `Accept-Language` | 컨테이너·방화벽 거부가 HTML·스택·입력 반사를 내거나, 밸브가 비동기 재디스패치에서 빠진다 | 기존 테스트: `ContainerPathRejectionHttpSecurityTest`, `RejectedPathErrorPageValveTest`, `MalformedQueryHttpSecurityTest`, `AcceptLanguageHttpSecurityTest`, `AcceptLanguageRemovalValveTest`, `Phase8HttpEdgeSecurityTest`. 바이트코드 읽기 1단계 P8-2 #12(비동기 재디스패치도 엔진 밸브를 지난다, Tomcat 좌표 그대로). 거부 응답의 보안 헤더는 P8-FIX-B5 ① 로 보안 체인과 같은 작성기(`WebFilterConfiguration` — 빈 `SECURITY_HEADER_WRITER`) | **NOT-A-DEFECT**(P8-S-05 는 1단계 기록 그대로) |
+| g | P8-T25 전달 머리·신뢰 프록시 (D-099·D-105) | 신뢰하지 않는 피어가 `X-Forwarded-For`·`Forwarded` 로 IP 를 위조해 IP 기준 한도(login-ip·register-ip·reset-ip)를 비켜 간다; nginx 가 클라이언트 값을 이어 붙인다 | 기존 테스트 `ForwardedClientIpHttpSecurityTest`(위조 머리 무시·`Forwarded` 무시·가장 오른쪽 비신뢰 주소·피어의 login-ip 한도 유지). 설정 읽기 `application-prod.yml`(`forward-headers-strategy: native`, `internal-proxies: ${TASKFLOW_TRUSTED_PROXIES}` — 기본값 없음; `.*`·접두사 0·`/` 없는 항목·`trusted-proxies` 덮어쓰기는 기동 거부 — `ProductionSettingsInitializer`), `deploy/docker/web/nginx.conf:117`(`X-Forwarded-For $remote_addr` — 덮어쓰기)·`:125-129`(`Forwarded`·`X-Forwarded-Host/-Port/-Prefix`·`X-Real-IP` 지움), compose `TASKFLOW_TRUSTED_PROXIES: 172.30.0.10/32`(web 의 고정 주소 하나). **Linux 호스트의 Docker 뒤 실제 클라이언트 IP**(userland-proxy·DNAT 설정에 따라 nginx 의 `$remote_addr` 가 게이트웨이 주소일 수 있다 — 그러면 모든 사용자가 IP 한도를 함께 쓴다)는 이 Mac 에서 잴 수 없다 | API 쪽 **NOT-A-DEFECT** · 배포의 IP 보존은 **UNVERIFIED**(Linux 호스트 없음) |
+| h1 | P8-FIX-B3 본문 상한 — 청크 전송 | `Content-Length` 없는 청크 본문은 문서 길이 상한을 비켜 간다 | **실행** `Phase8Stage2RequestBodyHttpSecurityTest#aChunkedJsonBodyWithoutContentLengthStopsAtTheDocumentLimit` — 청크(길이 없음) 2 MiB + 64 KiB → 400 `MALFORMED_REQUEST`, 작은 청크 → 404(JSON 으로 읽힘), 실재 Task 는 바뀌지 않음 | **NOT-A-DEFECT** — 1단계 HIGH(P8-S-01)의 수정이 버틴다 |
+| h2 | 요청 `Content-Encoding` | 서버가 gzip 요청 본문을 풀어 작은 본문이 상한 검사 뒤에 커진다(압축 폭탄) | **실행** `…#aGzipContentEncodedRequestBodyIsNotInflated` — gzip 본문 → 400 `MALFORMED_REQUEST`(풀지 않음), 같은 머리 + 평문 JSON → 404(머리를 무시하고 받은 바이트를 읽는다), 풀면 64 MiB 인 작은 본문 → 400. nginx 도 요청 본문을 풀지 않는다(`gzip` 은 응답 모듈, `/api/` 는 `gzip off` — `nginx.conf:141`) | **NOT-A-DEFECT** |
+| h3 | multipart — 업로드 경로 밖 | multipart 는 업로드 두 경로에서만 해석된다 | **실행** `…#currentBehaviourP8S07MultipartIsParsedOnAnAnonymousNonUploadPath` — 비로그인(공개 CSRF 토큰만) `POST /api/v1/auth/login` 의 닫히지 않은 multipart → 400 `MALFORMED_REQUEST`(컨테이너가 해석했다), 대조 `text/plain` → 415 | **P8-S-07 · LOW · CONFIRMED**(P8-12) |
+| h4 | 폼 본문·multipart 파일 아닌 파트·네 JSON 제약 | 8 KB 폼 상한을 청크로 비켜 가거나, 다른 JSON 제약이 경계에서 샌다 | 기존 테스트 `FormPostSizeHttpSecurityTest`(청크 포함 — P8-FIX-B5), `JsonBodyReadLimitsHttpSecurityTest`(네 제약 × 다섯 대상, 경계, 계약의 가장 큰 요청) | **NOT-A-DEFECT** |
+| i | P8-T22 고아 파일 정리 (D-105) | 심볼릭 링크·`..`·루트 밖 파일을 지우거나, 운영에서 기본으로 지운다 | 코드 읽기 `LocalFileStorage.java:173-190`(`walkFileTree` 에 `FOLLOW_LINKS` 없음, 키 깊이까지, 일반 파일 + 키 형식만 목록), `:267-287`(지우기 직전 부모의 실제 경로·`NOFOLLOW_LINKS` 속성·일반 파일 재확인), `:309-311`(정규화 경로가 실제 루트 안·루트 자신 아님·임시 영역 아님). 기존 테스트 `LocalFileStorageInventoryTest#scanNeverFollowsLinksAndSkipsEverythingTheStorageCouldNotHaveWritten`·`#removeIfOlderRefusesLinksSwappedParentsAndNamesOutsideTheFormat`·`#aRootReplacedByAFileOrALinkIsSignalledAndNotOpened`, `AttachmentOrphanCleanupIntegrationTest#theApplicationContextBuildsTheServiceWithTheSafeDefaultsAndNoTrigger`. 설정 읽기 `application.yml:301·303` — 기본 꺼짐·`dry-run: true`(prod 프로필이 바꾸지 않는다), 유예 하한 PT1H | **NOT-A-DEFECT** · 남는 것: 재확인과 삭제 사이의 디렉터리 바꿔치기(TOCTOU)는 저장소 볼륨에 쓸 수 있는 로컬 공격자만 — 범위 밖 |
+| j | P7-S-04 — D-110 뒤 (P8-T03 닫힘) | 접근 프로젝트 수 비용을 프로젝트 생성 한도가 실제로 묶는가 | **실행** a1·a8(사용자당 20/1시간, 워크스페이스를 늘려도 늘지 않음). 접근 행렬 테스트(`Phase5AccessMatrixSecurityTest` 등)는 기준선 녹색 | **조치됨(생성 속도)** — 남는 것: 사용자 하나가 접근하는 프로젝트 수의 상한은 없다(스스로 만들면 하루 480, 다른 사람이 추가하면 그 사람의 한도 — 구성원 워크스페이스 100개 상한). 그 비용은 P8-T09 2단계(성능) 몫 |
+| k1 | P8-T14 Dockerfile | root 로 돈다·비밀이 층이나 빌드 인자에 남는다·불필요한 포트 | 설정 읽기 `apps/api/Dockerfile:29·51`(기반 이미지 다이제스트 고정)·`:73`(`USER 10001:10001`)·`:77`(`SPRING_PROFILES_ACTIVE=prod`)·`:80`(`EXPOSE 8090`), `ARG` 없음 · `apps/web/Dockerfile:13·39`(다이제스트)·`:52`(`USER 101:101`)·`:55`(`EXPOSE 8080`). `docker image inspect`·`docker history`(읽기만): `taskflow-api:local`(2026-11-18 15:03 KST 빌드 — 기준 `9bd3ee9` 보다 앞선 이미지) User 10001:10001, ExposedPorts 8090, Env 에 비밀 없음(PATH·JAVA·LANG·`SPRING_PROFILES_ACTIVE`), history 에 password·secret·token·build-arg 0 · `taskflow-web:local`(같은 날 15:03) User 101:101, ExposedPorts 80·8080(80 은 nginx 기반 이미지가 물려준 메타데이터 — nginx 는 8080 에서 듣는다), history 0 | **NOT-A-DEFECT** |
+| k2 | P8-T15 compose (1단계 넘길 것 #6 — API 포트 비노출) | API 포트가 앞단 밖에 열려 P8-S-02(느린 본문)·IP 위조가 직접 닿는다; 0.0.0.0 바인드; 비밀이 이미지에 | 설정 읽기 `docker-compose.yml:174-226` — `api` 에 `ports:` **없음**(앞단 망·DB 망·기본 망만), `read_only`·`cap_drop: [ALL]`·`no-new-privileges`·`mem_limit: 1536m`; 사용자가 닿는 포트는 `web` 의 `127.0.0.1:8088` 하나(`:237-238`), DB·Mailpit 도 127.0.0.1. 비밀: 풀스택 DB 비밀번호는 저장소에 공개된 로컬 전용 값(이미지 밖, 환경 변수) — 운영 값은 `deploy/env/taskflow.env.example`(예시만). `/tmp` 는 tmpfs 256m(`:211-212`) — P8-S-07 의 임시 파일 자리 | **NOT-A-DEFECT** — 넘길 것 #6 의 포트 항목 닫힘 |
+| k3 | P8-T16 CI | `permissions` 가 넓다·`persist-credentials`·액션 고정·로그의 비밀·`pull_request_target` | 설정 읽기 `.github/workflows/ci.yml:30-31`(`permissions: contents: read` — 워크플로 전체), 체크아웃 넷 모두 `persist-credentials: false`(`:56·115·374·395`), `pull_request_target` 없음, `run:` 에 `${{ … }}` 끼워 넣기 없음, `secrets.` 참조 0(grep). 액션은 **메이저 태그**(`actions/checkout@v7` 등 — 머리 주석 `:11-15` 가 기록한 선택), 도구 이미지는 다이제스트. 실패 때 올리는 산출물은 `apps/api/build/reports/tests/`(7일) — 테스트용 일회 CSRF 값이 찍힐 수 있으나 운영 비밀이 아니다 | **NOT-A-DEFECT**(토큰이 읽기 전용이고 비밀이 없어 태그가 움직여도 얻는 것이 작다) · 다층 방어로 커밋 SHA 고정 권고(P8-20 — P8-T16 2단계) |
+
+**G07**: 영역 (a)~(k) 모두 판정했다 — 남은 틈은 (g) Linux 호스트에서 Docker 뒤의 실제 클라이언트 IP 와 (b) 업무 데이터 길이 오라클의 측정(둘 다 UNVERIFIED, 이유는 표에).
+
+## P8-12. 결함 표 (P8-S-06 에서 이어서)
+
+| ID | 심각도 | 판정 | 위치(파일:줄) | 재현 테스트 | 재현 절차·증거 | 권고 수정 | 소유 |
+|---|---|---|---|---|---|---|---|
+| P8-S-07 | LOW | **CONFIRMED**(실행) · tmpfs 채우기는 PLAUSIBLE(재지 않음) | `apps/api/src/main/resources/application.yml:66`(`spring.servlet.multipart.resolve-lazily: false` — D-052: 413·400 이 경로 ID 404 보다 먼저)·`:61-63`(요청 21MB, 파트는 바로 디스크 — `file-size-threshold: 0B`) — DispatcherServlet 이 **어느 경로에서든** 핸들러를 고르기 전에 multipart 를 해석한다. 인증이 필요한 경로는 보안 체인의 401 이 먼저라 해석되지 않지만, 공개 경로(`/auth/login`·`/auth/register`·`/auth/password-reset/*` — 공개 CSRF 토큰이면 된다)는 해석된다 | `Phase8Stage2RequestBodyHttpSecurityTest#currentBehaviourP8S07MultipartIsParsedOnAnAnonymousNonUploadPath`(현재 동작 단언 — 고치는 카드가 뒤집는다) | 비로그인 `POST /api/v1/auth/login`, `Content-Type: multipart/form-data`, 닫는 경계 없는 본문 → 400 `MALFORMED_REQUEST`(해석 실패). 같은 경로의 `text/plain` → 415. 핸들러에 닿지 않아 로그인 IP 한도도 쓰지 않는다. 영향(설정 읽기 — 재지 않음): 파일 파트는 요청이 끝날 때까지 컨테이너 임시 디렉터리에 쓰인다(`multipart.location` 미설정 → Tomcat 컨텍스트 임시 디렉터리, `java.io.tmpdir` 아래 = compose 의 tmpfs `/tmp` 256m — 메모리로 센다). 앞단 nginx 의 `/api/` 상한 2m(`nginx.conf:138`) → 요청당 약 2 MB, 동시 약 128 개면 tmpfs 를 채워 그동안 다른 사용자의 업로드 해석이 실패할 수 있다. nginx 에 `limit_conn` 이 없다(P8-S-02). API 포트에 직접 닿으면 요청당 21 MB(compose 는 포트를 열지 않는다 — k2). 로그인 사용자(가입 자유)는 업로드 경로로 이미 21 MB 를 보낼 수 있으므로 새로 생기는 것은 "비로그인으로" 뿐 | multipart 를 업로드 두 경로(`POST /api/v1/tasks/{id}/attachments`·`/api/v1/comments/{id}/attachments`) 밖에서는 본문을 읽기 전에 415 `UNSUPPORTED_MEDIA_TYPE` 로 거절하는 필터(경로와 `Content-Type` 만 본다 — 업로드 경로의 D-052 판정 순서는 그대로). 다층 방어로 nginx 의 `/api/v1/auth/` 에 작은 `client_max_body_size`(예 64k — C-8). 회귀: 이 테스트를 415 로 뒤집고 `AttachmentUploadLimitHttpIntegrationTest`(D-052) 녹색. G4 가 방향을 확인했다(`resolve-lazily: true` 면 415 — 다만 그것은 D-052 를 깨므로 권고가 아니다) | Queen → backend(shared web) · devops(nginx — C-8) |
+
+CRITICAL 0 · HIGH 0 · MEDIUM 0 · **LOW 1**(P8-S-07). 재현 테스트는 현재 동작을 단언한 녹색이다.
+
+## P8-13. 작성·실행한 부정 테스트
+
+위치 `apps/api/src/test/java/com/taskflow/security/`. 기존 클래스·`SecurityWorld`·`RealHttpBrowser` 는 수정하지 않았다(`RealHttpBrowser` 는 그대로 쓴다).
+
+| 클래스 | 영역 | 내용 | 수 | 결과 |
+|---|---|---|---|---|
+| `Phase8Stage2WriteLimitSecurityTest`(MockMvc — 이 클래스의 컨텍스트만 운영 기본 한도 리미터 `@Primary`, 실제 시계; 가입 2회) | (a)·(j) | 프로젝트 생성 한도는 사용자 하나의 창(두 워크스페이스 10 + 10 뒤 A·B·새 C 모두 429, 수 그대로) · 한도가 찬 뒤 팀 워크스페이스 3개 → 프로젝트 0 | 2 | 2 통과 |
+| `Phase8Stage2RequestBodyHttpSecurityTest`(실제 Tomcat — 다른 실제 HTTP 보안 테스트와 같은 컨텍스트 설정) | (h) | 청크 본문의 문서 상한(대조: 작은 청크 404, 실재 Task 불변) · gzip 요청 본문을 풀지 않음(대조: 같은 머리 + 평문 404, 64 MiB 폭탄 400) · P8-S-07 현재 동작(대조: `text/plain` 415) | 3 | 3 통과 |
+
+## P8-14. 가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)
+
+실행기가 파일의 원래 바이트를 `scratch/guards/<G>.orig` 에 저장 → 한 곳만 바꿈 → 대상 클래스만 `./gradlew test --tests '…'` → JUnit XML 의 실패 이름 → 원래 바이트로 되돌림 → sha1 비교(기록 `scratch/guards/restores.jsonl`). 되돌린 뒤 `security.*` 전체를 다시 돌려 녹색(P8-15).
+
+| # | 대상 (파일 — 무엇을 보는가) | 부순 방법 | 빨강이 된 테스트 | 복원 sha1 | 기대? |
+|---|---|---|---|---|---|
+| G1 | `project/application/ProjectService.java:115` — 한도의 주체 | `acquireForWrite` 의 주체 `actorId` → `draft.workspaceId()`(워크스페이스별 키 흉내 — 이른 판정은 사용자 키라 차지 않는다) | 2 중 1: `theProjectCreateLimitIsOneBucketPerUserAcrossAllOfTheirWorkspaces`(A 11번째가 429 아님) | `f0d418c168fe…` = | 예 — 다른 하나(한 워크스페이스에 21번째)는 워크스페이스 키로도 429 라 녹색 |
+| G2 | `project/application/DefaultProjectInitializer.java:37` — 기본 프로젝트는 PERSONAL 만 | `event.type() != WorkspaceType.PERSONAL` → `event.type() == null`(모든 워크스페이스에 기본 프로젝트) | 2 중 2: 위(10 → 11) + `creatingTeamWorkspacesAddsNoUncountedProjectsAfterTheLimitIsFull`(0 → 1 — 세지 않는 프로젝트가 생겼다) | `70068295bb02…` = | 예 |
+| G3 | `shared/presentation/web/JsonInputConfiguration.java` `requestBodyReadLimitsCustomizer` — 문서 길이 상한 | `.maxDocumentLength(MAX_DOCUMENT_BYTES)` → `.maxDocumentLength(-1L)`(Jackson 기본 — 무제한) | 3 중 1: `aChunkedJsonBodyWithoutContentLengthStopsAtTheDocumentLimit`(400 기대 → 404 — 청크 본문을 끝까지 읽었다) | `c357dc0f7cae…` = | 예 — gzip·multipart 사례는 이 상한과 무관 |
+| G4 | `application.yml:66` — multipart 를 핸들러 선택 전에 해석 | `resolve-lazily: false` → `true` | 3 중 1: `currentBehaviourP8S07MultipartIsParsedOnAnAnonymousNonUploadPath`(400 기대 → 415 — 해석하지 않았다) | `1f5f26cd5a5b…` = | 예 |
+
+`aGzipContentEncodedRequestBodyIsNotInflated` 에는 부술 운영 코드가 없다 — 요청 본문을 푸는 코드가 없다는 것을 단언한다. 판별력은 테스트 안의 대조(같은 `Content-Encoding: gzip` 머리 + 평문 JSON → 404, 즉 머리만으로 거절되지 않는다)가 보인다. 누가 요청 본문을 푸는 필터를 넣으면 첫 단언(400)이 404 로 빨강이 된다. 이 클래스 자체는 G3·G4 로 빨강이 됐다.
+
+## P8-15. 실행 결과 (S1)
+
+| 명령 | 결과 |
+|---|---|
+| `./gradlew test --tests 'com.taskflow.security.*'`(시작 기준, `9bd3ee9`) | BUILD SUCCESSFUL in 1m 42s — 745 tests, 0 failures·errors·skipped(JUnit XML 49) |
+| `./gradlew test --tests '…Phase8Stage2WriteLimitSecurityTest' --tests '…Phase8Stage2RequestBodyHttpSecurityTest'`(07:48~07:49) | BUILD SUCCESSFUL in 15s — 2 + 3 통과, 실패·건너뜀 0 |
+| 가드 G1~G4(P8-14) | 모두 기대한 단언에서 빨강(gradle exit 1), sha1 일치 |
+| `./gradlew test --tests 'com.taskflow.security.*'`(가드 뒤, 새 2 클래스 포함, 07:54~07:56) | **BUILD SUCCESSFUL in 1m 31s**, exit 0 — **750 tests**(745 + 새 5), 0 failures·errors·skipped(JUnit XML 51) |
+| `cd apps/web && npm audit --omit=dev`(07:50:42) | found 0 vulnerabilities, exit 0 |
+| `cd apps/web && npm audit`(전체 — 정보, 07:50:43) | 7 moderate severity vulnerabilities, exit 1 |
+| OSV `querybatch`(07:50:31) | http 200 — 87 좌표 0건, 대조 4건 |
+
+전체 `./gradlew clean build` 는 S2 가 끝에 한 번 돌린다(F8).
+
+## P8-16. 의존성
+
+- **백엔드(Java)**: `./gradlew -q dependencies --configuration runtimeClasspath`(exit 0)의 해석된 좌표 **87개**(1단계와 같은 수 — 좌표 변경 0)를 OSV 공개 API(`https://api.osv.dev/v1/querybatch`)에 2026-11-19 07:50:31 KST 한 번 보냈다. **보낸 것은 `{"package":{"ecosystem":"Maven","name":"<group>:<artifact>"},"version":"<version>"}` 88개뿐**(87 + 1단계와 같은 대조 `org.mariadb.jdbc:mariadb-java-client` 3.5.10) — 요청 본문 9,664 B, 팩토리 `runtime/reports/T-20261119-073318-ceec/scratch/deps/osv-request.json`·`osv-response.json`·`coords.txt`. 결과(http 200, 응답 566 B): **87개 0건**(Spring Boot 4.1.2·Framework 7.0.10·Security 7.1.2·Tomcat 11.0.27·Jackson 3.1.7·Flyway 12.4.0·Logback 1.5.38·HikariCP 7.0.2·MariaDB Connector/J 3.5.11 등), 대조 4건 GHSA-4jq2-8v3c-97w8·GHSA-fhx5-2xqw-2cgm·GHSA-grfq-r75j-rw9x·GHSA-h599-m3w5-9m7x(도구가 동작함 — 1단계와 같은 4건).
+- **프런트**: `cd apps/web && npm audit --omit=dev`(npm 11.17.0 — `node_modules` 없이 잠금 파일로) — **found 0 vulnerabilities**, exit 0. 전체 `npm audit`(개발 의존성 포함 — 정보): **7 moderate severity vulnerabilities**, exit 1 — 권고 하나 `minimatch` 7.0.0 - 11.0.0 GHSA-g3hv-75wg-m249(globparts 증폭 DoS)가 `@typescript-eslint/typescript-estree` → `parser`·`type-utils`·`utils`·`eslint-plugin`·`typescript-eslint` 사슬로 7개(린트 도구 — 운영 번들에 없다, D-063 의 moderate 와 같은 계열; 수정은 `npm audit fix --force` = `typescript-eslint@8.73.0`, 범위 밖 메이저 고정 변경). 1단계가 UNVERIFIED 로 남긴 "P7 과 같을 것"이 실행으로 확인됐다(권고 1·7개). 보낸 것은 npm 이 하는 감사 요청(잠금 파일의 패키지 이름·버전을 npm 레지스트리 감사 API 로) 두 번뿐.
+- 한계: OSV 에 없는 권고, 도달 가능성, Gradle 플러그인·빌드 도구·`testRuntimeClasspath` 는 보지 않았다(UNVERIFIED).
+
+## P8-17. 보안 테스트 21 클래스의 가드 기록 지도 (T23-G12) — S2
+
+> **S2 자리** — testing-strategy §13.9.1 줄 16 의 21 클래스 × 가드 기록(기존 인용 또는 새 가드). S1 은 쓰지 않았다.
+
+## P8-18. U-11 브라우저 이미지 디코드 폭탄 (T23-G13) — S2
+
+> **S2 자리** — 미리보기 코드 읽기 + 설치된 Playwright Chromium 의 로컬 정적 페이지 실험. S1 은 쓰지 않았다.
+
+## P8-19. 검증하지 못한 범위·남은 위험 — S2 가 마무리
+
+> **S2 자리.** S1 이 넘기는 항목:
+> - (g) Linux 호스트에서 Docker 뒤의 실제 클라이언트 IP — 이 Mac 에서 잴 수 없다(UNVERIFIED).
+> - (b) 2 KB 넘는 압축 응답의 업무 데이터 길이 오라클 — 재지 않았다(UNVERIFIED, 비밀은 압축 응답에 없음).
+> - P8-S-07 의 tmpfs 채우기(동시 요청 수·다른 업로드 실패) — 설정 읽기만, 재지 않았다(PLAUSIBLE).
+> - (i) 재확인과 삭제 사이의 디렉터리 바꿔치기 — 저장소 볼륨에 쓸 수 있는 로컬 공격자만(범위 밖).
+> - (j) 사용자 하나의 접근 프로젝트 수 상한 없음 — 비용은 P8-T09 2단계.
+> - 의존성: `testRuntimeClasspath`·Gradle 플러그인 OSV, 도달 가능성 — 보지 않았다.
+
+## P8-20. 다른 카드로 넘길 것 — S2 가 마무리
+
+> **S2 자리.** S1 이 넘기는 항목:
+> 1. **P8-S-07**(Queen → backend shared web · devops nginx) — 업로드 두 경로 밖의 multipart 를 본문을 읽기 전에 415 로 거절(필터), 다층 방어로 nginx `/api/v1/auth/` 본문 상한. 회귀는 `Phase8Stage2RequestBodyHttpSecurityTest#currentBehaviourP8S07…` 를 뒤집는다.
+> 2. **선택적 다층 방어** — Connector/J `permitRedirect=false`(`application-prod.yml` URL — 1단계 넘길 것 #6 의 남은 절반, C-8).
+> 3. **P8-T16 2단계** — CI 액션을 메이저 태그 대신 커밋 SHA 로 고정할지(지금은 머리 주석에 기록된 선택, 토큰 읽기 전용·비밀 없음).
+> 4. 1단계 넘길 것 #6 의 compose API 포트 비노출 — **닫힘**(k2).
