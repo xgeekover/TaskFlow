@@ -9,8 +9,16 @@ import { checkScreen, expect, test } from './support/fixtures';
 import { intlLocale } from './support/i18n';
 import { mailTo, readMail, redactToken } from './support/mail';
 
-/** D-012: the session cookie name. Its value is a session id — compared, never printed. */
-const SESSION_COOKIE = 'TASKFLOW_SESSION';
+/**
+ * The run mode decides the cookie names (P8-T26, D-100). A full-stack run (`E2E_BASE_URL` set without
+ * `E2E_STACK=e2e` — the production profile behind nginx, P8-T15) gets the `__Host-` names; the E2E launcher's API
+ * (development/test profile — also behind the preview server, `E2E_STACK=e2e`, e2e/support/run-preview.ts) the plain
+ * names. Exactly one name per mode: never "either".
+ */
+const PRODUCTION_PROFILE = Boolean(process.env['E2E_BASE_URL']) && process.env['E2E_STACK'] !== 'e2e';
+
+/** D-012: the session cookie name of this run mode. Its value is a session id — compared, never printed. */
+const SESSION_COOKIE = PRODUCTION_PROFILE ? '__Host-TASKFLOW_SESSION' : 'TASKFLOW_SESSION';
 
 /** A pattern matching `text` anywhere (an accessible description joins the hint and the error message). */
 function containing(text: string): RegExp {

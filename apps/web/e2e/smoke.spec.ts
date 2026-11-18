@@ -4,6 +4,18 @@
  */
 import { expect, test } from './support/fixtures';
 
+/**
+ * The run mode decides the cookie names (P8-T26, D-100). A full-stack run (`E2E_BASE_URL` set without
+ * `E2E_STACK=e2e` — the production profile behind nginx, P8-T15) gets the `__Host-` names; the E2E launcher's API
+ * (development/test profile — also behind the preview server, `E2E_STACK=e2e`, e2e/support/run-preview.ts) the plain
+ * names. Exactly one name per mode: never "either".
+ */
+const PRODUCTION_PROFILE = Boolean(process.env['E2E_BASE_URL']) && process.env['E2E_STACK'] !== 'e2e';
+/** The readable CSRF cookie of this run mode; the other name must not appear. */
+const [CSRF_COOKIE, OTHER_CSRF_COOKIE] = PRODUCTION_PROFILE
+  ? ['__Host-XSRF-TOKEN', 'XSRF-TOKEN']
+  : ['XSRF-TOKEN', '__Host-XSRF-TOKEN'];
+
 test(
   'E2E-00 login screen loads and the language can be switched and is remembered',
   { tag: ['@E2E-00'] },
@@ -45,7 +57,15 @@ test(
     expect(response.status()).toBe(200);
     expect(new URL(response.url()).origin).toBe(new URL(baseURL ?? '').origin);
     // The SPA copies the cookie into the X-XSRF-TOKEN header, so the cookie must be readable by script (D-012).
-    const token = (await page.context().cookies()).find((cookie) => cookie.name === 'XSRF-TOKEN');
-    expect({ present: token !== undefined, httpOnly: token?.httpOnly }).toEqual({ present: true, httpOnly: false });
+    const cookies = await page.context().cookies();
+    const token = cookies.find((cookie) => cookie.name === CSRF_COOKIE);
+    expect({ present: token !== undefined, httpOnly: token?.httpOnly }, CSRF_COOKIE).toEqual({
+      present: true,
+      httpOnly: false,
+    });
+    expect(
+      cookies.some((cookie) => cookie.name === OTHER_CSRF_COOKIE),
+      `no ${OTHER_CSRF_COOKIE} cookie in this run mode`,
+    ).toBe(false);
   },
 );
