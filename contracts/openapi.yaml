@@ -3685,6 +3685,9 @@ components:
         Spring Session JDBC 서버 세션 쿠키(D-012). `HttpOnly`, `SameSite=Lax`, 운영 `Secure`(`TASKFLOW_COOKIE_SECURE=true`),
         유휴 만료 60분(`TASKFLOW_SESSION_TIMEOUT`). 로그인·회원가입 성공 시 새 ID 로 발급되고, 로그아웃·비밀번호 재설정 확정 시
         무효화된다. 브라우저가 자동으로 보내므로 클라이언트 코드는 이 값을 다루지 않는다. 없거나 만료되면 401 `AUTHENTICATION_REQUIRED`.
+        **쿠키 이름은 프로필별이다**(D-100, P8-T26): 이 문서의 `TASKFLOW_SESSION` 은 개발·테스트 이름이고, 운영(prod) 프로필은
+        `__Host-TASKFLOW_SESSION` 을 쓴다 — 항상 `Secure`, `Path=/`, `Domain` 없음(호스트 전용). `__Host-` 접두사 규칙은 브라우저가 강제하므로
+        형제·상위 도메인이 이 이름의 쿠키를 심을 수 없다. 운영 이름·`Secure` 는 설정으로 바꿀 수 없다(바꾸면 기동 거부).
     csrfHeader:
       type: apiKey
       in: header
@@ -3694,6 +3697,9 @@ components:
         GET·HEAD·OPTIONS 외 **모든** 요청에 필수 — 로그인·회원가입·로그아웃·비밀번호 재설정·첨부 업로드도 포함한다. SameSite 에만 기대지 않는다.
         **토큰은 이 헤더로만 받는다** — `_csrf` 폼 필드(multipart 포함)·쿼리 파라미터는 읽지 않는다(D-012a: 같은 사이트에서 `XSRF-TOKEN`
         쿠키를 심어 폼 POST 로 검사를 우회하는 것을 막는다). 없거나 틀리면 403 `CSRF_INVALID`.
+        **CSRF 쿠키 이름은 프로필별이다**(D-100, P8-T26): 이 문서의 `XSRF-TOKEN` 은 개발·테스트 이름이고, 운영(prod) 프로필은
+        `__Host-XSRF-TOKEN` 을 쓴다 — 스크립트가 읽을 수 있음(HttpOnly 아님), `SameSite=Lax`, 항상 `Secure`, `Path=/`, `Domain` 없음(호스트 전용,
+        `__Host-` 접두사 규칙은 브라우저가 강제한다). 헤더 이름 `X-XSRF-TOKEN` 과 `GET /auth/csrf` 응답은 프로필과 무관하게 같다.
   headers:
     RetryAfter:
       description: 다시 시도해도 되는 시점까지 남은 초(RFC 9110 `Retry-After`)

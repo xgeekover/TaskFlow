@@ -31,8 +31,8 @@
 
 | 스킴 | 위치 | 의미 |
 |---|---|---|
-| `sessionCookie` | 쿠키 `TASKFLOW_SESSION` | Spring Session JDBC 세션. HttpOnly·SameSite=Lax·운영 Secure·유휴 60분(D-012) |
-| `csrfHeader` | 헤더 `X-XSRF-TOKEN` | CSRF 토큰. **헤더로만** 받는다 — `_csrf` 폼 필드(multipart 포함)·쿼리 파라미터는 읽지 않는다(**D-012a**) |
+| `sessionCookie` | 쿠키 `TASKFLOW_SESSION`(개발·테스트) · 운영 `__Host-TASKFLOW_SESSION` | Spring Session JDBC 세션. HttpOnly·SameSite=Lax·운영 Secure·유휴 60분(D-012). 운영 이름은 `__Host-` 접두사(D-100, P8-T26) — 항상 Secure·`Path=/`·Domain 없음, 설정으로 바꿀 수 없다(바꾸면 기동 거부) |
+| `csrfHeader` | 헤더 `X-XSRF-TOKEN` | CSRF 토큰. **헤더로만** 받는다 — `_csrf` 폼 필드(multipart 포함)·쿼리 파라미터는 읽지 않는다(**D-012a**). 값을 읽는 쿠키는 `XSRF-TOKEN`(개발·테스트) · 운영 `__Host-XSRF-TOKEN`(D-100 — 항상 Secure·`Path=/`·Domain 없음). 헤더 이름은 프로필과 무관 |
 
 | 오퍼레이션 묶음 | `security` |
 |---|---|
@@ -43,7 +43,7 @@
 | 그 밖의 변경(POST·PUT·PATCH·DELETE, 첨부 업로드 포함) | `[{sessionCookie, csrfHeader}]` |
 
 ### 1.2 흐름
-1. 앱 시작: `GET /auth/csrf` → `XSRF-TOKEN` 쿠키(스크립트가 읽을 수 있음) + 본문 `{headerName: "X-XSRF-TOKEN", token}`.
+1. 앱 시작: `GET /auth/csrf` → `XSRF-TOKEN` 쿠키(운영 `__Host-XSRF-TOKEN` — D-100. 스크립트가 읽을 수 있음) + 본문 `{headerName: "X-XSRF-TOKEN", token}`.
    `token` 은 쿠키와 **같은 원문 값**이다 — 서버는 헤더 값을 원문 그대로 쿠키 토큰과 비교한다(D-012a·D-038 보강: 헤더 원문 비교 핸들러).
    이어서 `GET /auth/me` → 200(로그인됨) 또는 401 `AUTHENTICATION_REQUIRED`(미로그인).
 2. GET·HEAD·OPTIONS 외 **모든** 요청은 `X-XSRF-TOKEN: <token>` 을 붙인다. 첨부 업로드도 브라우저 기본 폼 전송이 아니라 스크립트(fetch)로 헤더를 붙여 보낸다.
