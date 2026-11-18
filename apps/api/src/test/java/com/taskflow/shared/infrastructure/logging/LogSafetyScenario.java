@@ -128,19 +128,19 @@ abstract class LogSafetyScenario extends IntegrationTest {
         List<String> secrets = new ArrayList<>();
         RegisteredUser user = api.register("logsafe");
         secrets.add(user.password());
-        secrets.add(user.browser().cookie(Client.SESSION_COOKIE));
+        secrets.add(user.browser().cookie(user.browser().sessionCookieName()));
         secrets.add(sessionIdOf(user.browser()));
 
         String wrongPassword = "Wr0ng-" + id + "-Pass!";
         secrets.add(wrongPassword);
         api.anonymous().post("/api/v1/auth/login", Map.of("email", user.email(), "password", wrongPassword)).expectStatus(401);
         Client second = api.login(user);
-        secrets.add(second.cookie(Client.SESSION_COOKIE));
+        secrets.add(second.cookie(second.sessionCookieName()));
         secrets.add(sessionIdOf(second));
         secrets.add(second.csrfToken());
         secrets.add(second.get("/api/v1/auth/csrf").expectStatus(200).json("$.token"));
         second.get("/api/v1/auth/me").expectStatus(200);
-        secrets.add(second.cookie(Client.CSRF_COOKIE));
+        secrets.add(second.cookie(second.csrfCookieName()));
 
         String fileMarker = "FILE-BYTES-" + id + "-" + UUID.randomUUID();
         String project = createProject(user, createWorkspace(user, "logsafe W"), "logsafe P");
@@ -160,7 +160,7 @@ abstract class LogSafetyScenario extends IntegrationTest {
                 Map.of("token", token.group(1), "newPassword", resetPassword)).expectStatus(204);
         Client third = api.anonymous();
         third.post("/api/v1/auth/login", Map.of("email", user.email(), "password", resetPassword)).expectStatus(200);
-        secrets.add(third.cookie(Client.SESSION_COOKIE));
+        secrets.add(third.cookie(third.sessionCookieName()));
         secrets.add(sessionIdOf(third));
 
         assertThat(secrets).as("비밀 값을 모두 얻었다").allMatch(secret -> secret != null && secret.length() >= 8);
@@ -169,7 +169,7 @@ abstract class LogSafetyScenario extends IntegrationTest {
 
     /** 쿠키 값(Spring Session 기본 — 세션 ID 의 base64)에서 세션 ID. */
     private static String sessionIdOf(Client browser) {
-        return new String(Base64.getDecoder().decode(browser.cookie(Client.SESSION_COOKIE)), StandardCharsets.UTF_8);
+        return new String(Base64.getDecoder().decode(browser.cookie(browser.sessionCookieName())), StandardCharsets.UTF_8);
     }
 
     private HttpResponse<String> get(HttpClient http, String pathAndQuery) throws IOException, InterruptedException {

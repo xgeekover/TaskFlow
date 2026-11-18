@@ -10,7 +10,9 @@ import org.springframework.session.SessionRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
 /**
- * Spring Session 세션 쿠키 (D-012, ADR-005 §3.1): 이름 {@code TASKFLOW_SESSION}, {@code Path=/}, {@code HttpOnly},
+ * Spring Session 세션 쿠키 (D-012, ADR-005 §3.1): 이름은 {@code server.servlet.session.cookie.name} — 개발·테스트 {@code TASKFLOW_SESSION},
+ * 운영 {@code __Host-TASKFLOW_SESSION}(application-prod.yml — D-100, P8-T26; 운영은 {@code ProductionSettingsInitializer} 가 그 이름과
+ * {@code Secure} 만 받는다), {@code Path=/}, {@code HttpOnly},
  * {@code SameSite=Lax}, {@code Secure} 는 설정값(개발 {@code TASKFLOW_COOKIE_SECURE=false}, 운영 프로필은 항상 true).
  *
  * <p>Spring Boot 도 {@code server.servlet.session.cookie.*} 로 이 쿠키를 만들어 주지만 <b>내장 서버로 뜰 때만</b>이다 — 서블릿
@@ -44,10 +46,10 @@ public class SessionCookieConfiguration {
     FilterRegistrationBean<DuplicateCookieFilter> duplicateCookieFilter(DefaultCookieSerializer cookieSerializer,
             SessionRepository<?> sessionRepository,
             @Value("${server.servlet.session.cookie.name}") String cookieName,
+            @Value("${" + SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY + "}") String csrfCookieName,
             @Value("${server.servlet.session.cookie.secure:false}") boolean secure) {
         FilterRegistrationBean<DuplicateCookieFilter> registration = new FilterRegistrationBean<>(
-                new DuplicateCookieFilter(cookieName, SecurityConfiguration.CSRF_COOKIE_NAME, cookieSerializer,
-                        sessionRepository, secure));
+                new DuplicateCookieFilter(cookieName, csrfCookieName, cookieSerializer, sessionRepository, secure));
         registration.setOrder(DuplicateCookieFilter.ORDER);
         registration.setDispatcherTypes(EnumSet.allOf(DispatcherType.class));
         registration.addUrlPatterns("/*");

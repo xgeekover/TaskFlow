@@ -68,10 +68,11 @@ public class SecurityConfiguration {
     static final String[] PUBLIC_ACTUATOR_PATTERNS = {"/actuator/health", "/actuator/health/**", "/actuator/info"};
 
     /**
-     * CSRF 쿠키 이름(D-012 — {@code CookieCsrfTokenRepository} 기본값과 같은 값을 명시). 저장소와 {@link DuplicateCookieFilter} 가 같은
-     * 상수를 써서 이름이 갈라지지 않는다(P8-T06).
+     * CSRF 쿠키 이름의 설정 속성(D-012, P8-T26). 값은 프로필별이다 — 개발·테스트 {@code XSRF-TOKEN}(application.yml), 운영
+     * {@code __Host-XSRF-TOKEN}(application-prod.yml — D-100, 운영은 {@code ProductionSettingsInitializer} 가 그 값만 받는다). 저장소와
+     * {@link DuplicateCookieFilter} 가 같은 속성을 읽어 이름이 갈라지지 않는다(P8-T06). 코드에는 쿠키 이름 문자열을 두지 않는다.
      */
-    static final String CSRF_COOKIE_NAME = "XSRF-TOKEN";
+    static final String CSRF_COOKIE_NAME_PROPERTY = "taskflow.security.csrf-cookie-name";
 
     /**
      * {@link #securityHeaderWriter()} 빈 이름 — 체인 밖의 응답(체인 앞 이른 400)이 같은 보안 헤더를 쓰게 주입받는 이름(P8-FIX-B5 ①). 이름의 정본은
@@ -166,11 +167,15 @@ public class SecurityConfiguration {
         }
     }
 
-    /** CSRF 토큰 저장소 — 쿠키 {@code XSRF-TOKEN}(JS 가 읽음), 헤더 {@code X-XSRF-TOKEN}, SameSite=Lax, 운영 Secure. */
+    /**
+     * CSRF 토큰 저장소 — 쿠키 이름은 {@link #CSRF_COOKIE_NAME_PROPERTY}(개발 {@code XSRF-TOKEN}·운영 {@code __Host-XSRF-TOKEN}, JS 가 읽음 —
+     * HttpOnly 아님), 헤더 {@code X-XSRF-TOKEN}, {@code Path=/}(컨텍스트 경로 없음), Domain 없음, SameSite=Lax, 운영 Secure.
+     */
     @Bean
-    CsrfTokenRepository csrfTokenRepository(@Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
+    CsrfTokenRepository csrfTokenRepository(@Value("${" + CSRF_COOKIE_NAME_PROPERTY + "}") String csrfCookieName,
+            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookieName(CSRF_COOKIE_NAME);
+        repository.setCookieName(csrfCookieName);
         repository.setCookieCustomizer(cookie -> cookie.secure(secureCookies).sameSite("Lax"));
         return repository;
     }

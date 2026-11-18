@@ -50,6 +50,11 @@ server:
   servlet:
     session:
       cookie:
+        # 운영 세션 쿠키 이름은 __Host- 접두사(D-100, P8-T26): 브라우저는 Secure·Path=/·Domain 없음일 때만 이 이름을 받으므로 형제·상위
+        # 도메인이 같은 이름의 쿠키를 심을 수 없다(P8-T06 의 중복 검사가 못 보는 쿠키 하나 심기). 개발·테스트(http)는 application.yml 의
+        # TASKFLOW_SESSION 을 쓴다. 이 이름·아래 secure 를 덮어쓰면 ProductionSettingsInitializer 가 기동을 거부한다(Secure 없는 __Host-
+        # 쿠키는 브라우저가 버려 로그인이 조용히 깨진다).
+        name: __Host-TASKFLOW_SESSION
         # 운영은 항상 Secure (D-012). TASKFLOW_COOKIE_SECURE 로 끌 수 없다.
         secure: true
 
@@ -64,6 +69,9 @@ logging:
 taskflow:
   app:
     base-url: ${TASKFLOW_APP_BASE_URL}
+  security:
+    # 운영 CSRF 쿠키 이름(D-100, P8-T26 — 세션 쿠키와 같은 __Host- 이유). 덮어쓰면 ProductionSettingsInitializer 가 기동을 거부한다.
+    csrf-cookie-name: __Host-XSRF-TOKEN
   mail:
     from: ${TASKFLOW_MAIL_FROM}
   storage:

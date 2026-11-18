@@ -157,6 +157,9 @@ taskflow:
   security:
     # DelegatingPasswordEncoder 의 BCrypt 강도 (D-012 — 12). 통합 테스트만 낮춘다(테스트 전략 P-07).
     bcrypt-strength: 12
+    # CSRF 쿠키 이름(D-012) — CookieCsrfTokenRepository 와 DuplicateCookieFilter 가 함께 쓴다(SecurityConfiguration·SessionCookieConfiguration).
+    # 개발·테스트(http)는 XSRF-TOKEN, 운영 프로필은 __Host-XSRF-TOKEN(application-prod.yml — D-100, P8-T26).
+    csrf-cookie-name: XSRF-TOKEN
   password-reset:
     token-validity: 30m
   # 레이트 리밋 — 고정 창, 단일 인스턴스 인메모리 (D-031). 기본값 = D-047 표(운영 기본값 그대로 둔다).

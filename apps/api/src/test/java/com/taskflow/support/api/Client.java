@@ -167,7 +167,7 @@ public final class Client {
 
     /** 지금 쿠키의 CSRF 토큰 — 쿠키가 없으면 {@code GET /api/v1/auth/csrf} 로 받는다(앱 시작과 같음). */
     public String csrfToken() {
-        String token = cookies.get(CSRF_COOKIE);
+        String token = cookies.get(csrfCookieName());
         if (token == null) {
             try {
                 ApiResponse response = execute(request(HttpMethod.GET, "/api/v1/auth/csrf"));
@@ -187,6 +187,23 @@ public final class Client {
     }
 
     // ── 쿠키·주소 ─────────────────────────────────────────────────────────────────
+
+    /**
+     * 이 브라우저가 붙은 앱의 세션 쿠키 이름 — 프로필을 따른다(개발·테스트 {@link #SESSION_COOKIE}, 운영 {@code __Host-TASKFLOW_SESSION} —
+     * P8-T26). 앱이 실제로 쓰는 설정 값을 읽는다(두 이름 중 아무거나가 아니다).
+     */
+    public String sessionCookieName() {
+        return applicationProperty("server.servlet.session.cookie.name");
+    }
+
+    /** 이 브라우저가 붙은 앱의 CSRF 쿠키 이름 — 개발·테스트 {@link #CSRF_COOKIE}, 운영 {@code __Host-XSRF-TOKEN}(P8-T26). */
+    public String csrfCookieName() {
+        return applicationProperty("taskflow.security.csrf-cookie-name");
+    }
+
+    private String applicationProperty(String name) {
+        return mockMvc.getDispatcherServlet().getWebApplicationContext().getEnvironment().getRequiredProperty(name);
+    }
 
     public String cookie(String name) {
         return cookies.get(name);

@@ -26,7 +26,8 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 class DuplicateCookieFilterTest {
 
     private static final String SESSION = "TASKFLOW_SESSION";
-    private static final String CSRF = SecurityConfiguration.CSRF_COOKIE_NAME;
+    /** 개발·테스트 CSRF 쿠키 이름(application.yml {@code taskflow.security.csrf-cookie-name} — 필터는 받은 이름을 쓴다, P8-T26). */
+    private static final String CSRF = "XSRF-TOKEN";
     /** {@code Set-Cookie: } + 값 + CRLF — 앞단 버퍼가 세는 줄. */
     private static final int LINE_OVERHEAD = "Set-Cookie: ".length() + "\r\n".length();
 

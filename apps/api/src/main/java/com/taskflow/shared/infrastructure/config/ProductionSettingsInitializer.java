@@ -72,6 +72,16 @@ import org.springframework.util.StringUtils;
  * {@code SERVER_FORWARDHEADERSSTRATEGY} 등)과 완화 enum 변환(앞뒤 공백을 자르고, 대소문자를 가리지 않고 글자·숫자 밖의 문자를 무시 — {@code NATIVE}·
  * {@code Na-tive} 도 NATIVE, 빈 값은 없음). 없음·빈 값(application-prod.yml 의 {@code native} 를 지웠다)·묶이지 않는 값도 거부한다. 오류에는 속성
  * 이름과 이유만 적고 값은 적지 않는다(묶기 실패의 원인 예외도 값을 담으므로 붙이지 않는다).
+ *
+ * <p>쿠키 이름과 {@code Secure} 는 prod 에서 정해진 값일 때만 기동한다(P8-T26 — D-100 = A): 세션 쿠키 {@code server.servlet.session.cookie.name}
+ * = {@code __Host-TASKFLOW_SESSION}, CSRF 쿠키 {@code taskflow.security.csrf-cookie-name} = {@code __Host-XSRF-TOKEN},
+ * {@code server.servlet.session.cookie.secure} = true(application-prod.yml 의 값). {@code __Host-} 쿠키는 {@code Secure}·{@code Path=/}·Domain 없음일
+ * 때만 브라우저가 받으므로 형제·상위 도메인이 그 이름을 심을 수 없다 — 이름을 덮으면 그 방어가 사라지고, {@code Secure} 를 끄면 브라우저가 쿠키를
+ * 버려 로그인이 조용히 깨진다. 그래서 기동에서 막는다. P8-FIX-B7 ① 처럼 Boot 가 <b>묶는 값</b>을 본다 — 같은 {@link Binder}(완화 바인딩 이름:
+ * 환경 변수 {@code SERVER_SERVLET_SESSION_COOKIE_NAME}·{@code SERVER_SERVLET_SESSION_COOKIE_SECURE}·{@code TASKFLOW_SECURITY_CSRFCOOKIENAME} 와
+ * 옛 철자·소문자 꼴, 명령줄의 다른 표기; boolean 은 Boot 의 변환 — {@code true}·{@code on}·{@code yes}·{@code 1} 이 참). 소비자
+ * ({@code @Value} — {@code SessionCookieConfiguration}·{@code SecurityConfiguration})는 Boot 가 붙인 같은 완화 이름 원천으로 읽는다. 없음·빈 값·
+ * 묶이지 않는 값도 거부한다. 오류에는 속성 이름과 받는 값만 적는다(쿠키 이름은 비밀이 아니다 — 덮어쓴 값은 적지 않는다).
  */
 public class ProductionSettingsInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
@@ -87,6 +97,21 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
 
     /** Boot {@code ServerProperties.forwardHeadersStrategy} — prod 는 {@code NATIVE} 만(application-prod.yml = {@code native}, P8-FIX-B7). */
     public static final String FORWARD_HEADERS_STRATEGY_PROPERTY = "server.forward-headers-strategy";
+
+    /** 세션 쿠키 이름(Boot {@code server.servlet.session.cookie.*} — {@code SessionCookieConfiguration} 이 읽는다, P8-T26). */
+    public static final String SESSION_COOKIE_NAME_PROPERTY = "server.servlet.session.cookie.name";
+
+    /** CSRF 쿠키 이름({@code SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY} 와 같은 이름 — 테스트가 맞춘다, P8-T26). */
+    public static final String CSRF_COOKIE_NAME_PROPERTY = "taskflow.security.csrf-cookie-name";
+
+    /** 세션·CSRF 쿠키의 {@code Secure}(두 쿠키 모두 이 값을 쓴다 — prod 는 true 만, D-012·P8-T26). */
+    public static final String SESSION_COOKIE_SECURE_PROPERTY = "server.servlet.session.cookie.secure";
+
+    /** prod 세션 쿠키 이름(D-100 = A, application-prod.yml). */
+    public static final String PRODUCTION_SESSION_COOKIE_NAME = "__Host-TASKFLOW_SESSION";
+
+    /** prod CSRF 쿠키 이름(D-100 = A, application-prod.yml). */
+    public static final String PRODUCTION_CSRF_COOKIE_NAME = "__Host-XSRF-TOKEN";
 
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
@@ -143,6 +168,28 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
                     + "다른 전략은 Spring ForwardedHeaderFilter 로 아무 클라이언트의 Forwarded·X-Forwarded-For 를 믿거나, 신뢰 대역("
                     + INTERNAL_PROXIES_PROPERTY + ")만 보는 Tomcat RemoteIpValve 배선(ADR-005)을 벗어난다. "
                     + "application-prod.yml 의 값을 덮어쓰지 않는다 (P8-FIX-B7)");
+        }
+        requireBoundValue(environment, SESSION_COOKIE_NAME_PROPERTY, String.class, PRODUCTION_SESSION_COOKIE_NAME);
+        requireBoundValue(environment, CSRF_COOKIE_NAME_PROPERTY, String.class, PRODUCTION_CSRF_COOKIE_NAME);
+        requireBoundValue(environment, SESSION_COOKIE_SECURE_PROPERTY, Boolean.class, Boolean.TRUE);
+    }
+
+    /**
+     * Boot 가 묶는 값이 {@code required} 가 아니면(없음·빈 값·묶이지 않는 값 포함) 거부한다(P8-T26). 오류에는 속성 이름과 받는 값만 — 덮어쓴 값과
+     * 묶기 실패의 원인 예외(값을 담는다)는 넣지 않는다.
+     */
+    private static <T> void requireBoundValue(ConfigurableEnvironment environment, String property, Class<T> type, T required) {
+        T bound;
+        try {
+            bound = Binder.get(environment).bind(property, type).orElse(null);
+        } catch (BindException e) {
+            bound = null;
+        }
+        if (!required.equals(bound)) {
+            throw new IllegalStateException(property + " 는 prod 에서 " + required + " 만 받는다(없음·빈 값·다른 값 거부) — 운영 세션·CSRF 쿠키는 "
+                    + "__Host- 접두사 이름이고 항상 Secure 다(D-100). __Host- 쿠키는 Secure·Path=/·Domain 없음일 때만 브라우저가 받는다 — 이름을 "
+                    + "바꾸면 형제·상위 도메인이 심은 쿠키를 막지 못하고, Secure 를 끄면 브라우저가 쿠키를 버려 로그인이 깨진다. "
+                    + "application-prod.yml 의 값을 덮어쓰지 않는다 (P8-T26)");
         }
     }
 

@@ -455,6 +455,148 @@ class ProductionSettingsInitializerTest {
         assertThat(yaml).containsPattern("(?m)^    remoteip:\\n      internal-proxies: \\$\\{TASKFLOW_TRUSTED_PROXIES}$");
     }
 
+    /**
+     * P8-T26 — prod 는 Boot 가 묶은 세션 쿠키 이름 {@code __Host-TASKFLOW_SESSION}·CSRF 쿠키 이름 {@code __Host-XSRF-TOKEN}·{@code secure} 참일 때만
+     * 기동한다. 개발 이름·대소문자만 다른 접두사·앞뒤 공백·빈 값·없음·묶이지 않는 boolean 은 거부, 오류는 속성 이름과 받는 값만(덮어쓴 값은 적지 않음).
+     */
+    @Test
+    void prodProfileStartsOnlyWithTheHostPrefixedCookieNamesAndSecureCookies() {
+        Map<String, List<String>> refused = new LinkedHashMap<>();
+        refused.put(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY,
+                List.of("TASKFLOW_SESSION", "__host-TASKFLOW_SESSION", " __Host-TASKFLOW_SESSION", "p8t26-other-name", ""));
+        refused.put(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY,
+                List.of("XSRF-TOKEN", "__Secure-XSRF-TOKEN", "__Host-XSRF-TOKEN ", "p8t26-other-name", ""));
+        refused.put(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, List.of("false", "FALSE", "off", "0", "", "p8t26-maybe"));
+        Map<String, String> required = Map.of(
+                ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY, ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME,
+                ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME,
+                ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, "true");
+        refused.forEach((property, values) -> {
+            for (String value : values) {
+                MockEnvironment environment = prodEnvironmentWithAllVariables();
+                environment.setProperty(property, value);
+
+                Throwable refusal = catchThrowable(() -> initializer.initialize(contextWith(environment)));
+                assertThat(refusal).as("%s = '%s'", property, value)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageStartingWith(property + " 는 prod 에서 " + required.get(property) + " 만 받는다")
+                        .hasMessageEndingWith("(P8-T26)")
+                        .hasNoCause();
+                if (value.startsWith("p8t26-")) {
+                    assertThat(refusal.getMessage()).as("덮어쓴 값은 오류에 적지 않는다").doesNotContain(value);
+                }
+            }
+            MockEnvironment absent = prodEnvironmentWithAllVariablesExcept(property);
+            assertThatThrownBy(() -> initializer.initialize(contextWith(absent))).as("%s 없음", property)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(property + " 는 prod 에서 ");
+        });
+
+        for (String value : List.of("true", "TRUE", "on", "yes", "1")) {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, value);
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("secure = '%s' 는 Boot 가 참으로 묶는다", value)
+                    .doesNotThrowAnyException();
+        }
+
+        MockEnvironment development = new MockEnvironment();
+        development.setProperty(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY, "TASKFLOW_SESSION");
+        development.setProperty(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, "XSRF-TOKEN");
+        development.setProperty(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, "false");
+        assertThatCode(() -> initializer.initialize(contextWith(development))).as("prod 가 아니면 개발 이름·Secure 없음 그대로")
+                .doesNotThrowAnyException();
+    }
+
+    /**
+     * P8-T26 — 운영자가 실제 application-prod.yml 의 쿠키 이름·{@code secure} 를 덮는 길(실제 기동과 같은 완화 바인딩): 환경 변수(점 → _, 대시 제거·
+     * 옛 철자·소문자 꼴), 명령줄 인자의 다른 표기 — 모두 기동 거부. 대조: 덮지 않으면 기동하고, 같은 길로 받는 값을 넣어도 기동한다.
+     */
+    @Test
+    void anOverrideOfTheCookieNamesOrSecureInTheRealProdYmlIsRefused() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(bound(deployed, ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY)).as("전제 — 실제 yml")
+                .isEqualTo("__Host-TASKFLOW_SESSION");
+        assertThat(bound(deployed, ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY)).as("전제 — 실제 yml")
+                .isEqualTo("__Host-XSRF-TOKEN");
+        assertThat(bound(deployed, ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY)).as("전제 — 실제 yml").isEqualTo("true");
+        assertThatCode(() -> initializer.initialize(contextWith(deployed))).as("대조 — 덮지 않으면 기동").doesNotThrowAnyException();
+
+        record CookieOverride(String property, List<String> variableNames, String value, String required) {
+        }
+        List<CookieOverride> overrides = List.of(
+                new CookieOverride(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY,
+                        List.of("SERVER_SERVLET_SESSION_COOKIE_NAME", "server_servlet_session_cookie_name"),
+                        "TASKFLOW_SESSION", ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME),
+                new CookieOverride(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY,
+                        List.of("TASKFLOW_SECURITY_CSRFCOOKIENAME", "TASKFLOW_SECURITY_CSRF_COOKIE_NAME", "taskflow_security_csrfcookiename"),
+                        "XSRF-TOKEN", ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME),
+                new CookieOverride(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
+                        List.of("SERVER_SERVLET_SESSION_COOKIE_SECURE", "server_servlet_session_cookie_secure"),
+                        "false", "true"));
+        for (CookieOverride override : overrides) {
+            for (String name : override.variableNames()) {
+                for (String value : List.of(override.value(), "")) {
+                    variables.put(name, value);
+                    ConfigurableEnvironment environment = bootEnvironmentWithTheRealProdYml(variables);
+                    assertThat(bound(environment, override.property())).as("전제 — Boot 는 %s='%s' 로 yml 값을 덮는다", name, value)
+                            .isNotEqualTo(override.required());
+
+                    assertThatThrownBy(() -> initializer.initialize(contextWith(environment))).as("%s = '%s'", name, value)
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageStartingWith(override.property() + " 는 prod 에서 " + override.required() + " 만 받는다")
+                            .hasMessageEndingWith("(P8-T26)");
+                }
+                variables.put(name, override.required());
+                assertThatCode(() -> initializer.initialize(contextWith(bootEnvironmentWithTheRealProdYml(variables))))
+                        .as("%s = 받는 값", name).doesNotThrowAnyException();
+                variables.remove(name);
+            }
+        }
+
+        Map<String, String> commandLineSpellings = Map.of(
+                "server.servlet.session.cookie.name", ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY,
+                "taskflow.security.csrfCookieName", ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY,
+                "server.servlet.session.cookie.secure", ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY);
+        commandLineSpellings.forEach((spelling, property) -> {
+            ConfigurableEnvironment commandLine;
+            try {
+                commandLine = bootEnvironmentWithTheRealProdYml(variables);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            commandLine.getPropertySources().addFirst(new MapPropertySource("commandLineArgs",
+                    Map.of(spelling, property.endsWith("secure") ? "no" : "p8t26-other-name")));
+            assertThat(bound(commandLine, property)).as("전제 — Boot 는 명령줄 %s 를 묶는다", spelling)
+                    .isIn("no", "p8t26-other-name");
+            assertThatThrownBy(() -> initializer.initialize(contextWith(commandLine))).as("명령줄 %s", spelling)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(property + " 는 prod 에서 ")
+                    .hasMessageNotContaining("p8t26-other-name");
+        });
+    }
+
+    /** P8-T26 — 검사하는 배포 값(application-prod.yml)과 바뀌지 않는 개발·테스트 이름(application.yml). */
+    @Test
+    void applicationProdYmlSetsTheHostPrefixedCookieNamesAndTheDevelopmentNamesStayPlain() throws IOException {
+        PropertySource<?> production = new YamlPropertySourceLoader()
+                .load("application-prod.yml", new ClassPathResource("application-prod.yml")).getFirst();
+        assertThat(String.valueOf(production.getProperty(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY)))
+                .isEqualTo("__Host-TASKFLOW_SESSION");
+        assertThat(String.valueOf(production.getProperty(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY)))
+                .isEqualTo("__Host-XSRF-TOKEN");
+        assertThat(String.valueOf(production.getProperty(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY))).isEqualTo("true");
+
+        PropertySource<?> development = new YamlPropertySourceLoader()
+                .load("application.yml", new ClassPathResource("application.yml")).getFirst();
+        assertThat(String.valueOf(development.getProperty(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY)))
+                .isEqualTo("TASKFLOW_SESSION");
+        assertThat(String.valueOf(development.getProperty(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY)))
+                .isEqualTo("XSRF-TOKEN");
+    }
+
     @Test
     void prodProfileStartsWhenAllVariablesArePresent() {
         assertThatCode(() -> initializer.initialize(contextWith(prodEnvironmentWithAllVariables())))
@@ -508,14 +650,32 @@ class ProductionSettingsInitializerTest {
             // application-prod.yml 의 값(P8-FIX-B7 ① — prod 는 native 만 받는다).
             environment.setProperty(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "native");
         }
+        // application-prod.yml 의 쿠키 값(P8-T26 — prod 는 이 값만 받는다).
+        PRODUCTION_COOKIE_SETTINGS.forEach((name, value) -> {
+            if (!name.equals(excluded)) {
+                environment.setProperty(name, value);
+            }
+        });
         return environment;
     }
 
+    /** application-prod.yml 의 쿠키 설정(P8-T26) — 속성 → 값. */
+    private static final Map<String, String> PRODUCTION_COOKIE_SETTINGS = Map.of(
+            ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY, ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME,
+            ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME,
+            ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, "true");
+
     /** 실제 기동처럼 환경 변수(완화 바인딩) + application-prod.yml 의 배선 + {@code ConfigurationPropertySources}. */
     private static ConfigurableEnvironment bootEnvironment(Map<String, Object> variables) {
-        return bootEnvironment(variables, List.of(new MapPropertySource("application-prod.yml",
-                Map.of(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}",
-                        ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "native"))));
+        Map<String, Object> deployed = new LinkedHashMap<>(PRODUCTION_COOKIE_SETTINGS);
+        deployed.put(ProductionSettingsInitializer.INTERNAL_PROXIES_PROPERTY, "${TASKFLOW_TRUSTED_PROXIES}");
+        deployed.put(ProductionSettingsInitializer.FORWARD_HEADERS_STRATEGY_PROPERTY, "native");
+        return bootEnvironment(variables, List.of(new MapPropertySource("application-prod.yml", deployed)));
+    }
+
+    /** Boot 가 묶는 값(실제 기동과 같은 {@link Binder}) — 문자열 그대로, 없으면 "(없음)". */
+    private static String bound(ConfigurableEnvironment environment, String property) {
+        return Binder.get(environment).bind(property, String.class).orElse("(없음)");
     }
 
     /** {@link #bootEnvironment(Map)} 과 같되 설정 파일 자리에 실제 {@code application-prod.yml}(Boot 의 YAML 로더로 읽은 그대로). */

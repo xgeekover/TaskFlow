@@ -207,13 +207,13 @@ class ForwardedClientIpHttpSecurityTest extends IntegrationTest {
 
         /** 없는 계정(매번 새 이메일 — login:account 키를 나눈다)으로 틀린 로그인 한 번. */
         Answer failedLogin(Map<String, String> forwardingHeaders) {
-            if (!cookies.containsKey(Client.CSRF_COOKIE)) {
+            if (!cookies.containsKey(ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME)) {
                 send(HttpRequest.newBuilder(URI.create(base + "/api/v1/auth/csrf")).GET());
             }
             String email = "t25-" + UUID.randomUUID() + "@example.com";
             HttpRequest.Builder login = HttpRequest.newBuilder(URI.create(base + "/api/v1/auth/login"))
                     .header("Content-Type", "application/json")
-                    .header(Client.CSRF_HEADER, cookies.get(Client.CSRF_COOKIE))
+                    .header(Client.CSRF_HEADER, cookies.get(ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME))
                     .POST(HttpRequest.BodyPublishers.ofString(
                             "{\"email\":\"" + email + "\",\"password\":\"WrongPass1!\"}", StandardCharsets.UTF_8));
             forwardingHeaders.forEach(login::header);
