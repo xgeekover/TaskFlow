@@ -44,7 +44,8 @@ interface Recheck {
  * - the noted element is still connected, not disabled, and inside the same modal element, which is still connected
  *   and still matches `MODAL` (a modal in its exit transition still does, so a closing modal is accepted too). The
  *   `:disabled` check is a defence: `focus()` on a disabled control does nothing (jsdom: the P8-FIX-F6 probe, run;
- *   browsers: the HTML focusable-area rules, not run), so leaving it out changes nothing a test can see.
+ *   browsers: the HTML focusable-area rules, not run), so leaving it out changes nothing about where the focus ends
+ *   (the probe: `focus()` is reached and the focus stays).
  * Without a later Tab the re-check stands, as Mantine meant it (a Tab that the browser sent elsewhere — out of the trap
  * — is still brought to the next control). The put-back works whatever the later Tab was (a Tab the trap moved itself,
  * or another Tab the browser moved), and the guard needs no list of the native-tab-stop types: a Tab inside a modal
@@ -52,22 +53,36 @@ interface Recheck {
  *
  * Nothing is prevented, stopped or delayed: the listeners only read the key and the focus, and no other key and no
  * page outside a modal is touched. The listeners and pending timers go when the app unmounts (the hook lives in
- * `RootLayout`); the timers of a dialog that closes run once, 0 ms later, and find nothing to do.
+ * `RootLayout`); the timers of a dialog that closes run once, 0 ms later, and find nothing to do once the dialog is
+ * gone (during its exit transition it still counts, see above). Mantine's own return of the focus when a modal closes
+ * is a separate 10 ms timer (`@mantine/hooks` `use-focus-return`, code reading): queued when `opened` turns false,
+ * cleared by a Tab keydown on `document`, and acting only if the focus is then on nothing, on `body` or still on the
+ * element that had it at the close.
  *
  * The limits:
  * - The put-back runs in the timer right after the re-check, so for that one timer turn the focus is where the
  *   re-check moved it. A key handled in between (Chromium may run input before the next timer) is the user's own move
  *   and turns the guard off for that re-check — then the focus stays where Mantine left it, as without the guard.
  * - The put-back undoes any focus move between its two timers, not only the re-check's: it puts the focus back where
- *   it was when the first timer ran. In the app today only Mantine's re-check moves the focus there (code reading,
- *   review R1), but a move in that window that comes from no key or pointer press — a timer queued by another listener
- *   between the capture phase on `window` and the trap's listener in the same Tab, a React scheduler task, a fetch
- *   callback — would be undone too.
+ *   it was when the first timer ran. A move in that window that comes from no key or pointer press — a timer queued by
+ *   another listener between the capture phase on `window` and the trap's listener in the same Tab, a React scheduler
+ *   task, a fetch callback — is undone too. One such move is known in the app today (code reading, review c1 of
+ *   P8-FIX-F6 — not run): a form modal with a date input is submitted (Enter or a click), and while the request is in
+ *   flight the user Tabs out of a date input and Tabs again (the race). If the error response is handled between the
+ *   two timers, the focus that the server error sets — `applyServerErrors` → react-hook-form
+ *   `setError(…, { shouldFocus })`, called from the mutation's `onError` (TaskFormModal, MilestoneFormModal,
+ *   CreateProjectModal) or from the error callback ScheduleDialog passes to `onSave` — or that the `groupError` effect
+ *   of `CustomFieldInputs` sets (in TaskFormModal) is undone: the focus goes back to where the Tabs put it instead of
+ *   the first field with an error (or the custom-field group's error message). Unlikely (it needs the race plus the
+ *   response inside one timer turn); small impact (no typed data is lost, the error messages are shown).
  *
- * Where the guard stands down: a listener that runs after the trap's and prevents the Tab, or stops it before the
- * guard's bubble-phase listener on `window` sees it (a bubble listener on `document` added after the trap's, a bubble
- * listener on `window` added before `RootLayout`'s), leaves Mantine's re-check queued but no put-back. The result is
- * Mantine's behaviour, never a wrong move; nothing in the app does this today (code reading, review R3).
+ * Where the guard stands down: a listener that runs after the trap's and before the guard's bubble-phase listener on
+ * `window` and either prevents the Tab (`preventDefault()` in a bubble listener on `document` added after the trap's,
+ * or in a bubble listener on `window` added before `RootLayout`'s), or stops it before the guard's listener sees it
+ * (`stopPropagation()` in a bubble listener on `document` added after the trap's, `stopImmediatePropagation()` in a
+ * bubble listener on `window` added before `RootLayout`'s — `stopPropagation()` there does not stop the guard, same
+ * target), leaves Mantine's re-check queued but no put-back. The result is Mantine's behaviour, never a wrong move;
+ * nothing in the app does this today (code reading, review R3 of P8-FIX-F5).
  */
 export function useFocusTrapRecheckGuard(): void {
   useEffect(() => {
