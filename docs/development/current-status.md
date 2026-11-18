@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-110 — D-094 만 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-111 — D-094 만 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -49,7 +49,7 @@
 - **Phase 5 (업무 뷰 — 리스트·칸반·간트·의존성·마일스톤)** — ✅ 통과 (2026-11-01, 아래 "Phase 5 게이트" 표 — 카드: `implementation-plan.md` §5D, 결정 D-064~D-072). 진행 기록은 아래 "Phase 5 진행 기록" 절
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
 - **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
-- **Phase 8 (안정화·배포 준비)** — 🔧 진행 중. 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1·B2·B3). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ✅ 2차(P8-FIX-B1·T10·T04 — 2026-11-08, D-096). ✅ 3차(P8-T05·T08·T20 1단계 + FIX-B3 — 2026-11-08, D-098). ✅ 4차(P8-T25·T09 1단계·T06 — 2026-11-08, D-099). ✅ 5차(P8-T15·T23 — 2026-11-09, D-101). ✅ 6차(P8-T21·FIX-B2·T17 — 2026-11-10, D-102). ✅ 7차(P8-T13 1단계·FIX-B4·FIX-B5 — 2026-11-10, D-103). ✅ 8차(P8-T12·T16 1단계·FIX-B6 — 2026-11-13, D-104). ✅ 9차(P8-FIX-B7·FIX-F1·T22 — 2026-11-14, D-105). ✅ 10차(P8-FIX-F2·FIX-B8·T01 — 2026-11-16, D-106). ✅ 11차(P8-FIX-F3·FIX-B9·T18 — 2026-11-17, D-107). ✅ 12차(P8-FIX-F4 — 2026-11-17, D-108). ✅ 13차(P8-FIX-F5 — 2026-11-18, D-109). ✅ 14차(P8-FIX-F6 — 2026-11-18, D-110). ⏸ 15차는 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
+- **Phase 8 (안정화·배포 준비)** — 🔧 진행 중. 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1·B2·B3). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ✅ 2차(P8-FIX-B1·T10·T04 — 2026-11-08, D-096). ✅ 3차(P8-T05·T08·T20 1단계 + FIX-B3 — 2026-11-08, D-098). ✅ 4차(P8-T25·T09 1단계·T06 — 2026-11-08, D-099). ✅ 5차(P8-T15·T23 — 2026-11-09, D-101). ✅ 6차(P8-T21·FIX-B2·T17 — 2026-11-10, D-102). ✅ 7차(P8-T13 1단계·FIX-B4·FIX-B5 — 2026-11-10, D-103). ✅ 8차(P8-T12·T16 1단계·FIX-B6 — 2026-11-13, D-104). ✅ 9차(P8-FIX-B7·FIX-F1·T22 — 2026-11-14, D-105). ✅ 10차(P8-FIX-F2·FIX-B8·T01 — 2026-11-16, D-106). ✅ 11차(P8-FIX-F3·FIX-B9·T18 — 2026-11-17, D-107). ✅ 12차(P8-FIX-F4 — 2026-11-17, D-108). ✅ 13차(P8-FIX-F5 — 2026-11-18, D-109). ✅ 14차(P8-FIX-F6 — 2026-11-18, D-110). ✅ 15차(P8-T26·P8-FIX-F7 — 2026-11-18, D-111). ⏸ 16차는 사용자 승인 대기(아래 "다음 작업"·"Phase 8 진행 기록")
 
 ### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
 | 기준 | 결과 (Queen 재실행 — 코드 main `3cffcb9`, 18:31~18:50 KST, 다른 작업자 없음) |
@@ -184,7 +184,8 @@
    - ✅ **12차 완료**(2026-11-17 — 사용자 승인 "12치 작업 시작해주세요", 마무리 "2번 마무리을 진행해주세요"): P8-FIX-F4 단독 → main `5a8574d`(D-108, 아래 "Phase 8 진행 기록" 13). 1280 경계 포커스·열린 내비 Esc·보조 터치 대상·비밀번호 칸 46px·간트 보조 click·라우트 포커스 입력 판정, E2E 131. DEF-20261116-01 은 원인 추정·테스트 쪽 고정(남은 Mantine 경쟁은 열린 항목), 리뷰 후속 → P8-FIX-F5.
    - ✅ **13차 완료**(2026-11-18 — 사용자 승인 "13차 작업 시작해줘.", 마무리 "마무리해주세요"): P8-FIX-F5 단독 → main `5750e4a`(D-109, 아래 "Phase 8 진행 기록" 14). Mantine 날짜 입력 Tab 경쟁의 앱 쪽 방어(강제 경쟁 E2E — 방어 없이 빨강·함께 초록)·재설정 토큰 소비 빈틈·Esc 예외 주석과 단위 경우, E2E 133. 간트 막대의 스크린 리더 누름은 실기기 미검증(사용자 확인 대기), 리뷰 후속 → P8-FIX-F6.
    - ✅ **14차 완료**(2026-11-18 — 사용자 승인 "14차 작업 진행해주세요.", 마무리 "예, 마무리 진행"): P8-FIX-F6 단독 → main `25aada7`(D-110, 아래 "Phase 8 진행 기록" 15). 방어 모듈 주석을 코드 그대로(둘째 한계의 알려진 경우 — 서버 오류의 포커스)·되돌림 조건 단위 경우 둘(가드)·간트 막대 실기기 미검증 그대로, 앱 동작 변화 없음, E2E 133. 리뷰 후속 → P8-FIX-F7.
-   - ▶ **15차 제안**: **P8-T26**(운영 쿠키 `__Host-` — D-100 A, E2E 독점) ∥ **P8-FIX-F7**(14차 리뷰 c2 문구 — 게이트만). 16차 예정: P8-T02(D-093 최소안 + 프로젝트 생성 리밋) ∥ P8-FIX-B2 ⑤(D-097 A). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
+   - ✅ **15차 완료**(2026-11-18 — 사용자 승인 "15차 작업 시작해주세요.", 마무리 "예, 마무리 진행"): P8-T26 ∥ P8-FIX-F7 → main `c36d39a`(D-111, 아래 "Phase 8 진행 기록" 16). 운영 쿠키 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN`(덮으면 기동 거부, 웹은 이름을 배움, 첫 배포 때 한 번 로그아웃)·방어 주석 문구, E2E 133, Queen 풀스택 확인(실제 브라우저로 `__Host-` 로그인). 리뷰 후속 → P8-FIX-B10·P8-FIX-B2 ⑫~⑭.
+   - ▶ **16차 제안**: **P8-T02**(D-093 최소안 + 프로젝트 생성 리밋 — 계약 변경, 승인 순서) ∥ **P8-FIX-B2 ⑤**(D-097 A + ⑫~⑭) ∥ **P8-FIX-B10**(15차 리뷰 후속 테스트). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
    - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), Docker 정리(dangling 익명 볼륨 4개 — `b0fba58c…`·`b7e52614…` 는 P8-T15 cycle 1 의 것, `210b984f…`·`750b2222…` 는 출처 불명 · 검증 이미지 `taskflow-{api,web}:{local,p8-t15,p8-t14,main-dc49e8d}`) — D-101 · **로그·백업 보존 기간, 백업 주기·보관 위치**(P8-T17 문서에 결정 대기로 둠) · T17 리허설 덤프·tar(팩토리 증거 폴더, 0700/0600 — 일회용 계정 해시) — D-102 · **Playwright Firefox·WebKit 내려받기**(7차에 물었으나 답 없음 — 스모크 미검증) · jf/* 브랜치(1~9차 — 지울지) · 복구 검증 스크립트를 저장소 도구로 둘지 — D-103 · **commons-lang3 3.16.0 카드**(빌드 스크립트 클래스패스의 MODERATE GHSA-j288-q9x7-2f5v — CI 는 경고만, 카드로 올릴지) — D-104.
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
@@ -381,6 +382,19 @@
    - 새로 정한 것: 사용자 결정 넷(D-092 Option 2 를 줄인 안·D-093 최소안·D-097 A·D-100 A — D-110) · P8-T03 닫음 · 돌려놓기는 좁히지 않음(Queen — 알려진 경우를 둘째 한계로 적음, 사용자가 뒤집을 수 있다) · 새 카드 P8-FIX-F7(15차 제안).
    - 사고: 없음. 리뷰 c1 이 Queen 결정의 근거("두 타이머 사이에 포커스를 옮기는 길이 없다")를 코드로 뒤집음 → 문구 cycle 2, 게이트는 cycle 2 에서 1회 통과.
    - 정리: worktree 1개는 이 문서 커밋 뒤에 제거한다(사람 승인 — 브랜치 `jf/T-20261118-070202-44e2` 는 남김, 지울지는 사용자). 풀스택은 띄우지 않았다(배포 구성·이미지·서버 설정 변화 없음 — 앱 동작 변화 없음).
+16. ✅ **15차**(2026-11-18 12:12 생성 → 작업자(두 worktree 동시) → F7 게이트 13:09·T26 게이트 14:23(둘 다 1회차) → 14:4x~ Queen 마무리, simple 둘, 커밋 방식 D-094 기본값 B — 작업자 커밋 6개(커밋마다의 승인: 사용자가 대화에서 "여섯 다 승인함") → cherry-pick 2 명령):
+
+   | 카드 | 팩토리 task | 경로 | main |
+   |---|---|---|---|
+   | P8-T26 운영 쿠키 `__Host-` 접두사(프로필별 이름·운영 고정·웹 이름 배우기) | `T-20261118-121253-6735` | 범위 developer S1(계약 → 백엔드)·S2(프런트 → E2E) → test PASS → reviewer APPROVE(low 5·info 1) → 게이트 8/8 | `f271bb4`..`6758598`(4, fast-forward) |
+   | P8-FIX-F7 포커스 가둠 방어 주석·§11 문구(14차 리뷰 c2) | `T-20261118-121253-0251` | developer → test PASS → reviewer APPROVE(low 1·info 3) → 게이트 8/8 | `606dcfa`·`c36d39a`(2) |
+
+   - **Queen 재검증**(main `c36d39a`): `./gradlew clean build` **2333 통과**(254 스위트, 실패·건너뜀 0), P-21 54/54(sha1 `023505f`), FE lint 0·typecheck 0·test **950**·build, `CI=1` 전체 E2E **133 모두 통과**(ko 66 + en 67 — unexpected 0·flaky 0·재시도 0, `taskflow` 계정 0), 가드 2(② prod 세션 이름·④ 웹 읽기 규칙 — 빨강 → 복원 sha1 같음 → 녹색).
+   - **풀스택 확인**(사용자 승인): prod 프로필 이미지(main `c36d39a`)·nginx 8088 — 응답 `__Host-XSRF-TOKEN; Path=/; Secure; SameSite=Lax`(값 가림), 실제 브라우저 smoke·E2E-01 운영 모드 10 통과, 개발 DB 그대로, 확인 뒤 풀스택 컨테이너·네트워크·볼륨 정리(남은 것 0).
+   - 동작 변화: 운영 프로필의 세션·CSRF 쿠키 이름이 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN`(항상 Secure·`Path=/`·Domain 없음 — 형제·상위 도메인이 심을 수 없다), 운영에서 이름·`Secure` 를 덮어쓰면 기동 거부, 첫 운영 배포 때 모든 사용자가 한 번 로그아웃 · 웹은 서버가 심은 이름을 따른다 · 개발·테스트·E2E 런처는 그대로.
+   - 새로 정한 것: 운영 고정·이름 배우기·`upload.ts` 범위(Queen) · 전체 E2E 한 번 다시 허용(1회차는 부하 시간 초과) · 리뷰 후속은 16차에 묶음(P8-FIX-B2 ⑫~⑭·새 카드 P8-FIX-B10) · F7 리뷰 문구 지적은 카드 없이 다음에 파일을 고칠 때.
+   - 사고: 없음(두 게이트 1회차 통과). 다른 세션의 부하(load 38~40)로 작업자의 전체 E2E 1회차에서 이 카드와 무관한 E2E-12 하나가 60 s 시간 초과 → 낮은 부하에서 한 번 다시 133/0.
+   - 정리: worktree 2개는 이 문서 커밋 뒤에 제거한다(사람 승인 — 브랜치 `jf/T-20261118-121253-6735`·`jf/T-20261118-121253-0251` 는 남김, 지울지는 사용자). 풀스택은 확인 뒤 컨테이너·네트워크·볼륨을 따로 정리했다(남은 것 0, 개발 mariadb·mailpit 그대로).
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -486,7 +500,7 @@
 | Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만, 실제 적용·테스트 정상(D-038) |
 | Java 의존성 취약점 점검 | ✅ **CI 에 추가**(P8-T16 1단계 — main `db85adf`..`63c776b`, D-104: OSV-Scanner v2.7.1 이미지 다이제스트 고정, 런타임 CRITICAL·HIGH·UNKNOWN·판정 불가 → 실패). 남은 것: **GitHub 원격 실행 미실행**(push 필요 — 첫 원격 실행 때 익명 ghcr pull·api.osv.dev 확인), 빌드 스크립트 클래스패스의 commons-lang3 3.16.0 MODERATE(경고만 — 카드로 올릴지 사용자 결정), T16 2단계 입력(C2-R1·R2·R4·R5) |
 | 보드 기본 정렬(우선순위 랭크)·제목 검색 성능 | ✅ 대표 규모 실측(P7-T03 — Q13 2,500 보드 p95 35 ms·Q3b 제목 검색 p95 ≤ 13 ms, D-084). 리스트 기본 정렬이 D-051 인덱스를 쓰지 않음(Q12)은 Phase 8 후보 |
-| 세션 쿠키 심기(계정 혼동) | ✅ 중복 이름 방어 P8-T06(main `b7b9432`·`1302297`, D-099 — 같은 이름이 둘 이상이면 값을 모두 버림·보낸 세션 삭제·비정본 만료, 만료 머리 이름당 1,024 B). 남은 것: 중복이 생기지 않는 경로(저장소 넘치게 하기 + 하나 심기·같은 호스트 다른 포트)는 `__Host-` 만 닫는다 → **D-100 = A(D-110) → P8-T26**(15차 제안) · 깊은 좌표 변종은 만료 못 해 매번 재로그인(수용 — DoS 맞바꿈) |
+| 세션 쿠키 심기(계정 혼동) | ✅ 중복 이름 방어 P8-T06(main `b7b9432`·`1302297`, D-099 — 같은 이름이 둘 이상이면 값을 모두 버림·보낸 세션 삭제·비정본 만료, 만료 머리 이름당 1,024 B). ✅ **`__Host-` 접두사 P8-T26**(main `f271bb4`..`6758598`, D-111 — 운영 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN`, 덮으면 기동 거부, 풀스택 브라우저 확인): 형제·상위 도메인의 하나 심기는 닫힘. 남은 것: 같은 호스트 다른 포트(`__Host-` 로도 못 막음 — 배치 규칙) · 깊은 좌표 변종은 만료 못 해 매번 재로그인(수용 — DoS 맞바꿈) |
 | 깨진 multipart → 500 | Phase 6 에서 400 `MALFORMED_REQUEST`(D-049), multipart 413 vs 경로 404 순서 고정(D-052) |
 | ZIP 내부 실행 파일·운영 악성 파일 검사 | 확장자 거부 목록·이중 검사(D-050), 운영 스캐너는 ADR-008 운영 과제 |
 | 간트 UI 렌더링 방식·칸반 드래그 라이브러리 | ✅ 해소 — 자체 구현, 추가 패키지 없음(D-067, ADR-009 §3.6 Accepted) |
@@ -511,7 +525,7 @@
 | 신뢰 대역 형제 속성 우회 | ✅ **해결**(P8-FIX-B6 ① — main `93f9c2c`, D-104): prod 는 `server.tomcat.remoteip.trusted-proxies` 가 있기만 해도(빈 값 포함) 기동하지 않는다(리뷰어 — 바인딩 철자 14가지 거부, Queen 가드 — 검사 빼기 → 2 빨강). |
 | prod `forward-headers-strategy` 덮기 | ✅ **해결**(P8-FIX-B7, D-105) — prod 는 Boot 가 묶은 값이 `NATIVE` 일 때만 기동(어느 출처의 덮기·없음·빈 값도 거부). Queen 이 실제 이미지로 `SERVER_FORWARDHEADERSSTRATEGY=framework` 거부 확인 |
 | Phase 8 화면 점검 결함 | ✅ **모두 해결** — P8-T12(D-104) 6건 중 3건은 P8-FIX-F1(D-105), 남은 3건(NFR-102·NFR-104 P0·NFR-103)과 DEF-20261114-01 은 P8-FIX-F2(D-106 — E2E `test.fail()` 0, 113 모두 통과). 후속 P8-FIX-F4(1280 경계 포커스·보조 대상 — 결함 아님 · ✅ 12차 완료, D-108) |
-| E2E 날짜 입력 Tab 흔들림(DEF-20261116-01 — K-6 en·K-2 ko) | ✅ **테스트 쪽 고정 + 앱 쪽 방어**(P8-FIX-F4 settle — main `200882a`·`7c01fc6`, D-108 · P8-FIX-F5 방어 — main `b092e3c`, D-109): 원인 추정 — Mantine 9.7.3 포커스 가둠이 날짜 입력에서 나간 Tab 을 타이머로 다시 보는 동안 다음 Tab 이 먼저 처리되면 포커스가 "Cancel" 로 돌아간다(11차 K-6 en·12차 게이트 1회차 K-2 ko 트레이스와 부합). 날짜 입력에서 Tab 으로 나가는 E2E 걷기 모두 settle + Enter 전 단언(그대로). 실제 키보드 사용자 쪽은 `apps/web/src/app/focus/focus-trap-recheck.ts`(`RootLayout`)가 재검사의 늦은 이동을 되돌린다 — 강제 경쟁 E2E 가 방어 없이 ko·en 빨강·함께 초록(headless Chromium). 🔍 **남은 위험**: 코드 읽기로 찾은 한계 둘과 방어가 물러서는 경우 하나(testing-strategy §11 열린 항목 — 모두 관찰하지 않음, 물러서면 Mantine 동작 그대로) → 주석·단위 경우 ✅ P8-FIX-F6(main `964adc2`..`25aada7`, D-110 — 둘째 한계의 알려진 경우(서버 오류의 포커스)를 주석·§11 에, 되돌림 조건 둘을 단위 경우로 고정, 돌려놓기는 좁히지 않음), 남은 문구(`ErrorAlert` 포커스·닫히는 모달) → P8-FIX-F7. 상류(9.8.1)도 같은 코드 — 이슈 제출은 사람. 증거 팩토리 `runtime/reports/queen-wave11/b9-gate-c1-failure/`·`runtime/reports/queen-wave12/gate-c1-failure/`(테스트 CSRF 토큰이 트레이스에 — 옮기지 않음) |
+| E2E 날짜 입력 Tab 흔들림(DEF-20261116-01 — K-6 en·K-2 ko) | ✅ **테스트 쪽 고정 + 앱 쪽 방어**(P8-FIX-F4 settle — main `200882a`·`7c01fc6`, D-108 · P8-FIX-F5 방어 — main `b092e3c`, D-109): 원인 추정 — Mantine 9.7.3 포커스 가둠이 날짜 입력에서 나간 Tab 을 타이머로 다시 보는 동안 다음 Tab 이 먼저 처리되면 포커스가 "Cancel" 로 돌아간다(11차 K-6 en·12차 게이트 1회차 K-2 ko 트레이스와 부합). 날짜 입력에서 Tab 으로 나가는 E2E 걷기 모두 settle + Enter 전 단언(그대로). 실제 키보드 사용자 쪽은 `apps/web/src/app/focus/focus-trap-recheck.ts`(`RootLayout`)가 재검사의 늦은 이동을 되돌린다 — 강제 경쟁 E2E 가 방어 없이 ko·en 빨강·함께 초록(headless Chromium). 🔍 **남은 위험**: 코드 읽기로 찾은 한계 둘과 방어가 물러서는 경우 하나(testing-strategy §11 열린 항목 — 모두 관찰하지 않음, 물러서면 Mantine 동작 그대로) → 주석·단위 경우 ✅ P8-FIX-F6(main `964adc2`..`25aada7`, D-110 — 둘째 한계의 알려진 경우(서버 오류의 포커스)를 주석·§11 에, 되돌림 조건 둘을 단위 경우로 고정, 돌려놓기는 좁히지 않음), 남은 문구 ✅ P8-FIX-F7(main `606dcfa`·`c36d39a`, D-111 — `ErrorAlert` 포커스·닫히는 모달) — 그 뒤 리뷰의 문구 지적은 다음에 이 파일을 고칠 때. 상류(9.8.1)도 같은 코드 — 이슈 제출은 사람. 증거 팩토리 `runtime/reports/queen-wave11/b9-gate-c1-failure/`·`runtime/reports/queen-wave12/gate-c1-failure/`(테스트 CSRF 토큰이 트레이스에 — 옮기지 않음) |
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit

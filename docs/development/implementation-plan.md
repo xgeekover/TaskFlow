@@ -423,9 +423,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T24 | 전체 회귀·Phase 8 게이트·문서·커밋 | Queen | 전부 | — | 단독 | 독점 |
 | P8-FIX-B1 | `Accept-Language` 로캘 10개 초과 → 모든 엔드포인트 비로그인 500 (1차 리뷰 N2 — 기존 결함) | backend-engineer | — | 중간 | 가능 | 게이트만 |
 | P8-T25 | 프록시 뒤 클라이언트 IP(`forward-headers`)·레이트 리밋 키 + nginx 의 `Forwarded`·`X-Forwarded-*` 정리 (1차 T14 R1) | backend-engineer (+ devops) | T04·T05(prod yml) · T15 전 | 높음 | C-8 prod yml | 게이트만 · ✅ 4차 완료(D-099) |
-| P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 · ✅ 6차 완료(①~④·⑥~⑧·⑩·⑪ — D-102, ⑤ 는 D-097 = A(D-110) — 16차 예정) |
+| P8-FIX-B2 | 2차 리뷰 후속 — 테스트 위생(T04 M2·L1·L3, FIX-B1 R1) + D-097 이 A/C 면 prod `sslMode` 허용 값 검사 | backend-engineer | D-097(구현 부분만) | 낮음(D-097 구현 시 중간) | 가능(prod yml 밖) | 게이트만 · ✅ 6차 완료(①~④·⑥~⑧·⑩·⑪ — D-102, ⑤ 는 D-097 = A(D-110) — 16차 제안, ⑫~⑭ 추가(D-111)) |
 | P8-FIX-B3 | JSON 요청 본문 상한 없음 → 비로그인 OOM·프로세스 종료 (3차 P8-T20 1단계 P8-S-01 — HIGH) | backend-engineer (+ devops) | — | 중간(모든 JSON 요청) | 가능(C-8 yml 밖) | 게이트만 · ✅ 3차 완료(D-098) |
-| P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ▶ D-100 = A(D-110) — 15차 제안 |
+| P8-T26 | 운영 쿠키 `__Host-` 접두사(프로필별 쿠키 이름) (4차 T06 R2·R8) | backend-engineer (+ frontend) | **D-100** · T06(완료) · T21 과 순차 | 높음 | C-8 prod yml·`SecurityConfiguration`·계약 설명 | 게이트 · ✅ 15차 완료(D-111 — 후속 P8-FIX-B10·B2 ⑫~⑭) |
 | P8-FIX-B4 | 테스트 위생 — P-21 보고 사각(`METHOD_NOT_ALLOWED`)·perf 보고서 덮어쓰기·TS/AC 태그·V-10 `traceparent` (5차 T23 빈칸) | backend-engineer (+ qa) | — | 낮음 | 가능 | 게이트만 · ✅ 7차 완료(D-103) |
 | P8-FIX-B5 | 6차 리뷰 후속 — 이른 400 의 CORP(`QueryDecodingFilter`)·폼 상한 주석/테스트·신뢰 대역 값 검사 보강·스캔 테스트·prod 로그 첫 줄 | backend-engineer (+ devops) | T21·FIX-B2(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 7차 완료(D-103) |
 | P8-FIX-B6 | 7차 리뷰 후속 — 신뢰 대역 형제 속성 `trusted-proxies`(FIX-B5 R1 medium)·공유 빈 이름·prod 스캔 사각·테스트 대조군 2건 | backend-engineer | FIX-B5·FIX-B4(완료) | 낮음 | C-8 `SecurityConfiguration` 은 T26 과 순차 | 게이트만  · ✅ 8차 완료(D-104) |
@@ -438,7 +438,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-F4 | 10차 리뷰 후속(프런트·E2E) — 1280px 경계의 포커스·열린 메뉴 Escape(F2 c3 R2)·1280 프레임 측정(R1)·보조 터치 대상·보조 기술 클릭·Mantine 의존 표기(R4)·비밀번호 칸 나머지 세 화면 · (11차 추가) 라우트 포커스의 사용자 입력 판정(F3 c2 R1·R2)·K-6 en 흔들림(DEF-20261116-01) | frontend-engineer | FIX-F3(완료) | 낮음~중간 | C-8 FIX-F3 와 순차 | **독점** · ✅ 12차 완료(D-108 — 후속 P8-FIX-F5) |
 | P8-FIX-F5 | 12차 리뷰 후속(프런트·E2E) — 보조 기술의 간트 활성화 실기기 확인(F4 c1 R1 — 사람)·재설정 토큰 소비의 빈틈(c2 R1)·Esc 예외 정리(c2 R3·R4)·Mantine 포커스 가둠의 날짜 입력 Tab 경쟁(testing-strategy §11 열린 항목) | frontend-engineer (① 은 사람) | FIX-F4(완료) | 낮음~중간 | C-8 FIX-F4 와 순차 | **독점** · ✅ 13차 완료(D-109 — 후속 P8-FIX-F6) |
 | P8-FIX-F6 | 13차 리뷰 후속(프런트) — 간트 막대의 스크린 리더 누름(F5 ① — 사람의 결과에 따라 고침)·포커스 가둠 방어의 주석과 범위(F5 R1)·방어의 단위 경우(R2) | frontend-engineer (① 의 확인은 사람) | FIX-F5(완료) | 낮음 | C-8 FIX-F5 와 순차 | **독점** · ✅ 14차 완료(D-110 — 후속 P8-FIX-F7) |
-| P8-FIX-F7 | 14차 리뷰 후속(프런트 — 문구만) — 포커스 가둠 방어 주석·§11 의 알려진 경우에 `ErrorAlert` 포커스(c2 R1)·닫히는 모달 문장(c2 R2) | frontend-engineer | FIX-F6(완료) | 낮음 | 가능 | 게이트만 |
+| P8-FIX-F7 | 14차 리뷰 후속(프런트 — 문구만) — 포커스 가둠 방어 주석·§11 의 알려진 경우에 `ErrorAlert` 포커스(c2 R1)·닫히는 모달 문장(c2 R2) | frontend-engineer | FIX-F6(완료) | 낮음 | 가능 | 게이트만 · ✅ 15차 완료(D-111) |
+| P8-FIX-B10 | 15차 리뷰 후속(백엔드·웹 테스트) — `__Host-` 쿠키의 삭제 머리 단언(R1)·중복 필터의 무효 만료(R2)·업로드 경우 이름(R5)·거절된 갱신 경우(R6) | backend-engineer (+ frontend) | T26(완료) | 낮음 | 가능(B2 ⑤ 와 파일 다름) | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -838,6 +839,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음(⑤ 는 중간 — 운영 기동 조건) · 병렬 가능(C-8 prod yml 밖) · E2E 게이트만
 - 결과(D-102): ✅ 6차에 ①~④·⑥~⑧·⑩·⑪ 완료 — main `b7167f9`·`fe92aff`·`c3e77b2`·`a332584`(⑨ 는 T21 ⑧ 로 옮겨 끝남). **⑤ 만 남음 — D-097 = A(D-110), 16차 예정**. 리뷰 R1·R3·R5·R6 → P8-FIX-B5.
+- 추가(D-111 — 15차 P8-T26 리뷰): ⑫ (R3 low — 확인 안 됨) 서블릿 `server.servlet.context-parameters.*` 가 prod yml 보다 앞서고 초기화기 뒤에 채워져 쿠키 이름 고정을 비켜갈 수 있는지 prod 부팅 테스트로 확인 — 확인되면 소비자(`csrfTokenRepository`·`cookieSerializer`) 쪽에서도 막거나 ADR-005 에 남은 위험으로 ⑬ (R4 low) `ProductionSettingsInitializerTest` 의 "Boot 가 묶는다" 전제 검사에 `environment.getProperty`(`@Value` 소비자 경로)도 ⑭ (R6 info) CSRF 속성 이름 상수 두 곳(`SecurityConfiguration`·`ProductionSettingsInitializer`)이 같다는 검사 — 수정 가능 파일에 `BE/shared/infrastructure/config/ProductionSettingsInitializer.java`·그 테스트(⑤ 와 같은 파일)
 
 **P8-FIX-B3 — JSON 요청 본문 상한 없음 → 비로그인 메모리 고갈(OOM)·프로세스 종료** (3차 P8-T20 1단계 P8-S-01 — HIGH, CONFIRMED)
 - 작업 ID: P8-FIX-B3
@@ -854,7 +856,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 JSON 요청) · 병렬: C-8 yml 밖 · E2E 게이트만
 - 결과(D-098): ✅ 3차 완료 — main `7f726ca`·`1751b3b`·`4eded07`. 차이: nginx `/api/` 는 1m 이 아니라 **2m**(카드의 가장 큰 요청 가정이 사용자 정의 필드 50개를 빠뜨림 — Queen 정정), 상한 = 문서 2 MiB·문자열 65,536·깊이 32·토큰 100,000.
 
-**P8-T26— 운영 쿠키 `__Host-` 접두사** ▶ D-100 = A(D-110 — 15차 제안) (4차 P8-T06 리뷰 R2·R8 — D-099)
+**P8-T26— 운영 쿠키 `__Host-` 접두사** ✅ 15차 완료(D-111) (4차 P8-T06 리뷰 R2·R8 — D-099)
 - 작업 ID: P8-T26
 - 목표: D-100 이 A 일 때만 — prod 프로필의 세션·CSRF 쿠키 이름을 `__Host-` 접두사로(개발·테스트 이름 불변 — 프로필별), `DuplicateCookieFilter` 가 프로필의 실제 이름을 쓰는지 확인, 프런트가 CSRF 쿠키 이름을 하드코딩하지 않게(또는 두 이름을 안다), 계약·README 설명 갱신(승인 순서), 실제 HTTP 테스트(prod 이름 + `Secure`·`Path=/`·Domain 없음 단언, 형제 도메인 모양의 `__Host-` 쿠키는 브라우저가 거부한다는 전제는 문서로), T06 선택 테스트 R4(a) ERROR 디스패치·R4(c) 빈/따옴표 중복 값.
 - 선행: D-100 = A · P8-T06(완료) · P8-T21 과 순차(`SecurityConfiguration` — C-8)
@@ -867,6 +869,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · prod 이름·속성 단언 · 개발 이름 불변 · 전체 E2E unexpected 0·flaky 0 · 가드(prod 이름 되돌리기 → 빨강)
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 높음(인증 — 배포 때 전체 로그아웃) · 병렬: C-8 prod yml·`SecurityConfiguration` 묶음 제외 · E2E 게이트
+- 결과(D-111): ✅ 15차 완료 — main `f271bb4`..`6758598`(4 커밋, fast-forward). 운영 세션·CSRF 쿠키 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN`(CSRF 이름은 설정 속성 `taskflow.security.csrf-cookie-name` — 기본 `XSRF-TOKEN`), 운영 고정(이름·`Secure` 를 덮으면 `ProductionSettingsInitializer` 가 기동 거부 — Queen 범위 추가), 웹 CSRF 읽기가 `GET /auth/csrf` 응답으로 이름을 배움(`upload.ts` 포함), E2E smoke·E2E-01 이 실행 모드마다 이름 하나, 계약은 두 설명만. 백엔드 2333·FE 950·E2E 133. Chromium 156 이 `http://localhost` 의 `__Host-` 쿠키를 받음(탐침 실행) · Queen 풀스택 확인(prod 프로필·nginx 8088 — 응답의 `__Host-XSRF-TOKEN; Path=/; Secure; SameSite=Lax`, 실제 브라우저 smoke·E2E-01 운영 모드 10 통과). 리뷰 APPROVE(low 5·info 1) → 후속 P8-FIX-B10·P8-FIX-B2 ⑫~⑭.
 
 **P8-FIX-B4 — 테스트 위생: P-21 보고 사각·추적성 태그** (5차 P8-T23 빈칸 T23-G08·G10·G11·G14 — D-101)
 - 작업 ID: P8-FIX-B4
@@ -1062,6 +1065,21 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 주석을 뺀 모듈이 main 과 같음 · §11·§13.9 밖은 바뀌지 않음
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: 가능(T26 과 파일이 겹치지 않음 — T26 은 testing-strategy·방어 모듈을 고치지 않는다) · E2E 게이트만
+- 결과(D-111): ✅ 15차 완료 — main `606dcfa`·`c36d39a`(2 커밋 — 앱 동작 변화 없음, 주석을 뺀 모듈은 `f608c2d` 와 같음). ① `ErrorAlert` 의 `focusOnShow` effect 를 알려진 경우의 셋째 포커스 이동으로(날짜 입력이 있는 네 모달) ② 나가는 전환 중의 모달 문장·머리 주석 ③ §13.9 가드 표의 뒤 판 줄 번호. 리뷰 APPROVE — 남은 문구 지적(R1 low·R2~R4 info)은 카드 없이 다음에 이 파일을 고칠 때.
+
+**P8-FIX-B10 — 15차 리뷰 후속(백엔드·웹 테스트): `__Host-` 쿠키의 삭제 머리·중복 필터의 무효 만료·업로드 경우 이름·거절된 갱신** (15차 P8-T26 리뷰 R1·R2·R5·R6 — D-111)
+- 작업 ID: P8-FIX-B10
+- 목표: ① (R1 low) prod 프로필 실제 HTTP 테스트에 삭제 `Set-Cookie`(`Max-Age=0`)의 `__Host-` 속성 단언 — 로그인·가입 회전의 `__Host-XSRF-TOKEN` 지움과 `POST /auth/logout` 의 두 지움 모두 `Secure`·`Path=/`·Domain 없음(이름·속성만 출력, 값은 출력하지 않음) ② (R2 low) `DuplicateCookieFilter` 가 `__Host-` 이름(대소문자 무관)의 비정본 좌표 만료 머리를 만들지 않거나(브라우저가 모두 거부 — 할 일 없음), 그렇게 두되 JavaDoc·로그 문구를 바로잡는다 — 작업자가 고르고 이유를 적는다, 단위 경우 ③ (R5 low) `upload.test.ts` 의 "planted XSRF-TOKEN (production)" 경우를 증명하는 것에 맞게 이름을 바꾸거나 `csrf.test.ts` 경우 4 처럼 배운 뒤 `__Host-` 를 비우는 변형을 더해 배운 이름을 무시하는 가드에서 빨강이 되게 ④ (R6 info) 배운 이름이 있을 때 거절된 갱신이 이름을 바꾸지 않는 단위 경우
+- 선행: P8-T26(완료)
+- 담당: backend-engineer (+ frontend — ③④)
+- 수정 가능 파일: `BT/security/ProductionHostPrefixCookieHttpSecurityTest.java` · `BE/identity/infrastructure/security/DuplicateCookieFilter.java` + `BT/identity/infrastructure/security/DuplicateCookieFilterTest.java` · `WEB/tests/api/{csrf,upload}.test.ts` · `WEB/tests/support/fake-api.ts`
+- 수정 금지 파일: C-1 · `ProductionSettingsInitializer`(P8-FIX-B2 ⑫~⑭) · `WEB/src/**`(읽기 규칙은 바꾸지 않는다) · 계약 · `RES/**`
+- 입력: D-111 · P8-T26 리뷰 `JF/runtime/reports/T-20261118-121253-6735/artifacts/review-c1-141402-5332.json` · P8-T26 진행 메모
+- 산출물: 테스트 + (② 를 고르면) 필터 변경
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`
+- 완료 조건: 녹색 · 새 단언마다 가드(삭제 머리의 `Secure` 빼기 등 → 빨강) · 기존 단언 완화 없음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: P8-FIX-B2 ⑤ 와 파일이 겹치지 않음, P8-T02 2단계(업로드 안내)가 `upload.test.ts` 를 고치면 순차 · E2E 게이트만
 
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
@@ -1082,8 +1100,8 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **12차** ✅ | **P8-FIX-F4**(①~⑨) | FIX-F4(E2E 독점) | 2026-11-17 완료 — main `5a8574d`(D-108). 게이트 1회차 실패(K-2 ko — Mantine 포커스 가둠의 날짜 입력 Tab 경쟁, DEF-20261116-01 과 같은 길) → cycle 2(재시도 1/2)·범위 developer 다섯 + cycle 2 둘(S4 턴 한도 — S4b 가 이음). 새로 연 것: P8-FIX-F5 |
 | **13차** ✅ | **P8-FIX-F5**(①~④) | FIX-F5(E2E 독점) | 2026-11-18 완료 — main `5750e4a`(D-109). 게이트 1회차 통과·범위 developer 셋. ① 은 사람의 실기기 확인 대기(미검증). 새로 연 것: P8-FIX-F6 |
 | **14차** ✅ | **P8-FIX-F6**(①~③) | FIX-F6(E2E 독점) | 2026-11-18 완료 — main `25aada7`(D-110). 리뷰 c1 REQUEST_CHANGES(R1 medium — 문구) → cycle 2(재시도 1/2, 문구만) → c2 APPROVE·게이트 cycle 2 통과. ① 은 사람의 결과 없음(미검증). 같은 날 사용자 결정 넷(D-092·D-093·D-097·D-100). 새로 연 것: P8-FIX-F7 |
-| 15차(제안) | P8-T26 ∥ P8-FIX-F7 | T26(E2E 독점 — FIX-F7 은 게이트만) | T26 ← D-100 A(D-110)·T21(완료). FIX-F7 = 14차 리뷰 c2 문구 |
-| 16차(예정) | P8-T02(D-093 최소안 + 프로젝트 생성 리밋) ∥ P8-FIX-B2 ⑤(D-097 A) | 게이트만 | B2 ⑤ 는 T26 과 `deploy/env/taskflow.env.example` 을 함께 고쳐 15차와 순차(C-8). P8-T03 은 D-092 결정으로 닫음 |
+| **15차** ✅ | **P8-T26** ∥ P8-FIX-F7 | T26(E2E 독점 — FIX-F7 은 게이트만) | 2026-11-18 완료 — main `c36d39a`(D-111). 두 게이트 1회차 통과·T26 범위 developer 둘·전체 E2E 1회차 부하 시간 초과 → 한 번 다시 133. Queen 풀스택 확인(prod·nginx 8088 — `__Host-` 쿠키로 실제 로그인). 새로 연 것: P8-FIX-B10·B2 ⑫~⑭ |
+| 16차(제안) | P8-T02(D-093 최소안 + 프로젝트 생성 리밋) ∥ P8-FIX-B2 ⑤(D-097 A + ⑫~⑭) ∥ P8-FIX-B10 | 게이트만 | T02 는 계약 변경(승인 순서). B2 ⑤ 와 B10 은 파일이 다름. T02 2단계(업로드 안내)가 B10 의 `upload.test.ts` 와 겹치면 순차. P8-T03 은 D-092 결정으로 닫음 |
 | 결정 뒤 | ✅ 결정 넷(D-110) — P8-T02 → 16차 · P8-T03 닫음 · P8-T01·P8-T21·P8-T22 완료 · P8-FIX-B2 ⑤ → 16차 · **P8-T26** → 15차 | 게이트만 | **C-8 yml 묶음(T01·T02·T05·T21·T22)과 계약 묶음(T01·T02·T03)은 서로 순차** |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T08 — T03 닫음) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |

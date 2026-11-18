@@ -154,7 +154,7 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | L5 | 운영 SMTP 자격 증명 없음 | 실제 SMTP(인증·TLS·SPF/DKIM)로 보낸 적이 없다 — 개발은 Mailpit | current-status "외부 승인·자격 증명이 필요한 작업", operations §11 |
 | L6 | OpenAPI `info.license` 미결정 | Redocly 경고 1(`info-license`) — 임의로 정하지 않는다 | current-status "외부 승인·자격 증명이 필요한 작업", docs/api/README §13 |
 | L7 | 실제 화면 낭독기로 확인하지 않았다 | 자동 점검(axe)·키보드 흐름만. VoiceOver 스모크는 선택 항목 | testing-strategy §11, current-status Phase 5·6·7 게이트 표 "미검증(기록)", D-104·D-105 |
-| L8 | 쿠키 심기 남은 위험 D-099 ①~④ | (d) 표 — 수용·기록, `__Host-` 는 D-100 결정 대기(P8-T26) | D-099, D-100 |
+| L8 | 쿠키 심기 남은 위험 D-099 ①~④ | (d) 표 — 수용·기록. ① 의 형제·상위 도메인 경로는 운영 `__Host-` 이름으로 닫힘(P8-T26 — D-111), 같은 호스트 다른 포트는 남음 | D-099, D-100, D-111 |
 | L9 | Docker Desktop 의 클라이언트 IP — 모든 호스트 연결이 게이트웨이 주소 하나 | IP 기준 리밋 버킷이 하나. 실제 클라이언트 IP 는 Linux 호스트·운영 앞단에서(미검증) | operations §6·§11, testing-strategy §3.4.1, D-101 |
 | L10 | nginx 자체 오류(400·413·502)가 nginx 고정 HTML, 보안 헤더 없음(P8-S-06) | JSON·업로드 크기 초과·잘못된 요청 줄·api 없음이 `text/html` 로 온다(입력 반사 없음) | security-review P8-3, operations §11 |
 | L11 | prod api 로그 첫 줄이 JSON 이 아니었다 | **해결** — P8-FIX-B5 ⑦(JVM 옵션을 인자 파일로). `USE_SYSTEM_CA_CERTS` 를 켜거나 `JDK_JAVA_OPTIONS` 를 더하면 평문 줄이 다시 생긴다 | D-103, current-status "미해결 위험·이슈"(prod 로그 첫 줄 행) |
@@ -163,7 +163,7 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | L14 | Firefox·WebKit 스모크를 실행하지 않았다 | 프로젝트는 정의됨(opt-in). 브라우저 내려받기가 승인되지 않았다 | testing-strategy §13.9, D-103, D-106 |
 | L15 | 고아 첨부 파일 정리를 실제 저장소에서 켠 적이 없다 | 기본 꺼짐·켜도 드라이런. 빈 표 브레이크는 있음(D-106) | operations §7.1, current-status "미해결 위험·이슈"(첨부 고아 파일 행), D-105 |
 | L16 | 로그 보존 기간, 백업 주기·보존 기간·보관 위치 | **결정 대기**(사용자). 지금은 로그 회전(10m × 3)만 | operations §2·§11, backup-recovery §7, D-098, D-102 |
-| L17 | 결정 대기 — D-092(P7-S-04 → P8-T03) · D-093(쓰기·업로드 레이트 리밋·첨부 용량 → P8-T02) · D-094(작업자 커밋 방식 — 기본값 B 로 진행) · D-097(`sslMode`) · D-100(`__Host-` → P8-T26) · 그 밖 current-status "다음 작업" ⏸ 목록 — Docker 정리(D-103) · T17 리허설 덤프·tar(D-102) · Playwright Firefox·WebKit 내려받기 · jf/* 브랜치 · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104) · T01 R1 후속 ① `listComments` `size`(계약 — D-106) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | current-status "다음 작업" ⏸, D-092·D-093·D-094·D-097·D-100, D-105·D-106 "사용자 결정으로 남긴 것" |
+| L17 | 결정 대기 — D-094(작업자 커밋 방식 — 형식상 Proposed, 기본값 B 로 진행) · 그 밖 current-status "다음 작업" ⏸ 목록 — Docker 정리(D-103) · T17 리허설 덤프·tar(D-102) · Playwright Firefox·WebKit 내려받기 · jf/* 브랜치 · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104) · T01 R1 후속 ① `listComments` `size`(계약 — D-106). D-092·D-093·D-097·D-100 은 결정됨(D-110 — P8-T02·P8-FIX-B2 ⑤·P8-T26 ✅ D-111, P8-T03 닫음) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | current-status "다음 작업" ⏸, D-094, D-105·D-106 "사용자 결정으로 남긴 것", D-110 |
 | L18 | 첨부 용량·쓰기 레이트 리밋 없음 | 개수 상한(Task 100·댓글 10)만 — D-093 대기 | current-status "미해결 위험·이슈"(첨부 용량 행), D-093 |
 | L19 | HTTPS 앞단 없음 | prod 쿠키가 `Secure` 라 `localhost` 밖의 http 로는 로그인이 유지되지 않는다 | operations §11, testing-strategy §3.4.1 |
 | L20 | 느린 연결(slowloris) — nginx `limit_conn`·짧은 시간 제한 없음(P8-S-02) | 연결 고갈 미측정 | security-review P8-3·P8-9, operations §11 |
