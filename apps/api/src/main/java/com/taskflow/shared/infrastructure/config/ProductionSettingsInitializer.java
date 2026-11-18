@@ -27,6 +27,15 @@ import org.springframework.util.StringUtils;
  * <p>DB TLS 변수(P8-T04)는 빈 값도 위험하다: MariaDB Connector/J 3.5.11 은 빈 옵션 값({@code sslMode=})을 옵션이 없는 것으로 보고
  * 기본값 {@code disable}(평문)로 연결한다. 그래서 "없음"과 같이 "비어 있음"도 거부한다(아래 {@code hasText}).
  *
+ * <p>{@code TASKFLOW_DB_SSL_MODE} 는 prod 에서 서버를 <b>검증하는</b> 모드만 받는다(P8-FIX-B2 ⑤ — D-097 = A). Connector/J 3.5.11
+ * {@code org.mariadb.jdbc.export.SslMode.from} 은 값을 대소문자를 가리지 않고 모드의 값·enum 이름·별칭과 맞춘다(jar 의 정적 초기화 — javap):
+ * {@code verify-full}(이름 {@code VERIFY_FULL}, 별칭 {@code VERIFY_IDENTITY}·{@code 1}·{@code true} — 서명 + 호스트 이름),
+ * {@code verify-ca}(이름·별칭 {@code VERIFY_CA} — 서명만)는 받고, {@code trust}(별칭 {@code REQUIRED} — 서버를 확인하지 않음)·{@code allow}
+ * (TLS 없는 서버면 평문)·{@code disable}(별칭 {@code DISABLED}·{@code 0}·{@code false} — 평문)과 드라이버가 모르는 값은 모두 거부한다.
+ * 받는 값은 {@link #VERIFYING_SSL_MODES}(앞뒤 공백을 자르고 대소문자 무시 — 잘리지 않은 값을 드라이버가 못 읽으면 연결이 실패할 뿐 약한
+ * 모드가 되지 않는다). 읽는 값은 application-prod.yml 의 {@code sslMode=${TASKFLOW_DB_SSL_MODE}} 자리표시자가 풀리는 값과 같다
+ * ({@code environment.getProperty} — 환경 변수·명령줄 모두). 오류에는 변수 이름과 받는 값만 적는다(받지 않은 값은 적지 않는다).
+ *
  * <p>신뢰 프록시 대역 {@code TASKFLOW_TRUSTED_PROXIES}(P8-T25 — {@code server.tomcat.remoteip.internal-proxies})는 배포 망에 따라
  * 다르므로 기본값을 두지 않는다. 빈 값이면 Tomcat 은 아무도 믿지 않아 안전하지만 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 되므로
  * 역시 거부한다.
@@ -113,6 +122,17 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
     /** prod CSRF 쿠키 이름(D-100 = A, application-prod.yml). */
     public static final String PRODUCTION_CSRF_COOKIE_NAME = "__Host-XSRF-TOKEN";
 
+    /** application-prod.yml 이 JDBC URL 의 {@code sslMode} 에 넣는 변수(P8-T04) — prod 는 검증 모드만(P8-FIX-B2 ⑤). */
+    public static final String DB_SSL_MODE = "TASKFLOW_DB_SSL_MODE";
+
+    /**
+     * prod 가 받는 {@code sslMode} 철자(대소문자 무시) — Connector/J 3.5.11 {@code SslMode} 의 {@code VERIFY_FULL}(값·이름·별칭)과
+     * {@code VERIFY_CA}(값·이름). 테스트가 철자마다 드라이버의 {@code SslMode.from} 을 전제로 단언한다.
+     */
+    public static final List<String> VERIFYING_SSL_MODES = List.of(
+            "verify-full", "VERIFY_FULL", "VERIFY_IDENTITY", "1", "true",
+            "verify-ca", "VERIFY_CA");
+
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
             "TASKFLOW_DB_SSL_MODE", "TASKFLOW_DB_SSL_CA",
@@ -143,6 +163,12 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
         if (!missing.isEmpty()) {
             throw new IllegalStateException(
                     "prod 프로필에 필요한 환경 변수가 없거나 비어 있다 (D-036): " + String.join(", ", missing));
+        }
+        String sslMode = environment.getProperty(DB_SSL_MODE).strip();
+        if (VERIFYING_SSL_MODES.stream().noneMatch(sslMode::equalsIgnoreCase)) {
+            throw new IllegalStateException(DB_SSL_MODE + " 는 prod 에서 DB 서버 인증서를 검증하는 TLS 모드만 받는다 — verify-full(같은 뜻: "
+                    + "VERIFY_FULL·VERIFY_IDENTITY·1·true) 또는 verify-ca(VERIFY_CA), 대소문자 무관. 다른 값은 서버를 확인하지 않거나 평문 연결을 "
+                    + "허용하므로 기동하지 않는다 (D-097, P8-FIX-B2 ⑤)");
         }
         String trustedProxies = environment.getProperty(TRUSTED_PROXIES);
         trustedProxiesProblem(trustedProxies).ifPresent(problem -> {

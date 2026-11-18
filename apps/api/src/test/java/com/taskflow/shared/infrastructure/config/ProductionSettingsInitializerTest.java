@@ -82,6 +82,140 @@ class ProductionSettingsInitializerTest {
         }
     }
 
+    /** P8-FIX-B2 ⑤ 의 거부 오류 머리 — 변수 이름과 받는 값만(받지 않은 값은 적지 않는다). */
+    private static final String SSL_MODE_REFUSAL = "TASKFLOW_DB_SSL_MODE 는 prod 에서 DB 서버 인증서를 검증하는 TLS 모드만 받는다";
+
+    /**
+     * P8-FIX-B2 ⑤(D-097 = A) — prod 는 DB 서버를 검증하지 않는 {@code TASKFLOW_DB_SSL_MODE} 를 모두 거부한다: {@code trust}(별칭 {@code REQUIRED})·
+     * {@code allow}·{@code disable}(별칭 {@code DISABLED}·{@code 0}·{@code false})를 대소문자를 바꿔 가며, 그리고 드라이버가 모르는 값. 값마다 실제
+     * 드라이버(Connector/J 3.5.11 {@code SslMode.from})가 읽는 모드를 전제로 단언한다 — 드라이버가 바뀌면 전제가 먼저 빨개진다.
+     */
+    @Test
+    void prodProfileRefusesEveryDatabaseTlsModeThatDoesNotVerifyTheServer() {
+        Map<String, String> refused = new LinkedHashMap<>();
+        refused.put("trust", "TRUST");
+        refused.put("TRUST", "TRUST");
+        refused.put("REQUIRED", "TRUST");
+        refused.put("required", "TRUST");
+        refused.put("allow", "ALLOW");
+        refused.put("ALLOW", "ALLOW");
+        refused.put("disable", "DISABLE");
+        refused.put("DISABLE", "DISABLE");
+        refused.put("DISABLED", "DISABLE");
+        refused.put("disabled", "DISABLE");
+        refused.put("0", "DISABLE");
+        refused.put("false", "DISABLE");
+        refused.put("FALSE", "DISABLE");
+        refused.put(" trust ", "(모름)");
+        refused.put("verify-identity", "(모름)");
+        refused.put("verify full", "(모름)");
+        refused.put("PREFERRED", "(모름)");
+        refused.put("p8fixb2-unknown-mode", "(모름)");
+        refused.forEach((value, driverReads) -> {
+            assertThat(driverSslMode(value)).as("전제 — 드라이버는 '%s' 를 이렇게 읽는다", value).isEqualTo(driverReads);
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.DB_SSL_MODE, value);
+
+            Throwable refusal = catchThrowable(() -> initializer.initialize(contextWith(environment)));
+            assertThat(refusal).as("TASKFLOW_DB_SSL_MODE = '%s'", value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(SSL_MODE_REFUSAL)
+                    .hasMessageEndingWith("(D-097, P8-FIX-B2 ⑤)")
+                    .hasNoCause();
+            if (value.strip().length() > 5) {
+                assertThat(refusal.getMessage()).as("받지 않은 값은 오류에 적지 않는다: '%s'", value).doesNotContainIgnoringCase(value.strip());
+            }
+        });
+    }
+
+    /**
+     * P8-FIX-B2 ⑤ — 받는 값: 드라이버가 {@code VERIFY_FULL}·{@code VERIFY_CA} 로 읽는 철자 전부(값·enum 이름·별칭, 대소문자 무관 — 전제로 단언).
+     * 앞뒤 공백은 자르고 받는다: 드라이버의 URL 해석이 공백 붙은 값을 검증 모드로 읽거나 거부할 뿐 약한 모드로 읽지 않는다(전제로 단언). 목록의
+     * 철자는 모두 검증 모드다.
+     */
+    @Test
+    void prodProfileAcceptsTheVerifyingDatabaseTlsModesInEveryDriverSpelling() {
+        Map<String, String> accepted = new LinkedHashMap<>();
+        for (String value : List.of("verify-full", "VERIFY-FULL", "Verify-Full", "VERIFY_FULL", "verify_full", "VERIFY_IDENTITY",
+                "verify_identity", "1", "true", "TRUE", "True")) {
+            accepted.put(value, "VERIFY_FULL");
+        }
+        for (String value : List.of("verify-ca", "VERIFY-CA", "VERIFY_CA", "verify_ca")) {
+            accepted.put(value, "VERIFY_CA");
+        }
+        accepted.forEach((value, driverReads) -> {
+            assertThat(driverSslMode(value)).as("전제 — 드라이버는 '%s' 를 %s 로 읽는다", value, driverReads).isEqualTo(driverReads);
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.DB_SSL_MODE, value);
+
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("TASKFLOW_DB_SSL_MODE = '%s'", value)
+                    .doesNotThrowAnyException();
+        });
+
+        for (String padded : List.of(" verify-full", "verify-ca ", "  VERIFY_IDENTITY  ")) {
+            assertThat(driverUrlSslMode(padded)).as("전제 — 드라이버 URL 해석은 '%s' 를 약한 모드로 읽지 않는다", padded)
+                    .isIn("VERIFY_FULL", "VERIFY_CA", "(거부)");
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(ProductionSettingsInitializer.DB_SSL_MODE, padded);
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("TASKFLOW_DB_SSL_MODE = '%s'", padded)
+                    .doesNotThrowAnyException();
+        }
+
+        assertThat(ProductionSettingsInitializer.VERIFYING_SSL_MODES).as("받는 목록은 모두 검증 모드")
+                .allSatisfy(mode -> assertThat(driverSslMode(mode)).isIn("VERIFY_FULL", "VERIFY_CA"));
+    }
+
+    /**
+     * P8-FIX-B2 ⑤ — 실제 application-prod.yml 과 실제 기동의 완화 바인딩: 검사하는 값은 JDBC URL 의 {@code sslMode=} 에 들어가는 값과 같다(환경
+     * 변수·명령줄). 약한 값은 기동 거부, 배포 값 {@code verify-full} 은 기동(대조).
+     */
+    @Test
+    void theCheckedTlsModeIsTheOneTheRealProdYmlPutsIntoTheJdbcUrl() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>(requiredVariables());
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(bound(deployed, "spring.datasource.url")).as("전제 — 실제 yml 의 URL").contains("&sslMode=verify-full&");
+        assertThatCode(() -> initializer.initialize(contextWith(deployed))).as("대조 — verify-full 은 기동").doesNotThrowAnyException();
+
+        for (String weak : List.of("REQUIRED", "trust", "disable", "false")) {
+            variables.put(ProductionSettingsInitializer.DB_SSL_MODE, weak);
+            ConfigurableEnvironment environment = bootEnvironmentWithTheRealProdYml(variables);
+            assertThat(bound(environment, "spring.datasource.url")).as("전제 — URL 에 들어가는 값").contains("&sslMode=" + weak + "&");
+            assertThatThrownBy(() -> initializer.initialize(contextWith(environment))).as("TASKFLOW_DB_SSL_MODE = '%s'", weak)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(SSL_MODE_REFUSAL);
+        }
+        variables.put(ProductionSettingsInitializer.DB_SSL_MODE, "verify-full");
+
+        ConfigurableEnvironment commandLine = bootEnvironmentWithTheRealProdYml(variables);
+        commandLine.getPropertySources().addFirst(new MapPropertySource("commandLineArgs",
+                Map.of(ProductionSettingsInitializer.DB_SSL_MODE, "allow")));
+        assertThat(bound(commandLine, "spring.datasource.url")).as("전제 — 명령줄 값이 URL 에").contains("&sslMode=allow&");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(commandLine))).as("명령줄 --TASKFLOW_DB_SSL_MODE=allow")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(SSL_MODE_REFUSAL);
+    }
+
+    /**
+     * 받아들인 잔여 위험의 기록(D-112 — P8-FIX-B2 ⑤ F2, Queen 결정 b): {@code spring.datasource.url} 자체를 덮으면(예: 환경 변수
+     * {@code SPRING_DATASOURCE_URL}) 드라이버가 받는 URL 이 통째로 바뀌고, 이 초기화기는 그 URL 을 보지 않는다 — {@code sslMode} 검사도
+     * {@code TASKFLOW_DB_SSL_CA} 요구도 닿지 않는다. D-097 이 막는 것은 변수 값의 실수이고, URL 전체(호스트·DB·TLS·CA)를 바꾸는 것은 운영자의
+     * 의도적인 다른 행동이다(운영 문서·출시 점검표에 적는다). 이 테스트는 지금의 동작을 단언한다 — 덮어쓰기를 막게 되면 이 테스트를 거부 테스트로 바꾼다.
+     * prod 프로필의 HTTP·로그 테스트 넷(ForwardedClientIp·ProductionHostPrefixCookie·ProductionLogging·ProductionLogFormat)이 이 길로 평문 테스트 DB 에 붙는다.
+     */
+    @Test
+    void aSpringDatasourceUrlOverrideReplacesTheUrlAndIsNotCheckedAcceptedResidual() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>(requiredVariables());
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        variables.put("SPRING_DATASOURCE_URL", "jdbc:mariadb://db.internal:3306/taskflow?sslMode=disable");
+        ConfigurableEnvironment environment = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(bound(environment, "spring.datasource.url")).as("Boot 는 SPRING_DATASOURCE_URL 로 yml 의 URL 을 통째로 덮는다")
+                .isEqualTo("jdbc:mariadb://db.internal:3306/taskflow?sslMode=disable");
+
+        assertThatCode(() -> initializer.initialize(contextWith(environment)))
+                .as("잔여 위험(D-112) — 덮은 평문 URL 은 검사되지 않는다(변수 verify-full 은 통과)").doesNotThrowAnyException();
+    }
+
     /**
      * P8-T25 — 신뢰 프록시 대역(application-prod.yml 의 {@code server.tomcat.remoteip.internal-proxies})은 배포 망마다 달라 기본값이 없다.
      * 빈 값도 거부한다: Tomcat 은 빈 값을 "아무도 믿지 않음"으로 보므로 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 된다.
@@ -201,7 +335,7 @@ class ProductionSettingsInitializerTest {
 
         MockEnvironment absent = new MockEnvironment();
         absent.setActiveProfiles("prod");
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> absent.setProperty(name, "set"));
+        requiredVariables().forEach(absent::setProperty);
         absent.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES, "192.0.2.1/32");
         assertThatThrownBy(() -> initializer.initialize(contextWith(absent))).as("속성 없음")
                 .isInstanceOf(IllegalStateException.class)
@@ -220,7 +354,7 @@ class ProductionSettingsInitializerTest {
     @Test
     void anEnvironmentVariableOverrideOfTheInternalProxiesPropertyIsChecked() {
         Map<String, Object> variables = new LinkedHashMap<>();
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.putAll(requiredVariables());
         variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
         variables.put("SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES", ".*");
 
@@ -272,7 +406,7 @@ class ProductionSettingsInitializerTest {
     @Test
     void anEnvironmentVariableOrRelaxedNameOverrideOfTheTrustedProxiesPropertyIsRefused() {
         Map<String, Object> variables = new LinkedHashMap<>();
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.putAll(requiredVariables());
         variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
         assertThatCode(() -> initializer.initialize(contextWith(bootEnvironment(variables)))).as("대조 — 형제 속성이 없으면 기동")
                 .doesNotThrowAnyException();
@@ -306,7 +440,7 @@ class ProductionSettingsInitializerTest {
     @Test
     void everyEnvironmentVariableSpellingThatBootBindsToTrustedProxiesIsRefused() {
         Map<String, Object> variables = new LinkedHashMap<>();
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.putAll(requiredVariables());
         variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
 
         for (String spelling : List.of("SERVER_TOMCAT_REMOTEIP_TRUSTEDPROXIES", "SERVER_TOMCAT_REMOTEIP_TRUSTED_PROXIES",
@@ -406,7 +540,7 @@ class ProductionSettingsInitializerTest {
     @Test
     void anOverrideOfTheNativeForwardHeadersStrategyInTheRealProdYmlIsRefused() throws IOException {
         Map<String, Object> variables = new LinkedHashMap<>();
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.putAll(requiredVariables());
         variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
         ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
         assertThat(bootBinding(deployed)).as("전제 — 실제 application-prod.yml 은 NATIVE").isEqualTo("NATIVE");
@@ -514,7 +648,7 @@ class ProductionSettingsInitializerTest {
     @Test
     void anOverrideOfTheCookieNamesOrSecureInTheRealProdYmlIsRefused() throws IOException {
         Map<String, Object> variables = new LinkedHashMap<>();
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.putAll(requiredVariables());
         variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
         ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
         assertThat(bound(deployed, ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY)).as("전제 — 실제 yml")
@@ -637,9 +771,11 @@ class ProductionSettingsInitializerTest {
     private static MockEnvironment prodEnvironmentWithAllVariablesExcept(String excluded) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
-        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.stream()
-                .filter(name -> !name.equals(excluded))
-                .forEach(name -> environment.setProperty(name, "set"));
+        requiredVariables().forEach((name, value) -> {
+            if (!name.equals(excluded)) {
+                environment.setProperty(name, value);
+            }
+        });
         if (!ProductionSettingsInitializer.TRUSTED_PROXIES.equals(excluded)) {
             // P8-FIX-B2 ⑩: 이 변수는 값의 모양도 검사한다 — 받는 값(TEST-NET-1 의 /32, 아무도 믿지 않는다).
             environment.setProperty(ProductionSettingsInitializer.TRUSTED_PROXIES, "192.0.2.1/32");
@@ -657,6 +793,52 @@ class ProductionSettingsInitializerTest {
             }
         });
         return environment;
+    }
+
+    /**
+     * prod 필수 변수의 자리 값 — 모두 "set", 값의 뜻을 검사하는 {@code TASKFLOW_DB_SSL_MODE} 만 배포 값 {@code verify-full}(P8-FIX-B2 ⑤ — env 예시·
+     * compose 풀스택과 같은 값). 신뢰 대역은 테스트마다 넣는다.
+     */
+    private static Map<String, String> requiredVariables() {
+        Map<String, String> variables = new LinkedHashMap<>();
+        ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
+        variables.put(ProductionSettingsInitializer.DB_SSL_MODE, "verify-full");
+        return variables;
+    }
+
+    /**
+     * Connector/J 3.5.11 이 {@code sslMode} 값을 읽는 모드 — 드라이버의 {@code org.mariadb.jdbc.export.SslMode.from}(런타임 의존성이라 리플렉션)
+     * 그대로, 드라이버가 모르는 값이면 "(모름)".
+     */
+    private static String driverSslMode(String value) {
+        try {
+            Object mode = Class.forName("org.mariadb.jdbc.export.SslMode").getMethod("from", String.class).invoke(null, value);
+            return ((Enum<?>) mode).name();
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof IllegalArgumentException) {
+                return "(모름)";
+            }
+            throw new IllegalStateException(e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * 드라이버가 URL {@code …?sslMode=<value>} 에서 읽는 모드 — {@code org.mariadb.jdbc.Configuration.parse(url).sslMode()}(연결하지 않는다), 해석이
+     * 실패하면 "(거부)".
+     */
+    private static String driverUrlSslMode(String value) {
+        try {
+            Class<?> type = Class.forName("org.mariadb.jdbc.Configuration");
+            Object configuration = type.getMethod("parse", String.class)
+                    .invoke(null, "jdbc:mariadb://db.internal:3306/taskflow?sslMode=" + value);
+            return ((Enum<?>) type.getMethod("sslMode").invoke(configuration)).name();
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return "(거부)";
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** application-prod.yml 의 쿠키 설정(P8-T26) — 속성 → 값. */

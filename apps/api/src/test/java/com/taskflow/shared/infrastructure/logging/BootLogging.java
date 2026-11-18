@@ -57,7 +57,7 @@ final class BootLogging {
     static Map<String, String> productionPlaceholders() {
         Map<String, String> values = new LinkedHashMap<>();
         for (String name : ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION) {
-            values.put(name, name.endsWith("_PORT") ? "1025" : "p8t05-placeholder");
+            values.put(name, name.endsWith("_PORT") ? "1025" : name.equals(ProductionSettingsInitializer.DB_SSL_MODE) ? "verify-full" : "p8t05-placeholder");
         }
         values.put("TASKFLOW_APP_BASE_URL", "https://taskflow.test");
         values.put("TASKFLOW_MAIL_FROM", "no-reply@taskflow.test");

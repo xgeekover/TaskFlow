@@ -70,7 +70,7 @@ class ForwardedClientIpHttpSecurityTest extends IntegrationTest {
         for (String name : ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION) {
             boolean database = name.startsWith("TASKFLOW_DB_") && !name.startsWith("TASKFLOW_DB_SSL_");
             if (!database && !name.equals(TRUSTED_PROXIES)) {
-                String value = name.endsWith("_PORT") ? "1025" : "p8t25-placeholder";
+                String value = name.endsWith("_PORT") ? "1025" : name.equals(ProductionSettingsInitializer.DB_SSL_MODE) ? "verify-full" : "p8t25-placeholder";
                 registry.add(name, () -> value);
             }
         }
