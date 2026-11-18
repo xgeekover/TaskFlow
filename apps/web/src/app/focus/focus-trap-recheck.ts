@@ -1,15 +1,21 @@
 import { useEffect } from 'react';
 
-/** The content of an open modal: Mantine's `ModalBase` (Modal, Drawer) puts its focus trap on this element. */
+/**
+ * The content of a Mantine modal (`ModalBase` — Modal, Drawer), open or still in its exit transition: Mantine puts
+ * its focus trap on this element, and the trap is on only while the modal is open (see the module comment).
+ */
 const MODAL = '[role="dialog"][aria-modal="true"]';
 
 /** Keys that move no focus by themselves — the Shift of a Shift+Tab goes down (and may repeat) before its Tab. */
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'OS']);
 
-/** A Tab the trap let through to the browser, and so re-checks in a 0 ms timer. */
+/**
+ * A Tab inside a modal element (`MODAL`). If it reaches `window` unprevented, then in an open modal the trap let it
+ * through to the browser and re-checks it in a 0 ms timer; in a modal in its exit transition no re-check was queued.
+ */
 interface Recheck {
   event: KeyboardEvent;
-  /** The open modal the Tab was pressed in. */
+  /** The modal element the Tab was pressed in — open, or in its exit transition (`MODAL`). */
   dialog: Element;
   /** `waiting` until the timer queued right before the trap's re-check ran, then `running` until the one right after. */
   phase: 'waiting' | 'running';
@@ -33,11 +39,12 @@ interface Recheck {
  * new-task dialog …`). Upstream (9.8.1) has the same code; this guard is the app's side of it, for every Mantine modal
  * (task, schedule, project, milestone and custom-field dates) without touching the dialogs or Mantine.
  *
- * How: for a Tab inside an open modal, a 0 ms timer is queued in the capture phase on `window` — before the trap's
- * listener queues its re-check — and, when the Tab reached `window` unprevented (so the trap let it through and queued
- * that re-check), a second one in the bubble phase — after it. Timers of the same delay run in the order they were
- * queued, so the two bracket the re-check: the first notes where the focus is, the second sees whether the re-check
- * moved it. It is put back on the noted element only when
+ * How: for a Tab inside a modal element (`MODAL` — an open modal, or one in its exit transition), a 0 ms timer is
+ * queued in the capture phase on `window` — before the trap's listener queues its re-check — and, when the Tab reached
+ * `window` unprevented (in an open modal: the trap let it through and queued that re-check; a modal in its exit
+ * transition: see below), a second one in the bubble phase — after it. Timers of the same delay run in the order they
+ * were queued, so the two bracket the re-check: the first notes where the focus is, the second sees whether the
+ * re-check moved it. It is put back on the noted element only when
  * - at least one Tab / Shift+Tab came after the Tab that queued the re-check, before the re-check ran (the race), and
  * - no other key (modifiers aside) or pointer press came after that Tab — nor any input at all inside the bracket, so
  *   the noted element is still where the user's keys left the focus — and
@@ -48,8 +55,14 @@ interface Recheck {
  *   (the probe: `focus()` is reached and the focus stays).
  * Without a later Tab the re-check stands, as Mantine meant it (a Tab that the browser sent elsewhere — out of the trap
  * — is still brought to the next control). The put-back works whatever the later Tab was (a Tab the trap moved itself,
- * or another Tab the browser moved), and the guard needs no list of the native-tab-stop types: a Tab inside a modal
- * that reaches `window` unprevented is one the trap let through.
+ * or another Tab the browser moved), and the guard needs no list of the native-tab-stop types: a Tab inside an open
+ * modal that reaches `window` unprevented is one the trap let through. A modal in its exit transition is the exception
+ * (code reading, Mantine 9.7.3): `ModalBaseContent` (`@mantine/core`) gives its `FocusTrap` `active = opened &&
+ * trapFocus`, and `use-focus-trap` (`@mantine/hooks`) removes its keydown listener on `document` in its effect's
+ * cleanup once `active` turns false, while `Transition` keeps the content (`role="dialog"`, `aria-modal`) rendered
+ * until its status is `exited`. A Tab there reaches `window` unprevented although no re-check was queued, and the
+ * guard brackets it all the same. That is harmless: with no re-check to undo, the put-back can act only through the
+ * second limit below (a move between the two timers that came from elsewhere).
  *
  * Nothing is prevented, stopped or delayed: the listeners only read the key and the focus, and no other key and no
  * page outside a modal is touched. The listeners and pending timers go when the app unmounts (the hook lives in
@@ -66,15 +79,19 @@ interface Recheck {
  * - The put-back undoes any focus move between its two timers, not only the re-check's: it puts the focus back where
  *   it was when the first timer ran. A move in that window that comes from no key or pointer press — a timer queued by
  *   another listener between the capture phase on `window` and the trap's listener in the same Tab, a React scheduler
- *   task, a fetch callback — is undone too. One such move is known in the app today (code reading, review c1 of
- *   P8-FIX-F6 — not run): a form modal with a date input is submitted (Enter or a click), and while the request is in
- *   flight the user Tabs out of a date input and Tabs again (the race). If the error response is handled between the
- *   two timers, the focus that the server error sets — `applyServerErrors` → react-hook-form
- *   `setError(…, { shouldFocus })`, called from the mutation's `onError` (TaskFormModal, MilestoneFormModal,
- *   CreateProjectModal) or from the error callback ScheduleDialog passes to `onSave` — or that the `groupError` effect
- *   of `CustomFieldInputs` sets (in TaskFormModal) is undone: the focus goes back to where the Tabs put it instead of
- *   the first field with an error (or the custom-field group's error message). Unlikely (it needs the race plus the
- *   response inside one timer turn); small impact (no typed data is lost, the error messages are shown).
+ *   task, a fetch callback — is undone too. One such move is known in the app today (code reading, reviews c1 and c2
+ *   of P8-FIX-F6 — not run): a form modal with a date input is submitted (Enter or a click), and while the request is
+ *   in flight the user Tabs out of a date input and Tabs again (the race). If the error response is handled between
+ *   the two timers, the focus it sets is undone. That focus comes from one of three effects: `applyServerErrors` →
+ *   react-hook-form `setError(…, { shouldFocus })`, called from the mutation's `onError` (TaskFormModal,
+ *   MilestoneFormModal, CreateProjectModal) or from the error callback ScheduleDialog passes to `onSave`; the
+ *   `groupError` effect of `CustomFieldInputs` (in TaskFormModal); or, for an error the form shows as a whole rather
+ *   than at a field (a network failure, a 5xx, a code without a field), the `focusOnShow` effect of `ErrorAlert`
+ *   (`ref.current?.focus()` in a `useEffect`). The four modals with a native date input — TaskFormModal,
+ *   MilestoneFormModal, CreateProjectModal, ScheduleDialog — all render that alert with `focusOnShow` (each checked in
+ *   the code, P8-FIX-F7). The focus goes back to where the Tabs put it instead of the first field with an error, the
+ *   custom-field group's error message or the form's error alert. Unlikely (it needs the race plus the response inside
+ *   one timer turn); small impact (no typed data is lost, the error messages are shown).
  *
  * Where the guard stands down: a listener that runs after the trap's and before the guard's bubble-phase listener on
  * `window` and either prevents the Tab (`preventDefault()` in a bubble listener on `document` added after the trap's,
