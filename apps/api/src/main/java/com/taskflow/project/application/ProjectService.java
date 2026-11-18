@@ -1,5 +1,7 @@
 package com.taskflow.project.application;
 
+import com.taskflow.identity.application.RateLimitKey;
+import com.taskflow.identity.application.RateLimiter;
 import com.taskflow.project.application.ProjectCreator.ProjectDraft;
 import com.taskflow.project.application.ProjectViews.ProjectPageQuery;
 import com.taskflow.project.application.ProjectViews.ProjectView;
@@ -64,10 +66,11 @@ public class ProjectService {
     private final TeamQueryService teams;
     private final AuditLogService audit;
     private final Clock clock;
+    private final RateLimiter rateLimiter;
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members, ProjectAccessService access,
             ProjectCreator creator, ProjectTaskCountsReader taskCounts, WorkspaceAccessService workspaceAccess,
-            TeamQueryService teams, AuditLogService audit, Clock clock) {
+            TeamQueryService teams, AuditLogService audit, Clock clock, RateLimiter rateLimiter) {
         this.projects = projects;
         this.members = members;
         this.access = access;
@@ -77,6 +80,7 @@ public class ProjectService {
         this.teams = teams;
         this.audit = audit;
         this.clock = clock;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -97,12 +101,15 @@ public class ProjectService {
     /**
      * 프로젝트 생성 — 워크스페이스 구성원(OWNER·ADMIN·MEMBER)이면 누구나(D-013a, 403 없음). 생성자가 소유자이자 명시적 MANAGER,
      * 같은 트랜잭션에서 프로젝트 설정과 기본 상태 4종(workflow — {@code ProjectCreated}). 판정 순서: 워크스페이스 비구성원 404 →
-     * 일정 422 → 팀 422.
+     * 일정 422 → 팀 422 → (INSERT) → 429 {@code RATE_LIMITED}(쓰기 한도 {@code project-create:user} — 마지막, D-093: 429 면
+     * INSERT 도 롤백된다). 기본 프로젝트({@link DefaultProjectInitializer})는 사용자 요청이 아니라 세지 않는다.
      */
     @Transactional
     public ProjectView create(UUID actorId, ProjectDraft draft) {
         workspaceAccess.requireMember(actorId, draft.workspaceId());
         UUID projectId = creator.create(actorId, draft);
+        // 쓰기 한도 — 판정 순서의 마지막(D-093): 위 404·422 로 거절된 요청은 세지 않고, 이 뒤의 실패로 롤백되면 되돌린다.
+        rateLimiter.acquireForWrite(RateLimitKey.PROJECT_CREATE_USER, actorId.toString());
         return view(actorId, projectId);
     }
 

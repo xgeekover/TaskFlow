@@ -85,7 +85,8 @@ const WORK_DIR = E2E_WORK_DIR;
 const LOG_TAIL_LINES = 60;
 
 /**
- * D-047 keys (`taskflow.rate-limit.<key>.limit`, Spring relaxed binding of environment variables). High enough for any
+ * D-047 keys and the four D-093 per-user write keys (P8-T02 — comment create, attachment upload, task create, project
+ * create) (`taskflow.rate-limit.<key>.limit`, Spring relaxed binding of environment variables). High enough for any
  * number of E2E runs within one window, still finite: the limiter itself stays in the request path.
  */
 const E2E_RATE_LIMITS: Readonly<Record<string, string>> = {
@@ -96,6 +97,10 @@ const E2E_RATE_LIMITS: Readonly<Record<string, string>> = {
   TASKFLOW_RATELIMIT_RESETACCOUNT_LIMIT: '100000',
   TASKFLOW_RATELIMIT_PASSWORDCHANGEACCOUNT_LIMIT: '100000',
   TASKFLOW_RATELIMIT_MEMBERADDACTOR_LIMIT: '100000',
+  TASKFLOW_RATELIMIT_COMMENTCREATEUSER_LIMIT: '100000',
+  TASKFLOW_RATELIMIT_ATTACHMENTUPLOADUSER_LIMIT: '100000',
+  TASKFLOW_RATELIMIT_TASKCREATEUSER_LIMIT: '100000',
+  TASKFLOW_RATELIMIT_PROJECTCREATEUSER_LIMIT: '100000',
 };
 
 function log(message: string): void {

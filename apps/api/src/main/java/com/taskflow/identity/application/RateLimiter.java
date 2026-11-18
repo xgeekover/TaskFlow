@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 단일 인스턴스 인메모리 <b>고정 창</b> 레이트 리밋 (D-031, ADR-005 §3.6). 키의 첫 요청 시각에서 창이 시작되고, 창이 끝나면
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Service;
  *       ({@link RateLimitExceededException}, {@code Retry-After} = 가장 늦게 풀리는 창까지 남은 초). 모두 여유가 있으면 모두 1씩
  *       올린다. 시도 전에 세므로 동시 요청이 한도를 넘지 않는다.</li>
  *   <li>{@link Permit#refund()} — 세지 않아야 할 결과(성공한 로그인)의 카운터를 되돌린다. 같은 창일 때만 되돌린다.</li>
+ *   <li>{@link #acquireForWrite} — 쓰기 한도(D-093): 지금 트랜잭션이 커밋되지 않으면 스스로 되돌린다.</li>
  *   <li>메모리 상한: 추적하는 키가 {@link RateLimitRules#maxTrackedKeys()} 를 넘으면 끝난 창부터 지우고, 그래도 넘으면 가장 먼저
  *       끝나는 창부터 지운다. 지워진 키의 카운터는 처음부터 다시 센다 — 키를 대량으로 만들어 남의 카운터를 지우려면 IP 키 한도에
  *       먼저 걸린다(위험 수용, 보고서).</li>
@@ -86,6 +89,35 @@ public class RateLimiter {
         current.forEach(window -> window.count++);
         evictIfNeeded(now);
         return new Permit(this, keys, current);
+    }
+
+    /**
+     * 쓰기 한도 (D-093, P8-T02 — 댓글 작성·첨부 올리기·Task 생성·프로젝트 생성). 쓰기 서비스가 <b>지금 트랜잭션 안에서, 다른 판정
+     * (인증·접근·요청 검증·개수 상한 …)을 모두 통과한 뒤</b> 부른다 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다. 센 뒤 그 트랜잭션이
+     * 커밋되지 않으면(뒤 단계의 실패·DB 오류·커밋 실패로 롤백) 이 요청이 올린 카운터를 되돌린다 — 실패한 쓰기는 세지 않는다(폼을 고쳐 다시
+     * 보내도 막히지 않는다). 429 를 던지면 아무 카운터도 올리지 않았고, 호출자의 트랜잭션은 롤백되어 아무것도 쓰지 않는다.
+     *
+     * @throws RateLimitExceededException 한도에 찼을 때
+     * @throws IllegalStateException 트랜잭션 동기화가 없을 때(설계 결함 — 되돌릴 시점을 알 수 없다)
+     */
+    public Permit acquireForWrite(RateLimitKey key, String subject) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("쓰기 한도는 트랜잭션 안에서만 센다: " + key.code());
+        }
+        Permit permit = acquire(key, subject);
+        TransactionSynchronizationManager.registerSynchronization(new RefundUnlessCommitted(permit));
+        return permit;
+    }
+
+    /** 트랜잭션이 끝날 때 커밋이 아니면(롤백·알 수 없음) 되돌린다. */
+    private record RefundUnlessCommitted(Permit permit) implements TransactionSynchronization {
+
+        @Override
+        public void afterCompletion(int status) {
+            if (status != STATUS_COMMITTED) {
+                permit.refund();
+            }
+        }
     }
 
     /** 테스트용 — 추적 중인 키 수. */

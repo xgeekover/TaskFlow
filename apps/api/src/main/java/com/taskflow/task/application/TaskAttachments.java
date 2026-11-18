@@ -1,5 +1,7 @@
 package com.taskflow.task.application;
 
+import com.taskflow.identity.application.RateLimitKey;
+import com.taskflow.identity.application.RateLimiter;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.task.application.port.TaskActivityRepository;
 import com.taskflow.task.application.port.TaskRepository;
@@ -44,11 +46,14 @@ public class TaskAttachments {
     private final TaskRepository tasks;
     private final TaskActivityRepository activities;
     private final IdGenerator idGenerator;
+    private final RateLimiter rateLimiter;
 
-    TaskAttachments(TaskRepository tasks, TaskActivityRepository activities, IdGenerator idGenerator) {
+    TaskAttachments(TaskRepository tasks, TaskActivityRepository activities, IdGenerator idGenerator,
+            RateLimiter rateLimiter) {
         this.tasks = tasks;
         this.activities = activities;
         this.idGenerator = idGenerator;
+        this.rateLimiter = rateLimiter;
     }
 
     /** 그 Task 의 프로젝트 — 잠그지 않는다. 없으면 비어 있다(호출자는 "Task 없음"과 "읽을 수 없음"을 같은 404 로). */
@@ -75,6 +80,23 @@ public class TaskAttachments {
             throw TaskErrors.archived();
         }
         return new LockedTask(projectId, taskId);
+    }
+
+    /**
+     * 첨부 올리기 한도 {@code attachment-upload:user}(D-093, P8-T02 — 기본 10회/1분) — Task 첨부·댓글 첨부 두 업로드가 <b>한 한도를 함께</b>
+     * 쓰는 사용자별 카운터를 센다. attachment 의 업로드 트랜잭션이 메타데이터 INSERT <b>바로 앞</b>에 부른다 — 잠금·보관 409·개수 상한 422·
+     * 워크스페이스 첨부 용량 422 뒤, 판정 순서의 마지막이라 다른 이유로 거절된 업로드는 세지 않는다. 트랜잭션이 커밋되지 않으면 되돌린다
+     * ({@link RateLimiter#acquireForWrite}). 429 면 호출자의 트랜잭션이 롤백되고 옮긴 파일은 호출자의 실패 정리가 지운다.
+     *
+     * <p><b>task 모듈에 있는 이유</b>: attachment 는 identity 에 의존할 수 없다(AR-07 — ADR-001 §3.3 허용 목록 {@code attachment → task,
+     * project, shared}). task → identity 는 허용이고, 두 업로드가 이미 자기 트랜잭션 안에서 이 클래스({@link #lockForAttachmentWrite})를
+     * 거친다. 리미터를 shared 로 옮기는 정리는 별도 카드(P8-T02 Queen 결정 A1).
+     *
+     * @throws com.taskflow.shared.domain.RateLimitExceededException 한도에 찼을 때(429 {@code RATE_LIMITED} + {@code Retry-After})
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void acquireUploadPermit(UUID actorId) {
+        rateLimiter.acquireForWrite(RateLimitKey.ATTACHMENT_UPLOAD_USER, actorId.toString());
     }
 
     /** {@code ATTACHMENT_ADDED} 한 건 — 이 트랜잭션이 잠근 Task 에만({@link #lockForAttachmentWrite}). */

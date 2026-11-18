@@ -4,6 +4,8 @@ import com.taskflow.customfield.application.CustomFieldValueService;
 import com.taskflow.customfield.application.CustomFieldValueService.ValueChange;
 import com.taskflow.customfield.application.CustomFieldValueService.ValueInput;
 import com.taskflow.customfield.application.CustomFieldValueService.WriteMode;
+import com.taskflow.identity.application.RateLimitKey;
+import com.taskflow.identity.application.RateLimiter;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.project.domain.ProjectRole;
@@ -137,11 +139,12 @@ public class TaskService {
     private final ApplicationEventPublisher events;
     private final IdGenerator idGenerator;
     private final Clock clock;
+    private final RateLimiter rateLimiter;
 
     TaskService(TaskRepository tasks, TaskActivityRecorder activities, TaskViewAssembler assembler,
             ProjectAccessService projectAccess, WorkflowQueryService workflow, TransitionPolicy transitions,
             CustomFieldValueService customFields, AuditLogService audit, ApplicationEventPublisher events,
-            IdGenerator idGenerator, Clock clock) {
+            IdGenerator idGenerator, Clock clock, RateLimiter rateLimiter) {
         this.tasks = tasks;
         this.activities = activities;
         this.assembler = assembler;
@@ -153,6 +156,7 @@ public class TaskService {
         this.events = events;
         this.idGenerator = idGenerator;
         this.clock = clock;
+        this.rateLimiter = rateLimiter;
     }
 
     // ── 생성 ─────────────────────────────────────────────────────────────────────
@@ -161,7 +165,8 @@ public class TaskService {
      * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: 404 → 403 → 409
      * {@code PROJECT_ARCHIVED} → 상태 422 {@code INVALID_STATUS}(생략하면 기본 상태) → 부모(잠금) 422 {@code INVALID_PARENT_TASK} →
      * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT
-     * → 사용자 정의 필드 422 → 활동 이력 {@code CREATED} → (담당자를 지정했으면) {@link TaskAssigneeChanged}.
+     * → 사용자 정의 필드 422 → 429 {@code RATE_LIMITED}(쓰기 한도 {@code task-create:user} — 마지막, D-093: 429 면 위 INSERT 도
+     * 롤백된다. 빠른 추가·하위 Task 도 이 메서드라 같은 한도) → 활동 이력 {@code CREATED} → (담당자를 지정했으면) {@link TaskAssigneeChanged}.
      */
     @Transactional
     public TaskDetailView create(UUID actorId, UUID projectId, NewTask draft) {
@@ -193,6 +198,9 @@ public class TaskService {
             tasks.addParticipants(projectId, task.id(), new LinkedHashSet<>(draft.participantIds()), now);
         }
         customFields.apply(projectId, task.id(), draft.customFieldValues(), WriteMode.CREATE);
+        // 쓰기 한도 — 판정 순서의 마지막(D-093): 위 404·403·409·422(사용자 정의 필드 포함)로 거절된 요청은 세지 않고, 이 뒤의 실패로
+        // 롤백되면 되돌린다. 429 면 이 트랜잭션이 롤백되어 위 INSERT 도 남지 않는다.
+        rateLimiter.acquireForWrite(RateLimitKey.TASK_CREATE_USER, actorId.toString());
         UUID createdActivityId = activities.created(task, actorId, now);
         if (task.assigneeId() != null) {
             events.publishEvent(new TaskAssigneeChanged(task.id(), projectId, null, task.assigneeId(), actorId,

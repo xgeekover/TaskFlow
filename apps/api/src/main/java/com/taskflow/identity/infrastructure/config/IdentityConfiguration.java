@@ -12,7 +12,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** identity 의 설정값 → application 이 쓰는 값·빈 (D-012·D-031·D-047). */
+/** identity 의 설정값 → application 이 쓰는 값·빈 (D-012·D-031·D-047·D-093). */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(IdentityProperties.class)
 public class IdentityConfiguration {
@@ -45,6 +45,14 @@ public class IdentityConfiguration {
                 merge(configured.passwordChangeAccount(), defaults.rule(RateLimitKey.PASSWORD_CHANGE_ACCOUNT)));
         rules.put(RateLimitKey.MEMBER_ADD_ACTOR,
                 merge(configured.memberAddActor(), defaults.rule(RateLimitKey.MEMBER_ADD_ACTOR)));
+        rules.put(RateLimitKey.COMMENT_CREATE_USER,
+                merge(configured.commentCreateUser(), defaults.rule(RateLimitKey.COMMENT_CREATE_USER)));
+        rules.put(RateLimitKey.ATTACHMENT_UPLOAD_USER,
+                merge(configured.attachmentUploadUser(), defaults.rule(RateLimitKey.ATTACHMENT_UPLOAD_USER)));
+        rules.put(RateLimitKey.TASK_CREATE_USER,
+                merge(configured.taskCreateUser(), defaults.rule(RateLimitKey.TASK_CREATE_USER)));
+        rules.put(RateLimitKey.PROJECT_CREATE_USER,
+                merge(configured.projectCreateUser(), defaults.rule(RateLimitKey.PROJECT_CREATE_USER)));
         int maxTrackedKeys = configured.maxTrackedKeys() != null ? configured.maxTrackedKeys()
                 : RateLimitRules.DEFAULT_MAX_TRACKED_KEYS;
         return new RateLimitRules(rules, maxTrackedKeys);

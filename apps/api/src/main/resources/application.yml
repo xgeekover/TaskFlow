@@ -173,6 +173,12 @@ taskflow:
     reset-account: { limit: 3, window: 1h }
     password-change-account: { limit: 5, window: 15m }
     member-add-actor: { limit: 30, window: 10m }
+    # 쓰기 한도 넷 — 요청한 사용자 기준(D-093, P8-T02). 판정 순서의 마지막에 세고 쓰기가 롤백되면 되돌린다(계약 README §1.3).
+    # 올리기는 Task 첨부·댓글 첨부가 한 한도를 함께 쓰고, Task 생성은 빠른 추가·하위 Task 를 포함한다.
+    comment-create-user: { limit: 20, window: 1m }
+    attachment-upload-user: { limit: 10, window: 1m }
+    task-create-user: { limit: 60, window: 1m }
+    project-create-user: { limit: 20, window: 1h }
     # 메모리에 둘 카운터 키 수 상한(무작위 키 생성 대비 — ADR-005 §3.6)
     max-tracked-keys: 100000
   mail:

@@ -62,6 +62,29 @@ class IdentitySettingsDefaultsTest {
         assertThat(new IdentityConfiguration().rateLimitRules(properties)).isEqualTo(RateLimitRules.defaults());
     }
 
+    /** E2E 런처·compose.e2e.yml 이 쓰기 한도 넷(D-093)을 올리는 이름 — 그 두 파일과 같은 이름이어야 한다(F5). 창은 기본값 그대로. */
+    @Test
+    void writeLimitsCanBeRaisedThroughTheE2eEnvironmentNames() throws IOException {
+        StandardEnvironment environment = applicationYaml();
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment",
+                Map.of("TASKFLOW_RATELIMIT_COMMENTCREATEUSER_LIMIT", "100000",
+                        "TASKFLOW_RATELIMIT_ATTACHMENTUPLOADUSER_LIMIT", "100000",
+                        "TASKFLOW_RATELIMIT_TASKCREATEUSER_LIMIT", "100000",
+                        "TASKFLOW_RATELIMIT_PROJECTCREATEUSER_LIMIT", "100000")));
+        ConfigurationPropertySources.attach(environment);
+
+        RateLimitRules rules = new IdentityConfiguration().rateLimitRules(bind(environment));
+
+        assertThat(rules.rule(com.taskflow.identity.application.RateLimitKey.COMMENT_CREATE_USER))
+                .isEqualTo(new RateLimitRules.Rule(100_000, Duration.ofMinutes(1)));
+        assertThat(rules.rule(com.taskflow.identity.application.RateLimitKey.ATTACHMENT_UPLOAD_USER))
+                .isEqualTo(new RateLimitRules.Rule(100_000, Duration.ofMinutes(1)));
+        assertThat(rules.rule(com.taskflow.identity.application.RateLimitKey.TASK_CREATE_USER))
+                .isEqualTo(new RateLimitRules.Rule(100_000, Duration.ofMinutes(1)));
+        assertThat(rules.rule(com.taskflow.identity.application.RateLimitKey.PROJECT_CREATE_USER))
+                .isEqualTo(new RateLimitRules.Rule(100_000, Duration.ofHours(1)));
+    }
+
     /** E2E 실행이 한도를 올리는 방법 — 환경 변수 TASKFLOW_RATELIMIT_LOGINACCOUNT_LIMIT 등(완화 바인딩). */
     @Test
     void limitsCanBeRaisedThroughEnvironmentStyleNames() throws IOException {

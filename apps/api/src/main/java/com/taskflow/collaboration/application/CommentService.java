@@ -10,6 +10,8 @@ import com.taskflow.collaboration.application.port.CommentRepository;
 import com.taskflow.collaboration.application.port.CommentRepository.CommentLocation;
 import com.taskflow.collaboration.domain.Comment;
 import com.taskflow.collaboration.domain.CommentPolicies;
+import com.taskflow.identity.application.RateLimitKey;
+import com.taskflow.identity.application.RateLimiter;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
 import com.taskflow.project.domain.ProjectRole;
@@ -38,7 +40,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>작성: 404(Task 없음·읽을 수 없음 — 같은 본문) → (403 없음 — VIEWER 도 쓴다, D-013) → 409 {@code PROJECT_ARCHIVED} → 409
  *       {@code TASK_ARCHIVED} → (답글) 422 {@code INVALID_PARENT_COMMENT}(없음·다른 Task·대댓글 — 같은 본문) → 409 {@code COMMENT_DELETED}
- *       → 422 {@code LIMIT_EXCEEDED}(대댓글 500, 삭제 포함). 부모의 참조 판정(422)이 부모의 삭제 판정(409)보다 먼저다 — 다른 Task 댓글의
+ *       → 422 {@code LIMIT_EXCEEDED}(대댓글 500, 삭제 포함) → 429 {@code RATE_LIMITED}(쓰기 한도
+ *       {@code comment-create:user} — 마지막, D-093). 부모의 참조 판정(422)이 부모의 삭제 판정(409)보다 먼저다 — 다른 Task 댓글의
  *       삭제 여부가 드러나지 않게(D-065 원칙).</li>
  *   <li>수정: 404(댓글 없음·읽을 수 없음) → 403(작성자만 — MANAGER 도) → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → 409
  *       {@code COMMENT_DELETED} → 409 {@code VERSION_CONFLICT}. 같은 본문이면 변경 없음({@code version}·{@code editedAt} 유지 — D-055).</li>
@@ -73,10 +76,11 @@ public class CommentService {
     private final ApplicationEventPublisher events;
     private final IdGenerator idGenerator;
     private final Clock clock;
+    private final RateLimiter rateLimiter;
 
     CommentService(CommentRepository comments, TaskComments tasks, CommentReader reader,
             ProjectAccessService projectAccess, AttachmentService attachments, AuditLogService audit,
-            ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock) {
+            ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock, RateLimiter rateLimiter) {
         this.comments = comments;
         this.tasks = tasks;
         this.reader = reader;
@@ -86,6 +90,7 @@ public class CommentService {
         this.events = events;
         this.idGenerator = idGenerator;
         this.clock = clock;
+        this.rateLimiter = rateLimiter;
     }
 
     // ── 작성 ─────────────────────────────────────────────────────────────────────
@@ -100,6 +105,9 @@ public class CommentService {
         projectAccess.requireWritable(actorId, projectId, ProjectRole.VIEWER);
         lockWritableTask(projectId, taskId, CommentErrors::taskNotFound);
         Comment parent = draft.parentCommentId() == null ? null : lockParentForReply(taskId, draft.parentCommentId());
+        // 쓰기 한도 — 판정 순서의 마지막(D-093): 위 404·409·422 로 거절된 요청은 세지 않고, 이 뒤의 실패(INSERT·이벤트 리스너 예외)로
+        // 롤백되면 되돌린다. 429 면 아무것도 쓰지 않는다.
+        rateLimiter.acquireForWrite(RateLimitKey.COMMENT_CREATE_USER, actorId.toString());
         Comment comment = Comment.write(idGenerator.newId(), taskId, draft.parentCommentId(), actorId, draft.body(),
                 clock.instant());
         comments.insert(comment);

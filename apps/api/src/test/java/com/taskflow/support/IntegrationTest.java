@@ -19,8 +19,12 @@ import org.springframework.test.context.DynamicPropertySource;
  * <ul>
  *   <li>경계 가짜: {@link IntegrationTestBoundaries}(메일 발송을 기록만 한다).</li>
  *   <li>BCrypt 강도 4 — 테스트마다 사용자를 만들므로 강도 12(운영 기본 — D-012)면 해시가 실행 시간을 지배한다(테스트 전략 E-12·
- *       P-07). 기본값 12 는 {@code IdentitySettingsDefaultsTest} 가 따로 지킨다. 레이트 리밋 한도는 바꾸지 않는다(D-047 기본값 그대로
+ *       P-07). 기본값 12 는 {@code IdentitySettingsDefaultsTest} 가 따로 지킨다. D-047 키의 레이트 리밋 한도는 바꾸지 않는다(기본값 그대로
  *       — 테스트는 행위자마다 고유 IP·이메일로 키를 나눈다, DI-7).</li>
+ *   <li>쓰기 한도 넷({@code *-create-user}·{@code attachment-upload-user} — D-093, P8-T02)만 {@link #TEST_WRITE_RATE_LIMIT} 로 올린다
+ *       ({@link #writeRateLimits} — 이 한 곳): 한 사용자로 댓글·첨부·Task·프로젝트를 많이 만드는 기존 테스트(개수 상한·시드·공격 시나리오)는
+ *       한도와 무관한 것을 검증한다. 쓰기 한도 자체는 {@code WriteRateLimitIntegrationTest} 가 실제 기본값({@code RateLimitRules.defaults()})과
+ *       정할 수 있는 시계로 검증한다(자기 컨텍스트).</li>
  *   <li>첨부 저장소({@code taskflow.storage.dir}) — 실제 로컬 파일 시스템 어댑터에 <b>JVM 하나에 임시 디렉터리 하나</b>(테스트 전략 E-7).
  *       모든 통합 테스트가 같은 값이라 컨텍스트가 갈라지지 않고, 개발 기본 경로({@code ./data/attachments})에 쓰지 않는다. JVM 이 끝나면
  *       지운다(P6-T01).</li>
@@ -44,6 +48,17 @@ public abstract class IntegrationTest {
     /** 통합 테스트의 첨부 저장소 루트(JVM 에 하나 — 모든 컨텍스트가 같다). */
     public static Path attachmentStorageRoot() {
         return AttachmentStorage.ROOT;
+    }
+
+    /** 통합 테스트 컨텍스트의 쓰기 한도(운영 기본값은 D-093 — 20·10·60회/1분, 20회/1시간). 유한한 값이라 리미터는 요청 경로에 남는다. */
+    public static final int TEST_WRITE_RATE_LIMIT = 100_000;
+
+    @DynamicPropertySource
+    static void writeRateLimits(DynamicPropertyRegistry registry) {
+        for (String key : new String[] {"comment-create-user", "attachment-upload-user", "task-create-user",
+                "project-create-user"}) {
+            registry.add("taskflow.rate-limit." + key + ".limit", () -> TEST_WRITE_RATE_LIMIT);
+        }
     }
 
     /** 처음 쓸 때 만들고 JVM 종료 때 지운다. */

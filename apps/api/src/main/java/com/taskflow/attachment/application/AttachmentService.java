@@ -51,7 +51,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * (presentation: 파일 파트 400) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
  * 검사 415 {@code FILE_TYPE_NOT_ALLOWED} → 리소스 404 → 역할 403(Task 첨부 MEMBER 이상 / 댓글 첨부는 그 작성자 — D-044) → 409
  * {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → (댓글) 409 {@code COMMENT_DELETED} → 422 {@code LIMIT_EXCEEDED}(댓글 10 →
- * Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함). 본문 판정(400·413·415)이 리소스 판정보다 먼저다 — 요청만으로 정해지므로
+ * Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함) → 429 {@code RATE_LIMITED}(올리기 한도 {@code attachment-upload:user} —
+ * 마지막, 두 업로드가 함께, D-093). 본문 판정(400·413·415)이 리소스 판정보다 먼저다 — 요청만으로 정해지므로
  * 무엇도 드러내지 않는다.
  *
  * <h2>처리 단계 (D-073 — ADR-008 §3.3 의 Proposed 확정)</h2>
@@ -60,7 +61,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>(트랜잭션 밖, 잠그지 않음) 404 → 403 — 권한 없는 요청은 행 잠금을 잡지 않는다(D-066). 실패하면 임시 파일만 지운다</li>
  *   <li>(트랜잭션 밖) 서버가 만든 키({@code <aa>/<bb>/<id>})로 원자적 이동(같은 파일 시스템의 rename)</li>
  *   <li>(트랜잭션) 프로젝트 행 공유 잠금({@code requireWritable} — 404·403 재판정·409) → Task 행 {@code FOR UPDATE}(409) → (댓글 행
- *       {@code FOR UPDATE} — 409) → 개수 상한 422 → 메타데이터 INSERT + 활동 이력 {@code ATTACHMENT_ADDED}</li>
+ *       {@code FOR UPDATE} — 409) → 개수 상한 422 → 올리기 한도 429({@code TaskAttachments#acquireUploadPermit}) → 메타데이터 INSERT
+ *       + 활동 이력 {@code ATTACHMENT_ADDED}</li>
  *   <li>4 가 실패하면(4xx·DB 오류·커밋 실패) 옮긴 파일을 지운다. 임시 파일은 어느 경우든 지운다(try-with-resources).</li>
  * </ol>
  * 파일 I/O 가 트랜잭션 밖이라 큰 파일 동안 DB 커넥션을 쥐지 않는다(overview §7.1). 3 과 4 사이에 프로세스가 죽으면 메타데이터 없는
@@ -313,6 +315,11 @@ public class AttachmentService {
         if (attachments.countActiveByTask(task.taskId()) >= AttachmentPolicies.MAX_PER_TASK) {
             throw AttachmentErrors.taskLimitExceeded();
         }
+        // (워크스페이스 첨부 용량 판정은 이 위에 — 용량으로 거절된 업로드가 한도를 쓰지 않게, P8-T02 S2)
+        // 올리기 한도 — 판정 순서의 마지막(D-093): 위의 404·403·409·422 로 거절된 업로드는 세지 않는다. 429 면 이 트랜잭션이 롤백되고
+        // 옮긴 파일은 store 의 실패 정리가 지운다. 센 뒤 INSERT·이력·커밋이 실패하면 되돌린다. attachment 는 identity 를 쓸 수 없어(AR-07)
+        // task 의 공개 API 로 센다.
+        tasks.acquireUploadPermit(actorId);
         Instant now = clock.instant();
         StagedFile staged = prepared.staged();
         Attachment attachment = new Attachment(attachmentId, task.taskId(), commentId, actorId, prepared.fileName(),

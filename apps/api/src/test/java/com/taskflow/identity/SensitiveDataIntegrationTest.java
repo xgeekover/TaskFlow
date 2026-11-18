@@ -2,6 +2,7 @@ package com.taskflow.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.taskflow.identity.application.RateLimitKey;
 import com.taskflow.identity.application.RateLimitRules;
 import com.taskflow.identity.application.RateLimiter;
 import com.taskflow.support.IntegrationTest;
@@ -11,6 +12,7 @@ import com.taskflow.support.api.TestApi.RegisteredUser;
 import com.taskflow.support.mail.RecordingEmailSender;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -90,10 +92,19 @@ class SensitiveDataIntegrationTest extends IntegrationTest {
         assertThat(audit).allMatch(line -> line.contains("traceId"));
     }
 
-    /** R-10: 설정을 바꾸지 않은 이 컨텍스트의 한도·창 = D-047 표. BCrypt 강도만 테스트용으로 낮췄다(P-07). */
+    /**
+     * R-10: 이 컨텍스트의 D-047 키 한도·창 = D-047 표(바꾸지 않았다). 쓰기 한도 넷(D-093)은 한도만 {@code TEST_WRITE_RATE_LIMIT} 로 올렸고 창은
+     * 기본값 그대로다(통합 테스트 베이스의 한 곳 — P8-T02 F4). BCrypt 강도만 테스트용으로 낮췄다(P-07).
+     */
     @Test
     void runtimeSettingsOfTheTestContext() {
-        assertThat(rateLimiter.rules()).isEqualTo(RateLimitRules.defaults());
+        RateLimitRules defaults = RateLimitRules.defaults();
+        Map<RateLimitKey, RateLimitRules.Rule> expected = new EnumMap<>(defaults.rules());
+        for (RateLimitKey key : List.of(RateLimitKey.COMMENT_CREATE_USER, RateLimitKey.ATTACHMENT_UPLOAD_USER,
+                RateLimitKey.TASK_CREATE_USER, RateLimitKey.PROJECT_CREATE_USER)) {
+            expected.put(key, new RateLimitRules.Rule(IntegrationTest.TEST_WRITE_RATE_LIMIT, defaults.rule(key).window()));
+        }
+        assertThat(rateLimiter.rules()).isEqualTo(new RateLimitRules(expected, defaults.maxTrackedKeys()));
         assertThat(passwordEncoder.encode("x")).startsWith("{bcrypt}$2a$0" + TEST_BCRYPT_STRENGTH + "$");
     }
 }
