@@ -214,4 +214,30 @@ describe('the CSRF cookie name: production `__Host-XSRF-TOKEN`, development `XSR
 
     expect(sentTokens(server)).toEqual(['csrf-token-1', 'host-token']);
   });
+
+  // P8-FIX-B10 (review R6): a failed refresh changes nothing — the learned `__Host-` name stays.
+  it('keeps reading `__Host-` after a rejected refresh (error status or network error), never a planted `XSRF-TOKEN`', async () => {
+    const { server, client } = await pageLoad(HOST_CSRF_COOKIE_NAME);
+    setCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'planted-token');
+    await client.csrf.refresh();
+    // The production cookie was cleared (emptied) and the token endpoint now fails.
+    setCsrfCookie(HOST_CSRF_COOKIE_NAME, '');
+    server.on('GET', '/auth/csrf', problem(500, 'INTERNAL_ERROR'));
+
+    // The freshly imported modules have their own `ApiError` class: match the problem's code, not the class.
+    await expect(client.csrf.refresh()).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    await client.POST('/auth/logout');
+    server.on('GET', '/auth/csrf', () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(client.csrf.refresh()).rejects.toThrow();
+    await client.POST('/auth/logout');
+    // Once the endpoint answers again, the token goes back into the `__Host-` cookie and is sent.
+    server.on('GET', '/auth/csrf', () => server.issueCsrfToken());
+    await client.csrf.refresh();
+    await client.POST('/auth/logout');
+
+    expect(sentTokens(server)).toEqual([null, null, 'csrf-token-2']);
+    expect(readCookie(PLAIN_CSRF_COOKIE_NAME)).toBe('planted-token');
+  });
 });

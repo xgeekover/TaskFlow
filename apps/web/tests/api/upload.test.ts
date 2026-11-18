@@ -294,7 +294,9 @@ describe("uploadFile — the CSRF cookie name follows the API client's rule (P8-
     ]);
   });
 
-  it('beside a planted `XSRF-TOKEN` (production) retries with the refreshed `__Host-` token, never the planted one', async () => {
+  // P8-FIX-B10 (review R5): a stale `__Host-` cookie is read before a planted plain one even with nothing learned —
+  // this case proves the read order and the retry, not the learned name (the next case does).
+  it('beside a planted `XSRF-TOKEN` and a stale `__Host-` cookie (production) reads `__Host-` first and retries with the refreshed `__Host-` token', async () => {
     const upload = await pageLoad();
     const api = installFakeApi();
     api.csrfCookieName = HOST_CSRF_COOKIE_NAME;
@@ -309,6 +311,29 @@ describe("uploadFile — the CSRF cookie name follows the API client's rule (P8-
       'stale-host-token',
       'csrf-token-1',
     ]);
+  });
+
+  it('never sends a planted `XSRF-TOKEN` once the refresh matched `__Host-`, even after the `__Host-` cookie was emptied (production)', async () => {
+    const upload = await pageLoad();
+    const api = installFakeApi();
+    api.csrfCookieName = HOST_CSRF_COOKIE_NAME;
+    const uploads = installFakeUploads(api);
+    plantCsrfCookie(HOST_CSRF_COOKIE_NAME, 'stale-host-token');
+    plantCsrfCookie(PLAIN_CSRF_COOKIE_NAME, 'planted-token');
+    acceptOnlyTheIssuedToken(api);
+
+    // The retry's refresh answers the token the `__Host-` cookie now holds: that name is learned.
+    await upload('/tasks/{taskId}/attachments', { taskId: TASK_ID }, file());
+    // Spring empties the cookie when it clears the token: the planted plain cookie must not stand in for it.
+    plantCsrfCookie(HOST_CSRF_COOKIE_NAME, '');
+    await upload('/tasks/{taskId}/attachments', { taskId: TASK_ID }, file());
+
+    expect(uploads.requests.map((request) => request.headers.get(CSRF_HEADER_NAME))).toEqual([
+      'stale-host-token',
+      'csrf-token-1',
+      'csrf-token-2',
+    ]);
+    expect(api.callsTo('GET', '/auth/csrf')).toHaveLength(2);
   });
 });
 
