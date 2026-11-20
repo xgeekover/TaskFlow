@@ -25,11 +25,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * P8-FIX-B11 ⑨(P8-T02 리뷰 c2 N4) — 공개 API {@link ProjectAccessService#lockWorkspaceForUpdate}(첨부 용량 판정의 첫 행 잠금, D-092)를 직접
  * 부른다: 트랜잭션 밖이면 {@code MANDATORY} 의 {@link IllegalTransactionStateException}, 없는 프로젝트면 프로젝트의 404
  * {@code RESOURCE_NOT_FOUND}("Project was not found." — 워크스페이스 잠금에 닿기 전: 그 길의 404 는 "Workspace was not found." 다), 있는
- * 프로젝트면 그 워크스페이스 ID 를 돌려주고 그 행을 트랜잭션 끝까지 배타로 잠근다(다른 연결의 {@code FOR UPDATE NOWAIT} 가 실패 — 대조).
+ * 프로젝트면 그 워크스페이스 ID 를 돌려주고 그 행을 트랜잭션 끝까지 배타로 잠근다(다른 연결의 {@code FOR UPDATE NOWAIT} 가 잠금 충돌로 실패 — MariaDB
+ * 오류 {@value #LOCK_CONFLICT_ERROR_CODE}, 실행으로 확인 — P8-FIX-B11 리뷰 c1 R3).
  */
 class ProjectAccessServiceLockWorkspaceIntegrationTest extends IntegrationTest {
 
     private static final String LOCK_WORKSPACE_NOWAIT = "SELECT id FROM workspaces WHERE id = ? FOR UPDATE NOWAIT";
+
+    /** MariaDB 가 {@code NOWAIT} 잠금 충돌에 주는 오류 번호({@code ER_LOCK_WAIT_TIMEOUT}). */
+    static final int LOCK_CONFLICT_ERROR_CODE = 1205;
 
     @Autowired
     MockMvc mockMvc;
@@ -72,7 +76,10 @@ class ProjectAccessServiceLockWorkspaceIntegrationTest extends IntegrationTest {
         UUID locked = transactions.execute(status -> {
             UUID workspaceId = access.lockWorkspaceForUpdate(world.p1Id());
             assertThatThrownBy(() -> lockFromAnotherConnection(workspaceId)).as("트랜잭션 안 — 다른 연결은 그 워크스페이스 행을 잠그지 못한다")
-                    .isInstanceOf(SQLException.class);
+                    .isInstanceOfSatisfying(SQLException.class, conflict -> {
+                        assertThat(conflict.getErrorCode()).as("잠금 충돌의 오류 번호").isEqualTo(LOCK_CONFLICT_ERROR_CODE);
+                        assertThat(conflict.getSQLState()).as("잠금 충돌의 SQLState").isEqualTo("HY000");
+                    });
             return workspaceId;
         });
 

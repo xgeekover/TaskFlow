@@ -38,12 +38,19 @@ import org.springframework.util.StringUtils;
  * 같은 클래스의 쿠키 고정처럼 기동 전에 거부한다). 읽는 값은 application-prod.yml 의 {@code sslMode=${TASKFLOW_DB_SSL_MODE}} 자리표시자가 풀리는
  * 값과 같다({@code environment.getProperty} — 환경 변수·명령줄 모두). 오류에는 변수 이름과 받는 값만 적는다(받지 않은 값은 적지 않는다).
  *
- * <p>JDBC URL 에 그대로 들어가는 변수 {@link #DB_URL_VARIABLES}({@code TASKFLOW_DB_HOST}·{@code TASKFLOW_DB_PORT}·{@code TASKFLOW_DB_NAME}·
- * {@code TASKFLOW_DB_SSL_CA})에 URL 구분자 {@code &}·{@code ?}·{@code #}·{@code ;} 가 있으면 기동을 거부한다(P8-FIX-B11 ① — P8-FIX-B2 리뷰 R1,
- * D-112). Connector/J 3.5.11 은 {@code ?} 뒤 옵션을 {@code &} 로 나눠 같은 이름의 뒤 옵션이 앞 옵션을 이기므로({@code sslMode=} 뒤에 오는
- * {@code serverSslCert=${TASKFLOW_DB_SSL_CA}} 에 {@code &sslMode=trust} 를 덧붙이면 드라이버는 trust 로 연결한다 — 테스트가 전제로 단언한다)
- * 위 {@code sslMode} 검사를 비켜 간다. 배포 값(compose 풀스택·env 예시)과 테스트 값에는 이 문자가 없다. 오류에는 변수 이름만 적는다(값은 적지
- * 않는다). URL 전체를 덮는 {@code spring.datasource.url}(예: {@code SPRING_DATASOURCE_URL})은 이 검사도 닿지 않는 받아들인 잔여 위험이다(D-112).
+ * <p>JDBC URL 에 그대로 들어가는 변수 {@link #DB_URL_VARIABLES} 는 prod 에서 정해진 모양만 받는다(P8-FIX-B11 ① — P8-FIX-B2 리뷰 R1,
+ * P8-FIX-B11 리뷰 c1 R1·R4, D-112). 이유: 값이 URL 의 구조를 바꾸면 위 {@code sslMode} 검사를 비켜 간다 — Connector/J 3.5.11 은 {@code ?} 뒤
+ * 옵션을 {@code &} 로 나눠 같은 이름의 뒤 옵션이 이기고({@code serverSslCert=${TASKFLOW_DB_SSL_CA}} 에 {@code &sslMode=trust} 를 덧붙이면 trust),
+ * 호스트 부분은 {@code ,} 로 나눈 주소마다 {@code address=(host=…)(port=…)(sslMode=…)} 를 받아 그 주소의 {@code sslMode} 가 URL 옵션보다
+ * 앞선다({@code TASKFLOW_DB_HOST=address=(host=db)(port=3306)(sslMode=disable),db} 면 평문, 포트 뒤에 {@code ,address=(…)} 를 붙여도 둘째
+ * 주소가 생긴다 — 테스트가 드라이버의 해석을 전제로 단언한다). 그래서:
+ * {@code TASKFLOW_DB_HOST} 는 호스트 이름·IPv4(점으로 나눈 비지 않은 이름표마다 글자·숫자·{@code -})나 대괄호 IPv6 리터럴
+ * ({@code [}16진 숫자·{@code :}·{@code .}{@code ]})만, {@code TASKFLOW_DB_PORT} 는 1~65535 의 십진 숫자만(허용 목록 — 쉼표·괄호·{@code =}·
+ * {@code @}·공백·{@code :} 는 모두 밖이다), {@code TASKFLOW_DB_NAME}·{@code TASKFLOW_DB_SSL_CA} 는 {@link #URL_DELIMITERS} 를 받지 않는다
+ * ({@code ?}·{@code &} 는 옵션 구분자, {@code #}·{@code ;} 는 이 드라이버에는 뜻이 없지만 URL 에서 구분자로 쓰이는 문자라 조심으로 거부 — 그런
+ * 이름의 CA 파일 경로도 거부된다). 배포 값(compose 풀스택·env 예시 — 테스트가 그 파일에서 읽는다)과 테스트 값은 이 모양이다. 오류에는 변수
+ * 이름만 적는다(값은 적지 않는다). URL 전체를 덮는 {@code spring.datasource.url}(예: {@code SPRING_DATASOURCE_URL})은 이 검사도 닿지 않는
+ * 받아들인 잔여 위험 그대로다(D-112).
  *
  * <p>신뢰 프록시 대역 {@code TASKFLOW_TRUSTED_PROXIES}(P8-T25 — {@code server.tomcat.remoteip.internal-proxies})는 배포 망에 따라
  * 다르므로 기본값을 두지 않는다. 빈 값이면 Tomcat 은 아무도 믿지 않아 안전하지만 모든 사용자가 프록시 IP 의 레이트 리밋을 함께 쓰게 되므로
@@ -143,14 +150,24 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
             "verify-ca", "VERIFY_CA");
 
     /**
-     * application-prod.yml 이 JDBC URL 에 값 그대로 넣는 변수 중 값의 뜻을 따로 검사하지 않는 넷(P8-FIX-B11 ① — {@code TASKFLOW_DB_SSL_MODE} 는
-     * {@link #VERIFYING_SSL_MODES} 로 본다). prod 는 이 값에 {@link #URL_DELIMITERS} 를 받지 않는다.
+     * application-prod.yml 이 JDBC URL 에 값 그대로 넣는 변수 중 {@code TASKFLOW_DB_SSL_MODE}({@link #VERIFYING_SSL_MODES} 로 본다) 밖의 넷
+     * (P8-FIX-B11 ①) — 호스트·포트는 허용 목록, DB 이름·CA 경로는 {@link #URL_DELIMITERS} 거부(클래스 설명).
      */
     public static final List<String> DB_URL_VARIABLES = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_SSL_CA");
 
-    /** JDBC URL 의 구분자 — {@code ?} 옵션 시작, {@code &} 옵션 사이, {@code #} 조각, {@code ;} (P8-FIX-B11 ①). */
+    /**
+     * DB 이름·CA 경로에서 거부하는 문자 — {@code ?}(옵션 시작)·{@code &}(옵션 사이)는 Connector/J 3.5.11 의 구분자, {@code #}·{@code ;} 는 이
+     * 드라이버에 뜻이 없지만 조심으로 거부한다(P8-FIX-B11 ① — 리뷰 c1 R4).
+     */
     public static final String URL_DELIMITERS = "&?#;";
+
+    /** prod 의 {@code TASKFLOW_DB_HOST} — 호스트 이름·IPv4(비지 않은 이름표마다 ASCII 글자·숫자·{@code -}, 점으로 잇는다). */
+    private static final Pattern DB_HOST_NAME = Pattern.compile("[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*");
+    /** prod 의 {@code TASKFLOW_DB_HOST} — 대괄호 IPv6 리터럴(드라이버가 주소로 읽는 꼴, 영역 ID {@code %…} 는 받지 않는다). */
+    private static final Pattern DB_HOST_IPV6 = Pattern.compile("\\[[0-9A-Fa-f:.]+\\]");
+    /** prod 의 {@code TASKFLOW_DB_PORT} — 십진 숫자 1~5자리(범위 1~65535 는 따로 본다). */
+    private static final Pattern DB_PORT = Pattern.compile("[0-9]{1,5}");
 
     public static final List<String> REQUIRED_IN_PRODUCTION = List.of(
             "TASKFLOW_DB_HOST", "TASKFLOW_DB_PORT", "TASKFLOW_DB_NAME", "TASKFLOW_DB_USERNAME", "TASKFLOW_DB_PASSWORD",
@@ -184,12 +201,13 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
                     "prod 프로필에 필요한 환경 변수가 없거나 비어 있다 (D-036): " + String.join(", ", missing));
         }
         List<String> urlBreaking = DB_URL_VARIABLES.stream()
-                .filter(name -> environment.getProperty(name).chars().anyMatch(c -> URL_DELIMITERS.indexOf(c) >= 0))
+                .filter(name -> !acceptableDbUrlValue(name, environment.getProperty(name)))
                 .toList();
         if (!urlBreaking.isEmpty()) {
-            throw new IllegalStateException("prod 프로필의 JDBC URL 변수에 URL 구분자(& ? # ;)가 있다: " + String.join(", ", urlBreaking)
-                    + " — application-prod.yml 은 이 값을 JDBC URL 에 그대로 넣으므로 옵션(예: sslMode)을 덧붙여 TLS 검사를 비켜 갈 수 있다. "
-                    + "호스트·포트·DB 이름·CA 파일 경로만 넣는다 (D-112, P8-FIX-B11 ①)");
+            throw new IllegalStateException("prod 프로필의 JDBC URL 변수 값이 받는 모양이 아니다: " + String.join(", ", urlBreaking)
+                    + " — application-prod.yml 은 이 값을 JDBC URL 에 그대로 넣으므로 다른 모양은 옵션·주소(예: sslMode, address=(…))를 덧붙여 TLS "
+                    + "검사를 비켜 갈 수 있다. TASKFLOW_DB_HOST 는 호스트 이름·IPv4(글자·숫자·'-'·'.')나 대괄호 IPv6 리터럴, TASKFLOW_DB_PORT 는 "
+                    + "1~65535 의 숫자, TASKFLOW_DB_NAME·TASKFLOW_DB_SSL_CA 는 & ? # ; 없이 (D-112, P8-FIX-B11 ①)");
         }
         String sslMode = environment.getProperty(DB_SSL_MODE);
         if (VERIFYING_SSL_MODES.stream().noneMatch(sslMode::equalsIgnoreCase)) {
@@ -225,6 +243,15 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
         requireBoundValue(environment, SESSION_COOKIE_NAME_PROPERTY, String.class, PRODUCTION_SESSION_COOKIE_NAME);
         requireBoundValue(environment, CSRF_COOKIE_NAME_PROPERTY, String.class, PRODUCTION_CSRF_COOKIE_NAME);
         requireBoundValue(environment, SESSION_COOKIE_SECURE_PROPERTY, Boolean.class, Boolean.TRUE);
+    }
+
+    /** JDBC URL 변수 값이 prod 가 받는 모양인지(P8-FIX-B11 ① — 클래스 설명). */
+    private static boolean acceptableDbUrlValue(String name, String value) {
+        return switch (name) {
+            case "TASKFLOW_DB_HOST" -> DB_HOST_NAME.matcher(value).matches() || DB_HOST_IPV6.matcher(value).matches();
+            case "TASKFLOW_DB_PORT" -> DB_PORT.matcher(value).matches() && Integer.parseInt(value) >= 1 && Integer.parseInt(value) <= 65535;
+            default -> value.chars().noneMatch(c -> URL_DELIMITERS.indexOf(c) >= 0);
+        };
     }
 
     /**

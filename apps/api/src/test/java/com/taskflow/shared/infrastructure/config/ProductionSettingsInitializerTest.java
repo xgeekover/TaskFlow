@@ -197,10 +197,10 @@ class ProductionSettingsInitializerTest {
     }
 
     /** P8-FIX-B11 ① 의 거부 오류 머리 — 변수 이름만 댄다(값은 적지 않는다). */
-    private static final String URL_DELIMITER_REFUSAL = "prod 프로필의 JDBC URL 변수에 URL 구분자(& ? # ;)가 있다: ";
+    private static final String URL_DELIMITER_REFUSAL = "prod 프로필의 JDBC URL 변수 값이 받는 모양이 아니다: ";
 
     /**
-     * P8-FIX-B11 ①(P8-FIX-B2 리뷰 R1 — D-112): JDBC URL 에 값 그대로 들어가는 변수 넷에 URL 구분자({@code & ? # ;})가 있으면 기동 거부 — 변수마다,
+     * P8-FIX-B11 ①(P8-FIX-B2 리뷰 R1 — D-112): JDBC URL 에 값 그대로 들어가는 변수 넷에 {@code & ? # ;} 가 있으면 기동 거부(호스트·포트는 허용 목록 밖, DB 이름·CA 경로는 거부 문자) — 변수마다,
      * 문자마다, 값의 앞·가운데·끝. 오류는 변수 이름만 대고 값은 적지 않는다. 여럿이면 모두 이름을 댄다. 대조: URL 에 들어가지 않는 변수(DB 암호 등)는
      * 그 문자가 있어도 기동한다.
      */
@@ -276,31 +276,145 @@ class ProductionSettingsInitializerTest {
     }
 
     /**
-     * P8-FIX-B11 ① — 배포·실행기·테스트가 넣는 값은 그대로 기동한다(코드 읽기로 모은 값): {@code docker-compose.yml} api 서비스(fullstack-db·3306·
-     * taskflow_fullstack·/run/taskflow-db-ca/ca.pem), {@code deploy/env/taskflow.env.example}(localhost·3306·taskflow·/run/taskflow/db-ca.pem),
-     * E2E 실행기 {@code start-api.ts}(localhost·3306·taskflow_e2e), Testcontainers 의 호스트·포트와 임시 디렉터리의 CA 경로
-     * ({@code MariaDbTestContainer}·{@code ProductionDatabaseTlsSupport}), prod 프로필 테스트의 자리 값({@code BootLogging}·
-     * {@code ForwardedClientIpHttpSecurityTest}·이 클래스).
+     * P8-FIX-B11 ①(리뷰 c1 R1) — 주소별 TLS 모드: Connector/J 3.5.11 은 호스트 부분을 {@code ,} 로 나눠 {@code address=(host=…)(port=…)(sslMode=…)}
+     * 를 받고 그 주소의 {@code sslMode}({@code HostAddress.sslMode})가 URL 옵션 {@code sslMode=verify-full} 보다 앞선다. 실제 application-prod.yml 에
+     * 그 꼴을 호스트로 넣거나 포트 뒤에 붙이면 드라이버가 읽는 주소의 모드가 DISABLE 이다(전제 — 실행, {@code Configuration.parse(url).addresses()}).
+     * {@code & ? # ;} 는 하나도 없지만 호스트·포트 허용 목록이 거부한다. 대조: 배포 꼴의 값은 주소 하나, 주소 모드 없음(URL 의 verify-full 을 쓴다).
      */
     @Test
-    void theDeployedLauncherAndTestValuesOfTheJdbcUrlVariablesStillStart() {
-        String temporaryCa = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "junit-p8fixb11", "ca.pem").toString();
-        List<List<String>> valueSets = List.of(
-                List.of("fullstack-db", "3306", "taskflow_fullstack", "/run/taskflow-db-ca/ca.pem"),
-                List.of("localhost", "3306", "taskflow", "/run/taskflow/db-ca.pem"),
-                List.of("localhost", "3306", "taskflow_e2e", "/run/taskflow/db-ca.pem"),
-                List.of("127.0.0.1", "49153", "taskflow", temporaryCa),
-                List.of("localhost", "32768", "taskflow", temporaryCa),
-                List.of("p8t05-placeholder", "1025", "p8t05-placeholder", "p8t05-placeholder"),
-                List.of("p8t25-placeholder", "1025", "p8t25-placeholder", "p8t25-placeholder"),
-                List.of("set", "set", "set", "set"));
-        for (List<String> values : valueSets) {
+    void aPerAddressTlsModeInTheHostOrPortOfTheRealProdYmlWouldWinAndIsRefused() throws IOException {
+        Map<String, Object> variables = new LinkedHashMap<>(requiredVariables());
+        variables.put(ProductionSettingsInitializer.TRUSTED_PROXIES, "172.30.0.10/32");
+        variables.putAll(Map.of("TASKFLOW_DB_HOST", "db.internal", "TASKFLOW_DB_PORT", "3306", "TASKFLOW_DB_NAME", "taskflow",
+                "TASKFLOW_DB_SSL_CA", "/run/taskflow/db-ca.pem"));
+        ConfigurableEnvironment deployed = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(driverAddressSslModes(bound(deployed, "spring.datasource.url"))).as("대조 — 주소 하나, 주소 모드 없음")
+                .containsExactly("(없음)");
+
+        variables.put("TASKFLOW_DB_HOST", "address=(host=db.internal)(port=3306)(sslMode=disable),db.internal");
+        ConfigurableEnvironment host = bootEnvironmentWithTheRealProdYml(variables);
+        String hostUrl = bound(host, "spring.datasource.url");
+        assertThat(hostUrl).as("전제 — 거부 문자 & ? # ; 없음, URL 옵션은 verify-full").doesNotContain("#", ";").contains("&sslMode=verify-full&");
+        assertThat(driverSslModeOfUrl(hostUrl)).as("전제 — URL 옵션 모드").isEqualTo("VERIFY_FULL");
+        assertThat(driverAddressSslModes(hostUrl)).as("전제 — 드라이버의 첫 주소 모드는 DISABLE(평문)").first().isEqualTo("DISABLE");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(host))).as("호스트에 넣은 address=(…sslMode=disable)")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(URL_DELIMITER_REFUSAL + "TASKFLOW_DB_HOST — ");
+
+        variables.put("TASKFLOW_DB_HOST", "db.internal");
+        variables.put("TASKFLOW_DB_PORT", "3306,address=(host=db.internal)(port=3306)(sslMode=disable)");
+        ConfigurableEnvironment port = bootEnvironmentWithTheRealProdYml(variables);
+        assertThat(driverAddressSslModes(bound(port, "spring.datasource.url"))).as("전제 — 포트 뒤에 붙이면 둘째 주소가 DISABLE")
+                .containsExactly("(없음)", "DISABLE");
+        assertThatThrownBy(() -> initializer.initialize(contextWith(port))).as("포트 뒤에 붙인 address=(…sslMode=disable)")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(URL_DELIMITER_REFUSAL + "TASKFLOW_DB_PORT — ");
+    }
+
+    /**
+     * P8-FIX-B11 ①(리뷰 c1 R1) — 호스트는 호스트 이름·IPv4·대괄호 IPv6 리터럴만, 포트는 1~65535 의 십진 숫자만(허용 목록). 거부 값마다 변수 이름만 대고
+     * 값은 적지 않는다. 대조: 받는 꼴은 기동한다.
+     */
+    @Test
+    void prodProfileAcceptsOnlyAHostNameIpv4OrBracketedIpv6HostAndADecimalPort() {
+        List<String> refusedHosts = List.of("db,db2", "address=(host=db)(port=3306)(sslMode=disable),db", "(db)", "db)", "db=1",
+                "user@db", "db host", " db", "db ", "db\t", "db..internal", ".db", "db.", "db:3306", "db/taskflow", "::1", "[::1", "[::1]:3307",
+                "[fe80::1%en0]", "db_internal", "데이터베이스", "db\u00a0");
+        List<String> refusedPorts = List.of("abc", "0", "00000", "65536", "99999", "123456", "3306,3307", "3306)", "3306=", "+3306", "-1",
+                " 3306", "3306 ", "３３０６", "3306,address=(host=db)(port=3306)(sslMode=disable)");
+        Map<String, List<String>> refused = new LinkedHashMap<>();
+        refused.put("TASKFLOW_DB_HOST", refusedHosts);
+        refused.put("TASKFLOW_DB_PORT", refusedPorts);
+        refused.forEach((name, values) -> values.forEach(value -> {
             MockEnvironment environment = prodEnvironmentWithAllVariables();
-            for (int i = 0; i < values.size(); i++) {
-                environment.setProperty(ProductionSettingsInitializer.DB_URL_VARIABLES.get(i), values.get(i));
+            environment.setProperty(name, value);
+            Throwable refusal = catchThrowable(() -> initializer.initialize(contextWith(environment)));
+            assertThat(refusal).as("%s 의 거부 값 %d번", name, values.indexOf(value) + 1)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(URL_DELIMITER_REFUSAL + name + " — ")
+                    .hasMessageEndingWith("(D-112, P8-FIX-B11 ①)");
+            if (value.strip().length() > 3) {
+                assertThat(refusal.getMessage()).as("값은 오류에 적지 않는다 — %s 의 거부 값 %d번", name, values.indexOf(value) + 1)
+                        .doesNotContain(value.strip());
             }
-            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("값 묶음 %s", values).doesNotThrowAnyException();
+        }));
+
+        Map<String, List<String>> accepted = new LinkedHashMap<>();
+        accepted.put("TASKFLOW_DB_HOST", List.of("localhost", "db", "fullstack-db", "db.internal", "a-1.b-2.example", "127.0.0.1", "10.0.0.5",
+                "[::1]", "[2001:db8::10]", "[::ffff:192.0.2.1]", "DB.Internal"));
+        accepted.put("TASKFLOW_DB_PORT", List.of("1", "3306", "32768", "65535"));
+        accepted.forEach((name, values) -> values.forEach(value -> {
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            environment.setProperty(name, value);
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("%s = '%s'", name, value).doesNotThrowAnyException();
+        }));
+    }
+
+    /**
+     * P8-FIX-B11 ①(리뷰 c1 R2) — 배포 값은 그 파일에서 읽어 넣는다: {@code docker-compose.yml} 의 api 서비스 {@code environment} 와
+     * {@code deploy/env/taskflow.env.example}(저장소 루트 — 테스트 작업 디렉터리 {@code apps/api} 에서 {@code ../..}). 사본을 두지 않은 이유: 배포
+     * 파일이 거부되는 값으로 바뀌면 이 테스트가 먼저 빨개져야 한다(사본은 같이 바뀌지 않는다). 그 밖의 묶음은 <b>사본</b>이다 — E2E 실행기
+     * {@code apps/web/e2e/support/start-api.ts}(TypeScript 코드라 읽지 않는다: 기본 localhost·3306, DB {@code taskflow_e2e}), Testcontainers 꼴의
+     * 호스트·포트·임시 CA 경로, prod 프로필 테스트의 자리 값({@code BootLogging}·{@code ForwardedClientIpHttpSecurityTest}·이 클래스). 실제
+     * Testcontainers 값은 prod 프로필로 기동하는 테스트(쿠키 HTTP·DB TLS)가 전체 빌드에서 그대로 넣는다.
+     */
+    @Test
+    void theDeployedLauncherAndTestValuesOfTheJdbcUrlVariablesStillStart() throws IOException {
+        Map<String, Map<String, String>> valueSets = new LinkedHashMap<>();
+        valueSets.put("docker-compose.yml api", composeApiDatabaseValues());
+        valueSets.put("deploy/env/taskflow.env.example", envExampleDatabaseValues());
+        String temporaryCa = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "junit-p8fixb11", "ca.pem").toString();
+        valueSets.put("사본 — E2E start-api.ts", databaseValues("localhost", "3306", "taskflow_e2e", "/run/taskflow/db-ca.pem"));
+        valueSets.put("사본 — Testcontainers 꼴 IPv4", databaseValues("127.0.0.1", "49153", "taskflow", temporaryCa));
+        valueSets.put("사본 — Testcontainers 꼴 이름", databaseValues("localhost", "32768", "taskflow", temporaryCa));
+        valueSets.put("사본 — IPv6 루프백", databaseValues("[::1]", "3306", "taskflow", temporaryCa));
+        valueSets.put("사본 — BootLogging", databaseValues("p8t05-placeholder", "1025", "p8t05-placeholder", "p8t05-placeholder"));
+        valueSets.put("사본 — ForwardedClientIp", databaseValues("p8t25-placeholder", "1025", "p8t25-placeholder", "p8t25-placeholder"));
+        valueSets.forEach((source, values) -> {
+            assertThat(values).as("전제 — %s 에 넷 모두", source).containsOnlyKeys(ProductionSettingsInitializer.DB_URL_VARIABLES);
+            MockEnvironment environment = prodEnvironmentWithAllVariables();
+            values.forEach(environment::setProperty);
+            assertThatCode(() -> initializer.initialize(contextWith(environment))).as("%s 의 값", source).doesNotThrowAnyException();
+        });
+    }
+
+    /** 저장소 루트(테스트 작업 디렉터리 {@code apps/api} 에서 — {@code OpenApiContract} 와 같은 기준). */
+    private static final java.nio.file.Path REPOSITORY_ROOT = java.nio.file.Path.of("../..");
+
+    private static Map<String, String> databaseValues(String host, String port, String name, String ca) {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("TASKFLOW_DB_HOST", host);
+        values.put("TASKFLOW_DB_PORT", port);
+        values.put("TASKFLOW_DB_NAME", name);
+        values.put("TASKFLOW_DB_SSL_CA", ca);
+        return values;
+    }
+
+    /** {@code docker-compose.yml} 의 api 서비스 {@code environment} 에서 JDBC URL 변수 넷(YAML 별칭은 SnakeYAML 이 푼다). */
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> composeApiDatabaseValues() throws IOException {
+        try (java.io.Reader reader = java.nio.file.Files.newBufferedReader(REPOSITORY_ROOT.resolve("docker-compose.yml"), StandardCharsets.UTF_8)) {
+            Map<String, Object> compose = new org.yaml.snakeyaml.Yaml().load(reader);
+            Map<String, Object> api = (Map<String, Object>) ((Map<String, Object>) compose.get("services")).get("api");
+            Map<String, Object> environment = (Map<String, Object>) api.get("environment");
+            Map<String, String> values = new LinkedHashMap<>();
+            ProductionSettingsInitializer.DB_URL_VARIABLES.stream().filter(environment::containsKey)
+                    .forEach(name -> values.put(name, String.valueOf(environment.get(name))));
+            return values;
         }
+    }
+
+    /** {@code deploy/env/taskflow.env.example} 의 {@code 이름=값} 줄에서 JDBC URL 변수 넷(주석 줄은 건너뛴다). */
+    private static Map<String, String> envExampleDatabaseValues() throws IOException {
+        Pattern assignment = Pattern.compile("([A-Z0-9_]+)=(.*)");
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String line : java.nio.file.Files.readAllLines(REPOSITORY_ROOT.resolve("deploy/env/taskflow.env.example"), StandardCharsets.UTF_8)) {
+            java.util.regex.Matcher matcher = assignment.matcher(line);
+            if (matcher.matches() && ProductionSettingsInitializer.DB_URL_VARIABLES.contains(matcher.group(1))) {
+                values.put(matcher.group(1), matcher.group(2));
+            }
+        }
+        return values;
     }
 
     /**
@@ -904,12 +1018,13 @@ class ProductionSettingsInitializerTest {
 
     /**
      * prod 필수 변수의 자리 값 — 모두 "set", 값의 뜻을 검사하는 {@code TASKFLOW_DB_SSL_MODE} 만 배포 값 {@code verify-full}(P8-FIX-B2 ⑤ — env 예시·
-     * compose 풀스택과 같은 값). 신뢰 대역은 테스트마다 넣는다.
+     * compose 풀스택과 같은 값), 숫자만 받는 {@code TASKFLOW_DB_PORT} 는 {@code 3306}(P8-FIX-B11 ①). 신뢰 대역은 테스트마다 넣는다.
      */
     private static Map<String, String> requiredVariables() {
         Map<String, String> variables = new LinkedHashMap<>();
         ProductionSettingsInitializer.REQUIRED_IN_PRODUCTION.forEach(name -> variables.put(name, "set"));
         variables.put(ProductionSettingsInitializer.DB_SSL_MODE, "verify-full");
+        variables.put("TASKFLOW_DB_PORT", "3306");
         return variables;
     }
 
@@ -937,6 +1052,28 @@ class ProductionSettingsInitializerTest {
      */
     private static String driverUrlSslMode(String value) {
         return driverSslModeOfUrl("jdbc:mariadb://db.internal:3306/taskflow?sslMode=" + value);
+    }
+
+    /**
+     * 드라이버가 JDBC URL 의 주소마다 읽는 모드 — {@code Configuration.parse(url).addresses()} 의 {@code HostAddress.sslMode}(Connector/J 3.5.11 공개
+     * 필드, 연결하지 않는다), 주소 모드가 없으면 "(없음)"(그 주소는 URL 옵션을 쓴다). 해석이 실패하면 단언 실패.
+     */
+    private static List<String> driverAddressSslModes(String url) {
+        try {
+            Class<?> type = Class.forName("org.mariadb.jdbc.Configuration");
+            Object configuration = type.getMethod("parse", String.class).invoke(null, url);
+            List<?> addresses = (List<?>) type.getMethod("addresses").invoke(configuration);
+            Class<?> address = Class.forName("org.mariadb.jdbc.HostAddress");
+            java.lang.reflect.Field sslMode = address.getField("sslMode");
+            List<String> modes = new java.util.ArrayList<>();
+            for (Object each : addresses) {
+                Object mode = sslMode.get(each);
+                modes.add(mode == null ? "(없음)" : ((Enum<?>) mode).name());
+            }
+            return modes;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** 드라이버가 JDBC URL 에서 읽는 모드 — {@code Configuration.parse(url).sslMode()}(연결하지 않는다), 해석이 실패하면 "(거부)". */
