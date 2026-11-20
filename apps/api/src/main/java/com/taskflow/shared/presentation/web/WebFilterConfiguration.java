@@ -3,6 +3,7 @@ package com.taskflow.shared.presentation.web;
 import com.taskflow.identity.infrastructure.security.SecurityConfiguration;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,6 +23,12 @@ public class WebFilterConfiguration {
      * 파라미터를 읽지 않는다.
      */
     static final int QUERY_DECODING_FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 20;
+
+    /**
+     * 보안 체인({@code FilterChainProxy} — {@link SecurityFilterProperties#DEFAULT_FILTER_ORDER} = -100, 이 앱은 {@code spring.security.filter.order}
+     * 를 바꾸지 않는다) <b>뒤</b>, DispatcherServlet 앞 — 방화벽 400·인증 401·CSRF 403 이 multipart 415 보다 먼저다(P8-FIX-B12).
+     */
+    static final int MULTIPART_GATE_FILTER_ORDER = SecurityFilterProperties.DEFAULT_FILTER_ORDER + 10;
 
     @Bean
     public FilterRegistrationBean<TraceIdFilter> traceIdFilter() {
@@ -51,6 +58,24 @@ public class WebFilterConfiguration {
                 new FilterRegistrationBean<>(new QueryDecodingFilter(handlerExceptionResolver, securityHeaderWriter));
         registration.setOrder(QUERY_DECODING_FILTER_ORDER);
         registration.setDispatcherTypes(DispatcherType.REQUEST);
+        registration.addUrlPatterns("/*");
+        return registration;
+    }
+
+    /**
+     * 업로드 두 경로 밖의 multipart 를 해석하지 않는다(P8-FIX-B12 — P8-S-07). <b>모든 디스패치 종류</b>에 건다 — REQUEST 디스패치는 415, ERROR·
+     * FORWARD·INCLUDE·ASYNC 디스패치는 multipart 를 숨긴 요청을 넘긴다({@link MultipartGateFilter}). 응답 작성기·보안 헤더는
+     * {@link #queryDecodingFilter} 와 같은 빈이다.
+     */
+    @Bean
+    public FilterRegistrationBean<MultipartGateFilter> multipartGateFilter(
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver handlerExceptionResolver,
+            @Qualifier(SecurityConfiguration.SECURITY_HEADER_WRITER) HeaderWriter securityHeaderWriter) {
+        FilterRegistrationBean<MultipartGateFilter> registration =
+                new FilterRegistrationBean<>(new MultipartGateFilter(handlerExceptionResolver, securityHeaderWriter));
+        registration.setOrder(MULTIPART_GATE_FILTER_ORDER);
+        registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.FORWARD, DispatcherType.INCLUDE,
+                DispatcherType.ASYNC, DispatcherType.ERROR);
         registration.addUrlPatterns("/*");
         return registration;
     }
