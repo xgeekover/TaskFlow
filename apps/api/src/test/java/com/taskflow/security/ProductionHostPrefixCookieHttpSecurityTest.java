@@ -148,7 +148,8 @@ class ProductionHostPrefixCookieHttpSecurityTest extends IntegrationTest {
         assertThat(deletionAttributes(logout, CSRF)).as("%s 지움 — 로그아웃", CSRF)
                 .containsExactlyInAnyOrder(CSRF_DELETION);
         assertThat(deletionNames(logout)).as("개발 이름은 지우지도 않는다").doesNotContain("XSRF-TOKEN", "TASKFLOW_SESSION");
-        assertThat(browser.cookies).as("지우는 줄을 받은 쿠키 저장소").doesNotContainKeys(SESSION, CSRF);
+        // P8-FIX-B11 ⑥(P8-FIX-B10 리뷰 R1): 이름만 단언한다 — 실패해도 쿠키 값(세션·CSRF 토큰)을 출력하지 않는다.
+        assertThat(browser.cookies.keySet()).as("지우는 줄을 받은 쿠키 저장소의 이름").doesNotContain(SESSION, CSRF);
         assertThat(raw("GET", ME, SESSION + "=" + session, null, null).status()).as("로그아웃한 세션").isEqualTo(401);
     }
 

@@ -864,20 +864,6 @@ class ProductionSettingsInitializerTest {
                 .isEmpty();
     }
 
-    /**
-     * P8-FIX-B2 ⑭(P8-T26 리뷰 R6) — CSRF 쿠키 이름 속성은 두 곳에 상수로 있다: 소비자 {@code SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY}
-     * (패키지 전용 — 리플렉션으로 읽는다, {@code @Value} 가 쓰는 이름)와 이 초기화기의 고정. 둘이 다르면 고정이 다른 속성을 지킨다.
-     */
-    @Test
-    void theCsrfCookieNamePropertyOfTheConsumerIsTheOneThisInitializerPins() throws ReflectiveOperationException {
-        java.lang.reflect.Field consumer = Class.forName("com.taskflow.identity.infrastructure.security.SecurityConfiguration")
-                .getDeclaredField("CSRF_COOKIE_NAME_PROPERTY");
-        consumer.setAccessible(true);
-        assertThat(consumer.get(null)).as("SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY")
-                .isEqualTo(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY)
-                .isEqualTo("taskflow.security.csrf-cookie-name");
-    }
-
     @Test
     void isRegisteredThroughSpringFactories() {
         assertThat(SpringFactoriesLoader.forDefaultResourceLocation()

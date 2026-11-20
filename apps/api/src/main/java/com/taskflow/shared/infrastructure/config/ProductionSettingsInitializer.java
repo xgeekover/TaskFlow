@@ -119,7 +119,7 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
     /** 세션 쿠키 이름(Boot {@code server.servlet.session.cookie.*} — {@code SessionCookieConfiguration} 이 읽는다, P8-T26). */
     public static final String SESSION_COOKIE_NAME_PROPERTY = "server.servlet.session.cookie.name";
 
-    /** CSRF 쿠키 이름({@code SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY} 와 같은 이름 — 테스트가 맞춘다, P8-T26). */
+    /** CSRF 쿠키 이름(P8-T26) — 소비자 {@code SecurityConfiguration.CSRF_COOKIE_NAME_PROPERTY} 가 이 상수를 그대로 쓴다(P8-FIX-B11 ⑤). */
     public static final String CSRF_COOKIE_NAME_PROPERTY = "taskflow.security.csrf-cookie-name";
 
     /** 세션·CSRF 쿠키의 {@code Secure}(두 쿠키 모두 이 값을 쓴다 — prod 는 true 만, D-012·P8-T26). */
@@ -248,9 +248,10 @@ public class ProductionSettingsInitializer implements ApplicationContextInitiali
      * 이 초기화기의 {@link Binder} 검사는 기동 전에 돌아 서블릿 컨텍스트 매개변수({@code server.servlet.context-parameters.[…]})를 보지 못한다 —
      * Boot 는 내장 Tomcat 을 만든 뒤에야 그 매개변수를 {@code servletContextInitParams} 원천(application-prod.yml 보다 앞)으로 채우고, 그 뒤에
      * 만들어지는 빈의 {@code @Value} 는 그 값을 받는다(실제 prod 기동으로 확인 — {@code ProductionCookieNameContextParameterHttpSecurityTest}).
-     * 오류에는 속성 이름과 받는 값만 적는다(받은 값은 적지 않는다).
+     * 오류에는 속성 이름과 받는 값만 적는다(받은 값은 적지 않는다). 쿠키 설정 전용이다 — 오류 문구가 쿠키 고정의 것이다(P8-FIX-B11 ⑤ — 이름도
+     * 그래서 쿠키 전용, P8-FIX-B2 리뷰 R5). 부르는 곳: 세션 직렬화기·CSRF 저장소·중복 쿠키 필터(세 소비자 모두 — P8-FIX-B11 ④).
      */
-    public static <T> T requireInProduction(Environment environment, String property, T value, T required) {
+    public static <T> T requireProductionCookieSetting(Environment environment, String property, T value, T required) {
         if (environment.matchesProfiles(PRODUCTION_PROFILE) && !required.equals(value)) {
             throw cookiePinRefusal(property, required, "(P8-T26, P8-FIX-B2 ⑫ — 빈이 받은 값)");
         }

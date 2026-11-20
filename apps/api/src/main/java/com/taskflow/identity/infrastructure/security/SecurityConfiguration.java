@@ -72,9 +72,10 @@ public class SecurityConfiguration {
     /**
      * CSRF 쿠키 이름의 설정 속성(D-012, P8-T26). 값은 프로필별이다 — 개발·테스트 {@code XSRF-TOKEN}(application.yml), 운영
      * {@code __Host-XSRF-TOKEN}(application-prod.yml — D-100, 운영은 {@code ProductionSettingsInitializer} 가 그 값만 받는다). 저장소와
-     * {@link DuplicateCookieFilter} 가 같은 속성을 읽어 이름이 갈라지지 않는다(P8-T06). 코드에는 쿠키 이름 문자열을 두지 않는다.
+     * {@link DuplicateCookieFilter} 가 같은 속성을 읽어 이름이 갈라지지 않는다(P8-T06). 코드에는 쿠키 이름 문자열을 두지 않는다. 속성 이름의 정본은
+     * 운영 고정의 상수다(P8-FIX-B11 ⑤ — identity → shared 의존, 고정과 소비자가 다른 속성을 볼 수 없다).
      */
-    static final String CSRF_COOKIE_NAME_PROPERTY = "taskflow.security.csrf-cookie-name";
+    static final String CSRF_COOKIE_NAME_PROPERTY = ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY;
 
     /**
      * {@link #securityHeaderWriter()} 빈 이름 — 체인 밖의 응답(체인 앞 이른 400)이 같은 보안 헤더를 쓰게 주입받는 이름(P8-FIX-B5 ①). 이름의 정본은
@@ -177,9 +178,9 @@ public class SecurityConfiguration {
     @Bean
     CsrfTokenRepository csrfTokenRepository(@Value("${" + CSRF_COOKIE_NAME_PROPERTY + "}") String csrfCookieName,
             @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies, Environment environment) {
-        ProductionSettingsInitializer.requireInProduction(environment, CSRF_COOKIE_NAME_PROPERTY, csrfCookieName,
+        ProductionSettingsInitializer.requireProductionCookieSetting(environment, CSRF_COOKIE_NAME_PROPERTY, csrfCookieName,
                 ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME);
-        ProductionSettingsInitializer.requireInProduction(environment, ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
+        ProductionSettingsInitializer.requireProductionCookieSetting(environment, ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
                 secureCookies, Boolean.TRUE);
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookieName(csrfCookieName);

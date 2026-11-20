@@ -1,22 +1,35 @@
 package com.taskflow.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.taskflow.TaskflowApplication;
+import com.taskflow.identity.infrastructure.security.SessionCookieConfiguration;
 import com.taskflow.shared.infrastructure.config.ProductionSettingsInitializer;
 import com.taskflow.shared.infrastructure.logging.ProductionContextLogging;
 import com.taskflow.support.MariaDbTestContainer;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.Banner;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.Environment;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.session.MapSessionRepository;
+import org.springframework.session.SessionRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.WebApplicationContext;
@@ -29,26 +42,77 @@ import org.springframework.web.context.WebApplicationContext;
  * 뚫렸다. 그래서 쿠키 빈(CSRF 저장소·Spring Session 직렬화기)이 받은 값을 prod 에서 다시 확인하고 빈 생성을 거부한다. 이 테스트: 매개변수마다
  * 기동이 실패하고 원인이 그 속성 이름의 거부다(받은 값은 오류에 없다). DB 는 공용 테스트 컨테이너로 URL 을 덮는다(D-112 — 받아들인 잔여 위험,
  * {@link ForwardedClientIpHttpSecurityTest} 와 같은 자리 값). 대조(같은 자리 값·덮지 않은 이름으로 prod 가 뜬다)는
- * {@code ProductionHostPrefixCookieHttpSecurityTest}.
+ * {@code ProductionHostPrefixCookieHttpSecurityTest}. 매개변수마다 따로 단언한다(P8-FIX-B11 ③ — 하나가 실패해도 다른 것을 가리지 않는다).
+ * 세 번째 소비자인 중복 쿠키 필터 빈도 prod 에서 받은 값을 확인한다(P8-FIX-B11 ④ — 아래 빈 메서드 직접 호출).
  */
 class ProductionCookieNameContextParameterHttpSecurityTest {
 
     @TempDir
     Path storage;
 
-    @Test
-    void aContextParameterThatOverridesACookieNameOrSecureStopsTheProductionStart() {
-        Map<String, String> overrides = new LinkedHashMap<>();
-        overrides.put(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, "XSRF-TOKEN");
-        overrides.put(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, "false");
-        overrides.forEach((property, value) -> {
-            Throwable failure = catchThrowable(() -> startProduction(
-                    "--server.servlet.context-parameters.[" + property + "]=" + value).close());
+    /** 덮는 서블릿 컨텍스트 매개변수(속성 → 일반 값) — 항목마다 따로 기동한다(P8-FIX-B11 ③). */
+    static Stream<Arguments> cookieOverrides() {
+        return Stream.of(
+                Arguments.of(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, "XSRF-TOKEN"),
+                Arguments.of(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY, "false"));
+    }
 
-            assertThat(causeMessages(failure)).as("context-parameters.[%s] = '%s' — 기동 실패의 원인", property, value)
-                    .anySatisfy(message -> assertThat(message).startsWith(property + " 는 prod 에서 ")
-                            .endsWith("(P8-T26, P8-FIX-B2 ⑫ — 빈이 받은 값)"));
-        });
+    @ParameterizedTest(name = "context-parameters.[{0}] = {1}")
+    @MethodSource("cookieOverrides")
+    void aContextParameterThatOverridesACookieNameOrSecureStopsTheProductionStart(String property, String value) {
+        Throwable failure = catchThrowable(() -> startProduction(
+                "--server.servlet.context-parameters.[" + property + "]=" + value).close());
+
+        assertThat(causeMessages(failure)).as("context-parameters.[%s] = '%s' — 기동 실패의 원인", property, value)
+                .anySatisfy(message -> assertThat(message).startsWith(property + " 는 prod 에서 ")
+                        .endsWith(CONSUMER_REFUSAL_END));
+    }
+
+    /** 소비자 쪽 거부 오류의 끝(P8-FIX-B2 ⑫). */
+    private static final String CONSUMER_REFUSAL_END = "(P8-T26, P8-FIX-B2 ⑫ — 빈이 받은 값)";
+
+    /** 고정 값이 아닌 중복 쿠키 필터 입력(세션 이름·CSRF 이름·Secure) — 항목마다 따로(P8-FIX-B11 ④). */
+    static Stream<Arguments> uncheckedFilterInputs() {
+        return Stream.of(
+                Arguments.of(ProductionSettingsInitializer.SESSION_COOKIE_NAME_PROPERTY, "TASKFLOW_SESSION",
+                        ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME, true),
+                Arguments.of(ProductionSettingsInitializer.CSRF_COOKIE_NAME_PROPERTY, ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME,
+                        "XSRF-TOKEN", true),
+                Arguments.of(ProductionSettingsInitializer.SESSION_COOKIE_SECURE_PROPERTY,
+                        ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME, ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME, false));
+    }
+
+    /**
+     * P8-FIX-B11 ④(P8-FIX-B2 리뷰 R4) — 중복 쿠키 필터 빈은 같은 세 속성의 세 번째 소비자다. 오늘은 직렬화기처럼 Tomcat 시작 때(매개변수 원천보다
+     * 먼저) 만들어져 실제 기동으로는 다른 값을 받지 못하므로, 빈 메서드를 prod 환경으로 직접 부른다(패키지 전용 — 리플렉션): 고정 값이 아닌 입력은
+     * 그 속성 이름으로 거부(오류는 속성 이름과 받는 값으로만 짓는다 — {@code ProductionSettingsInitializer}). 대조: 고정 값은 필터를 만든다.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("uncheckedFilterInputs")
+    void theDuplicateCookieFilterBeanRefusesAnUncheckedInputInProduction(String property, String sessionName, String csrfName,
+            boolean secure) {
+        Throwable refusal = catchThrowable(() -> duplicateCookieFilter(sessionName, csrfName, secure));
+
+        assertThat(refusal).as("%s", property).isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(property + " 는 prod 에서 ")
+                .hasMessageEndingWith(CONSUMER_REFUSAL_END);
+        assertThatCode(() -> duplicateCookieFilter(ProductionSettingsInitializer.PRODUCTION_SESSION_COOKIE_NAME,
+                ProductionSettingsInitializer.PRODUCTION_CSRF_COOKIE_NAME, true)).as("대조 — 고정 값").doesNotThrowAnyException();
+    }
+
+    /** {@code SessionCookieConfiguration.duplicateCookieFilter} 를 prod 프로필 환경으로 부른다 — 거부는 그 예외 그대로. */
+    private static Object duplicateCookieFilter(String sessionName, String csrfName, boolean secure) throws Throwable {
+        Method bean = SessionCookieConfiguration.class.getDeclaredMethod("duplicateCookieFilter", DefaultCookieSerializer.class,
+                SessionRepository.class, String.class, String.class, boolean.class, Environment.class);
+        bean.setAccessible(true);
+        MockEnvironment production = new MockEnvironment();
+        production.setActiveProfiles(ProductionSettingsInitializer.PRODUCTION_PROFILE);
+        try {
+            return bean.invoke(new SessionCookieConfiguration(), new DefaultCookieSerializer(), new MapSessionRepository(new HashMap<>()),
+                    sessionName, csrfName, secure, production);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
     }
 
     /**
