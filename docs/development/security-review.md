@@ -1187,26 +1187,86 @@ CRITICAL 0 · HIGH 0 · MEDIUM 0 · **LOW 1**(P8-S-07). 재현 테스트는 현�
 
 ## P8-17. 보안 테스트 21 클래스의 가드 기록 지도 (T23-G12) — S2
 
-> **S2 자리** — testing-strategy §13.9.1 줄 16 의 21 클래스 × 가드 기록(기존 인용 또는 새 가드). S1 은 쓰지 않았다.
+대상: testing-strategy §13.9.1 16행이 "이름으로 찾지 못한" 21 클래스. 기록 찾기(문서 읽기): security-review 의 "가드 깨뜨려 보기" 절, decision-log, current-status, testing-strategy 를 **클래스 이름**과 그 클래스가 지키는 **운영 코드 이름**(필터·밸브·설정)으로 읽었다. Phase 2 §3 의 "(기존 테스트가 가드)" 는 그 클래스를 덮는 테스트로 인용한 것이지 부숴 본 기록이 아니라서 인정하지 않았다. 기록이 없거나 기록의 가드가 다른 클래스만 돌린 경우에는 이번에 **새 가드**를 돌렸다(G5~G18 — S1 의 G1~G4 에 이어서): 실행기 `scratch/guard.py` 가 원래 바이트 저장 → 한 곳만 바꿈 → 대상 클래스만 `./gradlew test --tests '<클래스>'` → JUnit XML 의 실패 이름 → 원래 바이트로 되돌림 → sha1 비교(`scratch/guards/restores.jsonl`). 가드마다 Gradle 은 BUILD FAILED(테스트 실패)였다.
+
+| # | 클래스 | 지키는 것 | 가드 기록 | 종류 |
+|---|---|---|---|---|
+| 1 | `security.AcceptLanguageRemovalValveTest` | P8-FIX-B1 엔진 밸브가 `Accept-Language` 줄을 지운다 | **G17**(아래) — D-096 의 Queen 가드는 같은 밸브(`removeHeader` 빼기)를 부쉈지만 `AcceptLanguageHttpSecurityTest` 만 돌렸다 | 새 |
+| 2 | `security.ContainerPathRejectionHttpSecurityTest` | P8-T07 컨테이너 경로 거부의 problem 형식(`RejectedPathErrorPageValve`) | **G18**(아래) — D-095 의 Queen 가드 "T07 `Accept-Language` 제거 빼기 → 1 빨강" 은 빨강이 된 테스트 이름을 적지 않았다 | 새 |
+| 3 | `security.FormContentHttpSecurityTest` | `FormContentFilter` 끔(PUT·PATCH·DELETE 폼 본문의 깨진 `%` → 500 아님) | D-089 · 이 문서 P7-9(P7-FIX-B1 작업자 가드 13곳 중 "FormContentFilter") — 필터 이름으로 적힘 | 기존(대상 이름) |
+| 4 | `security.JsonBodyReadLimitsHttpSecurityTest` | P8-FIX-B3 JSON 읽기 상한 | D-098 Queen 재검증 "FIX-B3 읽기 상한 4줄 빼기 → 3 빨강/4"(이 클래스의 테스트가 넷 — 계약의 가장 큰 요청 성공은 녹색이 맞다) | 기존(대상 이름) |
+| 5 | `security.MalformedQueryHttpSecurityTest` | `QueryDecodingFilter` 의 이른 400 | D-103 P8-FIX-B5 ① — **클래스 이름**: 작성기 사본으로 되돌리면 CORP 5 빨강. 그 전 D-089(Queen 가드 — 필터 무력화 → 4 빨강) | 기존(클래스 이름) |
+| 6 | `security.QueryScalarStrictnessSecurityTest` | 쿼리 스칼라 엄격화(P7-S-02·03·05) | D-089(필수 파라미터의 빈 값 `REQUIRED` — "가드로 확인") · P7-9 가드 목록 "빈 UUID·편집기·날짜 파서·필수 구별·`+` 허용" — 대상 이름으로 적힘 | 기존(대상 이름) |
+| 7 | `security.RejectedPathErrorPageValveTest` | `RejectedPathErrorPageValve.normalise()` | D-102 P8-FIX-B2 ④ — 그 줄 빼기 → 새 단위 테스트(`aRejectedPathRequestReachesTheNextValveWithoutAcceptLanguage`)만 빨강 | 기존(대상 이름) |
+| 8 | `attachment.AttachmentAccessIntegrationTest` | 첨부를 읽을 수 없으면 무작위 ID 와 같은 404 | **G13** | 새 |
+| 9 | `attachment.AttachmentPathlessIdorIntegrationTest` | 경로에 프로젝트가 없는 `/attachments/{id}/*` 의 숨김 | **G13**(같은 가드) | 새 |
+| 10 | `collaboration.CommentAttachmentIntegrationTest` | 댓글당 첨부 10(L-10) | **G14** | 새 |
+| 11 | `notification.NotificationApiIntegrationTest` | 접근을 잃은 프로젝트의 알림 숨김(N-05) | **G16** | 새 |
+| 12 | `attachment.AttachmentAtomicityIntegrationTest` | 업로드가 실패하면 옮긴 파일을 지운다 | **G15** | 새 |
+| 13 | `contract.ContractSecurityCrossCheckTest` | P-18 — 계약의 보안 선언 = 실제 체인 | **G12** | 새 |
+| 14 | `identity.LoginLogoutIntegrationTest` | 로그인 때 CSRF 토큰 교체 | **G5** | 새 |
+| 15 | `identity.PasswordResetIntegrationTest` | 재설정 확정이 모든 세션을 지운다 | **G8** | 새 |
+| 16 | `identity.PasswordChangeIntegrationTest` | 새 비밀번호 정책(UTF-8 72바이트) | **G7** | 새 |
+| 17 | `identity.RegistrationIntegrationTest` | 비밀번호 정책 경계 | **G7**(같은 가드) | 새 |
+| 18 | `identity.CsrfTokenIntegrationTest` | `GET /auth/csrf` 의 토큰 = 쿠키 | **G10** | 새 |
+| 19 | `identity.SensitiveDataIntegrationTest` | 로그·감사 기록에 비밀 없음 | **G9** | 새 |
+| 20 | `identity.SecureCookieIntegrationTest` | 세션 쿠키 `Secure` | **G6** | 새 |
+| 21 | `shared.presentation.rest.RequestValidationTest` | UUID 가 아닌 경로 ID → 형식을 드러내지 않는 404 | **G11** | 새 |
+
+새 가드(운영 코드 경로는 `apps/api/src/main/java/com/taskflow/` 아래):
+
+| # | 대상 (파일 — 무엇을 보는가) | 부순 방법 | 빨강이 된 테스트 | 복원 sha1 |
+|---|---|---|---|---|
+| G5 | `identity/infrastructure/security/SecurityConfiguration.java` `sessionAuthenticationStrategy` | 목록에서 `csrfRotation` 을 뺌 | LoginLogout 12 중 1: `loginEstablishesANewSessionAndRotatesTheCsrfToken` | `a3a742e61be7…` = |
+| G6 | `identity/infrastructure/security/SessionCookieConfiguration.java` `cookieSerializer` | `setUseSecureCookie(secure)` → `(false)` | SecureCookie 1 중 1: `sessionAndCsrfCookiesAreSecureWhenConfigured` | `a2e83633a98d…` = |
+| G7 | `identity/domain/PasswordPolicy.java` | `MAX_UTF8_BYTES` 72 → 75 | 15 중 2: Registration `passwordPolicyBoundaries`, PasswordChange `newPasswordFollowsThePolicy` | `47643013dd32…` = |
+| G8 | `identity/application/PasswordResetService.java` `confirm` | `deleteAllSessions(userId)` → `0` | PasswordReset 11 중 1: `confirmChangesThePasswordInvalidatesEverySessionAndConsumesTheToken` | `46c82eec2855…` = |
+| G9 | 같은 파일 `confirm` 의 감사 | 감사 세부 값을 받은 재설정 토큰 원문으로 | SensitiveData 2 중 1: `secretsNeverReachLogsOrAuditRecords`(실패 메시지에 시험용 일회 토큰이 실리므로 실행 로그에는 테스트 이름만 남겼다) | `46c82eec2855…` = |
+| G10 | `identity/presentation/rest/AuthController.java` `csrf` | 본문 토큰 뒤에 한 글자 | CsrfToken 2 중 2 | `9c2541a1a791…` = |
+| G11 | `shared/presentation/rest/RequestErrors.java` | 경로 변수 형 불일치 404 → `MALFORMED_REQUEST` | RequestValidation 49 중 1: `nonUuidPathVariableIsNotFoundWithoutRevealingTheFormat` | `a27acb94c18e…` = |
+| G12 | `identity/infrastructure/security/SecurityConfiguration.java` `PUBLIC_API_PATTERNS` | `/api/v1/auth/password-reset/**` 를 뺌 | ContractSecurityCrossCheck 3 중 1: `operationsWithoutSessionRequirementAreReachableWithoutASession` | `a3a742e61be7…` = |
+| G13 | `attachment/application/AttachmentReader.java` `locate` | 읽을 수 없는 프로젝트의 첨부 → `accessDenied`(403) | 10 중 4: AttachmentAccess `readersSeeListPreviewAndDownloadAndOthersGetTheSame404AsARandomId`·`uploaderOrManagerDeletesOthersGet403Or404WithoutSideEffects`·`anUploaderDemotedToViewerStillDeletesTheirOwnButARemovedOneCannot`, AttachmentPathlessIdor `attachmentIdEndpointsHideEveryTargetStateExactlyLikeARandomId` | `8b583519c7e5…` = |
+| G14 | `attachment/application/AttachmentService.java` 댓글당 상한 | `>=` → `>` | CommentAttachment 7 중 1: `aCommentHoldsTenAttachments` | `d013f71c416a…` = |
+| G15 | 같은 파일 `store` | 실패 때 `discardStored` 호출을 뺌 | AttachmentAtomicity 4 중 2: `failingActivityRecordRollsBackTheRowAndRemovesTheMovedFile`·`failingMetadataInsertRemovesTheMovedFile` | `d013f71c416a…` = |
+| G16 | `notification/infrastructure/persistence/JdbcNotificationRepository.java` 목록·수 조건 | 접근 프로젝트 필터를 `OR TRUE` 로 | NotificationApi 6 중 1: `notificationsOfAProjectYouLostAccessToAreHiddenButKept` | `10b50fcfb4d6…` = |
+| G17 | `shared/infrastructure/config/AcceptLanguageRemovalValve.java` `invoke` | `removeHeader(HEADER)` 를 뺌 | AcceptLanguageRemovalValve 4 중 1: `theNextValveSeesNoAcceptLanguageLineAndEveryOtherHeader` | `17b9cb496809…` = |
+| G18 | `shared/infrastructure/config/RejectedPathErrorPageValve.java` `invoke` | `isRejectedPath` 판정을 끔(`false &&`) | ContainerPathRejection 9 중 7: `everyContainerRejectedPathAnswersTheFirewallsMalformedRequestProblem`·`anEncodedSlashBackslashOrNulNeverReachesAHandlerOrTheSessionStore`·`theRejectionLogsNoValueNoStackAndNoWarning`·`requestStateTheApplicationNeverNormalisedCannotBreakTheProblem`·`tooManyLocalesCannotBreakTheProblem`·`aRoutedRequestsBodyIsNeverParsed`·`headerLevelRejectionsWithAnIntactRequestLineGetTheSameProblem`. 녹색 2 는 기대대로 — `requestsWhosePathCannotBeReadStayTheContainersOwn400`(밸브가 손대지 않는 컨테이너 자신의 400), `theValveSitsOnceOnTheApplicationsHostAndKeepsItAsyncCapable`(등록 검사) | `c924bd432e47…` = |
+
+되돌린 뒤: `git diff HEAD -- apps/api/src apps/web/src` 비어 있음, 운영 코드의 `GUARD-BREAK` 0, 복원 기록 18행(G1~G18) 모두 sha1 일치. 녹색(F8): `cd apps/api && ./gradlew clean build`(08:59~09:03 KST, exit 0) — **BUILD SUCCESSFUL in 4m 15s**, JUnit XML 260 파일 · **2369 테스트**(기준 2364 + S1 새 5), 실패·오류·건너뜀 0, P-21 "관측 54개 · 아직 관측하지 않음 (0)". 그 안에서 위 21 클래스 + S1 의 새 2 클래스 = 161 테스트 모두 통과. `cd apps/web && npm audit --omit=dev`(09:04) — found 0 vulnerabilities(전체 감사는 S1 의 P8-16 기록 — 잠금 파일 변경 0).
+
+**G12**: 21 클래스 모두 가드 기록이 있다 — 기존 5(클래스 이름 1 · 대상 이름 4), 새 16(가드 14회 G5~G18). 한계는 P8-19.
 
 ## P8-18. U-11 브라우저 이미지 디코드 폭탄 (T23-G13) — S2
 
-> **S2 자리** — 미리보기 코드 읽기 + 설치된 Playwright Chromium 의 로컬 정적 페이지 실험. S1 은 쓰지 않았다.
+| 항목 | 증거 | 판정 |
+|---|---|---|
+| 서버 쪽 (1단계 P8-2 #5 다시 확인) | 코드 읽기(grep): `apps/api/src/main` 에 `javax.imageio`·`java.awt`·`BufferedImage`·`ImageIO` **0** — 서버는 이미지를 풀지 않는다. 형식은 바이트 판별, 파일 상한 20MB(`application.yml:58·215`), 가로·세로 크기는 읽지 않는다(`attachment` 패키지에 width·height·`IHDR` 0). 미리보기 응답은 `nosniff` + CSP `sandbox`(`AttachmentContentResponses`) | **NOT-A-DEFECT**(서버) 그대로 |
+| 웹 미리보기 | 코드 읽기 `apps/web/src/features/attachments/AttachmentListing.tsx:247-289`·`api.ts:33-45`: 목록에는 썸네일·자동 로드가 없다. 래스터(`previewable`)에만 있는 "미리보기"를 누르면 Mantine `Modal size="xl"` 안에 `<img src={attachmentPreviewUrl(id)}>` 하나가 뜬다 — `maxWidth: 100%`·`height: auto`, `width`·`height` 속성 없음, `loading`·`decoding` 없음, `onError` → 안내 문구 + 내려받기 링크 | — |
+| 실험 (설치된 Chromium, 로컬 정적 페이지) | **하지 않았다.** 이 세션에서 실험 입력(머리에 큰 크기를 적은 작은 이미지 파일)을 만드는 스크래치 생성기를 쓰는 단계가 2026-11-19 08:14 KST 에 안전 분류기로 중단됐다. 그 중단을 따라 다시 시도하거나 바꿔 쓰지 않았고, 부분 파일은 지웠다(팩토리 보고 폴더 `scratch/` — 저장소 밖). 실험이 없어 `npm ci`·Chromium 도 돌리지 않았다 | **UNVERIFIED** — 이유: 실험 입력을 만들지 못했다 |
+| 위협 모델 (코드 읽기) | **누가 일으키나**: 그 프로젝트에 업로드할 수 있는 워크스페이스 구성원(MEMBER 이상 — 인증·업로드 한도·워크스페이스 용량 안, 업로드는 감사·활동 기록에 남는다). **누가 영향받나**: 그 첨부의 "미리보기"를 누른 구성원의 그 브라우저 탭(목록만 보는 사용자는 영향 없음). 서버·DB·다른 사용자의 세션에는 닿지 않는다. 첨부는 올린 사람·MANAGER 가 지울 수 있다. 최악의 경우(가정 — 재지 않음): 그 탭이 느려지거나 렌더러가 메모리 부족으로 죽는다 | 심각도 추정 **LOW**(PLAUSIBLE — 실증이 없어 결함 ID 를 붙이지 않는다) |
+| 권고 | 측정 카드(P8-20 #4): Queen 이 실험 입력을 마련할 방법을 정하면 같은 로컬 정적 페이지 실험(로드·오류 이벤트까지 시간, 탭 응답, 충돌, 렌더러 메모리)을 다시 한다. 측정에서 탭이 죽거나 오래 멈추면 완화 후보: 업로드 때 서버가 PNG·JPEG·GIF·WebP 머리의 가로·세로만 읽어(디코드 없음) 픽셀 수 상한을 넘으면 `previewable=false`(내려받기는 그대로) | Queen |
 
-## P8-19. 검증하지 못한 범위·남은 위험 — S2 가 마무리
+**G13**: 서버 쪽은 NOT-A-DEFECT(코드 읽기), 브라우저 쪽은 **UNVERIFIED**(위 이유) — 남은 틈이다.
 
-> **S2 자리.** S1 이 넘기는 항목:
-> - (g) Linux 호스트에서 Docker 뒤의 실제 클라이언트 IP — 이 Mac 에서 잴 수 없다(UNVERIFIED).
-> - (b) 2 KB 넘는 압축 응답의 업무 데이터 길이 오라클 — 재지 않았다(UNVERIFIED, 비밀은 압축 응답에 없음).
-> - P8-S-07 의 tmpfs 채우기(동시 요청 수·다른 업로드 실패) — 설정 읽기만, 재지 않았다(PLAUSIBLE).
-> - (i) 재확인과 삭제 사이의 디렉터리 바꿔치기 — 저장소 볼륨에 쓸 수 있는 로컬 공격자만(범위 밖).
-> - (j) 사용자 하나의 접근 프로젝트 수 상한 없음 — 비용은 P8-T09 2단계.
-> - 의존성: `testRuntimeClasspath`·Gradle 플러그인 OSV, 도달 가능성 — 보지 않았다.
+## P8-19. 검증하지 못한 범위·남은 위험
 
-## P8-20. 다른 카드로 넘길 것 — S2 가 마무리
+- **(g)** Linux 호스트에서 Docker 뒤의 실제 클라이언트 IP — 이 Mac 에서 잴 수 없다(UNVERIFIED, P8-11 g).
+- **(b)** 2 KB 넘는 압축 응답의 업무 데이터 길이 오라클 — 재지 않았다(UNVERIFIED — 비밀은 압축 응답에 없다).
+- **P8-S-07** 의 tmpfs 채우기(동시 요청 수·다른 업로드의 해석 실패) — 설정 읽기만(PLAUSIBLE). 수정 카드 P8-FIX-B12 가 경로 자체를 막는다(P8-20 #1).
+- **U-11 브라우저 쪽** — 실험을 하지 못했다(UNVERIFIED, P8-18).
+- **(i)** 재확인과 삭제 사이의 디렉터리 바꿔치기 — 저장소 볼륨에 쓸 수 있는 로컬 공격자만(범위 밖).
+- **(j)** 사용자 하나가 접근하는 프로젝트 수의 상한 없음 — 그 비용은 P8-T09 2단계.
+- **G12 기록의 깊이**: P8-17 에서 인용한 기존 기록 5개 중 `FormContentHttpSecurityTest`·`QueryScalarStrictnessSecurityTest` 의 기록(D-089·P7-9)은 부순 대상(필터·편집기) 목록과 빨강 수만 적고 빨강이 된 테스트 이름은 적지 않았다(작업자의 원본 표는 저장소 밖). 새 가드 G5~G18 은 클래스마다 한 성질만 부쉈다 — 클래스의 모든 단언이 무는지는 보이지 않는다.
+- **의존성**: `testRuntimeClasspath`·Gradle 플러그인의 OSV, 도달 가능성 — 보지 않았다.
+- **Docker 이미지**: 읽은 이미지(`taskflow-api:local`·`taskflow-web:local`, 2026-11-18 15:03 KST)는 기준 `9bd3ee9` 보다 앞선다(k1).
+- **다중 인스턴스** — 범위 밖(1단계 그대로).
 
-> **S2 자리.** S1 이 넘기는 항목:
-> 1. **P8-S-07**(Queen → backend shared web · devops nginx) — 업로드 두 경로 밖의 multipart 를 본문을 읽기 전에 415 로 거절(필터), 다층 방어로 nginx `/api/v1/auth/` 본문 상한. 회귀는 `Phase8Stage2RequestBodyHttpSecurityTest#currentBehaviourP8S07…` 를 뒤집는다.
-> 2. **선택적 다층 방어** — Connector/J `permitRedirect=false`(`application-prod.yml` URL — 1단계 넘길 것 #6 의 남은 절반, C-8).
-> 3. **P8-T16 2단계** — CI 액션을 메이저 태그 대신 커밋 SHA 로 고정할지(지금은 머리 주석에 기록된 선택, 토큰 읽기 전용·비밀 없음).
-> 4. 1단계 넘길 것 #6 의 compose API 포트 비노출 — **닫힘**(k2).
+## P8-20. 다른 카드로 넘길 것
+
+1. **P8-FIX-B12**(Queen 결정 — 다음 차수, backend shared web · devops nginx) — P8-S-07: 업로드 두 경로(`POST /api/v1/tasks/{id}/attachments`·`/api/v1/comments/{id}/attachments`) 밖의 multipart 를 본문을 읽기 전에 415 `UNSUPPORTED_MEDIA_TYPE` 로 거절하는 필터 — 경로와 `Content-Type` 만 본다(업로드 경로의 D-052 판정 순서는 그대로). 다층 방어로 nginx 의 `/api/v1/auth/` 에 작은 본문 상한을 둘 수 있다(C-8). 회귀: `Phase8Stage2RequestBodyHttpSecurityTest#currentBehaviourP8S07MultipartIsParsedOnAnAnonymousNonUploadPath` 를 415 로 뒤집고 `AttachmentUploadLimitHttpIntegrationTest`(D-052) 는 녹색. 이 카드는 고치지 않았다.
+2. **선택적 다층 방어** — Connector/J `permitRedirect=false`(`application-prod.yml` 의 URL — 1단계 넘길 것 #6 의 남은 절반, C-8). 같은 URL 을 이번 차수 P8-FIX-B11 ① 이 다루므로 그 뒤에 함께 볼 것.
+3. **P8-T16 2단계** — CI 액션을 메이저 태그 대신 커밋 SHA 로 고정할지(지금은 머리 주석에 기록된 선택, 토큰 읽기 전용·비밀 없음 — k3).
+4. **U-11 측정**(Queen) — 브라우저 디코드 실험의 입력을 마련할 방법을 정하고 P8-18 의 실험을 다시 한다. 그 결과로 완화(업로드 때 머리의 크기만 읽어 `previewable=false`)가 필요한지 정한다.
+5. **testing-strategy §13.9.1 갱신**(Queen — 이 카드는 그 문서를 고치지 않는다): 16행 → P8-17 의 대응표(21 클래스 모두 가드 기록), 빈칸 T23-G07 해소(P8-11 — 남은 틈 (g)·(b)), T23-G12 해소(P8-17), T23-G13 부분(서버 NOT-A-DEFECT, 브라우저 UNVERIFIED — #4).
+6. **릴리스·운영 문서**(P8-T18 계열) — (g) Linux 호스트의 Docker 뒤 클라이언트 IP 보존을 배포 때 확인할 항목으로.
+7. 1단계 넘길 것 #6 의 compose API 포트 비노출 — **닫힘**(k2).
