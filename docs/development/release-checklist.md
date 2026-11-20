@@ -75,7 +75,7 @@
 | 잔여 BREACH 계열 위험 — 압축이 켜져 공격자가 쓸 수 있는 내용과 숨겨진 내용이 섞인 JSON 목록(관찰자·같은 프로젝트·많은 강제 GET 필요) | 기록 · 후속 Fetch-Metadata | D-106(T01 R8) |
 | P7-S-04 대시보드 접근 프로젝트 수 비용 | LOW · D-092 = Option 2 를 줄인 안(D-110): 프로젝트 생성 리밋 ✅ P8-T02(D-112), 워크스페이스당 상한·범위를 SQL 로는 릴리스 한계, P8-T03 닫음 | current-status "미해결 위험·이슈", D-092 |
 | 쓰기·업로드 레이트 리밋·첨부 용량 상한 없음(개수 상한만 — 댓글 스팸 → 알림 폭주) | ✅ P8-T02(D-112) — 사용자별 쓰기 한도 넷·워크스페이스 첨부 용량 2 GiB. 남은 것: 한도는 인스턴스 하나의 메모리(ADR-005), 한 구성원이 공유 워크스페이스 용량을 다 쓸 수 있음(설계대로) | current-status "미해결 위험·이슈", D-093 |
-| 운영 DB `TASKFLOW_DB_SSL_MODE` 의 약한 값 허용 여부 | ✅ 검증 모드만(P8-FIX-B2 ⑤ — D-112). 남은 위험: `spring.datasource.url` 덮어쓰기·URL 변수 덧붙이기는 검사 밖(D-112 — 운영자가 하지 않는다, 덧붙이기 완화 P8-FIX-B11) | current-status "미해결 위험·이슈", D-097 |
+| 운영 DB `TASKFLOW_DB_SSL_MODE` 의 약한 값 허용 여부 | ✅ 검증 모드만(P8-FIX-B2 ⑤ — D-112). 남은 위험: `spring.datasource.url` 통째 덮어쓰기만 검사 밖(D-112 — 운영자가 하지 않는다). 덧붙이기·주소별 `sslMode` 는 기동 거부(P8-FIX-B11 — D-113) | current-status "미해결 위험·이슈", D-097 |
 | 운영 HTTPS 앞단 정의·검증 없음(prod 쿠키 `Secure`) | 미검증 — P8-T20/T21 후보 | operations §11 |
 | 운영 구성의 메일 경로 분리(풀스택 api 가 개발 mariadb 와 같은 `default` 네트워크에도 붙는다) | 운영 구성에서 분리할 것 | operations §11, D-101 |
 | 운영 악성 파일 검사 없음 — 서버는 압축을 풀지 않아 ZIP·OOXML 내용물을 보지 않는다(막는 것은 확장자 거부 목록·형식 이중 검사) | MVP 밖 · 운영 과제(`MalwareScanner` 포트 — 문서화만) | current-status "미해결 위험·이슈"(ZIP 내부 실행 파일 행), ADR-008 §3.4·§3.10, D-050 |
@@ -175,7 +175,11 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | L26 | 운영 CA 교체 절차 | **미검증** — 이 저장소에 운영 CA·PKI 가 없다(확인 순서는 제안만) | operations §4, current-status "미해결 위험·이슈"(운영 문서·백업/복구 행), D-101, D-102 |
 | L27 | 운영 배포·도메인·클라우드 | 범위 밖 — 사용자 승인 필요. 이 저장소의 배포 정의는 로컬 compose 풀스택뿐(운영 배포 정의 아님 — testing-strategy §3.4.1) | current-status "외부 승인·자격 증명이 필요한 작업", testing-strategy §3.4.1 |
 | L28 | (정보) Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만 — 실제 적용·테스트는 정상 | current-status "미해결 위험·이슈", D-038 |
-| L29 | 운영 DB URL 덮어쓰기·URL 변수 덧붙이기(D-112) | `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸거나 URL 에 끼워 넣는 DB 변수에 매개변수를 덧붙이면 `sslMode`·CA 검사를 거치지 않는다 — 운영에서 하지 않는다. 덧붙이기 완화는 P8-FIX-B11 | D-112, operations "DB TLS" |
+| L29 | 운영 DB URL 통째 덮어쓰기(D-112) | `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸면 `sslMode`·CA·DB 변수 모양 검사를 거치지 않는다 — 운영에서 하지 않는다. URL 변수 덧붙이기·주소별 `sslMode` 는 ✅ P8-FIX-B11 로 기동 거부(D-113) | D-112, D-113, operations "DB TLS" |
+| L30 | 로그인 없는 multipart 해석(P8-S-07, LOW) | 업로드가 아닌 경로·토큰 없는 GET·방화벽 거부 URL 의 ERROR 디스패치에서 multipart 를 해석 — P8-FIX-B12(D-052 변경 승인 필요) 전까지 남는다 | D-113, security-review P8-12 |
+| L31 | JSON 본문 트리 값의 힙 보존 | 상한에서 요청 하나 최악 3.29 MB · 200 스레드 ≈ 운영 힙의 55 %(구성원만) — 상한 20,000 유지(사용자 결정) | D-113, testing-strategy §12 2단계 |
+| L32 | 대시보드·목록 개수 문장의 계획 불안정(DEF-20261120-01) | 통계에 따라 `tasks` 전체 훑기 — P8-FIX-B13 전까지 | D-113 |
+| L33 | 브라우저 쪽 이미지 디코드 폭탄(U-11) | UNVERIFIED(추정 LOW — 클릭해야 열리는 미리보기, 구성원만 올림) | D-113, security-review P8-18 |
 
 ## (h) 태그 절차
 

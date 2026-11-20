@@ -83,7 +83,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - **운영 CA 교체 절차: 미검증**(이 저장소에 운영 CA·PKI 가 없다). 확인해야 할 순서(제안): ① 새 CA 를 옛 CA 뒤에 이어 붙인 파일을 `TASKFLOW_DB_SSL_CA` 로 마운트하고 api 재기동
   (env 예시가 말하는 "옛+새 이어 붙이기") → ② DB 서버 인증서를 새 CA 가 서명한 것으로 바꾸고 DB 재시작 → ③ api 가 새 인증서로 붙는지 확인 → ④ 옛 CA 를 빼고 api 재기동.
   각 단계에서 api 가 실제로 붙는지(`information_schema.PROCESSLIST`·`Ssl_accepts`)와 실패 시 되돌리기를 운영 환경에서 시험해야 한다.
-- `TASKFLOW_DB_SSL_MODE` 는 검증 모드(`verify-full`·`verify-ca` 와 드라이버 별칭)만 받는다 — 그 밖의 값이면 기동을 거부한다(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. **남은 위험(D-112)**: `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸거나, URL 에 끼워 넣는 DB 변수(`TASKFLOW_DB_SSL_CA` 등)에 `&…` 매개변수를 덧붙이면 이 검사를 거치지 않는다 — 운영에서 하지 않는다(덧붙이기 완화는 P8-FIX-B11).
+- `TASKFLOW_DB_SSL_MODE` 는 검증 모드(`verify-full`·`verify-ca` 와 드라이버 별칭)만 받는다 — 그 밖의 값이면 기동을 거부한다(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. JDBC URL 에 그대로 들어가는 DB 변수도 기동에서 모양을 본다(P8-FIX-B11 — D-113): `TASKFLOW_DB_HOST` 는 호스트 이름·IPv4(ASCII 글자·숫자·`-`·`.` — `_`·끝의 `.` 는 안 된다)나 대괄호 IPv6 리터럴(영역 ID `%…` 안 됨), `TASKFLOW_DB_PORT` 는 1~65535 숫자, `TASKFLOW_DB_NAME`·`TASKFLOW_DB_SSL_CA` 는 `&`·`?`·`#`·`;` 없이 — 아니면 변수 이름을 대고 기동 거부(값은 적지 않는다). 옵션 덧붙이기(`&sslMode=…`)·주소별 `sslMode`(`address=(…)`)로 TLS 검사를 비켜 가는 길을 닫는다. **남은 위험(D-112)**: `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸면 이 검사들을 거치지 않는다 — 운영에서 하지 않는다.
 
 ## 5. 레이트 리밋 (D-047 — 현재 값)
 

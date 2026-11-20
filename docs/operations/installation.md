@@ -114,7 +114,7 @@ docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB
   `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED`, 고아 첨부 파일 정리 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED`(기본 꺼짐)·`…_DRYRUN`(기본 true) — operations §7.1)는 operations.md 의 해당 절.
 - prod 는 쿠키가 항상 `Secure` 다(`TASKFLOW_COOKIE_SECURE` 무시 — D-012·D-038). 그래서 운영은 HTTPS 앞단이 필요하다 — **이 저장소에 HTTPS 앞단 정의가 없고 검증하지 않았다(미검증, P8-T20/T21 후보)**.
   로컬 풀스택이 `http://localhost:8088` 로 성립하는 것은 브라우저·Playwright 가 `localhost` 를 안전한 오리진으로 보기 때문이다(testing-strategy §3.4.1).
-- `TASKFLOW_DB_SSL_MODE` 는 `verify-full`·`verify-ca`(와 드라이버 별칭)만 받는다 — 약한 값(`trust`·`REQUIRED`·`allow`·`disable` 등)이면 기동 거부(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. `SPRING_DATASOURCE_URL` 로 URL 을 통째로 바꾸지 않는다(검사 밖 — D-112).
+- `TASKFLOW_DB_SSL_MODE` 는 `verify-full`·`verify-ca`(와 드라이버 별칭)만 받는다 — 약한 값(`trust`·`REQUIRED`·`allow`·`disable` 등)이면 기동 거부(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. `SPRING_DATASOURCE_URL` 로 URL 을 통째로 바꾸지 않는다(검사 밖 — D-112). `TASKFLOW_DB_HOST` 는 호스트 이름·IPv4(ASCII 글자·숫자·`-`·`.`, `_` 안 됨)나 `[IPv6]`, `TASKFLOW_DB_PORT` 는 숫자, DB 이름·CA 경로에는 `& ? # ;` 를 쓰지 않는다 — 아니면 기동 거부(P8-FIX-B11 — D-113).
 - `.env` 는 compose 의 `${VAR}` 만 채운다(api 는 `.env` 를 읽지 않는다). 풀스택 프로필은 DB·api 값을 compose 에 고정해 `.env` 의 개발 값과 섞이지 않는다.
 - `cp deploy/env/taskflow.env.example .env` — **미검증**(이 카드는 `.env` 를 만들거나 읽지 않는다 — 비밀 파일 규칙).
 
