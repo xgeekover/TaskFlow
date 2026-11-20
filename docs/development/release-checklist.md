@@ -176,9 +176,9 @@ P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위
 | L27 | 운영 배포·도메인·클라우드 | 범위 밖 — 사용자 승인 필요. 이 저장소의 배포 정의는 로컬 compose 풀스택뿐(운영 배포 정의 아님 — testing-strategy §3.4.1) | current-status "외부 승인·자격 증명이 필요한 작업", testing-strategy §3.4.1 |
 | L28 | (정보) Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만 — 실제 적용·테스트는 정상 | current-status "미해결 위험·이슈", D-038 |
 | L29 | 운영 DB URL 통째 덮어쓰기(D-112) | `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸면 `sslMode`·CA·DB 변수 모양 검사를 거치지 않는다 — 운영에서 하지 않는다. URL 변수 덧붙이기·주소별 `sslMode` 는 ✅ P8-FIX-B11 로 기동 거부(D-113) | D-112, D-113, operations "DB TLS" |
-| L30 | 로그인 없는 multipart 해석(P8-S-07, LOW) | 업로드가 아닌 경로·토큰 없는 GET·방화벽 거부 URL 의 ERROR 디스패치에서 multipart 를 해석 — P8-FIX-B12(D-052 변경 승인 필요) 전까지 남는다 | D-113, security-review P8-12 |
+| L30 | 로그인 없는 multipart 해석(P8-S-07, LOW) | 업로드가 아닌 경로·토큰 없는 GET·방화벽 거부 URL 의 ERROR 디스패치에서 multipart 를 해석 — ✅ P8-FIX-B12(D-114)로 해소. 남은 것: 2 MB 넘게 계속 보내는 클라이언트는 이른 415 를 놓칠 수 있음, nginx `/api/v1/auth/` 본문 상한 권고 | D-113, D-114, security-review P8-12·P8-22 |
 | L31 | JSON 본문 트리 값의 힙 보존 | 상한에서 요청 하나 최악 3.29 MB · 200 스레드 ≈ 운영 힙의 55 %(구성원만) — 상한 20,000 유지(사용자 결정) | D-113, testing-strategy §12 2단계 |
-| L32 | 대시보드·목록 개수 문장의 계획 불안정(DEF-20261120-01) | 통계에 따라 `tasks` 전체 훑기 — P8-FIX-B13 전까지 | D-113 |
+| L32 | 대시보드·목록 개수 문장의 계획 불안정(DEF-20261120-01) | ✅ P8-FIX-B13(D-114) — `FORCE INDEX` 로 고정, Queen 재측정 전체 훑기 0. 남은 것: 선택성 필터도 프로젝트 범위를 읽는다(비용 상한 = 그 프로젝트의 크기) | D-113, D-114 |
 | L33 | 브라우저 쪽 이미지 디코드 폭탄(U-11) | UNVERIFIED(추정 LOW — 클릭해야 열리는 미리보기, 구성원만 올림) | D-113, security-review P8-18 |
 
 ## (h) 태그 절차

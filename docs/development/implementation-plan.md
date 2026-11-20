@@ -412,10 +412,10 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** · ✅ 7차 1단계 완료(D-103 — 스모크 실행 미검증, 2단계 남음) |
 | P8-T14 | 컨테이너 이미지(api·web) | devops-engineer | — | 중간 | 가능(C-7 Docker) | 없음 |
 | P8-T15 | compose 풀스택 + 신규 설치·마이그레이션 검증 | devops-engineer (+ qa 실행) | T14 | 중간 | 가능 | **독점(풀스택)** · ✅ 5차 완료(D-101) |
-| P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 · ✅ 8차 1단계 완료(D-104 — 원격 실행 미실행, 2단계 남음) |
+| P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 · ✅ 8차 1단계 완료(D-104 — 원격 실행 미실행, 2단계 남음) · ✅ 18차 2단계 완료(D-114 — 원격 미실행) |
 | P8-T17 | 설치·운영·백업/복구 문서 + README | devops-engineer → Queen 검토 | T04·T05·T14·T15 | 낮음(복구 리허설 중간) | 가능 | 없음 · ✅ 6차 완료(D-102) |
 | P8-T18 | 릴리스 체크리스트 + 미완성 기능·운영 한계 | devops-engineer 초안 → Queen 확정 | T17 (최종본은 게이트 직전) | 낮음 | 가능 | 없음 · ✅ 11차 초안(D-107 — 최종본은 P8-T24 직전) |
-| P8-T19 | 스킬 `taskflow-release-check` | Queen 소유(작성은 developer, 검토 Queen) | T18 | 낮음 | 가능 | 리허설 시 독점 |
+| P8-T19 | 스킬 `taskflow-release-check` | Queen 소유(작성은 developer, 검토 Queen) | T18 | 낮음 | 가능 | 리허설 시 독점 · ✅ 18차 완료(D-114 — 풀스택 리허설은 P8-T24) |
 | P8-T20 | 전체 보안 검토(1 기준선·미룬 항목 → 2 Phase 8 변경) | security-reviewer | 2단계 ← 구현 카드 병합 | 중간 | 가능 | 없음 · ✅ 2단계 17차 완료(D-113 — P8-S-07 → P8-FIX-B12) |
 | P8-T21 | 보안 강화 후보(JSON 본문 상한·CORP·중복 키·`password_hash` 읽기) | backend-engineer | T20 1단계 · T06 | 중간 | C-8 yml·T06 | 게이트만 · ✅ 6차 완료(D-102) |
 | P8-T22 | 고아 첨부 파일 청소(P2) | backend-engineer | — | 높음 | C-8 yml | 게이트만 · ✅ 9차 완료(D-105 — 기본 꺼짐·드라이런, 후속 P8-FIX-B8) |
@@ -441,8 +441,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-F7 | 14차 리뷰 후속(프런트 — 문구만) — 포커스 가둠 방어 주석·§11 의 알려진 경우에 `ErrorAlert` 포커스(c2 R1)·닫히는 모달 문장(c2 R2) | frontend-engineer | FIX-F6(완료) | 낮음 | 가능 | 게이트만 · ✅ 15차 완료(D-111) |
 | P8-FIX-B10 | 15차 리뷰 후속(백엔드·웹 테스트) — `__Host-` 쿠키의 삭제 머리 단언(R1)·중복 필터의 무효 만료(R2)·업로드 경우 이름(R5)·거절된 갱신 경우(R6) | backend-engineer (+ frontend) | T26(완료) | 낮음 | 가능(B2 ⑤ 와 파일 다름) | 게이트만 · ✅ 16차 완료(D-112) |
 | P8-FIX-B11 | 16차 리뷰 후속(백엔드·계약 설명) — DB URL 변수 덧붙이기 완화(D-112)·`sslMode` 공백·쿠키 고정의 남은 소비자·이른 429 문구·잠금 API 직접 테스트 | backend-engineer | 16차(완료) | 낮음~중간 | 가능(T20 2단계·T09 2단계와 파일 확인) | 게이트만 · ✅ 17차 완료(D-113) |
-| P8-FIX-B12 | 로그인 없는 multipart 해석 막기(P8-S-07) — 업로드 두 경로의 POST REQUEST 디스패치만 해석, 그 밖 415(`sendError` 없이), Tomcat 자신의 해석까지 | backend-engineer | **D-052 변경 승인** · 17차(완료) | 중간 | C-8 `SecurityConfiguration`·yml | 게이트 |
-| P8-FIX-B13 | 대시보드·목록 개수 문장의 계획 고정(DEF-20261120-01 — `FORCE INDEX`) | backend-engineer (+ database 측정) | 17차(완료) | 낮음 | 측정 창 단독(C-7) | 게이트만 |
+| P8-FIX-B12 | 로그인 없는 multipart 해석 막기(P8-S-07) — 업로드 두 경로의 POST REQUEST 디스패치만 해석, 그 밖 415(`sendError` 없이), Tomcat 자신의 해석까지 | backend-engineer | **D-052 변경 승인** · 17차(완료) | 중간 | C-8 `SecurityConfiguration`·yml | 게이트 · ✅ 18차 완료(D-114 — D-052 변경) |
+| P8-FIX-B13 | 대시보드·목록 개수 문장의 계획 고정(DEF-20261120-01 — `FORCE INDEX`) | backend-engineer (+ database 측정) | 17차(완료) | 낮음 | 측정 창 단독(C-7) | 게이트만 · ✅ 18차 완료(D-114) |
+| P8-FIX-B14 | 18차 리뷰 후속(테스트·문구·CI 확인) — 게이트 필터 디스패치 유형 고정·B13 문구/단언·예외 있는 OSV 커버리지 실제 실행 | backend-engineer (+ devops) | 18차(완료) | 낮음 | 가능(T18 최종본과 파일 다름) | 게이트만 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -683,6 +684,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E: 2단계 로컬 e2e 잡 실행 시 독점
 - 결과(D-104): ✅ 8차 1단계 완료 — main `db85adf`·`8ab2bcb`·`63c776b`. api 잡에 Java 의존성 점검 — OSV-Scanner v2.7.1(이미지 다이제스트 고정), 실행 때만 켜는 Gradle 잠금 init 스크립트(`build.gradle` 불변), 런타임(`runtimeClasspath`·`productionRuntimeClasspath`) CRITICAL·HIGH·UNKNOWN 이면 실패·전체는 경고·판정 불가(빈 출력·모양 다름·rc 1 인데 분류 0)도 실패, ID 단위 예외(`effectiveUntil`·`reason = "D-…"`). 액션 메이저 그대로. actionlint 0. **원격 실행 미실행.** 리뷰 2회(cycle 1 R1 medium fail-open → Queen 이 되돌림).
 - 2단계 입력 추가(D-104): C2-R1(rc 0 + 취약점 없는 JSON 을 진짜 깨끗한 결과와 구분 — `--all-packages` 패키지 수 검사 또는 주석 정정) · C2-R2(목록 단계 실패 때 런타임 단계 주석) · C2-R4(`effectiveUntil` 상한) · C2-R5(러너 mawk 에서 awk 검사) · 첫 원격 실행 확인(익명 ghcr pull·api.osv.dev·amd64 이미지·bash 5.2 — R6) · commons-lang3 3.16.0(빌드 스크립트 클래스패스 MODERATE — 사용자 결정에 따라).
+- 결과(D-114): ✅ 18차 2단계 완료 — main `84e0122`·`9b6bb34`. OSV 런타임 커버리지(`--all-packages` — 런타임 좌표가 모두 출력에 있어야 통과)·`list-complete` 표지·`effectiveUntil` 상한(오늘 + 1년)·mawk 호환(C2-R1·R2·R4·R5), 새 `image` 잡(api·web `docker build` — push 없음). actionlint 0. **원격 실행 미실행**(C2-R6 첫 실행 확인 항목 그대로). Firefox·WebKit 잡은 넣지 않음. 리뷰 APPROVE — low → P8-FIX-B14. **P8-T16 끝**.
 
 **P8-T17 — 설치·운영·백업/복구 문서**
 - 작업 ID: P8-T17
@@ -727,6 +729,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 절차의 모든 명령이 존재하고 실행됨 · 결과 형식이 체크리스트와 일치
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬 가능 · E2E: 리허설 시 독점
+- 결과(D-114): ✅ 18차 완료 — main `a40eaff`·`9193b3a`·`be8b4bc`·`3ea4954`. 스킬 208줄 — 체크리스트 (b)~(h), 풀스택 단계는 main checkout·사용자 승인·§3.4.1 대체 증거(팩토리 `db_digest.py`)·새 익명 볼륨 0, E1 = ci.yml 실패 정책 2. 리허설(worktree 에서 안전한 단계) 통과. 풀스택 C1·C2·C5·G13 은 **P8-T24 때**(사용자 결정 2026-11-21). 체크리스트 문제 F-1~F-15 → P8-T18 최종본. 리뷰 c1 → Queen 되돌림 → c2 → c3 APPROVE.
 
 **P8-T20 — 전체 보안 검토**
 - 작업 ID: P8-T20
@@ -1104,7 +1107,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음~중간(①② 운영 기동 조건) · 병렬: P8-T20 2단계·P8-T09 2단계와 파일이 겹치지 않게(배정 때 확인) · E2E 게이트만
 - 결과(D-113): ✅ 17차 완료 — main `1f717d5`·`4bff443`·`633046a`·`41a4e52`(cycle 2). ①은 리뷰 c1 R1(주소별 `address=(…)(sslMode=…)`)까지 넓혀 `TASKFLOW_DB_HOST` 허용 목록·`TASKFLOW_DB_PORT` 숫자만으로 닫음, ②~⑪ 끝. 리뷰 c2 APPROVE — 후속(낮음): 배포 파일 둘을 Gradle 테스트 입력으로(`build.gradle`), `NAME`·`SSL_CA` 의 `address=(` 는 드라이버가 닫힌 쪽으로 실패(고정 테스트 없음), 파일 읽기 경로의 가드. **P8-FIX-B11 끝**.
 
-**P8-FIX-B12 — 로그인 없는 multipart 해석 막기 (P8-S-07 — 17차 P8-T20 2단계, D-113)** ⏸ D-052 변경 승인 필요
+**P8-FIX-B12 — 로그인 없는 multipart 해석 막기 (P8-S-07 — 17차 P8-T20 2단계, D-113)** ✅ 18차 완료(D-114 — D-052 변경은 사용자 승인 2026-11-20)
 - 작업 ID: P8-FIX-B12
 - 목표: 업로드 두 경로 밖의 multipart 를 해석하지 않는다 — `security-review.md` P8-20 #1 의 사양 그대로: ① `multipart/` 접두사(대소문자 무시)를 **모든 메서드**에서 본다 ② 해석은 **REQUEST 디스패치의 POST**, 정확한 업로드 경로 둘(`/api/v1/tasks/{id}/attachments`·`/api/v1/comments/{id}/attachments` — `{id}` 는 비지 않은 한 마디, UUID 검사 안 함)에서만 ③ 그 밖은 415 `UNSUPPORTED_MEDIA_TYPE` 를 `sendError` 없이(`QueryDecodingFilter`·`ProblemSecurityHandler` 처럼) — 판정 자리는 `FilterChainProxy` 뒤(401·CSRF 403·방화벽 400 먼저) ④ ERROR·FORWARD·INCLUDE·ASYNC 디스패치는 해석하지 않는다(`OncePerRequestFilter` 는 ASYNC·ERROR 를 기본으로 건너뛴다) ⑤ Tomcat 자신의 해석(`Request.parseParameters` → `parseParts(false)`)도 막는다 — `getParameter*`·`getParts`·`getPart` 까지(`QueryDecodingFilter.hasParameterBody` 선례) ⑥ 리졸버 방식을 고르면 REQUEST 디스패치에서 예외를 던져 415 로 이어지게(`isMultipart=false` 는 비 REQUEST 디스패치에서만 — 17차 리뷰 c3 R1) ⑦ 경로 대조가 원래 URI 인지 해독된 경로인지 적는다(리뷰 c3 R4).
 - **D-052 변경(승인 필요)**: 업로드 경로 밖의 "multipart 오류가 경로 404 보다 먼저" 를 바꾼다 — `AttachmentUploadLimitHttpIntegrationTest#multipartSizeAndStructureErrorsComeBeforePathErrors` 의 매핑 없는 경로 413 → 415(회귀 ④). 함께 바꿀 것: decision-log D-052·D-076, `application.yml` 64~65 주석, 계약 README §2.2, 그 테스트 JavaDoc. 업로드 경로 둘의 D-052 순서는 그대로.
@@ -1118,6 +1121,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 가드 · 업로드 경로 D-052 순서 그대로 · 415 응답에 보안 머리·CORP
 - 통합 방법: C-5
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 multipart 요청) · 병렬: C-8 `SecurityConfiguration`·yml · E2E 게이트
+- 결과(D-114): ✅ 18차 완료 — main `9038574`·`5fb4488`. 업로드 두 경로의 POST REQUEST 디스패치만 해석, 그 밖 415(보안 체인 뒤·`sendError` 없이), 비 REQUEST 디스패치는 `Content-Type` 을 숨기는 래퍼(Spring·Tomcat 해석 둘 다 막음). D-052 는 업로드 경로에서 그대로(사용자 승인 변경). 리뷰 APPROVE — low → P8-FIX-B14.
 
 **P8-FIX-B13 — 대시보드·목록 개수 문장의 계획 고정 (DEF-20261120-01 — 17차 P8-T09 2단계 Queen 재측정, D-113)**
 - 작업 ID: P8-FIX-B13
@@ -1132,6 +1136,21 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 완료 조건: 녹색 · 고정한 문장 모두 계획이 그 인덱스를 쓴다 · NFR-122 그대로
 - 통합 방법: C-5 (판정 수치는 Queen 이 다시 잰다)
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: 측정 창 단독(C-7) · E2E 게이트만
+- 결과(D-114): ✅ 18차 완료 — main `a644dfb`·`39039e8`. 목록 개수·대시보드 집계 → `…created_at`, 보드 개수 → `…status_id_position`; Queen 재측정 25/25(전체 훑기 0). 리뷰 R1(선택성 필터) 받아들임 — 후속 후보.
+
+**P8-FIX-B14 — 18차 리뷰 후속(테스트·문구·CI 확인): 게이트 필터 디스패치 유형 고정·B13 문구/단언·예외 있는 OSV 커버리지 실제 실행** (18차 P8-FIX-B12 리뷰 R1·R2·R4·R5, P8-FIX-B13 리뷰 R2·R4·R5·R6, P8-T16 2단계 리뷰 R1~R6 — D-114)
+- 작업 ID: P8-FIX-B14
+- 목표: ① (B12 R1) `MultipartGateFilterOrderTest` 가 게이트 등록의 `determineDispatcherTypes()` = 다섯 모두를 단언, 하나를 뺀 가드 ② (B12 R4) 핀 ① 에서 거절 하나의 `$.traceId` = `X-Trace-Id`·`$.instance` = 요청 경로, 415 에 `Accept` 머리가 없음을 기록 ③ (B12 R5·R2) JavaDoc — Tomcat 은 앞뒤 공백을 자르고 소문자로도 바꾼다 · `setStatus` 대체는 어느 리졸버도 답하지 않을 때뿐이고, 예외 처리기가 실패하면 기본 리졸버의 `sendError` 로 갈 수 있다(ERROR 디스패치 덮개 때문에 안전) ④ (B13 R2) `JdbcTaskQueryRepository` JavaDoc 의 "가장 빠름" 을 "잡음 안에서 같음, Q12 인덱스를 함께 쓰려고 골랐다" 로 ⑤ (B13 R4) Order 6 요약 줄 "모두" → 실제 개수 N/7 ⑥ (B13 R5) V10 기록의 "고정 안 함" 꼬리표·JavaDoc 바로잡음 ⑦ (B13 R6) 대시보드 계획을 위치가 아니라 이름으로 고르고, 개수 문장 번호로 고정 사용을 확인 ⑧ (T16 R1) 고정한 osv 이미지로 `[[IgnoredVulns]]` 예외가 있는 런타임 잠금 파일 한 벌을 실제로 돌려 커버리지 검사가 통과(또는 바른 이유로 차단)함을 확인하고, ci.yml 주석의 가드 목록에 "예외 + 커버리지" 를 더한다 ⑨ (T16 R2~R6) ci.yml 주석 문구(형식 변화 감지가 exit 1 가드로 옮겨 감, 러너 awk 는 첫 원격 실행에서 확인, `effectiveUntil` 은 날짜 부분으로 비교 — 오프셋 무시, 이미지 크기는 저장소 방식에 따름, 이름만 쓴 태그는 docker.io/library 로 풀린다)
+- 선행: 18차(완료)
+- 담당: backend-engineer (⑧⑨ devops)
+- 수정 가능 파일: `BT/shared/presentation/web/{MultipartGateFilterOrderTest,MultipartGateFilterTest}.java` · `BE/shared/presentation/web/MultipartGateFilter.java`(JavaDoc 만) · `BT/security/Phase8Stage2RequestBodyHttpSecurityTest.java`(②) · `BE/task/infrastructure/persistence/JdbcTaskQueryRepository.java`(JavaDoc 만) · `BT/performance/RepresentativeScalePerformanceTest.java`(⑤⑥⑦) · `.github/workflows/ci.yml`(주석만 — ⑧⑨)
+- 수정 금지 파일: C-1 · 동작을 바꾸는 코드(JavaDoc·주석·테스트만) · 계약 · `RES/**`
+- 입력: D-114 · 리뷰 `JF/runtime/reports/T-20261120-225611-fb0c/artifacts/review-c1-065112-54b7.json`·`JF/runtime/reports/T-20261120-225611-8340/artifacts/review-c1-003421-0b0d.json`·`JF/runtime/reports/T-20261120-225611-2c19/artifacts/review-c1-002351-a26e.json`
+- 산출물: 테스트·문구·실행 기록
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · (⑤⑥⑦) `./gradlew perfTest --tests '…RepresentativeScalePerformanceTest…'`(측정 창 — 표적) · (⑧) 고정 osv 이미지 실행 · actionlint 1.7.12
+- 완료 조건: 녹색 · ①⑦ 마다 가드 · actionlint 0 · 동작 변화 없음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: P8-T18 최종본과 파일 다름 · E2E 게이트만
 
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
@@ -1155,9 +1174,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **15차** ✅ | **P8-T26** ∥ P8-FIX-F7 | T26(E2E 독점 — FIX-F7 은 게이트만) | 2026-11-18 완료 — main `c36d39a`(D-111). 두 게이트 1회차 통과·T26 범위 developer 둘·전체 E2E 1회차 부하 시간 초과 → 한 번 다시 133. Queen 풀스택 확인(prod·nginx 8088 — `__Host-` 쿠키로 실제 로그인). 새로 연 것: P8-FIX-B10·B2 ⑫~⑭ |
 | **16차** ✅ | **P8-T02** ∥ P8-FIX-B2 ⑤(+⑫~⑭) ∥ P8-FIX-B10 | 각 카드 게이트(직렬) | 2026-11-18~19 완료 — main `6fbfae0`(D-112). B10·B2 게이트 1회차, T02 리뷰 c1 architecture CONCERNS → cycle 2 → 게이트 통과. 작업자 BLOCKED 둘(부록으로 풂). 새로 연 것: P8-FIX-B11, 남은 위험 D-112 |
 | **17차** ✅ | **P8-T20 2단계** ∥ P8-T09 2단계 ∥ P8-FIX-B11 | 각 카드 게이트(직렬 — T09 측정 표지) | 2026-11-19~20 완료 — main `0b3cee8`(D-113). 리뷰에서 돌아온 횟수 T20 2·T09 1·B11 1, 게이트 모두 1회차. 새로 연 것: P8-FIX-B12(P8-S-07 — D-052 변경 승인 필요)·P8-FIX-B13(DEF-20261120-01) |
-| 18차(제안) | P8-FIX-B13 ∥ P8-T16 2단계 ∥ P8-T19 (+ P8-FIX-B12 — D-052 변경 승인 시) | 각 카드 게이트(직렬 — B13 측정 창) | B13 ← 17차. B12 와 B13 은 파일이 다르다. T19 리허설 |
-| 19차(예정) | P8-T18 최종본 (+ P8-FIX-B12 가 밀리면) | 게이트만 | T18 은 남은 위험·한계를 모은다(L29~L33 포함) |
-| 20차(예정) | **P8-T24** Phase 8 게이트 (+ P8-T13 2단계 — Firefox·WebKit 내려받기 승인이 있을 때만) | T24 · T13 2단계 | 다른 작업자 없음 |
+| **18차** ✅ | **P8-FIX-B12** ∥ P8-FIX-B13 ∥ P8-T16 2단계 ∥ P8-T19 | 각 카드 게이트(직렬 — B13 측정 표지) | 2026-11-20~21 완료 — main `3ea4954`(D-114). 게이트는 모두 첫 실행에 통과. T19 리뷰 3회(Queen 되돌림 1). 새로 연 것: P8-FIX-B14 |
+| 19차(제안) | P8-T18 최종본 ∥ P8-FIX-B14 | 게이트만 | T18 = 체크리스트 최종(F-1~F-15 — 18차 T19 리허설) · B14 = 18차 리뷰 low 묶음 |
+| 20차(예정) | **P8-T24** Phase 8 게이트 — 새 스킬 `taskflow-release-check` 로 체크리스트 전체(풀스택 C1·C2·C5·G13 포함 — 사용자 승인) (+ P8-T13 2단계 — Firefox·WebKit 내려받기 승인이 있을 때만) | T24 · T13 2단계 | 다른 작업자 없음 |
 | 결정 뒤 | ✅ 결정 넷(D-110) — P8-T02 ✅ 16차 · P8-T03 닫음 · P8-T01·P8-T21·P8-T22 완료 · P8-FIX-B2 ⑤ ✅ 16차 · **P8-T26** ✅ 15차 | — | 끝 |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T08 — T03 닫음) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |

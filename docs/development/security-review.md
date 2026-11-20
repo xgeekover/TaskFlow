@@ -1302,3 +1302,11 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
 | cycle 3(덩어리 T20-D — 문서만): `./gradlew test --tests 'com.taskflow.security.*'`(18:26~18:30) | **BUILD SUCCESSFUL in 3m 22s**, exit 0 — JUnit XML 51 · **752 테스트**(기준선 745 + 이 카드의 새 7), 실패·오류·건너뜀 0. 테스트 파일을 바꾸지 않아 `clean build` 는 다시 돌리지 않았다(리뷰 c2 R3 의 양성 대조는 테스트에 넣지 않고 P8-20 #1 의 회귀 요구로 적었다) |
 
 실행 로그는 팩토리 `runtime/reports/T-20261119-073318-ceec/scratch/`(`guard-G19.log`~`guard-G22.log`, `clean-build-c2.log`)에 테스트 이름과 수만 남겼다(리뷰 c1 R3 — 단언 메시지·토큰·쿠키 값은 싣지 않는다). 결론: CRITICAL 0 · HIGH 0 · MEDIUM 0 · LOW 1(P8-S-07 — 범위를 넓혀 고정, 심각도 그대로). U-11 브라우저 쪽은 UNVERIFIED 그대로(Queen 결정).
+
+## P8-22. 조치 상태 (P8-FIX-B12 — main `9038574`·`5fb4488`, D-114 — Queen 기록)
+
+| 결함 | 조치 | 회귀 |
+|---|---|---|
+| P8-S-07 (LOW) 로그인 없는 multipart 해석 | ✅ `MultipartGateFilter` — 보안 체인 뒤에서 업로드 두 경로의 POST REQUEST 디스패치만 multipart 해석, 그 밖 415 (`sendError` 없이, 보안 헤더·CORP), ERROR·FORWARD·INCLUDE·ASYNC 디스패치는 `Content-Type` 을 숨기고 `getParameter*`·`getParts`·`getPart` 를 Tomcat 에 넘기지 않는다. 업로드 경로 밖의 D-052 를 바꿈 (사용자 승인 2026-11-20) | `Phase8Stage2RequestBodyHttpSecurityTest` 의 고정 셋을 뒤집음 (① 업로드 경로 밖 POST·PUT·PATCH·DELETE 415, ② 토큰 없는 GET·OPTIONS·HEAD·공개 액추에이터 415, ③ 방화벽 거부 — `;`·`//`·`X-XSRF-TOKEN` C1 바이트 — 의 ERROR 디스패치 해석 0 + 양성 대조) · `MultipartGateFilterTest` 46 · `AttachmentUploadLimitHttpIntegrationTest` ④. 가드 GA1~GA11·GB1·GB2 (팩토리 `runtime/reports/T-20261120-225611-fb0c/progress.md`) |
+
+남은 것: 2 MB 넘게 계속 보내는 클라이언트는 Tomcat 의 swallow 한도로 이른 415 를 놓칠 수 있다 (지금의 이른 401·403 과 같음) · nginx `/api/v1/auth/` 본문 상한 (C-8) 권고 · 등록의 디스패치 유형을 고정하는 테스트는 P8-FIX-B14.

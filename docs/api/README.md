@@ -133,7 +133,7 @@
     본문 판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
   - **예외 — 업로드 경로 밖의 multipart(P8-FIX-B12 — P8-S-07, 업로드 경로 밖의 D-052 를 바꾼 사용자 승인 2026-11-20)**: 그 밖의 모든 경로·메서드(없는 경로,
     업로드 경로의 `POST` 아닌 메서드, 공개 인증 경로·공개 액추에이터 포함)에서 `Content-Type` 이 `multipart/` 로 시작하면(대소문자 무시) 본문을 해석하지 않고
-    415 `UNSUPPORTED_MEDIA_TYPE` 이다 — 방화벽이 거부한 URL 의 400 `MALFORMED_REQUEST`·CSRF 403·인증 401(보안 체인) 뒤, 없는 경로·경로 ID 404 를 포함한 다른
+    415 `UNSUPPORTED_MEDIA_TYPE` 이다 — 해석할 수 없는 쿼리의 400(D-086)과 보안 체인(방화벽이 거부한 URL·머리 값의 400 `MALFORMED_REQUEST`·CSRF 403·인증 401) 뒤, 없는 경로·경로 ID 404 를 포함한 다른
     모든 판정보다 앞이다(고치기 전에는 없는 경로의 큰 multipart 도 413 이었다). 오류 응답을 만드는 서버 안의 디스패치는 multipart 를 해석하지 않는다.
   - **예외 — 한도가 이미 찬 쓰기의 이른 429(D-093, P8-T02 — §1.3)**: `createProject`·`createTask`·`createComment`·`uploadTaskAttachment`·
     `uploadCommentAttachment` 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
