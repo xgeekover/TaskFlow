@@ -13,28 +13,33 @@ description: TaskFlow 릴리스 체크리스트(`docs/development/release-checkl
 평소의 백엔드 빌드·프런트 점검·E2E 절차와 결과 세기는 **`taskflow-test` 를 따른다**(§2·§3·§4). 여기에는 릴리스에서 달라지는 것만 적는다.
 
 ## 0. 시작 전에
+- **모든 명령은 저장소 루트에서 시작한다.** 하위 폴더 명령은 서브셸 `( cd apps/api && … )`·`( cd apps/web && … )` 로 돌려 셸의 현재 폴더를 바꾸지 않는다. `LOG` 는 절대 경로로 둔다.
 - 기준: `git rev-parse --short HEAD` · `git status --porcelain`(비어 있지 않으면 그대로 증거에 적는다) · `git remote -v`((h)·G15·E4 에 쓴다).
 - **어디서**: G1~G12·G14·G16·G17·(d)~(h) 는 worktree 에서도 된다. **G13 과 (c) C1·C2·C5 는 main 체크아웃 루트에서만**, 사람의 승인을 받고 실행한다
   (worktree 에서 `docker compose … up` 하면 개발 `mariadb` 가 다시 만들어진다 — testing-strategy §3.4.1, installation §3). 개발 DB `taskflow` 와 그 컨테이너는 건드리지 않는다.
 - **E2E 계열은 한 번에 하나**(D-091 — G8·G9·G10·G11·G13 의 E2E 를 모두 센다). P8-T24 게이트는 다른 작업자가 없을 때 E2E 를 독점한다.
 - **DB·메일**: `taskflow-test` §1. worktree 에서는 `docker compose` 를 쓰지 않고 상태만 본다:
   `docker ps --format '{{.Names}} {{.Status}}' | grep -E '^taskflow-(mariadb|mailpit)-1 '` — 둘 다 `(healthy)` 가 아니면 main 체크아웃에서 기동한다.
-- 개발 컨테이너 기준선(G13·(c) 의 정리 증거): `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 > "$LOG/dev-containers-before.txt"`.
+- 개발 컨테이너 기준선 — worktree E2E(G8·G9·G11) 뒤마다, 그리고 G13·(c) 의 정리 뒤에 대조한다: `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 > "$LOG/dev-containers-before.txt"`.
+- **밖으로 나가는 것**(모두 패키지·이미지 이름과 버전만 보낸다 — 보고에 실제로 나간 것을 적는다): `npm ci`(npm 레지스트리 — `package-lock.json` 의 패키지),
+  Gradle 의존성 해석(G1·G3·G8 의 `bootJar`·E1 — 캐시에 없는 것만 Maven 저장소에서), `npx --yes @redocly/cli@2.71.0`(G12 — npm 레지스트리),
+  로컬에 없을 때의 이미지 pull `rhysd/actionlint:1.7.12`(G14 — Docker Hub)·ci.yml 의 다이제스트 고정 `ghcr.io/google/osv-scanner`(E1 — ghcr.io),
+  osv-scanner 의 좌표 조회(E1 — `api.osv.dev`), `npm audit`(E2·E3 — npm 레지스트리의 audit 엔드포인트). G10 의 브라우저 내려받기는 승인 없이는 하지 않는다.
 
 ## 1. (b) 게이트 명령 G1~G17
 | # | 명령(어디서) | 릴리스에서 다른 점·남길 증거 |
 |---|---|---|
-| G1 | `cd apps/api && ./gradlew clean build` | `taskflow-test` §2 는 `build` — 릴리스는 **`clean build`**. 결과는 §2 의 XML 세기(묶음 수·tests·failures·errors·skipped). 통과 = exit 0·failures 0·errors 0·skipped 0 |
+| G1 | `( cd apps/api && ./gradlew clean build )` | `taskflow-test` §2 는 `build` — 릴리스는 **`clean build`**. 결과는 §2 의 XML 세기(묶음 수·tests·failures·errors·skipped). 통과 = exit 0·failures 0·errors 0·skipped 0 |
 | G2 | `grep -e '^# ' -e '^## 아직' apps/api/build/reports/contract/observed-error-codes.txt` | G1 이 쓴 P-21 보고서. 통과 = 첫 줄 "계약 ErrorCode N개 중 … 관측 N개" · "아직 관측하지 않음 (0)". `perfTest` 는 `observed-error-codes-perfTest.txt` 에 따로 쓴다(D-103) |
-| G3 | `cd apps/api && ./gradlew perfTest` | **기록만**(기본 빌드 밖 — CLAUDE.md §3). NFR-122·123 수치는 `build/reports/performance/` 에서. 다른 작업의 성능 측정 창에는 돌리지 않는다 |
-| G4~G7 | `cd apps/web && npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | `taskflow-test` §3 그대로(새 worktree 는 먼저 `npm ci`). 각각 exit, G6 은 vitest 요약의 파일·테스트 수 |
-| G8 | `cd apps/web && PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" CI=1 npx playwright test --reporter=list,json` | 아래 "E2E 실행" 참고. 통과 = JSON `stats.unexpected` 0 · `flaky` 0 · 기대 실패(`expectedStatus: failed`) 0 · teardown `0 in taskflow`. P8-T24 는 **연속 2회**(`e2e-2.json`) |
-| G9 | `cd apps/web && npm run e2e:preview` | E2E 계열(독점). exit 과 통과 수 |
-| G10 | `cd apps/web && E2E_CROSS_BROWSER=1 npm run e2e -- --project=firefox-smoke --project=webkit-smoke` | 먼저 `npx playwright install firefox webkit` — **사용자 승인이 있을 때만**. 없으면 "미실행 — 내려받기 승인 없음" + (g) L14. 스스로 내려받지 않는다 |
-| G11 | `cd apps/web && npm run e2e:render` | **기록만**(게이트 아님 — testing-strategy §13.8.1). E2E 계열 |
-| G12 | `cd "$LOG" && REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <저장소 절대 경로>/contracts/openapi.yaml` | 저장소 **밖**에서(docs/api/README §13). Node ≥ 22.12(ci.yml contract 잡). 통과 = 오류 0, 경고는 `info-license` 1 만((g) L6) |
+| G3 | `( cd apps/api && ./gradlew perfTest )` | **기록만**(기본 빌드 밖 — CLAUDE.md §3). NFR-122·123 수치는 `build/reports/performance/` 에서. 다른 작업의 성능 측정 창에는 돌리지 않는다 |
+| G4~G7 | `( cd apps/web && npm run lint )` · `( cd apps/web && npm run typecheck )` · `( cd apps/web && npm run test )` · `( cd apps/web && npm run build )` | `taskflow-test` §3 그대로(새 worktree 는 먼저 `npm ci`). 각각 exit, G6 은 vitest 요약의 파일·테스트 수 |
+| G8 | `( cd apps/web && PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" CI=1 npx playwright test --reporter=list,json )` | 아래 "E2E 실행" 참고. 통과 = JSON `stats.unexpected` 0 · `flaky` 0 · 기대 실패(`expectedStatus: failed`) 0 · teardown `0 in taskflow` · 개발 컨테이너 기준선 그대로. P8-T24 는 **연속 2회**(2회차 파일 `e2e-2.json`·`e2e-2-summary.txt`·`e2e-2-stats.txt`) |
+| G9 | `( cd apps/web && npm run e2e:preview )` | E2E 계열(독점). exit 과 통과 수 |
+| G10 | `( cd apps/web && E2E_CROSS_BROWSER=1 npm run e2e -- --project=firefox-smoke --project=webkit-smoke )` | 먼저 `npx playwright install firefox webkit` — **사용자 승인이 있을 때만**. 없으면 "미실행 — 내려받기 승인 없음" + (g) L14. 스스로 내려받지 않는다 |
+| G11 | `( cd apps/web && npm run e2e:render )` | **기록만**(게이트 아님 — testing-strategy §13.8.1). E2E 계열 |
+| G12 | `( REPO="$PWD" && cd "$LOG" && REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint "$REPO/contracts/openapi.yaml" )` | 저장소 **밖**에서(docs/api/README §13). Node ≥ 22.12(ci.yml contract 잡). 통과 = 오류 0, 경고는 `info-license` 1 만((g) L6) |
 | G13 | main 체크아웃 루트 — testing-strategy §3.4.1 의 순서 그대로(아래 §2) | 사람 승인. worktree 금지 |
-| G14 | `docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -no-color`(저장소 루트) | actionlint 오류 0. 잡 4개(web·api·contract·e2e)의 명령은 G1·G4~G8·G12 의 결과로 판정하고 ci.yml 과의 차이(`build` ↔ `clean build`, JSON 보고서 없음, Redocly 를 저장소 루트에서)만 적는다 |
+| G14 | `docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -no-color`(저장소 루트) | actionlint 오류 0. 잡 4개(web·api·contract·e2e)의 명령은 G1·G4~G8·G12 와 **web 잡의 `npm audit` 두 단계 = E2·E3, api 잡의 Java 의존성 세 단계 = E1** 의 결과로 판정하고 ci.yml 과의 차이(`build` ↔ `clean build`, JSON 보고서 없음, Redocly 를 저장소 루트에서)만 적는다 |
 | G15 | GitHub 원격 실행 | `git remote -v` 가 비어 있으면 "미실행 — 원격 없음(push 는 사람)" + (g) L4 |
 | G16 | 추적성 점검(P-12 — testing-strategy §13.9·§16.3) | 저장소에 명령이 없다 — 아래 "G16 실행"(§16.3 재집계가 쓴 저장소 밖 스크립트)을 G1·G8 뒤에. 스크립트를 쓸 수 없으면 "미실행" 과 이유 |
 | G17 | testing-strategy §13.9.1 판정 표와 빈칸 T23-G01~G17 대조(문서 대조) | 빈칸마다 "해결(출처)" 또는 "남음 — 한계로 기록". 읽은 것은 "문서 대조" 라고 적는다(실행 아님) |
@@ -42,10 +47,10 @@ description: TaskFlow 릴리스 체크리스트(`docs/development/release-checkl
 **E2E 실행(G8 — G9·G11 도 같은 앞뒤)**
 1. 다른 E2E 가 없는지: `lsof -nP -iTCP:8091 -sTCP:LISTEN; lsof -nP -iTCP:5174 -sTCP:LISTEN` 이 비어 있어야 한다(작업 표지 규칙이 있으면 그것도).
 2. 실행 — 목록 출력은 요약 줄만 남긴다(`pipefail` 로 Playwright 의 exit 을 잃지 않게):
-   `set -o pipefail; CI=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" npx playwright test --reporter=list,json 2>&1 | grep -E '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|in taskflow|Flyway migrations|recreated empty' > "$LOG/e2e-1-summary.txt"; echo "exit $?"`
-3. JSON 에서 수와 이름만 뽑고 원본 JSON 은 지운다(단언 메시지를 담는다):
+   `( cd apps/web && set -o pipefail && CI=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" npx playwright test --reporter=list,json 2>&1 | grep -E '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|in taskflow|Flyway migrations|recreated empty' > "$LOG/e2e-1-summary.txt" ); echo "exit $?"`
+3. JSON 에서 수와 이름만 뽑고, **뽑기가 성공했을 때만** 원본 JSON 을 지운다(단언 메시지를 담는다). 2회차(P8-T24)는 이 블록과 2. 의 `e2e-1` 을 모두 `e2e-2` 로 바꾼다:
 ```bash
-python3 - "$LOG/e2e-1.json" <<'EOF'
+python3 - "$LOG/e2e-1.json" > "$LOG/e2e-1-stats.txt" <<'EOF' && rm "$LOG/e2e-1.json"
 import json, sys
 r = json.load(open(sys.argv[1])); s = r['stats']
 print('stats', {k: s.get(k) for k in ('expected', 'unexpected', 'flaky', 'skipped', 'duration')})
@@ -57,9 +62,9 @@ def walk(suite):
     for c in suite.get('suites', []): walk(c)
 for su in r['suites']: walk(su)
 EOF
-rm "$LOG/e2e-1.json"   # 수와 이름을 요약에 옮긴 뒤
 ```
-4. 끝나면 8091·5174 에 남은 프로세스가 없는지 1. 을 다시 본다.
+4. 끝나면 8091·5174 에 남은 프로세스가 없는지 1. 을 다시 보고, 개발 컨테이너가 기준선 그대로인지 본다(런처는 개발 `mariadb` 안의 `taskflow_e2e` 를 지우고 다시 만든다):
+   `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 | diff "$LOG/dev-containers-before.txt" -; echo "diff exit $?"` — exit 0 이어야 한다.
 
 **G16 실행** — `P12=<팩토리>/runtime/reports/T-20261108-205807-de9c/scripts`(testing-strategy §16.3 "2026-11-10 재집계 기록" 이 적은 경로, 읽기 전용 스크립트), 저장소 루트에서:
 ```bash
@@ -73,14 +78,27 @@ python3 -I "$P12/p12.py" "$PWD" "$LOG/p12/tags.json" "$LOG/p12/p12.md" "$LOG/p12
 
 ## 2. (c) 신규 설치·마이그레이션 C1~C6 — main 체크아웃 루트, 사람 승인
 - **C1·G13**(testing-strategy §3.4.1): `docker compose --profile fullstack up -d --wait --build` → installation §3.1 의 `curl` 확인 →
-  `docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build` → `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e`.
+  `docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build` → `( cd apps/web && E2E_RUN_ID=<소문자·숫자> E2E_BASE_URL=http://localhost:8088 npm run e2e )`.
   빈 볼륨으로 시작하려면 그 전에 installation §6 의 볼륨 삭제(되돌릴 수 없다 — backup-recovery §2 의 백업 먼저, **따로 승인받는 명령**).
+  `up` 전에 dangling 볼륨 기준선: `docker volume ls -q -f dangling=true > "$LOG/dangling-before.txt"`.
+- **개발 DB 오염 0 의 대체 증거**(G13·C1 — testing-strategy §3.4.1 그 글 그대로): `E2E_BASE_URL` 이면 `globalSetup`·`globalTeardown` 의 격리 확인(D-058)이 건너뛰어져
+  G8 의 `0 in taskflow` 줄이 없다. 그래서 승인받은 main 체크아웃 단계의 일부로, **SELECT 만·앱 계정으로**:
+  - 실행 ID 를 정해 준다(`E2E_RUN_ID=<소문자·숫자>` — 위 명령).
+  - ① 실행 전후로 개발 서버의 `taskflow`·`taskflow_e2e` 모든 기본 테이블의 `COUNT(*)` + 행 다이제스트(모든 열 `HEX()` 를 이은 SHA-256 의 앞 96비트를 32비트씩 `BIT_XOR` — 순서 무관)를 비교해 같아야 한다.
+    다이제스트 SQL 은 저장소에 없다 — 방법은 §3.4.1·backup-recovery §5 의 글뿐이다(체크리스트 문제 F-14).
+  - ② 이번 실행의 계정 수(`users.email` 이 `e2e-%@taskflow.test` 이고 `-<run>-`·`-<run>@` 포함 — `apps/web/e2e/support/global-teardown.ts` `accountsOfRun` 과 같은 조건)가
+    `taskflow`·`taskflow_e2e` 에서 0, `taskflow_fullstack` 에서 실행이 만든 수여야 한다. 개발 서버에 `taskflow_fullstack` 이 없고 풀스택 서버에 `taskflow`·`taskflow_e2e` 가 없는 것도 본다.
+  - 조회 형태(비밀번호는 컨테이너 안 변수로만 — 명령·로그에 값을 쓰지 않는다): 개발 서버는 E2E 런처와 같은
+    `docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb --user="$MARIADB_USER" --batch --skip-column-names --database="$1" -e "$2"' q <db> "<SELECT …>"`(`start-api.ts` `QUERY_SCRIPT`),
+    풀스택 서버는 installation §3.2 의 `docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" -N -e "…"'`.
 - **C2**: installation §3.2 의 두 명령(api 로그의 `Successfully applied`·`flyway_schema_history`). 기대 수 = `ls apps/api/src/main/resources/db/migration/V*__*.sql | wc -l` — 체크리스트의 수와 다르면 체크리스트 문제로 적는다.
 - **C3** = G1 결과, **C4** = G8 결과(`recreated empty` · `9 Flyway migrations applied` 줄 — 수는 C2 와 같다).
 - **C5**: 볼륨을 지우지 않고 다시 `up` 한 뒤 `docker compose logs --no-log-prefix api | grep 'No migration necessary'`.
 - **C6**: operations §10 — 새 마이그레이션이 없는 base 이면 "미검증"((g) L21).
 - **정리 — 따로 승인받는 명령**: `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` · `docker network rm taskflow_fullstack-edge taskflow_fullstack-db`.
-  **`docker compose down` 금지**(개발 `mariadb`·`mailpit` 까지 지운다). 정리 뒤 `docker inspect …`(§0) 결과가 기준선과 같아야 한다(`diff` exit 0).
+  **`docker compose down` 금지**(개발 `mariadb`·`mailpit` 까지 지운다). 정리 증거(§3.4.1): `docker inspect …`(§0) 결과가 기준선과 같고(`diff` exit 0),
+  볼륨 `taskflow-mariadb-data` 가 있고(`docker volume inspect taskflow-mariadb-data`), ① 의 다이제스트가 같고,
+  `docker volume ls -q -f dangling=true | diff "$LOG/dangling-before.txt" -` 가 exit 0(새 익명 볼륨 0).
 
 ## 3. (d) 보안 S1~S2 — 다시 검토하지 않고 최신 결과를 읽는다
 - **S1**: `docs/development/security-review.md` 의 가장 최근 Phase 8 검토 절(결함 표·실행 결과·결론 줄)에서 **미해결** CRITICAL·HIGH 수를 센다. 그 뒤의 수정 카드는 decision-log 로 대조한다.
@@ -102,13 +120,21 @@ EOF
 IMG=$(grep -m1 -oE 'ghcr.io/google/osv-scanner:[^ ]+' .github/workflows/ci.yml)   # 다이제스트 고정 그대로
 (cd apps/api && JAVA_DEPS_DIR="$LOG/java-deps" ./gradlew --init-script "$LOG/java-deps/lock.init.gradle" dependencies --write-locks > "$LOG/java-deps/dependencies.txt"); echo "exit $?"
 grep -E '^[^#].*[=,](runtimeClasspath|productionRuntimeClasspath)(,|$)' "$LOG/java-deps/all/gradle.lockfile" > "$LOG/java-deps/runtime/gradle.lockfile"
-docker run --rm -v "$LOG/java-deps:/deps:ro" "$IMG" scan source --config /deps/osv-scanner.toml -L /deps/runtime/gradle.lockfile --format json > "$LOG/java-deps/osv-runtime.json"; echo "exit $?"
-jq -e --arg mode shape -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json" > /dev/null && jq -r --arg mode report -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json"
-jq --arg mode count -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json"   # 차단 등급(CRITICAL·HIGH·UNKNOWN) 수
+rc=0; docker run --rm -v "$LOG/java-deps:/deps:ro" "$IMG" scan source --config /deps/osv-scanner.toml -L /deps/runtime/gradle.lockfile --format json > "$LOG/java-deps/osv-runtime.json" || rc=$?; echo "osv exit $rc"
+P="$LOG/java-deps/policy.jq"; J="$LOG/java-deps/osv-runtime.json"
+echo "coords $(grep -c -E '^[^#=]+:[^=]+:[^=]+=' "$LOG/java-deps/runtime/gradle.lockfile")"   # 검사한 런타임 좌표 — ≥ 1
+jq -e --arg mode shape -f "$P" "$J" > /dev/null; echo "shape exit $?"                          # 0 = 예상한 JSON 모양
+jq -r --arg mode report -f "$P" "$J"
+echo "blocking $(jq --arg mode count -f "$P" "$J") rows $(jq --arg mode rows -f "$P" "$J")"   # 둘 다 숫자 · blocking 0 · rc 1 이면 rows ≥ 1
+grep -vE '^[[:space:]]*(#|$)' "$LOG/java-deps/osv-scanner.toml"; echo "toml exit $?"          # 1 = 예외 줄 없음(간단형)
 ```
   전체(기록만)는 같은 `docker run` 에 `-L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile -L gradle.lockfile:/deps/all/settings-gradle.lockfile` 를 주고 `osv-all.json` 에.
-  통과 = osv-scanner exit 0 또는 1 · JSON 모양 검사 통과 · 런타임 차단 등급 0(ci.yml 실패 정책). **보내는 것**: Maven 좌표(group:artifact + 버전)만 `api.osv.dev` 로(ci.yml 주석). 잠금 파일은 저장소 밖(`$LOG`)에만 생긴다 — 끝나고 `git status --porcelain` 이 시작 때와 같은지 본다.
-- **E2**: `cd apps/web && npm audit --omit=dev --audit-level=high` — 통과 = exit 0. **E3**(기록만): `npm audit --audit-level=high`.
+  **통과 = ci.yml 실패 정책 2) 의 조건이 모두 성립할 때만**: osv-scanner exit 0 또는 1(≥ 2 는 실패 — 127 도구·네트워크 오류, 128 검사할 패키지 없음) · 런타임 좌표 ≥ 1 · shape exit 0 ·
+  blocking·rows 가 숫자 · exit 1 이면 rows ≥ 1 · blocking(CRITICAL·HIGH·UNKNOWN) 0 · 예외 형식(정책 3) — toml 에 주석이 아닌 줄이 없다(간단형). 줄이 있으면 ci.yml "Java 의존성 목록" 단계의
+  `awk` 형식 검사(`[[IgnoredVulns]]` 마다 `id`·`effectiveUntil` 날짜·`reason = "D-…"`)를 그대로 돌려 통과해야 한다. 하나라도 어긋나면 "실패" 또는 "판정 불가" 로 적는다.
+  **정본은 ci.yml 이다** — 이 줄들은 base `bb51bde` 의 ci.yml 을 옮긴 것이고, P8-T16 2단계가 검사를 더 엄격하게 만든다(`--all-packages` 범위, `list-complete` 표지, `effectiveUntil` 상한).
+  실행하는 커밋의 ci.yml 실패 정책 주석과 런타임 단계를 먼저 읽고, 여기 없는 검사가 있으면 그대로 더한다. **보내는 것**: Maven 좌표(group:artifact + 버전)만 `api.osv.dev` 로(ci.yml 주석). 잠금 파일은 저장소 밖(`$LOG`)에만 생긴다 — 끝나고 `git status --porcelain` 이 시작 때와 같은지 본다.
+- **E2**: `( cd apps/web && npm audit --omit=dev --audit-level=high )` — 통과 = exit 0. **E3**(기록만): `( cd apps/web && npm audit --audit-level=high )`.
   **보내는 것**: `package-lock.json` 의 패키지 이름·버전을 npm 레지스트리의 audit 엔드포인트로. 출력은 요약 줄(건수·등급)만 남긴다.
 - **E4**: G15 와 함께 — 원격이 없으면 "미실행".
 
