@@ -1,12 +1,13 @@
 # =============================================================================
 # TaskFlow CI
 #
-# 서로 독립인 잡 4개가 병렬로 돈다.
+# 잡 5개. 앞의 넷은 서로 독립이라 병렬로 돌고, image 는 web·api 가 통과한 뒤에 돈다.
 #   web      — apps/web : npm ci → lint → typecheck → test → build (+ npm audit 의존성 점검)
 #   api      — apps/api : ./gradlew build (단위·통합 테스트. Testcontainers 는 러너의 Docker 사용) (+ OSV-Scanner Java 의존성 점검)
 #   contract — contracts/openapi.yaml 린트 (Redocly CLI)
 #   e2e      — 실제 스택 Playwright: compose(MariaDB·Mailpit) + API jar(JDK 21, :8091, DB taskflow_e2e) + Vite dev 서버(:5174)
 #              (testing-strategy §3.4, D-058 — 개발 포트·개발 DB 와 분리)
+#   image    — apps/api·apps/web Dockerfile 로 컨테이너 이미지 빌드만 (installation.md §5 — 레지스트리 로그인·push·비밀 없음)
 #
 # 액션 버전: 2026-10-25 GitHub API(releases/latest)로 최신 메이저를 확인해 메이저 태그로 고정했다.
 #   2026-11-10 재확인(releases/latest + 메이저 태그 목록) — 더 새 메이저 없음, 고정 그대로:
@@ -523,3 +524,46 @@ jobs:
       - name: compose 로그 (실패 시)
         if: failure()
         run: docker compose logs --no-color --tail 200
+
+  # ── 컨테이너 이미지 빌드 (P8-T14 Dockerfile — 빌드 확인만, 배포 아님) ──────────────────────────────
+  # installation.md §5 의 두 명령 그대로 쓴다(컨텍스트 = 저장소 루트, .dockerignore 적용). 이미지는 이 러너 안에만 있다가 잡이
+  # 끝나면 사라진다. 레지스트리 로그인·push·서명이 없고 비밀도 쓰지 않는다(Dockerfile 은 비밀을 받지 않는다 — 설정은 실행할 때
+  # 환경 변수로, D-036). 태그에 레지스트리 이름이 없으니 실수로 push 할 곳도 없다.
+  # needs: [web, api] — 이미지 빌드는 bootJar·npm ci·npm run build 를 다시 한다. 그 코드를 검증하는 두 잡(테스트·린트·의존성 점검)이
+  # 실패하면 같은 원인으로 다시 실패하거나 검증되지 않은 코드의 이미지를 만들 뿐이라, 통과한 뒤에만 러너 시간을 쓴다. 그 대신
+  # Dockerfile 만 깨진 경우의 신호는 두 잡 뒤에 온다. 이 잡만 실패하면 원인은 Dockerfile·빌드 컨텍스트 쪽이다.
+  # 기반 이미지는 Dockerfile 이 태그 + 다이제스트로 고정한다(Docker Hub 익명 pull). Dockerfile 의 RUN --mount(캐시 마운트)에는 BuildKit 이
+  # 필요하다. 러너의 docker build 는 기본이 BuildKit 이고, 여기서는 DOCKER_BUILDKIT=1 로 명시한다. 새 액션은 쓰지 않는다(docker CLI 만).
+  image:
+    name: image (api · web docker build — push 없음)
+    needs: [web, api]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DOCKER_BUILDKIT: "1"
+      # 이 실행에서만 쓰는 로컬 태그.
+      IMAGE_TAG: ci-${{ github.sha }}
+    steps:
+      - name: 체크아웃
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Docker·BuildKit 확인
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}} (API {{.Server.APIVersion}})'
+          docker buildx version
+
+      - name: api 이미지 빌드
+        run: docker build -f apps/api/Dockerfile -t "taskflow-api:$IMAGE_TAG" .
+
+      - name: web 이미지 빌드
+        run: docker build -f apps/web/Dockerfile -t "taskflow-web:$IMAGE_TAG" .
+
+      - name: 이미지 정보 (크기·플랫폼·실행 사용자)
+        run: |
+          for image in "taskflow-api:$IMAGE_TAG" "taskflow-web:$IMAGE_TAG"; do
+            docker image inspect --format '{{index .RepoTags 0}} · {{.Os}}/{{.Architecture}} · {{.Size}} bytes · user "{{.Config.User}}"' "$image"
+          done
