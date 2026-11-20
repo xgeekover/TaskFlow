@@ -57,6 +57,7 @@ def walk(suite):
     for c in suite.get('suites', []): walk(c)
 for su in r['suites']: walk(su)
 EOF
+rm "$LOG/e2e-1.json"   # 수와 이름을 요약에 옮긴 뒤
 ```
 4. 끝나면 8091·5174 에 남은 프로세스가 없는지 1. 을 다시 본다.
 
