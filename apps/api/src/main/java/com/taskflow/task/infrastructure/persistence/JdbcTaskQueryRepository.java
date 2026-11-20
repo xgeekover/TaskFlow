@@ -152,7 +152,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     @Override
     public PageResult<TaskSummaryRow> page(TaskScope scope, int page, int size, List<TaskSort> sort) {
         TaskFilterSql filter = TaskFilterSql.of(scope);
-        long total = filter.bind(jdbc.sql("SELECT COUNT(*) FROM tasks t" + filter.where()))
+        long total = filter.bind(jdbc.sql(pageCountSql(filter)))
                 .query(Long.class)
                 .single();
         List<TaskSummaryRow> items = filter.bind(jdbc.sql(pageItemsSql(filter, sort)))
@@ -161,6 +161,28 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                 .query((rs, rowNum) -> mapSummary(rs))
                 .list();
         return new PageResult<>(items, page, size, total);
+    }
+
+    /**
+     * 프로젝트 하나의 개수 문장의 고정 — 리스트 개수({@link #pageCountSql})와 프로젝트 대시보드의 (상태, 담당자) 집계
+     * ({@link #STATUS_ASSIGNEE_COUNTS_SQL}) (P8-FIX-B13 — DEF-20261120-01, D-069·D-071 "통계에 기대지 않는다"). 고정하지 않은 두 문장은
+     * 대표 규모 P101(활성 2,500)에서 InnoDB 통계 표본에 따라 그 프로젝트의 행만 읽는 ref(작업자 실행 A·B·C —
+     * {@code ix_tasks__project_id_parent_task_id_parent_depth} 2,778행)와 <b>모든 테넌트의</b> {@code tasks} 전체 훑기(Queen 재측정 —
+     * {@code type=ALL} 20,000행)를 오갔다(전체 실행 3 중 1). 인덱스는 대표 규모의 EXPLAIN ANALYZE 로 골랐다(같은 문장·같은 값, 프로젝트로
+     * 시작하는 기존 인덱스 넷 — {@code RepresentativeScalePerformanceTest} Order 7, 3회 중 최소 ms): 앞부분 {@code (project_id, archived_at)}
+     * 이 조건의 범위({@code project_id = ? AND archived_at IS NULL} / {@code IS NOT NULL}) 그대로인 셋은 그 프로젝트의 보관되지 않은(보관된)
+     * Task 만 읽고(2,500 — 부모 인덱스는 보관된 행까지 2,778), 그중 이것이 표적 실행 두 번 모두 가장 빠르거나 같았다(필터 개수 둘·집계
+     * 순서로 1.65 · 1.75 · 3.62 / 1.40 · 1.52 · 3.83 ms ↔ 마감일 인덱스 1.97 · 2.23 · 3.72 / 1.73 · 1.78 · 4.06 ↔ 상태 인덱스
+     * 1.74 · 1.86 · 3.59 / 1.44 · 1.61 · 3.87 — 차이는 0.5 ms 이하로 잡음에 가깝다: 같은 계획 두 번이 1.28 · 1.54). 그럴듯한
+     * 까닭(확인하지 않음): 앱이 만드는 UUIDv7 {@code id} 가 {@code created_at} 순서와 거의 같아 이 인덱스 순서의
+     * 행 찾기가 기본 키 순서다. 리스트 기본 정렬 페이지(Q12)와 같은 인덱스다. 다른 필터(상태·범주·담당자·우선순위·마감·검색·마일스톤)는
+     * 행마다 거른다 — 비용 상한은 그 프로젝트의 크기다(필터 없는 개수와 같다, 새 인덱스 없음 — D-099).
+     */
+    static final String PROJECT_COUNT_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_created_at)";
+
+    /** 페이지 개수 문장 — 조건이 무엇이든 {@link #PROJECT_COUNT_INDEX} 로 고정한다(P8-FIX-B13). */
+    static String pageCountSql(TaskFilterSql filter) {
+        return "SELECT COUNT(*) FROM tasks t " + PROJECT_COUNT_INDEX + filter.where();
     }
 
     /**
@@ -187,12 +209,17 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
             return counts;
         }
         TaskFilterSql filter = TaskFilterSql.of(scope).withinStatuses(statusIds);
-        filter.bind(jdbc.sql("SELECT t.status_id, COUNT(*) AS task_count FROM tasks t" + filter.where()
-                        + " GROUP BY t.status_id"))
+        filter.bind(jdbc.sql(boardCountSql(filter)))
                 .query((ResultSet rs) -> {
                     counts.put(JdbcValues.getUuid(rs, "status_id"), rs.getInt("task_count"));
                 });
         return counts;
+    }
+
+    /** 보드 열 개수 문장 — {@link #STATUS_SCOPE_INDEX} 로 고정(P8-FIX-B13). */
+    static String boardCountSql(TaskFilterSql filter) {
+        return "SELECT t.status_id, COUNT(*) AS task_count FROM tasks t " + STATUS_SCOPE_INDEX + filter.where()
+                + " GROUP BY t.status_id";
     }
 
     /**
@@ -234,6 +261,16 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
      * 이유로 이것을 쓴다({@link #dashboardPage} — D-087).
      */
     private static final String PROJECT_SCOPE_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_due_date)";
+
+    /**
+     * 상태별 개수의 고정 — 그 프로젝트의 보관되지 않은 범위를 상태 순서로 담은 인덱스 {@code (project_id, archived_at, status_id, position)}
+     * (P8-FIX-B13, D-069·D-071 "통계에 기대지 않는다"). 범위뿐이면 이 인덱스가 문장을 덮어 표의 행을 읽지 않고 상태 순서 그대로 묶는다(임시
+     * 표·정렬 없음 — 대표 규모 P101 2,500행 {@code Using index}). 고정 전에도 대표 규모의 전체 실행 셋(작업자 A·B, Queen 재측정 — P8-T09
+     * 2단계)이 모두 이것을 골랐다 — 고정은 통계 표본이 바뀌어도 그대로이게 한다(같은 실행에서 고정하지 않은 같은 범위의 개수 문장들이
+     * {@code tasks} 전체 훑기로 뒤집혔다 — DEF-20261120-01). 보드 필터(담당자·우선순위·검색 등)가 붙으면 같은 범위를 읽고 행마다 거른다 —
+     * 비용 상한은 그 프로젝트의 크기다. 보드 열 개수({@link #boardCountSql})와 상태 사용 수({@link #ACTIVE_TASK_COUNTS_BY_STATUS_SQL})가 쓴다.
+     */
+    static final String STATUS_SCOPE_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_status_id_position)";
 
     /** 프로젝트별 — {@link #COUNT_COLUMNS} 를 {@code t.project_id} 로 묶는다(계약 {@code Project.taskCounts}). */
     @Override
@@ -283,14 +320,18 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         return counts;
     }
 
+    /** 상태 사용 수 문장 — {@link #STATUS_SCOPE_INDEX} 로 고정(P8-FIX-B13 — 범위뿐이라 늘 덮는 인덱스). */
+    static final String ACTIVE_TASK_COUNTS_BY_STATUS_SQL = "SELECT status_id, COUNT(*) AS task_count FROM tasks "
+            + STATUS_SCOPE_INDEX + """
+
+                 WHERE project_id = :projectId AND archived_at IS NULL
+                 GROUP BY status_id
+                """;
+
     @Override
     public Map<UUID, Integer> activeTaskCountsByStatus(UUID projectId) {
         Map<UUID, Integer> counts = new HashMap<>();
-        jdbc.sql("""
-                SELECT status_id, COUNT(*) AS task_count FROM tasks
-                 WHERE project_id = :projectId AND archived_at IS NULL
-                 GROUP BY status_id
-                """)
+        jdbc.sql(ACTIVE_TASK_COUNTS_BY_STATUS_SQL)
                 .param("projectId", projectId)
                 .query((ResultSet rs) -> {
                     counts.put(JdbcValues.getUuid(rs, "status_id"), rs.getInt("task_count"));
@@ -453,21 +494,28 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
+     * (상태, 담당자) 별 집계 문장 — {@link #PROJECT_COUNT_INDEX} 로 고정한다(P8-FIX-B13 — DEF-20261120-01: 고정 전 Queen 재측정에서
+     * {@code tasks} 전체 훑기 20,000행 + 임시 표·정렬, 근거와 후보 비교는 그 상수). 묶음 {@code (status_id, assignee_id)} 순서를 주는 기존
+     * 인덱스는 없어 어느 후보로도 임시 표로 묶는다(대표 규모 후보 다섯 모두 — 새 인덱스는 만들지 않는다, D-099).
+     */
+    static final String STATUS_ASSIGNEE_COUNTS_SQL = "SELECT t.status_id, t.assignee_id, au.display_name AS assignee_name, "
+            + COUNT_COLUMNS + "\n  FROM tasks t " + PROJECT_COUNT_INDEX + """
+
+              LEFT JOIN users au ON au.id = t.assignee_id
+             WHERE t.project_id = :projectId AND t.archived_at IS NULL
+             GROUP BY t.status_id, t.assignee_id, au.display_name
+             ORDER BY t.assignee_id IS NULL, au.display_name, t.assignee_id, t.status_id
+            """;
+
+    /**
      * (상태, 담당자) 별 — 같은 판정식, 행 순서는 담당자 표시 이름(DB 콜레이션 uca1400_ai_ci — 구성원·참여자 목록의 {@code ORDER BY
      * u.display_name, u.id} 와 같은 정렬) → 담당자 {@code id}, 담당자 없음은 마지막 → 상태 {@code id}. 표시 이름은 하위 모듈 테이블
-     * {@code users} 를 읽기 전용으로 조인한다(R1).
+     * {@code users} 를 읽기 전용으로 조인한다(R1). 문장은 {@link #STATUS_ASSIGNEE_COUNTS_SQL}.
      */
     @Override
     public List<StatusAssigneeCountsRow> countsByStatusAndAssignee(UUID projectId, LocalDate today,
             LocalDate dueSoonUntil) {
-        return jdbc.sql("SELECT t.status_id, t.assignee_id, au.display_name AS assignee_name, " + COUNT_COLUMNS + """
-
-                  FROM tasks t
-                  LEFT JOIN users au ON au.id = t.assignee_id
-                 WHERE t.project_id = :projectId AND t.archived_at IS NULL
-                 GROUP BY t.status_id, t.assignee_id, au.display_name
-                 ORDER BY t.assignee_id IS NULL, au.display_name, t.assignee_id, t.status_id
-                """)
+        return jdbc.sql(STATUS_ASSIGNEE_COUNTS_SQL)
                 .param("projectId", projectId)
                 .param("today", today)
                 .param("dueSoonUntil", dueSoonUntil)
@@ -487,6 +535,13 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
      * 996행)를 읽고 접근 범위로 거른다 — 비용이 보는 사람의 범위가 아니라 서비스 전체의 지연 수에 비례한다. 고정하면 읽는 행 = 범위 안 프로젝트의
      * 보관되지 않은 마감 지난 Task("내 담당만"·프로젝트로 좁힘도 같은 인덱스). 내 업무({@code DUE_SOON}·마감 판정 없음)는 고정하지 않는다 —
      * 담당자 = 나 라서 담당자 인덱스와 프로젝트 인덱스 중 무엇이 나은지가 필터 조합(프로젝트로 좁힘·범주·임박)에 달렸다.
+     *
+     * <p>P8-FIX-B13 (DEF-20261120-01 과 함께 본 것 — 대표 규모 EXPLAIN ANALYZE, {@code RepresentativeScalePerformanceTest} Order 7): 내 업무
+     * <b>개수</b>는 세 전체 실행 모두 담당자 인덱스 범위(기본 513행)였고 프로젝트 고정은 4,390행이라 고정하지 않는다. 내 업무 <b>항목</b>은
+     * 실행마다 프로젝트 범위 인덱스 둘({@code …archived_at_due_date} ↔ {@code …archived_at_status_id_position})을 오갔지만 둘 다 범위가
+     * {@code (project_id, archived_at)} 로 같아 읽는 행(프로젝트마다 365.83)·시간(3.6 ~ 4.3 ms)이 같다 — 전체 훑기가 아니고 고정해도
+     * 나아지지 않아 고정하지 않는다. 담당자 인덱스 고정은 대표 규모 M 에서 더 빨랐지만(0.69 · 1.18 ms) 위 D-087 의 이유(필터 조합)를
+     * 다시 여는 일이라 이 수정에 넣지 않았다(Queen 에게 남긴 발견).
      */
     @Override
     public PageResult<TaskSummaryRow> dashboardPage(DashboardTaskScope scope, int page, int size, List<TaskSort> sort) {

@@ -14,6 +14,7 @@ import com.taskflow.task.application.TaskViews.TaskSortField;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskScope;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskSummaryRow;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.workflow.domain.StatusCategory;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -51,6 +52,9 @@ class TaskListDefaultSortPlanIntegrationTest extends IntegrationTest {
 
     private static final String DATABASE = "taskflow_task_list_plan";
     private static final String D051_INDEX = "ix_tasks__project_id_archived_at_created_at";
+    /** 개수·집계의 고정(P8-FIX-B13 — 리스트 기본 정렬과 같은 인덱스) — 인덱스 이름만(힌트 글자는 {@code JdbcTaskQueryRepository} 의 상수). */
+    private static final String PROJECT_COUNT_INDEX = "ix_tasks__project_id_archived_at_created_at";
+    private static final String STATUS_SCOPE_INDEX = "ix_tasks__project_id_archived_at_status_id_position";
     private static final int BIG_TASKS = 3_000;
     private static final int OTHER_TASKS = 300;
     private static final int PROJECTS = 50;
@@ -162,6 +166,63 @@ class TaskListDefaultSortPlanIntegrationTest extends IntegrationTest {
         }
         TaskFilterSql board = TaskFilterSql.of(scope(filter(false, null))).withinStatuses(List.of(UUID.randomUUID()));
         assertThat(board.activeScopeOnly()).as("열 조건이 붙으면 범위뿐이 아니다").isFalse();
+    }
+
+    /**
+     * P8-FIX-B13 (DEF-20261120-01 — 고정하지 않은 개수 문장이 통계 표본에 따라 {@code tasks} 전체 훑기로 뒤집혔다): 리스트 개수는 조건이
+     * 무엇이든 프로젝트 범위 인덱스로 고정한다 — 힌트 글자(통계가 우연히 맞는 계획을 골라도 힌트를 빼면 빨강), 계획(그 인덱스·전체 훑기
+     * 아님), 결과(힌트 뺀 문장과 같은 수). 보드 열 개수·상태 사용 수·프로젝트 대시보드의 (상태, 담당자) 집계도 힌트 글자와 계획을 본다.
+     */
+    @Test
+    void theCountStatementsArePinnedToAProjectPrefixedIndexForEveryFilter() {
+        Map<String, TaskScope> scopes = new LinkedHashMap<>();
+        scopes.put("범위뿐", scope(filter(false, null)));
+        scopes.put("보관된 범위", scope(filter(true, null)));
+        scopes.put("검색", scope(filter(false, "Task 1")));
+        scopes.put("상태 분류 2 + 우선순위 2", scope(new TaskFilter(false, null,
+                Set.of(StatusCategory.NOT_STARTED, StatusCategory.IN_PROGRESS), null, false,
+                Set.of(Priority.HIGH, Priority.URGENT), null, null, null, null)));
+        scopes.put("상태", scope(new TaskFilter(false, Set.of(UUID.randomUUID()), null, null, false, null, null, null,
+                null, null)));
+        scopes.put("담당자 + 담당자 없음", scope(new TaskFilter(false, null, null, Set.of(UUID.randomUUID()), true, null,
+                null, null, null, null)));
+        scopes.put("마감 범위", scope(new TaskFilter(false, null, null, null, false, null, LocalDate.of(2026, 11, 20),
+                LocalDate.of(2026, 11, 10), null, null)));
+        scopes.put("마일스톤 Task 묶음", new TaskScope(bigProject, filter(false, null), Set.of(UUID.randomUUID())));
+        SoftAssertions softly = new SoftAssertions();
+        for (Map.Entry<String, TaskScope> scope : scopes.entrySet()) {
+            TaskFilterSql filter = TaskFilterSql.of(scope.getValue());
+            String sql = JdbcTaskQueryRepository.pageCountSql(filter);
+            softly.assertThat(sql).as(scope.getKey() + " — 힌트 글자").startsWith("SELECT COUNT(*) FROM tasks t "
+                    + JdbcTaskQueryRepository.PROJECT_COUNT_INDEX + " WHERE t.project_id = :projectId");
+            Map<String, Object> plan = filter.bind(jdbc.sql("EXPLAIN " + sql)).query().listOfRows().getFirst();
+            System.out.printf("개수 고정 %s: %s%n", scope.getKey(), plan);
+            softly.assertThat(plan).as(scope.getKey() + " — 계획은 고정한 인덱스").containsEntry("key", PROJECT_COUNT_INDEX);
+            softly.assertThat(plan.get("type")).as(scope.getKey() + " — tasks 전체 훑기 아님").isNotEqualTo("ALL");
+            softly.assertThat(filter.bind(jdbc.sql(sql)).query(Long.class).single()).as(scope.getKey() + " — 같은 수")
+                    .isEqualTo(filter.bind(jdbc.sql(withoutHints(sql))).query(Long.class).single());
+        }
+        TaskFilterSql board = TaskFilterSql.of(scope(filter(false, null))).withinStatuses(List.of(UUID.randomUUID()));
+        String boardCount = JdbcTaskQueryRepository.boardCountSql(board);
+        softly.assertThat(boardCount).as("보드 열 개수 — 힌트 글자").startsWith("SELECT t.status_id, COUNT(*) AS task_count FROM"
+                + " tasks t " + JdbcTaskQueryRepository.STATUS_SCOPE_INDEX + " WHERE t.project_id = :projectId");
+        softly.assertThat(board.bind(jdbc.sql("EXPLAIN " + boardCount)).query().listOfRows().getFirst())
+                .as("보드 열 개수 — 계획").containsEntry("key", STATUS_SCOPE_INDEX);
+        softly.assertThat(JdbcTaskQueryRepository.ACTIVE_TASK_COUNTS_BY_STATUS_SQL).as("상태 사용 수 — 힌트 글자")
+                .startsWith("SELECT status_id, COUNT(*) AS task_count FROM tasks "
+                        + JdbcTaskQueryRepository.STATUS_SCOPE_INDEX + "\n");
+        softly.assertThat(jdbc.sql("EXPLAIN " + JdbcTaskQueryRepository.ACTIVE_TASK_COUNTS_BY_STATUS_SQL)
+                .param("projectId", bigProject).query().listOfRows().getFirst()).as("상태 사용 수 — 계획")
+                .containsEntry("key", STATUS_SCOPE_INDEX);
+        softly.assertThat(JdbcTaskQueryRepository.STATUS_ASSIGNEE_COUNTS_SQL).as("(상태, 담당자) 집계 — 힌트 글자")
+                .contains("\n  FROM tasks t " + JdbcTaskQueryRepository.PROJECT_COUNT_INDEX + "\n");
+        Map<String, Object> aggregate = jdbc.sql("EXPLAIN " + JdbcTaskQueryRepository.STATUS_ASSIGNEE_COUNTS_SQL)
+                .param("projectId", bigProject).param("today", LocalDate.of(2026, 11, 20))
+                .param("dueSoonUntil", LocalDate.of(2026, 11, 27)).query().listOfRows().stream()
+                .filter(row -> "t".equals(row.get("table"))).findFirst().orElseThrow();
+        System.out.printf("(상태, 담당자) 집계 고정: %s%n", aggregate);
+        softly.assertThat(aggregate).as("(상태, 담당자) 집계 — 계획").containsEntry("key", PROJECT_COUNT_INDEX);
+        softly.assertAll();
     }
 
     // ── 픽스처·도우미 ──────────────────────────────────────────────────────────────
