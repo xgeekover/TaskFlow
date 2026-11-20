@@ -15,7 +15,8 @@ import tools.jackson.databind.json.JsonMapper;
  * 값 {@code customFieldValues[].value} — {@code JsonNode})이 힙에 얼마나 남는가(FIX-B3 리뷰 R5 → P8-T09, 측정만 — 상한을 바꾸는 것은
  * P8-T21·Queen 결정).
  *
- * <p>모양마다 토큰 수 {@code n} 의 값 트리를 만든다(문서 2 MiB·문자열 65,536자·깊이 32 상한 안 — 토큰 수만 상한에 닿게). 토큰은 Jackson 이
+ * <p>모양마다 토큰 수 {@code n} 의 값 트리를 만든다(문서 2 MiB·문자열 65,536자·깊이 32 상한 안 — 토큰 수가 상한에 닿게, 긴 문자열 모양은
+ * 문서 크기 상한에도 닿게: 길이를 설정된 상한에서 계산한다 — {@link #fillingTextLength}, 2단계 리뷰 R1). 토큰은 Jackson 이
  * 세는 그대로다: 배열·객체의 시작·끝, 속성 이름, 값 하나하나. 앱의 {@link JsonMapper}(같은 읽기 상한·같은 역직렬화기)로 본문 전체를 앱의
  * 요청 DTO({@code TaskRequests.UpdateTaskRequest} — 값은 {@code ExactJsonValueDeserializer} 가 트리로 만든다, Spring MVC 가 하는 그대로)로
  * 읽어
@@ -41,22 +42,51 @@ final class TokenLimitRetention {
     private TokenLimitRetention() {
     }
 
-    /** 값 트리의 모양 — 이름과, 토큰 수 n 에 가장 가까운(넘지 않는) 트리 JSON. */
-    record Shape(String name, IntFunction<String> json) {
+    /** 긴 문자열의 앞 7자 — {@code s} + 6자리 번호(값마다 다른 문자열). 이보다 짧게는 만들지 않는다. */
+    static final int LONG_TEXT_PREFIX = 7;
+
+    /**
+     * 값 트리의 모양 — 이름, 문서를 채우게 계산한 문자열 길이({@code fillLength}, 그런 모양이 아니면 0), 토큰 수 n 에 가장 가까운(넘지 않는)
+     * 트리 JSON.
+     */
+    record Shape(String name, int fillLength, IntFunction<String> json) {
     }
 
-    /** 잴 모양들 — 작은 노드를 많이 만드는 것(상한이 막으려는 것)과 문서 크기 상한에 걸리는 긴 문자열. */
-    static List<Shape> shapes() {
+    /**
+     * 잴 모양들 — 작은 노드를 많이 만드는 것(상한이 막으려는 것)과 문서 크기 상한을 채우는 긴 문자열.
+     *
+     * @param valueBytes     값 트리에 남는 문서 바이트(설정된 문서 상한 − 봉투 바이트)
+     * @param maxStringChars 설정된 문자열 상한
+     * @param valueTokens    값 트리의 토큰 수(설정된 토큰 상한 − 봉투 {@value #ENVELOPE_TOKENS})
+     */
+    static List<Shape> shapes(long valueBytes, long maxStringChars, int valueTokens) {
+        int fill = fillingTextLength(valueBytes, maxStringChars, valueTokens);
+        String filler = "abcdefghij".repeat((fill - LONG_TEXT_PREFIX) / 10 + 1).substring(0, fill - LONG_TEXT_PREFIX);
         return List.of(
-                new Shape("정수 배열 [100000, 100001, …] (IntNode — 캐시 밖 값)", n -> array(n - 2, i -> Integer.toString(100_000 + i))),
-                new Shape("짧은 문자열 배열 [\"s00000\", …] (TextNode 6자)", n -> array(n - 2, i -> "\"s" + String.format(Locale.ROOT, "%05d", i
-                        % 100_000) + "\"")),
-                new Shape("긴 문자열 배열 [\"s…17자\", …] (문서 2 MiB 에 맞춘 최대 길이)", n -> array(n - 2, i -> "\"" + longText(i) + "\"")),
-                new Shape("빈 객체 배열 [{}, {}, …] (ObjectNode)", n -> array((n - 2) / 2, i -> "{}")),
-                new Shape("한 속성 객체 배열 [{\"a\":100000}, …]", n -> array((n - 2) / 4, i -> "{\"a\":" + (100_000 + i) + "}")),
-                new Shape("빈 배열의 배열 [[], [], …] (ArrayNode)", n -> array((n - 2) / 2, i -> "[]")),
-                new Shape("넓은 객체 {\"k000000\":100000, …} (속성 이름이 모두 다름)", n -> object((n - 2) / 2,
+                new Shape("정수 배열 [100000, 100001, …] (IntNode — 캐시 밖 값)", 0, n -> array(n - 2, i -> Integer.toString(100_000 + i))),
+                new Shape("짧은 문자열 배열 [\"s00000\", …] (TextNode 6자)", 0, n -> array(n - 2, i -> "\"s" + String.format(Locale.ROOT, "%05d",
+                        i % 100_000) + "\"")),
+                new Shape("긴 문자열 배열 [\"s…" + fill + "자\", …] (설정된 상한에서 문서를 채우는 최대 길이 = (문서 상한 − 봉투) ÷ 원소 수 − 따옴표·쉼표)",
+                        fill, n -> array(n - 2, i -> "\"s" + String.format(Locale.ROOT, "%06d", i % 1_000_000) + filler + "\"")),
+                new Shape("빈 객체 배열 [{}, {}, …] (ObjectNode)", 0, n -> array((n - 2) / 2, i -> "{}")),
+                new Shape("한 속성 객체 배열 [{\"a\":100000}, …]", 0, n -> array((n - 2) / 4, i -> "{\"a\":" + (100_000 + i) + "}")),
+                new Shape("빈 배열의 배열 [[], [], …] (ArrayNode)", 0, n -> array((n - 2) / 2, i -> "[]")),
+                new Shape("넓은 객체 {\"k000000\":100000, …} (속성 이름이 모두 다름)", 0, n -> object((n - 2) / 2,
                         i -> "\"k" + String.format(Locale.ROOT, "%06d", i) + "\":" + (100_000 + i))));
+    }
+
+    /**
+     * 문자열 배열 {@code ["…","…",…]}(원소 {@code valueTokens − 2} 개 — 배열 시작·끝이 토큰 2개)이 {@code valueBytes} 안에 드는 가장 긴 ASCII
+     * 길이, 문자열 상한을 넘지 않게(2단계 리뷰 R1 — 1단계의 17자는 상한 100,000 때 2 MiB 에 맞춘 길이였다). 원소 하나 = 길이 + 따옴표 2,
+     * 쉼표 = 원소 수 − 1, 괄호 2.
+     */
+    static int fillingTextLength(long valueBytes, long maxStringChars, int valueTokens) {
+        long elements = valueTokens - 2L;
+        long length = Math.min(maxStringChars, (valueBytes - 2 - (elements - 1)) / elements - 2);
+        if (length < LONG_TEXT_PREFIX) {
+            throw new IllegalArgumentException("문서 상한 안에 " + elements + " 개의 " + LONG_TEXT_PREFIX + "자 문자열이 들어가지 않는다");
+        }
+        return (int) length;
     }
 
     /** TEXT 사용자 정의 필드 하나에 값 트리를 넣은 Task 수정 본문(봉투 {@value #ENVELOPE_TOKENS} 토큰 — 트리는 TEXT 가 아니라 400). */
@@ -162,10 +192,5 @@ final class TokenLimitRetention {
             json.append(member.apply(i));
         }
         return json.append('}').toString();
-    }
-
-    /** 17자 ASCII — 앞 6자리는 번호(값마다 다른 문자열). 100,000 개 × (17 + 따옴표 2 + 쉼표 1) ≈ 2.0 MB 로 문서 상한 2 MiB 안. */
-    private static String longText(int i) {
-        return "s" + String.format(Locale.ROOT, "%06d", i) + "abcdefghij";
     }
 }

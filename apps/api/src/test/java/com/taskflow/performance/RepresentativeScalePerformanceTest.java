@@ -1255,7 +1255,10 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     /**
      * 마지막으로 시작한 단계의 쓰기 되돌리기를 모두 한 번 더(1단계 리뷰 R2) — 되돌리기는 조건부라(단계 시작에 읽은 원래 값과 다를 때만
      * PATCH, 아직 활성인 "V10 측정" Task 만 보관, 보관된 부모만 복원) 성공 경로에서는 읽기만 하고, 단계 중간에 실패한 실행에서는 그 단계의
-     * 쓰기를 되돌린다. 하나가 실패해도 나머지를 하고 원래 실패를 가리지 않는다(실패는 모아 보고서 메모로 — 성공 경로에서는 단언).
+     * 쓰기를 되돌린다. 실패는 <b>되돌리기 묶음마다</b> 잡는다(2단계 리뷰 R2): 묶음 하나(마감일·상태·부모 복원·만든 Task 보관 — 각각 대상
+     * 전부를 차례로 고치는 반복)가 실패해도 다음 묶음을 하지만, 묶음 안에서는 첫 실패에서 멈춰 그 묶음의 나머지 대상은 되돌리지 않은 채 남을 수
+     * 있다. 앱이 죽지 않고 멈춰 있으면 묶음마다 {@link HttpBrowser} 의 제한 시간까지 기다린 뒤 원래 실패가 나온다. 원래 실패를 가리지 않는다(실패는
+     * 모아 보고서 메모로 — 성공 경로에서는 단언).
      */
     private void revertBestEffort(List<Runnable> reverts, List<String> failures) {
         for (Runnable revert : reverts) {
@@ -1457,14 +1460,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     @Test
     @Order(13)
     void recordsTheHeapRetainedByATreeValueNearTheTokenLimit() throws Exception {
-        long maxTokens = jsonTokenLimit();
+        long maxTokens = jsonInputLimit("MAX_TOKENS");
+        long maxDocumentBytes = jsonInputLimit("MAX_DOCUMENT_BYTES");
+        long maxStringChars = jsonInputLimit("MAX_STRING_CHARS");
         UUID task = uuid("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL AND parent_task_id IS NULL ORDER BY id"
                 + " LIMIT 1", p101);
         UUID field = uuid("SELECT id FROM custom_field_definitions WHERE project_id = ? AND field_type = 'TEXT'"
                 + " AND archived_at IS NULL ORDER BY id LIMIT 1", p101);
         String path = TaskApi.taskPath(task.toString());
         Class<?> requestType = TokenLimitRetention.updateRequestType();
-        report.table("기록 — 토큰 상한 근처의 트리 값 보존량 (P8-FIX-B3 R5, 측정만 — 문서 상한 2 MiB·문자열 65,536·깊이 32·토큰 "
+        report.table("기록 — 토큰 상한 근처의 트리 값 보존량 (P8-FIX-B3 R5, 측정만 — 문서 상한 " + PerformanceReport.number(maxDocumentBytes)
+                        + " B·문자열 " + PerformanceReport.number(maxStringChars) + "·깊이 32·토큰 "
                         + PerformanceReport.number(maxTokens) + " = 설정된 상한 MAX_TOKENS (P8-T21 ⑦ — 1단계의 100,000 열은 §12 1단계 기록,"
                         + " D-102); JVM 최대 힙 " + PerformanceReport.number(TokenLimitRetention.maxHeap()
                         / 1048576) + " MiB)", "모양", "문서 토큰", "본문 B", "읽기 할당 MB (앱 매퍼 → 요청 DTO — 그 스레드)",
@@ -1478,12 +1484,22 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         long worstRetained = 0;
         String worstShape = "";
         byte[] worstBody = null;
-        for (TokenLimitRetention.Shape shape : TokenLimitRetention.shapes()) {
-            String value = shape.json().apply((int) (maxTokens - TokenLimitRetention.ENVELOPE_TOKENS));
+        int valueTokens = (int) (maxTokens - TokenLimitRetention.ENVELOPE_TOKENS);
+        long valueBytes = maxDocumentBytes - TokenLimitRetention.updateBody(version, field.toString(), "")
+                .getBytes(StandardCharsets.UTF_8).length;
+        List<TokenLimitRetention.Shape> shapes = TokenLimitRetention.shapes(valueBytes, maxStringChars, valueTokens);
+        for (TokenLimitRetention.Shape shape : shapes) {
+            String value = shape.json().apply(valueTokens);
             String body = TokenLimitRetention.updateBody(version, field.toString(), value);
             long tokens = TokenLimitRetention.tokens(jsonMapper, body);
             assertThat(tokens).as(shape.name() + " — 문서 토큰 ≤ 상한").isLessThanOrEqualTo(maxTokens);
             TokenLimitRetention.Measured measured = TokenLimitRetention.measure(jsonMapper, body, requestType);
+            if (shape.fillLength() > 0) {
+                // 원소마다 한 글자 더 길면 문서 상한을 넘는다(= 설정된 상한에서 문서를 채우는 최대) — 문자열 상한에 먼저 닿았으면 그 길이
+                assertThat(measured.documentBytes() + (valueTokens - 2L) > maxDocumentBytes || shape.fillLength() == maxStringChars)
+                        .as(shape.name() + " — 본문 " + measured.documentBytes() + " B 가 문서 상한 " + maxDocumentBytes
+                                + " B 를 채운다 (2단계 리뷰 R1)").isTrue();
+            }
             HttpOutcome http = httpAllocation(path, body, 400);
             assertThat(http.code()).as(shape.name() + " — 상한 안의 문서는 읽힌다(형식 오류가 아니다)").isNotEqualTo("MALFORMED_REQUEST");
             report.row(shape.name(), PerformanceReport.number(tokens), PerformanceReport.number(measured.documentBytes()),
@@ -1495,8 +1511,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 worstBody = body.getBytes(StandardCharsets.UTF_8);
             }
         }
-        String over = TokenLimitRetention.updateBody(version, field.toString(), TokenLimitRetention.shapes().getFirst().json()
-                .apply((int) (maxTokens - TokenLimitRetention.ENVELOPE_TOKENS + 1)));
+        String over = TokenLimitRetention.updateBody(version, field.toString(), shapes.getFirst().json().apply(valueTokens + 1));
         HttpOutcome rejected = httpAllocation(path, over, 400);
         assertThat(rejected.code()).as("상한 + 1 토큰 → 400 MALFORMED_REQUEST (P8-FIX-B3 상한이 켜져 있다)").isEqualTo("MALFORMED_REQUEST");
         report.row("(대조) 정수 배열 — 상한 + 1 토큰", PerformanceReport.number(maxTokens + 1), PerformanceReport.number(over.length()),
@@ -1578,8 +1593,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 usedBefore / 1048576.0, peaks));
     }
 
-    private static long jsonTokenLimit() throws ReflectiveOperationException {
-        var limit = Class.forName("com.taskflow.shared.presentation.web.JsonInputConfiguration").getDeclaredField("MAX_TOKENS");
+    /** 앱의 JSON 읽기 상한 하나({@code JsonInputConfiguration} 의 패키지 전용 상수 — 리플렉션, 정수형은 long 으로 넓힌다). */
+    private static long jsonInputLimit(String name) throws ReflectiveOperationException {
+        var limit = Class.forName("com.taskflow.shared.presentation.web.JsonInputConfiguration").getDeclaredField(name);
         limit.setAccessible(true);
         return limit.getLong(null);
     }
