@@ -1,0 +1,159 @@
+---
+name: taskflow-release-check
+description: TaskFlow 릴리스 체크리스트(`docs/development/release-checklist.md`)를 표준 순서로 실행하고 체크리스트 자신의 결과 형식(결과·일시·증거)으로 보고한다 — (b) 게이트 명령 G1~G17 → (c) 신규 설치·마이그레이션 C1~C6(main 체크아웃 전용) → (d) 보안 S1~S2(최신 보안 검토를 읽는다) → (e) 의존성 점검 E1~E4 → (f) 문서 → (g) 한계 L1~ → (h) 태그 준비(태그·push 는 사람). 릴리스 게이트(P8-T24) 전, 체크리스트 칸을 채울 때, "릴리스 점검", "릴리스 체크리스트 돌려줘" 요청 시 사용한다. 평소의 빌드·테스트·E2E 는 `taskflow-test`.
+---
+
+# TaskFlow 릴리스 점검
+
+**원칙: 실행하지 않은 단계를 통과라고 보고하지 않는다.** 실행하지 못한 행은 "미실행"·"미검증" 과 이유를 적는다(체크리스트 (a), CLAUDE.md §8).
+로그는 스크래치 디렉터리의 자기 작업 ID 하위 폴더 `LOG=<스크래치>/<작업ID>/release-check-<YYYYMMDD-HHMM>/` 에 남긴다(D-045 — 다른 작업자 파일을 덮어쓰지 않게).
+로그에는 **테스트 이름과 수만** 남긴다 — 실패한 단언 출력에는 테스트 토큰·쿠키 값이 찍힐 수 있다(CLAUDE.md §5). 전체 출력을 `tee` 하지 않는다.
+
+이 스킬은 순서와 명령의 형태만 정한다. **행 번호·기대 결과의 정본은 체크리스트다** — 둘이 다르면 체크리스트를 따르고 차이를 보고의 "체크리스트 문제" 에 적는다.
+평소의 백엔드 빌드·프런트 점검·E2E 절차와 결과 세기는 **`taskflow-test` 를 따른다**(§2·§3·§4). 여기에는 릴리스에서 달라지는 것만 적는다.
+
+## 0. 시작 전에
+- 기준: `git rev-parse --short HEAD` · `git status --porcelain`(비어 있지 않으면 그대로 증거에 적는다) · `git remote -v`((h)·G15·E4 에 쓴다).
+- **어디서**: G1~G12·G14·G16·G17·(d)~(h) 는 worktree 에서도 된다. **G13 과 (c) C1·C2·C5 는 main 체크아웃 루트에서만**, 사람의 승인을 받고 실행한다
+  (worktree 에서 `docker compose … up` 하면 개발 `mariadb` 가 다시 만들어진다 — testing-strategy §3.4.1, installation §3). 개발 DB `taskflow` 와 그 컨테이너는 건드리지 않는다.
+- **E2E 계열은 한 번에 하나**(D-091 — G8·G9·G10·G11·G13 의 E2E 를 모두 센다). P8-T24 게이트는 다른 작업자가 없을 때 E2E 를 독점한다.
+- **DB·메일**: `taskflow-test` §1. worktree 에서는 `docker compose` 를 쓰지 않고 상태만 본다:
+  `docker ps --format '{{.Names}} {{.Status}}' | grep -E '^taskflow-(mariadb|mailpit)-1 '` — 둘 다 `(healthy)` 가 아니면 main 체크아웃에서 기동한다.
+- 개발 컨테이너 기준선(G13·(c) 의 정리 증거): `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 > "$LOG/dev-containers-before.txt"`.
+
+## 1. (b) 게이트 명령 G1~G17
+| # | 명령(어디서) | 릴리스에서 다른 점·남길 증거 |
+|---|---|---|
+| G1 | `cd apps/api && ./gradlew clean build` | `taskflow-test` §2 는 `build` — 릴리스는 **`clean build`**. 결과는 §2 의 XML 세기(묶음 수·tests·failures·errors·skipped). 통과 = exit 0·failures 0·errors 0·skipped 0 |
+| G2 | `grep -e '^# ' -e '^## 아직' apps/api/build/reports/contract/observed-error-codes.txt` | G1 이 쓴 P-21 보고서. 통과 = 첫 줄 "계약 ErrorCode N개 중 … 관측 N개" · "아직 관측하지 않음 (0)". `perfTest` 는 `observed-error-codes-perfTest.txt` 에 따로 쓴다(D-103) |
+| G3 | `cd apps/api && ./gradlew perfTest` | **기록만**(기본 빌드 밖 — CLAUDE.md §3). NFR-122·123 수치는 `build/reports/performance/` 에서. 다른 작업의 성능 측정 창에는 돌리지 않는다 |
+| G4~G7 | `cd apps/web && npm run lint` · `npm run typecheck` · `npm run test` · `npm run build` | `taskflow-test` §3 그대로(새 worktree 는 먼저 `npm ci`). 각각 exit, G6 은 vitest 요약의 파일·테스트 수 |
+| G8 | `cd apps/web && PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" CI=1 npx playwright test --reporter=list,json` | 아래 "E2E 실행" 참고. 통과 = JSON `stats.unexpected` 0 · `flaky` 0 · 기대 실패(`expectedStatus: failed`) 0 · teardown `0 in taskflow`. P8-T24 는 **연속 2회**(`e2e-2.json`) |
+| G9 | `cd apps/web && npm run e2e:preview` | E2E 계열(독점). exit 과 통과 수 |
+| G10 | `cd apps/web && E2E_CROSS_BROWSER=1 npm run e2e -- --project=firefox-smoke --project=webkit-smoke` | 먼저 `npx playwright install firefox webkit` — **사용자 승인이 있을 때만**. 없으면 "미실행 — 내려받기 승인 없음" + (g) L14. 스스로 내려받지 않는다 |
+| G11 | `cd apps/web && npm run e2e:render` | **기록만**(게이트 아님 — testing-strategy §13.8.1). E2E 계열 |
+| G12 | `cd "$LOG" && REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <저장소 절대 경로>/contracts/openapi.yaml` | 저장소 **밖**에서(docs/api/README §13). Node ≥ 22.12(ci.yml contract 잡). 통과 = 오류 0, 경고는 `info-license` 1 만((g) L6) |
+| G13 | main 체크아웃 루트 — testing-strategy §3.4.1 의 순서 그대로(아래 §2) | 사람 승인. worktree 금지 |
+| G14 | `docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -no-color`(저장소 루트) | actionlint 오류 0. 잡 4개(web·api·contract·e2e)의 명령은 G1·G4~G8·G12 의 결과로 판정하고 ci.yml 과의 차이(`build` ↔ `clean build`, JSON 보고서 없음, Redocly 를 저장소 루트에서)만 적는다 |
+| G15 | GitHub 원격 실행 | `git remote -v` 가 비어 있으면 "미실행 — 원격 없음(push 는 사람)" + (g) L4 |
+| G16 | 추적성 점검(P-12 — testing-strategy §13.9·§16.3) | 저장소에 명령이 없다 — 아래 "G16 실행"(§16.3 재집계가 쓴 저장소 밖 스크립트)을 G1·G8 뒤에. 스크립트를 쓸 수 없으면 "미실행" 과 이유 |
+| G17 | testing-strategy §13.9.1 판정 표와 빈칸 T23-G01~G17 대조(문서 대조) | 빈칸마다 "해결(출처)" 또는 "남음 — 한계로 기록". 읽은 것은 "문서 대조" 라고 적는다(실행 아님) |
+
+**E2E 실행(G8 — G9·G11 도 같은 앞뒤)**
+1. 다른 E2E 가 없는지: `lsof -nP -iTCP:8091 -sTCP:LISTEN; lsof -nP -iTCP:5174 -sTCP:LISTEN` 이 비어 있어야 한다(작업 표지 규칙이 있으면 그것도).
+2. 실행 — 목록 출력은 요약 줄만 남긴다(`pipefail` 로 Playwright 의 exit 을 잃지 않게):
+   `set -o pipefail; CI=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" npx playwright test --reporter=list,json 2>&1 | grep -E '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|in taskflow|Flyway migrations|recreated empty' > "$LOG/e2e-1-summary.txt"; echo "exit $?"`
+3. JSON 에서 수와 이름만 뽑고 원본 JSON 은 지운다(단언 메시지를 담는다):
+```bash
+python3 - "$LOG/e2e-1.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1])); s = r['stats']
+print('stats', {k: s.get(k) for k in ('expected', 'unexpected', 'flaky', 'skipped', 'duration')})
+def walk(suite):
+    for sp in suite.get('specs', []):
+        for t in sp['tests']:
+            if t['status'] != 'expected' or t.get('expectedStatus') != 'passed':
+                print(t['status'], t.get('expectedStatus'), t['projectName'], sp['file'], sp['title'])
+    for c in suite.get('suites', []): walk(c)
+for su in r['suites']: walk(su)
+EOF
+```
+4. 끝나면 8091·5174 에 남은 프로세스가 없는지 1. 을 다시 본다.
+
+**G16 실행** — `P12=<팩토리>/runtime/reports/T-20261108-205807-de9c/scripts`(testing-strategy §16.3 "2026-11-10 재집계 기록" 이 적은 경로, 읽기 전용 스크립트), 저장소 루트에서:
+```bash
+mkdir -p "$LOG/p12"
+python3 -I "$P12/xml_summary.py" apps/api/build/test-results/test "$LOG/p12/xml.json"            # G1 의 XML
+(cd apps/web && npx playwright test --list --reporter=json > "$LOG/p12/playwright-list.json")   # 목록만 — 테스트를 돌리지 않는다
+python3 -I "$P12/tags.py" "$PWD" "$LOG/p12/xml.json" "$LOG/p12/tags.json"                       # 같은 폴더의 playwright-list.json 을 읽는다
+python3 -I "$P12/p12.py" "$PWD" "$LOG/p12/tags.json" "$LOG/p12/p12.md" "$LOG/p12/p12.json"
+```
+통과 = TS·E2E ID 마다 태그된 테스트 ≥ 1 · §5.1·§5.3 의 AC 중 태그 없음 0 · 정의되지 않은 ID 태그 0 · 태그된 JUnit 케이스 전부 통과. `p12.py` 의 E2E 결과 문구는 스크립트에 고정된 옛 실행이다 — E2E 의 "최신 실행 결과" 는 G8 로 적는다.
+
+## 2. (c) 신규 설치·마이그레이션 C1~C6 — main 체크아웃 루트, 사람 승인
+- **C1·G13**(testing-strategy §3.4.1): `docker compose --profile fullstack up -d --wait --build` → installation §3.1 의 `curl` 확인 →
+  `docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build` → `cd apps/web && E2E_BASE_URL=http://localhost:8088 npm run e2e`.
+  빈 볼륨으로 시작하려면 그 전에 installation §6 의 볼륨 삭제(되돌릴 수 없다 — backup-recovery §2 의 백업 먼저, **따로 승인받는 명령**).
+- **C2**: installation §3.2 의 두 명령(api 로그의 `Successfully applied`·`flyway_schema_history`). 기대 수 = `ls apps/api/src/main/resources/db/migration/V*__*.sql | wc -l` — 체크리스트의 수와 다르면 체크리스트 문제로 적는다.
+- **C3** = G1 결과, **C4** = G8 결과(`recreated empty` · `9 Flyway migrations applied` 줄 — 수는 C2 와 같다).
+- **C5**: 볼륨을 지우지 않고 다시 `up` 한 뒤 `docker compose logs --no-log-prefix api | grep 'No migration necessary'`.
+- **C6**: operations §10 — 새 마이그레이션이 없는 base 이면 "미검증"((g) L21).
+- **정리 — 따로 승인받는 명령**: `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` · `docker network rm taskflow_fullstack-edge taskflow_fullstack-db`.
+  **`docker compose down` 금지**(개발 `mariadb`·`mailpit` 까지 지운다). 정리 뒤 `docker inspect …`(§0) 결과가 기준선과 같아야 한다(`diff` exit 0).
+
+## 3. (d) 보안 S1~S2 — 다시 검토하지 않고 최신 결과를 읽는다
+- **S1**: `docs/development/security-review.md` 의 가장 최근 Phase 8 검토 절(결함 표·실행 결과·결론 줄)에서 **미해결** CRITICAL·HIGH 수를 센다. 그 뒤의 수정 카드는 decision-log 로 대조한다.
+  검토를 다시 돌리는 것은 이 스킬의 범위가 아니다(`taskflow-security-review`). 증거 = 절 번호와 결론 줄(문서 읽기).
+- **S2**: 같은 문서의 가드 기록 지도(보안 테스트 클래스마다 가드 부수기 기록)와 `ls apps/api/src/test/java/com/taskflow/security/` 의 클래스를 대조 — 기록 빠진 클래스 0.
+- 체크리스트의 "남은 위험" 표는 S1 이 다시 판정한다 — 상태가 바뀐 행은 보고에 출처와 함께 적는다.
+
+## 4. (e) 의존성 점검 E1~E4 — 보내는 것을 적는다
+- **E1**(ci.yml api 잡의 세 단계 "Java 의존성 목록"·"… 전체"·"… 런타임" 을 로컬에서 같은 내용으로): ci.yml 이 만드는 `lock.init.gradle`·`osv-scanner.toml`·`policy.jq` 를 그대로 옮겨 쓴다.
+```bash
+mkdir -p "$LOG/java-deps/all" "$LOG/java-deps/runtime"
+python3 - .github/workflows/ci.yml "$LOG/java-deps" <<'EOF'
+import re, sys, pathlib, textwrap
+src = pathlib.Path(sys.argv[1]).read_text(); out = pathlib.Path(sys.argv[2])
+for name, tag in [('lock.init.gradle', 'GRADLE'), ('osv-scanner.toml', 'TOML'), ('policy.jq', 'JQ')]:
+    m = re.search(r'cat > "\$deps/' + re.escape(name) + r"\" <<'" + tag + r"'\n(.*?)\n[ ]*" + tag + r'\n', src, re.S)
+    (out / name).write_text(textwrap.dedent(m.group(1)) + '\n'); print(name, len(m.group(1).splitlines()), 'lines')
+EOF
+IMG=$(grep -m1 -oE 'ghcr.io/google/osv-scanner:[^ ]+' .github/workflows/ci.yml)   # 다이제스트 고정 그대로
+(cd apps/api && JAVA_DEPS_DIR="$LOG/java-deps" ./gradlew --init-script "$LOG/java-deps/lock.init.gradle" dependencies --write-locks > "$LOG/java-deps/dependencies.txt"); echo "exit $?"
+grep -E '^[^#].*[=,](runtimeClasspath|productionRuntimeClasspath)(,|$)' "$LOG/java-deps/all/gradle.lockfile" > "$LOG/java-deps/runtime/gradle.lockfile"
+docker run --rm -v "$LOG/java-deps:/deps:ro" "$IMG" scan source --config /deps/osv-scanner.toml -L /deps/runtime/gradle.lockfile --format json > "$LOG/java-deps/osv-runtime.json"; echo "exit $?"
+jq -e --arg mode shape -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json" > /dev/null && jq -r --arg mode report -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json"
+jq --arg mode count -f "$LOG/java-deps/policy.jq" "$LOG/java-deps/osv-runtime.json"   # 차단 등급(CRITICAL·HIGH·UNKNOWN) 수
+```
+  전체(기록만)는 같은 `docker run` 에 `-L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile -L gradle.lockfile:/deps/all/settings-gradle.lockfile` 를 주고 `osv-all.json` 에.
+  통과 = osv-scanner exit 0 또는 1 · JSON 모양 검사 통과 · 런타임 차단 등급 0(ci.yml 실패 정책). **보내는 것**: Maven 좌표(group:artifact + 버전)만 `api.osv.dev` 로(ci.yml 주석). 잠금 파일은 저장소 밖(`$LOG`)에만 생긴다 — 끝나고 `git status --porcelain` 이 시작 때와 같은지 본다.
+- **E2**: `cd apps/web && npm audit --omit=dev --audit-level=high` — 통과 = exit 0. **E3**(기록만): `npm audit --audit-level=high`.
+  **보내는 것**: `package-lock.json` 의 패키지 이름·버전을 npm 레지스트리의 audit 엔드포인트로. 출력은 요약 줄(건수·등급)만 남긴다.
+- **E4**: G15 와 함께 — 원격이 없으면 "미실행".
+
+## 5. (f) 문서
+- 저장소 루트에서 체크리스트 (f) 표의 경로마다 파일이 있는지:
+```bash
+python3 - <<'EOF'
+import re, pathlib
+sec = pathlib.Path('docs/development/release-checklist.md').read_text().split('## (f)')[1].split('## (g)')[0]
+rows = re.findall(r'^\| ([^|]+) \| `([^`]+)` \|', sec, re.M)
+for name, path in rows: print('있음' if pathlib.Path(path).is_file() else '없음', path)
+print(len(rows), 'rows')
+EOF
+```
+- 표의 비고(⚠)와 그 아래 "문서 간 어긋남" 목록이 지금도 맞는지 해당 문서를 열어 본다 — 고쳐졌으면 "해결(출처)", 아니면 "남음". 읽은 것은 "문서 대조".
+
+## 6. (g) 미완성 기능·운영상 한계
+- 행마다 출처(파일·절·결정)가 **아직 그 한계를 적고 있는지** 확인한다. 기계로 볼 수 있는 것부터:
+```bash
+python3 - <<'EOF'
+import re, pathlib
+sec = pathlib.Path('docs/development/release-checklist.md').read_text().split('## (g)')[1].split('## (h)')[0]
+log = pathlib.Path('docs/development/decision-log.md').read_text()
+rows = re.findall(r'^\| (L\d+) \|.*\| ([^|]+) \|$', sec, re.M)
+print(len(rows), 'rows', [r[0] for r in rows][:1], '...', [r[0] for r in rows][-1:])
+for lid, src in rows:
+    missing = [d for d in dict.fromkeys(re.findall(r'D-\d+', src)) if not re.search(r'^## ' + d + r' ', log, re.M)]
+    if missing: print(lid, 'decision-log 에 없는 결정', missing)
+EOF
+```
+  나머지(절 내용)는 출처를 열어 읽는다 — "출처 그대로" / "상태 바뀜(새 출처)" / "출처에서 사라짐".
+- **한계를 조용히 더하지 않는다.** 새로 보인 한계(예: current-status "미해결 위험·이슈" 에 있고 표에 없는 것)는 보고에 "새 한계 후보 — Queen 결정" 으로만 적는다.
+
+## 7. (h) 태그 준비 — 태그·push 는 사람
+- 버전·태그 이름은 사람이 정한다. 이 스킬은 `$LOG/tag-message.txt` 에 **초안만** 만든다: 첫 줄 `<버전 — 사람이 정한다>`, 기준 커밋, (b)~(e) 의 통과·미실행 수와 미실행 이유, 남은 한계 번호.
+- `git tag`·`git push` 는 실행하지 않는다(CLAUDE.md §9). `git remote -v` 가 비어 있으면 그대로 적는다 — 원격은 사람이 정한다.
+- 원격이 생긴 뒤 첫 원격 CI 결과로 G15·E4 를 채운다.
+
+## 8. 보고 형식
+체크리스트의 결과 칸 그대로 — 절마다 표 하나:
+
+| # | 결과 | 일시 | 증거 |
+|---|---|---|---|
+| G1 | 통과 / 실패 / 기록만 / 미실행(이유) / 미검증(이유) | 시작~끝 KST | exit · 수 · `$LOG/…` 경로 · 실행/문서 대조 구분 |
+
+- "통과" 는 실제로 실행했고 exit·일시·증거가 모두 있을 때만. 실행하지 않은 행은 비우지 않고 "미실행" 과 이유를 적는다. 최근 기록(참고) 값을 옮겨 적지 않는다.
+- (f) 는 경로마다 있음/없음, (g) 는 행마다 출처 확인 결과, (h) 는 태그 메시지 초안 경로.
+- 끝에 **체크리스트 문제**(명령이 없거나 모호하거나 낡은 행)를 따로 적는다 — 체크리스트 수정은 그 파일의 담당 카드가 한다.
+- 실패는 테스트 이름·원인 분류(코드/환경)·재현 명령과 함께, Queen 은 `docs/development/current-status.md` 의 "실패한 테스트" 에 기록한다(`taskflow-test` §5).
