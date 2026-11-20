@@ -48,8 +48,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * ({@link #storeForComment}·{@link #softDeleteByComment} — {@code uploadCommentAttachment}·댓글 삭제 연쇄, D-073·ADR-008 §3.8).
  *
  * <h2>업로드 판정 순서 (계약 README §2.2·ADR-008 §3.3)</h2>
- * (presentation: 파일 파트 400) → (올리기 한도가 이미 찼으면 맨 먼저 429 {@code RATE_LIMITED} — 세지 않는 이른 판정
- * {@code TaskAttachments#checkUploadLimit}, 파일을 받지도 않는다) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
+ * (presentation: 파일 파트 400) → (올리기 한도가 이미 찼으면 이 서비스의 맨 먼저 429 {@code RATE_LIMITED} — 세지 않는 이른 판정
+ * {@code TaskAttachments#checkUploadLimit}, 애플리케이션이 파일을 임시 저장·해시·판별하기 전이다 — 서블릿 컨테이너는 multipart 본문을 이미
+ * 읽었다, D-052) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
  * 검사 415 {@code FILE_TYPE_NOT_ALLOWED} → 리소스 404 → 역할 403(Task 첨부 MEMBER 이상 / 댓글 첨부는 그 작성자 — D-044) → 409
  * {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → (댓글) 409 {@code COMMENT_DELETED} → 422 {@code LIMIT_EXCEEDED}(댓글 10 →
  * Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함 → 워크스페이스 첨부 용량 — 아래) → 429 {@code RATE_LIMITED}(올리기 한도 {@code attachment-upload:user} —
@@ -144,7 +145,7 @@ public class AttachmentService {
     /** Task 에 파일 첨부 — MEMBER 이상(D-044). 트랜잭션 밖에서 부른다(파일 I/O — 클래스 설명 "처리 단계"). */
     public AttachmentView uploadToTask(UUID actorId, UUID taskId, UploadedFile file) {
         requireNoTransaction();
-        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 받기 전에 429(세지 않는다)
+        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 임시 저장·해시·판별하기 전에 429(세지 않는다 — multipart 본문은 컨테이너가 이미 읽었다, D-052)
         try (Prepared prepared = prepare(file)) {
             ProjectAccess access = reader.locateTask(actorId, taskId);
             if (!access.isAtLeast(ProjectRole.MEMBER)) {
@@ -170,7 +171,7 @@ public class AttachmentService {
         requireNoTransaction();
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(target.commentId(), "target.commentId");
-        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 받기 전에 429(세지 않는다)
+        tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 임시 저장·해시·판별하기 전에 429(세지 않는다 — multipart 본문은 컨테이너가 이미 읽었다, D-052)
         try (Prepared prepared = prepare(file)) {
             UUID taskId = Objects.requireNonNull(target.resolveTaskId(), "target.resolveTaskId");
             UUID projectId = tasks.projectIdOf(taskId).orElseThrow(target::notFound);

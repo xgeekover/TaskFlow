@@ -22,11 +22,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * <p><b>트랜잭션 밖에서만</b> 부른다 — 파일 I/O 동안 DB 커넥션을 쥐지 않게(D-073), 그래서 이 클래스에는 {@code @Transactional} 이 없다
  * ({@code storeForComment} 는 트랜잭션 안에서 부르면 {@code IllegalStateException}).
  *
- * <h2>판정 순서 (D-076 — 계약 README §2.2)</h2>
- * 400·413·415(본문 — presentation·attachment) → 404·403({@link UploadTarget#resolveTaskId} — 잠그지 않음: 댓글이 없거나 읽을 수 없으면
+ * <h2>판정 순서 (D-076 — 계약 README §2.2, 정본은 {@link AttachmentService} 의 "업로드 판정 순서")</h2>
+ * 400(파일 파트 — presentation) → 올리기 한도가 이미 찼으면 429 {@code RATE_LIMITED}(세지 않는 이른 판정 — attachment, D-093) →
+ * 413·400·415(첨부 본문 — attachment) → 404·403({@link UploadTarget#resolveTaskId} — 잠그지 않음: 댓글이 없거나 읽을 수 없으면
  * 임의 UUID 와 같은 404, 작성자가 아니면 403 — MANAGER 도, VIEWER 작성자는 허용) → 파일 이동 → 트랜잭션 {409 {@code PROJECT_ARCHIVED} →
  * Task 행 {@code FOR UPDATE} + 409 {@code TASK_ARCHIVED}(attachment) → 댓글 행 {@code FOR UPDATE} + 409 {@code COMMENT_DELETED}
- * ({@link UploadTarget#lockForUpload}) → 422 댓글 10 → 422 Task 100 → INSERT + {@code ATTACHMENT_ADDED}}.
+ * ({@link UploadTarget#lockForUpload}) → 422 댓글 10 → 422 Task 100 → 422 워크스페이스 첨부 용량 → 429 {@code RATE_LIMITED}(올리기 한도
+ * {@code attachment-upload:user} 를 세는 마지막 판정 — Task 첨부와 함께) → INSERT + {@code ATTACHMENT_ADDED}}.
  *
  * <h2>잠금</h2>
  * Task 행은 attachment 가 <b>배타</b>로 먼저 잡고, 여기서는 그다음 댓글 행만 잠근다(tasks → task_comments — ADR-011 §3.4). Task 행을 다시

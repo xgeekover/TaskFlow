@@ -230,7 +230,8 @@ describe('the CSRF cookie name: production `__Host-XSRF-TOKEN`, development `XSR
     server.on('GET', '/auth/csrf', () => {
       throw new TypeError('Failed to fetch');
     });
-    await expect(client.csrf.refresh()).rejects.toThrow();
+    // P8-FIX-B11 ⑪ (P8-FIX-B10 review R4): pin the network-error path — TypeError is a global, untouched by vi.resetModules().
+    await expect(client.csrf.refresh()).rejects.toBeInstanceOf(TypeError);
     await client.POST('/auth/logout');
     // Once the endpoint answers again, the token goes back into the `__Host-` cookie and is sent.
     server.on('GET', '/auth/csrf', () => server.issueCsrfToken());

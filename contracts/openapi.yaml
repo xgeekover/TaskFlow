@@ -998,7 +998,7 @@ paths:
           description: '`TEAM_NOT_IN_WORKSPACE` · `INVALID_SCHEDULE`'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-          description: '`RATE_LIMITED` — 사용자마다 `project-create:user` 기본 20회/1시간(설정값 — README §1.3, D-093). 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 어떤 일도 하기 전에 거절하고(다른 판정보다 먼저 429 — 세지 않는다), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
+          description: '`RATE_LIMITED` — 사용자마다 `project-create:user` 기본 20회/1시간(설정값 — README §1.3, D-093). 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·경로·쿼리·본문 형식의 404·400·415) 바로 뒤, 리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /projects/{projectId}:
@@ -2113,7 +2113,7 @@ paths:
           description: '`INVALID_STATUS` · `ASSIGNEE_NOT_ALLOWED` · `PARTICIPANT_NOT_ALLOWED` · `INVALID_PARENT_TASK` · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(부모 Task 당 하위 Task 200개)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-          description: '`RATE_LIMITED` — 사용자마다 `task-create:user` 기본 60회/1분(설정값 — README §1.3, D-093). 하위 Task·빠른 추가 등 Task 를 만드는 모든 요청이 이 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 어떤 일도 하기 전에 거절하고(다른 판정보다 먼저 429 — 세지 않는다), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
+          description: '`RATE_LIMITED` — 사용자마다 `task-create:user` 기본 60회/1분(설정값 — README §1.3, D-093). 하위 Task·빠른 추가 등 Task 를 만드는 모든 요청이 이 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·경로·쿼리·본문 형식의 404·400·415) 바로 뒤, 리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /tasks/{taskId}:
@@ -3038,7 +3038,7 @@ paths:
           description: '`INVALID_PARENT_COMMENT` · `LIMIT_EXCEEDED`(최상위 댓글당 대댓글 500개)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-          description: '`RATE_LIMITED` — 사용자마다 `comment-create:user` 기본 20회/1분(설정값 — README §1.3, D-093). 답글 포함. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 어떤 일도 하기 전에 거절하고(다른 판정보다 먼저 429 — 세지 않는다), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
+          description: '`RATE_LIMITED` — 사용자마다 `comment-create:user` 기본 20회/1분(설정값 — README §1.3, D-093). 답글 포함. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·경로·쿼리·본문 형식의 404·400·415) 바로 뒤, 리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /comments/{commentId}:
@@ -3219,7 +3219,7 @@ paths:
           description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함 — 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-          description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadCommentAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 어떤 일도 하기 전에 거절하고(다른 판정보다 먼저 429 — 세지 않는다), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
+          description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadCommentAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /comments/{commentId}/replies:
@@ -3316,7 +3316,7 @@ paths:
           description: '`LIMIT_EXCEEDED`(댓글 하나의 첨부 10개, Task 하나의 첨부 100개 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-          description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadTaskAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 어떤 일도 하기 전에 거절하고(다른 판정보다 먼저 429 — 세지 않는다), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
+          description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadTaskAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /attachments/{attachmentId}/preview:
