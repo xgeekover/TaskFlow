@@ -7,12 +7,19 @@ import static com.taskflow.attachment.AttachmentHttp.partHead;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.api.Client;
 import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.CommentApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.web.TestSupportController;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.Socket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,6 +27,9 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.StringJoiner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -37,10 +47,13 @@ import org.springframework.test.web.servlet.MockMvc;
  * 보이지 않는다(테스트 전략 E-10, U-08·U-09·U-10·U-12·U-17, D-025·D-049·D-052·D-073). 컨텍스트는 {@code ServletContainerBehaviorTest}
  * 와 같은 구성(RANDOM_PORT + test-support 프로필)이라 공유된다.
  *
- * <p><b>D-052 실측 — 413·깨진 multipart 와 경로 404 의 순서</b>: multipart 본문은 DispatcherServlet 이 핸들러를 고르기 <b>전에</b> 해석한다
- * ({@code spring.servlet.multipart.resolve-lazily=false}). 그래서 크기 초과 413·구조 오류 400 {@code MALFORMED_REQUEST} 는 UUID 가 아닌
- * 경로 ID(404)·매핑이 없는 경로(404)보다 먼저다. 보안 필터는 그보다 먼저라 CSRF 403·인증 401 이 가장 앞이다. 그 밖의 본문 판정(파트
- * 400·빈 파일·파일명·형식 415)은 핸들러 안이라 README §2.2 의 일반 순서(경로 404 → 본문 → 리소스 404) 그대로다.
+ * <p><b>D-052 실측 — 413·깨진 multipart 와 경로 404 의 순서</b>: 업로드 두 경로({@code POST /api/v1/tasks/{id}/attachments}·
+ * {@code /api/v1/comments/{id}/attachments} — {@code {id}} 는 비어 있지 않은 경로 조각 하나, UUID 검사 없음)의 multipart 본문은 DispatcherServlet 이
+ * 핸들러를 고르기 <b>전에</b> 해석한다({@code spring.servlet.multipart.resolve-lazily=false}). 그래서 그 두 경로에서 크기 초과 413·구조 오류 400
+ * {@code MALFORMED_REQUEST} 는 UUID 가 아닌 경로 ID(404)보다 먼저다. <b>업로드 경로 밖</b>의 multipart(매핑이 없는 경로 포함)는 해석하지 않고 415
+ * {@code UNSUPPORTED_MEDIA_TYPE} 이다(P8-FIX-B12 — D-052 를 업로드 경로 밖에서 바꾼 사용자 승인 2026-11-20, {@code MultipartGateFilter}). 보안 필터는
+ * 그보다 먼저라 CSRF 403·인증 401 이 가장 앞이다. 그 밖의 본문 판정(파트 400·빈 파일·파일명·형식 415)은 핸들러 안이라 README §2.2 의 일반 순서
+ * (경로 404 → 본문 → 리소스 404) 그대로다.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @ActiveProfiles(TestSupportController.PROFILE)
@@ -49,6 +62,7 @@ class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
 
     private static final int MAX = 20 * 1024 * 1024;
     private static final String RANDOM_TASK = "0192f1a0-0000-7000-8000-000000000000";
+    private static final Pattern PROBLEM_CODE = Pattern.compile("\"code\"\\s*:\\s*\"([A-Z_]+)\"");
 
     @LocalServerPort
     int port;
@@ -115,8 +129,13 @@ class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
                 closing()), 413, "PAYLOAD_TOO_LARGE");
         assertProblem(member.postMultipart(path(RANDOM_TASK), filePartHead("a.png"), oversized, closing()), 413,
                 "PAYLOAD_TOO_LARGE");
-        assertProblem(member.postMultipart("/api/v1/no-such-endpoint", filePartHead("a.png"), oversized, closing()), 413,
-                "PAYLOAD_TOO_LARGE");
+        // 업로드 경로 밖(매핑이 없는 경로)은 해석하지 않는다 — 크기와 무관하게 415(P8-FIX-B12, 고치기 전에는 큰 본문이 413). 본문을 읽기 전에
+        // 답하므로 상한을 넘는 길이를 선언하고 본문 앞부분만 보낸 요청에도 나머지를 기다리지 않고 답한다(원시 소켓 — earlyAnswer 주석)
+        EarlyAnswer early = earlyAnswer("/api/v1/no-such-endpoint", oversized.length + 512L, filePartHead("a.png"));
+        assertThat(early.status()).as("업로드 경로 밖 — 상한 초과 길이의 multipart").isEqualTo(415);
+        assertThat(early.code()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+        assertProblem(member.postMultipart("/api/v1/no-such-endpoint", filePartHead("a.png"), png, closing()), 415,
+                "UNSUPPORTED_MEDIA_TYPE");
         // 끝 경계 없는 본문 — 경로가 UUID 가 아니어도 구조 오류가 먼저
         assertProblem(member.postMultipart("/api/v1/tasks/not-a-uuid/attachments", filePartHead("a.png"), png), 400,
                 "MALFORMED_REQUEST");
@@ -318,6 +337,50 @@ class AttachmentUploadLimitHttpIntegrationTest extends IntegrationTest {
         assertThat(response.all("Content-Length")).containsExactly(Integer.toString(length));
         assertThat(response.all("Pragma")).as("Spring Security 캐시 헤더가 덧붙지 않는다").isEmpty();
         assertThat(response.all("Expires")).isEmpty();
+    }
+
+    /**
+     * 로그인한 pmember1 의 세션·CSRF 로 머리(선언 {@code Content-Length})와 본문 앞부분만 원시 소켓에 쓰고 응답을 읽는다. 본문을 다 보내지
+     * 않는 이유: 본문을 읽기 전에 답하는 응답(415)은 Tomcat 이 안 읽은 나머지가 {@code max-swallow-size}(2MB)를 넘으면 버리지 않고 연결을 닫아,
+     * 20MB 를 보내는 중인 HTTP 클라이언트에는 응답이 연결 재설정에 묻힐 수 있다(보안 체인의 이른 401·403 도 같다). 해석했다면 나머지 본문을
+     * 기다리다 소켓 시간 제한에 걸린다. 응답은 끝까지 읽지 않는다 — Tomcat 은 응답을 보낸 뒤 선언된 나머지 본문을 버리려고 기다리므로 연결이
+     * 닫히지 않는다. 값(쿠키·토큰)은 어디에도 쓰지 않는다 — 응답에서 상태와 problem 코드만 읽는다.
+     */
+    private EarlyAnswer earlyAnswer(String path, long declaredLength, byte[] start) {
+        Client browser = world.pmember1().browser();
+        browser.csrfToken(); // 토큰 쿠키가 없으면 먼저 받아 둔다
+        StringJoiner cookies = new StringJoiner("; ");
+        browser.cookies().forEach((name, value) -> cookies.add(name + "=" + value));
+        String head = "POST " + path + " HTTP/1.1\r\nHost: localhost:" + port + "\r\nContent-Type: multipart/form-data; boundary="
+                + AttachmentHttp.BOUNDARY + "\r\nContent-Length: " + declaredLength + "\r\nCookie: " + cookies + "\r\n"
+                + Client.CSRF_HEADER + ": " + browser.cookies().get(Client.CSRF_COOKIE) + "\r\nConnection: close\r\n\r\n";
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(30_000);
+            OutputStream out = socket.getOutputStream();
+            out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(start);
+            out.flush();
+            // 끝(EOF)까지 읽지 않는다 — Tomcat 은 응답 본문을 보낸 뒤 선언된 나머지 본문을 버리려고 기다린다. problem 코드가 보이면 멈춘다.
+            InputStream in = socket.getInputStream();
+            ByteArrayOutputStream received = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int n = in.read(buffer); n > 0; n = in.read(buffer)) {
+                received.write(buffer, 0, n);
+                Matcher code = PROBLEM_CODE.matcher(received.toString(StandardCharsets.ISO_8859_1));
+                if (code.find()) {
+                    String answer = received.toString(StandardCharsets.ISO_8859_1);
+                    return new EarlyAnswer(Integer.parseInt(answer.substring(9, 12)), code.group(1));
+                }
+            }
+            String answer = received.toString(StandardCharsets.ISO_8859_1);
+            return new EarlyAnswer(answer.length() < 12 ? -1 : Integer.parseInt(answer.substring(9, 12)), null);
+        } catch (IOException e) {
+            throw new UncheckedIOException("POST " + path, e);
+        }
+    }
+
+    /** 원시 소켓 응답의 상태와 problem 코드. */
+    private record EarlyAnswer(int status, String code) {
     }
 
     private static void assertProblem(AttachmentHttp.Response response, int status, String code) {

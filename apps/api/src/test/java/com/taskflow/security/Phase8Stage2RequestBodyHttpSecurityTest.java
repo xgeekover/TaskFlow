@@ -16,18 +16,24 @@ import com.taskflow.support.web.TestSupportController;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
@@ -56,12 +62,10 @@ import org.springframework.test.web.servlet.MockMvc;
  *   <li>가설: 요청 {@code Content-Encoding: gzip} 을 서버가 풀면 작은 압축 본문이 상한 검사 뒤에 커진다(압축 폭탄). 반증: 서버는
  *       요청 본문을 풀지 않는다 — gzip 바이트는 JSON 이 아니라 400 {@code MALFORMED_REQUEST}, 같은 머리에 평문 JSON 은 그대로 읽힌다
  *       (머리를 무시한다 — 그래서 상한은 받은 바이트에 걸린다). 풀면 상한을 넘는 본문의 400 은 일관성 확인일 뿐이다(문서 상한도 같은 400).</li>
- *   <li>현재 동작 고정(P8-S-07 — LOW): 업로드 두 경로 밖에서도 multipart 본문은 핸들러를 고르기 전에 해석된다
- *       ({@code spring.servlet.multipart.resolve-lazily: false} — D-052). 비로그인 사용자가 공개 CSRF 토큰만으로 로그인 경로에
- *       multipart 를 보내면 컨테이너가 해석한다(깨진 multipart → 400 {@code MALFORMED_REQUEST}, 핸들러에 닿지 않아 로그인 IP 한도를
- *       쓰지 않는다). 대조: 같은 경로의 {@code text/plain} 은 415. 고치는 카드가 이 단언을 뒤집는다.</li>
- *   <li>현재 동작 고정(P8-S-07 범위 — 2단계 리뷰 c1 R1): 토큰·쿠키 없는 GET·OPTIONS 로 공개 경로에 보낸 multipart 도, 방화벽이 거부한 URL 의
- *       ERROR 디스패치에서도 해석된다(아래 두 테스트).</li>
+ *   <li>P8-S-07(LOW)을 고친 뒤(P8-FIX-B12 — D-052 를 업로드 경로 밖에서 바꾼 사용자 승인 2026-11-20): multipart 는 업로드 두 경로의 REQUEST
+ *       디스패치 {@code POST} 에서만 해석한다. 그 밖의 경로·메서드는 보안 체인 뒤, 본문을 읽기 전에 415 {@code UNSUPPORTED_MEDIA_TYPE}
+ *       (비로그인·토큰 없는 GET·OPTIONS·HEAD, 공개 액추에이터 포함), 방화벽이 거부한 요청은 방화벽의 400 그대로이고 ERROR 디스패치에서 해석하지
+ *       않는다. 해석 표식(처리기의 multipart DEBUG 줄)은 같은 창의 양성 대조(업로드 경로)로 살아 있음을 보인다</li>
  * </ol>
  *
  * <p>상한 값은 이 테스트가 따로 적는다(근거 {@code JsonInputConfiguration} — 2 MiB). 본문 값은 단언 메시지에 싣지 않는다.
@@ -79,6 +83,8 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
     private static final String MULTIPART_REJECTED = "Malformed multipart request rejected";
     private static final Pattern QUALIFIED_THROWABLE =
             Pattern.compile("\\b(?:[a-z][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error)\\b");
+    private static final Pattern PROBLEM_CODE = Pattern.compile("\"code\"\\s*:\\s*\"([A-Z_]+)\"");
+    private static final Pattern CORP_HEADER = Pattern.compile("(?im)^Cross-Origin-Resource-Policy:[ \\t]*(\\S+)");
 
     @LocalServerPort
     private int port;
@@ -140,96 +146,149 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
         assertThat(inflatedOverLimit.code()).isEqualTo("MALFORMED_REQUEST");
     }
 
-    @Test
-    void currentBehaviourP8S07MultipartIsParsedOnAnAnonymousNonUploadPath() {
-        RealHttpBrowser anonymous = RealHttpBrowser.anonymous(port);
-        byte[] unterminated = RealHttpBrowser.concat(RealHttpBrowser.filePartHead("p8s2.bin"),
-                "p8s2-not-closed".getBytes(StandardCharsets.US_ASCII));
-        RealHttpBrowser.Response parsed = anonymous.postMultipart("/api/v1/auth/login", unterminated);
-        assertThat(parsed.status()).as("깨진 multipart — 컨테이너가 해석했다").isEqualTo(400);
-        assertThat(parsed.code()).isEqualTo("MALFORMED_REQUEST");
-
-        RealHttpBrowser.Response plain = anonymous.post("/api/v1/auth/login", "text/plain", true,
-                "p8s2".getBytes(StandardCharsets.US_ASCII));
-        assertThat(plain.status()).as("대조 — 해석하지 않는 형식은 핸들러 선택에서 415").isEqualTo(415);
-    }
-
     /**
-     * 현재 동작 고정(P8-S-07 범위 — 리뷰 c1 R1 (a)): multipart 해석은 메서드를 보지 않는다({@code StandardServletMultipartResolver.isMultipart}
-     * 는 {@code multipart/} 접두사만 본다). CSRF 를 받지 않는 GET 으로 공개 경로에 보내면 쿠키·토큰이 하나도 없어도 해석된다 — 닫히지 않은
-     * multipart 의 {@code GET /auth/csrf} 는 200 이 아니라 400 {@code MALFORMED_REQUEST}, 처리기의 multipart DEBUG 줄이 하나. {@code OPTIONS
-     * /auth/login} 도 같다. 대조: 본문 없는 같은 GET 은 200(DEBUG 줄 없음). 경계: 인증이 필요한 {@code GET /auth/me} 는 보안 체인의 401 이
-     * 먼저라 해석하지 않는다. 모든 응답에 CORP. 로그에 WARN·ERROR·스택이 없다(이름만 모아 단언 — 값은 싣지 않는다). 고치는 카드
-     * (P8-FIX-B12)가 이 단언을 415 로 뒤집는다.
+     * P8-FIX-B12(P8-S-07 고친 뒤 — 고정 ① 을 뒤집음): 업로드 두 경로 밖의 multipart 는 보안 체인 <b>뒤</b>, 본문을 읽기 전에 415
+     * {@code UNSUPPORTED_MEDIA_TYPE} 이다 — 비로그인 사용자가 공개 CSRF 토큰으로 로그인 경로에 보낸 닫히지 않은 multipart 는 400(해석)이 아니라
+     * 415 이고 처리기의 해석 표식이 없다. 같은 판정: 대소문자 변종({@code Multipart/Form-Data}·{@code MULTIPART/mixed}), 공개 경로의 PUT·PATCH·
+     * DELETE, 로그인한 사용자의 업로드 아닌 경로(댓글 작성), 업로드 경로의 GET·PUT. 자리: 토큰 없는 쓰기는 CSRF 403 이 먼저다. 대조:
+     * {@code text/plain} 은 핸들러 선택의 415(같은 코드). 모든 응답에 CORP. 로그에 WARN·ERROR·스택이 없다.
      */
     @Test
-    void currentBehaviourP8S07MultipartIsParsedOnATokenlessGetToAPublicAuthPath(CapturedOutput output) {
+    void multipartOutsideTheUploadPathsIsRefusedWith415AfterTheSecurityChainAndBeforeParsing(CapturedOutput output) {
+        RealHttpBrowser anonymous = RealHttpBrowser.anonymous(port);
+        RealHttpBrowser member = RealHttpBrowser.sameSessionAs(port, lead.browser());
+        byte[] body = unterminatedMultipart();
+        Map<String, String> multipart = Map.of("Content-Type", MULTIPART);
+        String attachments = "/api/v1/tasks/" + task + "/attachments";
         withHandlerDebug(() -> {
             int start = output.getAll().length();
-            Raw control = raw("GET", "/api/v1/auth/csrf", null, null);
-            String controlLog = output.getAll().substring(start);
-            int parsedStart = output.getAll().length();
-            Raw parsed = raw("GET", "/api/v1/auth/csrf", MULTIPART, unterminatedMultipart());
-            String parsedLog = output.getAll().substring(parsedStart);
-            int optionsStart = output.getAll().length();
-            Raw options = raw("OPTIONS", "/api/v1/auth/login", MULTIPART, unterminatedMultipart());
-            String optionsLog = output.getAll().substring(optionsStart);
-            int protectedStart = output.getAll().length();
-            Raw protectedPath = raw("GET", "/api/v1/auth/me", MULTIPART, unterminatedMultipart());
-            String protectedLog = output.getAll().substring(protectedStart);
+            List<RealHttpBrowser.Response> refused = List.of(
+                    anonymous.postMultipart("/api/v1/auth/login", body),
+                    anonymous.post("/api/v1/auth/login", "Multipart/Form-Data; boundary=" + RealHttpBrowser.BOUNDARY, true, body),
+                    anonymous.post("/api/v1/auth/register", "MULTIPART/mixed; boundary=" + RealHttpBrowser.BOUNDARY, true, body),
+                    anonymous.send("PUT", "/api/v1/auth/login", multipart, body, true),
+                    anonymous.send("PATCH", "/api/v1/auth/register", multipart, body, true),
+                    anonymous.send("DELETE", "/api/v1/auth/logout", multipart, body, true),
+                    member.postMultipart("/api/v1/tasks/" + task + "/comments", body),
+                    member.send("GET", attachments, multipart, body, false),
+                    member.send("PUT", attachments, multipart, body, true));
+            RealHttpBrowser.Response csrfFirst = anonymous.post("/api/v1/auth/login", MULTIPART, false, body);
+            RealHttpBrowser.Response plain = anonymous.post("/api/v1/auth/login", "text/plain", true,
+                    "p8s2".getBytes(StandardCharsets.US_ASCII));
+            String log = output.getAll().substring(start);
 
             SoftAssertions softly = new SoftAssertions();
-            softly.assertThat(control.status()).as("대조 — 본문 없는 GET /auth/csrf").isEqualTo(200);
-            softly.assertThat(count(controlLog, MULTIPART_REJECTED)).as("대조 — 해석 표식 없음").isZero();
-            softly.assertThat(parsed.status()).as("토큰 없는 GET + 닫히지 않은 multipart — 컨테이너가 해석했다").isEqualTo(400);
-            softly.assertThat(parsed.code()).as("토큰 없는 GET + 닫히지 않은 multipart").isEqualTo("MALFORMED_REQUEST");
-            softly.assertThat(count(parsedLog, MULTIPART_REJECTED)).as("해석 표식(처리기 DEBUG 줄)").isEqualTo(1);
-            softly.assertThat(options.code()).as("토큰 없는 OPTIONS /auth/login + multipart").isEqualTo("MALFORMED_REQUEST");
-            softly.assertThat(count(optionsLog, MULTIPART_REJECTED)).as("OPTIONS 도 해석한다").isEqualTo(1);
-            softly.assertThat(protectedPath.status()).as("경계 — 인증 경로는 보안 체인의 401 이 먼저").isEqualTo(401);
-            softly.assertThat(count(protectedLog, MULTIPART_REJECTED)).as("경계 — 인증 경로는 해석하지 않는다").isZero();
-            softly.assertThat(List.of(control.corp(), parsed.corp(), options.corp(), protectedPath.corp())).as("CORP")
-                    .containsOnly("same-origin");
-            softly.assertThat(logSummary(controlLog + parsedLog + optionsLog + protectedLog)).as("WARN·ERROR 줄과 예외 이름")
-                    .isEmpty();
+            List<String> corp = new ArrayList<>();
+            for (RealHttpBrowser.Response response : refused) {
+                softly.assertThat(response.status()).as("%s — 업로드 경로 밖 multipart", response.request()).isEqualTo(415);
+                softly.assertThat(response.code()).as(response.request()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+                corp.add(response.first("Cross-Origin-Resource-Policy"));
+            }
+            softly.assertThat(csrfFirst.status()).as("자리 — 토큰 없는 쓰기는 보안 체인의 CSRF 403 이 먼저").isEqualTo(403);
+            softly.assertThat(csrfFirst.code()).isEqualTo("CSRF_INVALID");
+            softly.assertThat(plain.status()).as("대조 — text/plain 은 핸들러 선택의 415").isEqualTo(415);
+            softly.assertThat(plain.code()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+            corp.add(csrfFirst.first("Cross-Origin-Resource-Policy"));
+            corp.add(plain.first("Cross-Origin-Resource-Policy"));
+            softly.assertThat(corp).as("CORP").containsOnly("same-origin");
+            softly.assertThat(count(log, MULTIPART_REJECTED)).as("해석 표식 없음").isZero();
+            softly.assertThat(logSummary(log)).as("WARN·ERROR 줄과 예외 이름").isEmpty();
             softly.assertAll();
         });
     }
 
     /**
-     * 현재 동작 고정(P8-S-07 범위 — 리뷰 c1 R1 (b)): 방화벽({@code StrictHttpFirewall})이 거부한 URL 은 {@code FilterChainProxy} 가
-     * {@code sendError(400)} → 컨테이너 ERROR 디스패치({@code /error} — 보안 체인은 permitAll, CSRF 필터는 ERROR 디스패치를 건너뛴다) →
-     * {@code DispatcherServlet.checkMultipart}(디스패치 종류를 보지 않는다)가 multipart 를 해석한다. 업로드 모양의 URL 두 가지(nginx 의 21m
-     * location {@code ^/api/v1/(tasks|comments)/[^/]+/attachments$} 에도 맞는다 — {@code ;} 는 {@code [^/]+} 안, {@code //} 는 nginx 의
-     * {@code merge_slashes} 로 합쳐진 경로가 맞는다)에 쿠키·토큰 없는 POST: 닫히지 않은 multipart → 400 {@code MALFORMED_REQUEST}(방화벽 거부와
-     * 같은 응답이라 상태로는 구별되지 않는다) + 처리기의 multipart DEBUG 줄 하나 = 해석했다. 대조: 같은 URL 의 {@code text/plain} 은 같은 400
-     * 이고 DEBUG 줄이 없다. 모든 응답에 CORP(ERROR 디스패치의 처리기 응답 포함). 로그에 WARN·ERROR·스택이 없다. 고치는 카드가 이 단언을 뒤집는다.
+     * P8-FIX-B12(고정 ② 를 뒤집음 — 리뷰 c1 R1 (a)·c2 R5): 쿠키·토큰이 하나도 없는 GET·OPTIONS·HEAD 로 공개 경로에 보낸 닫히지 않은 multipart 는
+     * 415 {@code UNSUPPORTED_MEDIA_TYPE} 이고 해석 표식이 없다 — {@code GET /auth/csrf}, {@code OPTIONS /auth/login}, {@code HEAD /auth/csrf}
+     * (본문 없는 응답 — 상태만), 공개 액추에이터 {@code /actuator/health}·{@code /actuator/health/**}·{@code /actuator/info}(모든 메서드
+     * permitAll — 컨테이너 HEALTHCHECK 는 multipart 없는 GET 이라 영향 없다). 대조: 본문 없는 같은 GET 은 200. 경계: 인증이 필요한
+     * {@code GET /auth/me} 는 보안 체인의 401 이 먼저다. 모든 응답에 CORP. 로그에 WARN·ERROR·스택이 없다.
      */
     @Test
-    void currentBehaviourP8S07MultipartIsParsedInTheErrorDispatchOfAFirewallRejectedUploadShapedUrl(CapturedOutput output) {
-        String semicolon = "/api/v1/tasks/" + UUID.randomUUID() + ";p8s2/attachments";
-        String doubleSlash = "/api/v1/tasks/" + UUID.randomUUID() + "//attachments";
+    void multipartOnATokenlessGetOptionsOrHeadToAPublicPathIsRefusedWith415WithoutParsing(CapturedOutput output) {
         withHandlerDebug(() -> {
             int start = output.getAll().length();
-            Raw control = raw("POST", semicolon, "text/plain", "p8s2".getBytes(StandardCharsets.US_ASCII));
-            String controlLog = output.getAll().substring(start);
-            int parsedStart = output.getAll().length();
-            Raw parsedSemicolon = raw("POST", semicolon, MULTIPART, unterminatedMultipart());
-            Raw parsedDoubleSlash = raw("POST", doubleSlash, MULTIPART, unterminatedMultipart());
-            String parsedLog = output.getAll().substring(parsedStart);
+            Raw control = raw("GET", "/api/v1/auth/csrf", null, null);
+            List<Raw> refused = List.of(
+                    raw("GET", "/api/v1/auth/csrf", MULTIPART, unterminatedMultipart()),
+                    raw("OPTIONS", "/api/v1/auth/login", MULTIPART, unterminatedMultipart()),
+                    raw("GET", "/actuator/health", MULTIPART, unterminatedMultipart()),
+                    raw("GET", "/actuator/health/liveness", MULTIPART, unterminatedMultipart()),
+                    raw("OPTIONS", "/actuator/info", MULTIPART, unterminatedMultipart()),
+                    raw("GET", "/actuator/info", MULTIPART, unterminatedMultipart()));
+            Raw head = raw("HEAD", "/api/v1/auth/csrf", MULTIPART, unterminatedMultipart());
+            Raw protectedPath = raw("GET", "/api/v1/auth/me", MULTIPART, unterminatedMultipart());
+            String log = output.getAll().substring(start);
 
             SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(control.status()).as("대조 — 본문 없는 GET /auth/csrf").isEqualTo(200);
+            for (Raw response : refused) {
+                softly.assertThat(response.status()).as("%s — 토큰 없는 multipart", response.shape()).isEqualTo(415);
+                softly.assertThat(response.code()).as(response.shape()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+            }
+            softly.assertThat(head.status()).as("HEAD /auth/csrf + multipart (본문 없는 응답)").isEqualTo(415);
+            softly.assertThat(protectedPath.status()).as("경계 — 인증 경로는 보안 체인의 401 이 먼저").isEqualTo(401);
+            softly.assertThat(count(log, MULTIPART_REJECTED)).as("해석 표식 없음").isZero();
+            List<String> corp = new ArrayList<>(Arrays.asList(control.corp(), head.corp(), protectedPath.corp()));
+            refused.forEach(response -> corp.add(response.corp()));
+            softly.assertThat(corp).as("CORP").containsOnly("same-origin");
+            softly.assertThat(logSummary(log)).as("WARN·ERROR 줄과 예외 이름").isEmpty();
+            softly.assertAll();
+        });
+    }
+
+    /**
+     * P8-FIX-B12(고정 ③ 을 뒤집음 — 리뷰 c1 R1 (b)·c2 R3·c3 R3): 방화벽({@code StrictHttpFirewall})이 거부한 요청은 방화벽의 400
+     * {@code MALFORMED_REQUEST} 그대로이고({@code FilterChainProxy} 의 {@code sendError(400)} → ERROR 디스패치), 그 ERROR 디스패치는 multipart 를
+     * 해석하지 않는다 — 업로드 모양의 URL 두 가지({@code ;}·{@code //} — nginx 의 21m 업로드 location 에도 맞는 모양)와 <b>경로 아닌 거부</b>
+     * 하나: 공개 {@code POST /auth/login} 의 {@code X-XSRF-TOKEN} 머리 값에 C1 제어 문자(U+0085 — Tomcat 은 obs-text 로 받고, 방화벽은 CSRF 필터가
+     * 머리를 읽을 때 거부한다; ERROR 디스패치에서는 CSRF 필터가 돌지 않아 다시 거부되지 않는다). 허용 목록 밖의 메서드(예 PROPFIND)는 고르지
+     * 않았다 — ERROR 디스패치도 같은 메서드라 방화벽이 DispatcherServlet 전에 다시 거부해 고치기 전에도 해석하지 않는다(코드 읽기, 실행하지 않음);
+     * TRACE 는 Tomcat 이 직접 답한다. <b>양성 대조</b>(같은 캡처 창, 먼저): 로그인한 사용자의 닫히지 않은 multipart {@code POST} 를 실제 업로드 경로에
+     * — REQUEST 디스패치에서 해석해(D-052 그대로) 400 + 표식 1. 그래서 표식이 사라져(로그 수준·문구·로거 이름이 바뀌어) 0 으로 녹색이 되는 일이 없다.
+     * 대조: 같은 {@code ;} URL 의 {@code text/plain} 도 400·표식 0. 모든 응답에 CORP. 로그에 WARN·ERROR·스택이 없다.
+     */
+    @Test
+    void aFirewallRejectedRequestKeepsTheFirewall400AndIsNotParsedInTheErrorDispatch(CapturedOutput output) {
+        String semicolon = "/api/v1/tasks/" + UUID.randomUUID() + ";p8s2/attachments";
+        String doubleSlash = "/api/v1/tasks/" + UUID.randomUUID() + "//attachments";
+        RealHttpBrowser member = RealHttpBrowser.sameSessionAs(port, lead.browser());
+        withHandlerDebug(() -> {
+            int positiveStart = output.getAll().length();
+            RealHttpBrowser.Response positive = member.postMultipart("/api/v1/tasks/" + task + "/attachments",
+                    unterminatedMultipart());
+            String positiveLog = output.getAll().substring(positiveStart);
+            int start = output.getAll().length();
+            Raw control = raw("POST", semicolon, "text/plain", "p8s2".getBytes(StandardCharsets.US_ASCII));
+            Map<Raw, String> rejected = new LinkedHashMap<>(); // 응답 → 그 요청만의 로그 창
+            for (Supplier<Raw> request : List.<Supplier<Raw>>of(
+                    () -> raw("POST", semicolon, MULTIPART, unterminatedMultipart()),
+                    () -> raw("POST", doubleSlash, MULTIPART, unterminatedMultipart()),
+                    () -> rawSocket("POST", "/api/v1/auth/login", MULTIPART, unterminatedMultipart(),
+                            "X-XSRF-TOKEN: p8b12" + (char) 0x85))) {
+                int from = output.getAll().length();
+                Raw response = request.get();
+                rejected.put(response, output.getAll().substring(from));
+            }
+            String errorDispatchLog = output.getAll().substring(start);
+
+            SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(positive.status()).as("양성 대조 — 업로드 경로는 REQUEST 디스패치에서 해석한다").isEqualTo(400);
+            softly.assertThat(positive.code()).as("양성 대조").isEqualTo("MALFORMED_REQUEST");
+            softly.assertThat(count(positiveLog, MULTIPART_REJECTED)).as("양성 대조 — 해석 표식이 살아 있다").isEqualTo(1);
             softly.assertThat(control.status()).as("대조 — 방화벽 거부(text/plain)").isEqualTo(400);
             softly.assertThat(control.code()).as("대조 — 방화벽 거부(text/plain)").isEqualTo("MALFORMED_REQUEST");
-            softly.assertThat(count(controlLog, MULTIPART_REJECTED)).as("대조 — 해석 표식 없음").isZero();
-            for (Raw parsed : List.of(parsedSemicolon, parsedDoubleSlash)) {
-                softly.assertThat(parsed.status()).as("방화벽 거부 + multipart %s", parsed.shape()).isEqualTo(400);
-                softly.assertThat(parsed.code()).as("방화벽 거부 + multipart %s", parsed.shape()).isEqualTo("MALFORMED_REQUEST");
-            }
-            softly.assertThat(count(parsedLog, MULTIPART_REJECTED)).as("해석 표식 — ERROR 디스패치에서 두 번").isEqualTo(2);
-            softly.assertThat(List.of(control.corp(), parsedSemicolon.corp(), parsedDoubleSlash.corp())).as("CORP")
-                    .containsOnly("same-origin");
-            softly.assertThat(logSummary(controlLog + parsedLog)).as("WARN·ERROR 줄과 예외 이름").isEmpty();
+            rejected.forEach((response, log) -> {
+                softly.assertThat(response.status()).as("방화벽 거부 + multipart %s", response.shape()).isEqualTo(400);
+                softly.assertThat(response.code()).as("방화벽 거부 + multipart %s", response.shape()).isEqualTo("MALFORMED_REQUEST");
+                softly.assertThat(count(log, MULTIPART_REJECTED)).as("ERROR 디스패치는 해석하지 않는다 — %s", response.shape()).isZero();
+            });
+            softly.assertThat(rejected).as("세 거부의 응답 모양이 서로 다르다").hasSize(3);
+            softly.assertThat(count(errorDispatchLog, MULTIPART_REJECTED)).as("대조와 거부 전체 — 표식 0").isZero();
+            List<String> corp = new ArrayList<>(Arrays.asList(positive.first("Cross-Origin-Resource-Policy"), control.corp()));
+            rejected.keySet().forEach(response -> corp.add(response.corp()));
+            softly.assertThat(corp).as("CORP").containsOnly("same-origin");
+            softly.assertThat(logSummary(positiveLog + errorDispatchLog)).as("WARN·ERROR 줄과 예외 이름").isEmpty();
             softly.assertAll();
         });
     }
@@ -289,7 +348,7 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
             HttpResponse<String> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             boolean problem = response.headers().firstValue("Content-Type")
                     .map(type -> type.startsWith("application/problem+json")).orElse(false);
-            String code = problem ? JsonPath.read(response.body(), "$.code") : null;
+            String code = problem && !response.body().isEmpty() ? JsonPath.read(response.body(), "$.code") : null;
             return new Raw(shape, response.statusCode(), code,
                     response.headers().firstValue("Cross-Origin-Resource-Policy").orElse(null));
         } catch (IOException e) {
@@ -297,6 +356,30 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * 원시 소켓 요청 하나(쿠키 없음) — HTTP 클라이언트가 보내지 않는 머리 바이트(ISO-8859-1 — 예: C1 제어 문자)를 그대로 보낸다. 응답에서 상태,
+     * problem 코드, CORP 값만 읽는다.
+     */
+    private Raw rawSocket(String method, String path, String contentType, byte[] body, String extraHeader) {
+        String shape = "socket " + method + " " + path + " " + contentType.split(";")[0] + " + rejected header value";
+        String head = method + " " + path + " HTTP/1.1\r\nHost: localhost:" + port + "\r\nContent-Type: " + contentType
+                + "\r\nContent-Length: " + body.length + "\r\n" + extraHeader + "\r\nConnection: close\r\n\r\n";
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(30_000);
+            OutputStream out = socket.getOutputStream();
+            out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(body);
+            out.flush();
+            String answer = new String(socket.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+            Matcher code = PROBLEM_CODE.matcher(answer);
+            Matcher corp = CORP_HEADER.matcher(answer);
+            return new Raw(shape, Integer.parseInt(answer.substring(9, 12)), code.find() ? code.group(1) : null,
+                    corp.find() ? corp.group(1) : null);
+        } catch (IOException e) {
+            throw new UncheckedIOException(shape, e);
         }
     }
 

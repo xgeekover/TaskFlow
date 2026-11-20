@@ -127,9 +127,14 @@
   → 상태 충돌(409)·도메인 규칙(422). 요청 형식 단계의 순서는 Spring 이 핸들러 파라미터를 선언 순서대로 해석하는 실제 동작이다
   (D-049, P1-T06 실측) — 그래서 **경로 ID 형식 오류(404)가 본문 오류(400)보다 먼저** 나온다. 보관 상태는 바깥부터:
   `PROJECT_ARCHIVED` → `TASK_ARCHIVED`.
-  - **예외 — multipart 본문의 크기 초과·구조 오류(D-052, P6-T01 실측)**: 서블릿이 핸들러를 고르기 전에 multipart 본문을 해석하므로 413 `PAYLOAD_TOO_LARGE`·
-    400 `MALFORMED_REQUEST`(깨진 multipart)는 경로 ID 형식 오류·없는 경로의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다도 먼저). 그 밖의 첨부 본문
-    판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
+  - **예외 — 업로드 두 경로의 multipart 본문 크기 초과·구조 오류(D-052, P6-T01 실측)**: `POST /tasks/{taskId}/attachments`·`POST /comments/{commentId}/attachments`
+    (경로 ID 자리는 비어 있지 않은 경로 조각 하나면 맞는다 — UUID 인지는 보지 않는다)는 서블릿이 핸들러를 고르기 전에 multipart 본문을 해석하므로 413
+    `PAYLOAD_TOO_LARGE`·400 `MALFORMED_REQUEST`(깨진 multipart)가 경로 ID 형식 오류의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다도 먼저). 그 밖의 첨부
+    본문 판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
+  - **예외 — 업로드 경로 밖의 multipart(P8-FIX-B12 — P8-S-07, 업로드 경로 밖의 D-052 를 바꾼 사용자 승인 2026-11-20)**: 그 밖의 모든 경로·메서드(없는 경로,
+    업로드 경로의 `POST` 아닌 메서드, 공개 인증 경로·공개 액추에이터 포함)에서 `Content-Type` 이 `multipart/` 로 시작하면(대소문자 무시) 본문을 해석하지 않고
+    415 `UNSUPPORTED_MEDIA_TYPE` 이다 — 방화벽이 거부한 URL 의 400 `MALFORMED_REQUEST`·CSRF 403·인증 401(보안 체인) 뒤, 없는 경로·경로 ID 404 를 포함한 다른
+    모든 판정보다 앞이다(고치기 전에는 없는 경로의 큰 multipart 도 413 이었다). 오류 응답을 만드는 서버 안의 디스패치는 multipart 를 해석하지 않는다.
   - **예외 — 한도가 이미 찬 쓰기의 이른 429(D-093, P8-T02 — §1.3)**: `createProject`·`createTask`·`createComment`·`uploadTaskAttachment`·
     `uploadCommentAttachment` 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
     본문 413·400) 바로 뒤에 429 `RATE_LIMITED` 로 답한다 — 리소스 접근 404·역할 403·상태 409·도메인 422 보다 **먼저**다(업로드는 `file` 파트 400
