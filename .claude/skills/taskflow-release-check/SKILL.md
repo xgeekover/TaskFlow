@@ -20,11 +20,14 @@ description: TaskFlow 릴리스 체크리스트(`docs/development/release-checkl
 - **E2E 계열은 한 번에 하나**(D-091 — G8·G9·G10·G11·G13 의 E2E 를 모두 센다). P8-T24 게이트는 다른 작업자가 없을 때 E2E 를 독점한다.
 - **DB·메일**: `taskflow-test` §1. worktree 에서는 `docker compose` 를 쓰지 않고 상태만 본다:
   `docker ps --format '{{.Names}} {{.Status}}' | grep -E '^taskflow-(mariadb|mailpit)-1 '` — 둘 다 `(healthy)` 가 아니면 main 체크아웃에서 기동한다.
-- 개발 컨테이너 기준선 — worktree E2E(G8·G9·G11) 뒤마다, 그리고 G13·(c) 의 정리 뒤에 대조한다: `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 > "$LOG/dev-containers-before.txt"`.
+- 개발 컨테이너 기준선 — worktree E2E(G8·G9·G10·G11) 뒤마다, 그리고 G13·(c) 의 정리 뒤에 대조한다: `docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' taskflow-mariadb-1 taskflow-mailpit-1 > "$LOG/dev-containers-before.txt"`.
 - **밖으로 나가는 것**(모두 패키지·이미지 이름과 버전만 보낸다 — 보고에 실제로 나간 것을 적는다): `npm ci`(npm 레지스트리 — `package-lock.json` 의 패키지),
   Gradle 의존성 해석(G1·G3·G8 의 `bootJar`·E1 — 캐시에 없는 것만 Maven 저장소에서), `npx --yes @redocly/cli@2.71.0`(G12 — npm 레지스트리),
   로컬에 없을 때의 이미지 pull `rhysd/actionlint:1.7.12`(G14 — Docker Hub)·ci.yml 의 다이제스트 고정 `ghcr.io/google/osv-scanner`(E1 — ghcr.io),
-  osv-scanner 의 좌표 조회(E1 — `api.osv.dev`), `npm audit`(E2·E3 — npm 레지스트리의 audit 엔드포인트). G10 의 브라우저 내려받기는 승인 없이는 하지 않는다.
+  osv-scanner 의 좌표 조회(E1 — `api.osv.dev`), `npm audit`(E2·E3 — npm 레지스트리의 audit 엔드포인트),
+  G1 의 Testcontainers(로컬에 없을 때 `mariadb:12.3` 과 정리 도우미 Ryuk 이미지 — Docker Hub),
+  G13·C1 의 `up --build`(로컬에 없을 때 Dockerfile 의 다이제스트 고정 베이스 `eclipse-temurin` JDK·JRE·`node`·`nginx` 와 `mariadb:12.3`·`axllent/mailpit` — Docker Hub,
+  그리고 이미지 빌드 안의 Gradle·npm 의존성 해석). G10 의 브라우저 내려받기는 승인 없이는 하지 않는다.
 
 ## 1. (b) 게이트 명령 G1~G17
 | # | 명령(어디서) | 릴리스에서 다른 점·남길 증거 |
@@ -44,7 +47,7 @@ description: TaskFlow 릴리스 체크리스트(`docs/development/release-checkl
 | G16 | 추적성 점검(P-12 — testing-strategy §13.9·§16.3) | 저장소에 명령이 없다 — 아래 "G16 실행"(§16.3 재집계가 쓴 저장소 밖 스크립트)을 G1·G8 뒤에. 스크립트를 쓸 수 없으면 "미실행" 과 이유 |
 | G17 | testing-strategy §13.9.1 판정 표와 빈칸 T23-G01~G17 대조(문서 대조) | 빈칸마다 "해결(출처)" 또는 "남음 — 한계로 기록". 읽은 것은 "문서 대조" 라고 적는다(실행 아님) |
 
-**E2E 실행(G8 — G9·G11 도 같은 앞뒤)**
+**E2E 실행(G8 — G9·G10·G11 도 같은 앞뒤)**
 1. 다른 E2E 가 없는지: `lsof -nP -iTCP:8091 -sTCP:LISTEN; lsof -nP -iTCP:5174 -sTCP:LISTEN` 이 비어 있어야 한다(작업 표지 규칙이 있으면 그것도).
 2. 실행 — 목록 출력은 요약 줄만 남긴다(`pipefail` 로 Playwright 의 exit 을 잃지 않게):
    `( cd apps/web && set -o pipefail && CI=1 PLAYWRIGHT_JSON_OUTPUT_FILE="$LOG/e2e-1.json" npx playwright test --reporter=list,json 2>&1 | grep -E '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|in taskflow|Flyway migrations|recreated empty' > "$LOG/e2e-1-summary.txt" ); echo "exit $?"`
@@ -80,12 +83,24 @@ python3 -I "$P12/p12.py" "$PWD" "$LOG/p12/tags.json" "$LOG/p12/p12.md" "$LOG/p12
 - **C1·G13**(testing-strategy §3.4.1): `docker compose --profile fullstack up -d --wait --build` → installation §3.1 의 `curl` 확인 →
   `docker compose -f docker-compose.yml -f deploy/docker/fullstack/compose.e2e.yml --profile fullstack up -d --wait --build` → `( cd apps/web && E2E_RUN_ID=<소문자·숫자> E2E_BASE_URL=http://localhost:8088 npm run e2e )`.
   빈 볼륨으로 시작하려면 그 전에 installation §6 의 볼륨 삭제(되돌릴 수 없다 — backup-recovery §2 의 백업 먼저, **따로 승인받는 명령**).
-  `up` 전에 dangling 볼륨 기준선: `docker volume ls -q -f dangling=true > "$LOG/dangling-before.txt"`.
+  `up` 바로 전에 dangling 볼륨 기준선: `docker volume ls -q -f dangling=true > "$LOG/dangling-before.txt"`(판정은 정리 증거의 "새 익명 볼륨만" — 아래).
 - **개발 DB 오염 0 의 대체 증거**(G13·C1 — testing-strategy §3.4.1 그 글 그대로): `E2E_BASE_URL` 이면 `globalSetup`·`globalTeardown` 의 격리 확인(D-058)이 건너뛰어져
   G8 의 `0 in taskflow` 줄이 없다. 그래서 승인받은 main 체크아웃 단계의 일부로, **SELECT 만·앱 계정으로**:
   - 실행 ID 를 정해 준다(`E2E_RUN_ID=<소문자·숫자>` — 위 명령).
-  - ① 실행 전후로 개발 서버의 `taskflow`·`taskflow_e2e` 모든 기본 테이블의 `COUNT(*)` + 행 다이제스트(모든 열 `HEX()` 를 이은 SHA-256 의 앞 96비트를 32비트씩 `BIT_XOR` — 순서 무관)를 비교해 같아야 한다.
-    다이제스트 SQL 은 저장소에 없다 — 방법은 §3.4.1·backup-recovery §5 의 글뿐이다(체크리스트 문제 F-14).
+  - ① 실행 전후로 개발 서버의 `taskflow`·`taskflow_e2e` 모든 기본 테이블의 `COUNT(*)` + 행 다이제스트가 같아야 한다. 인코딩은 backup-recovery §5 그대로 — 모든 열을 `|` 로 잇고
+    숫자·시간·UUID 는 `CAST(… AS CHAR)`, 문자열·바이너리는 `HEX()`, NULL 은 `~`(그냥 `CONCAT` 하면 NULL 열이 있는 행 전체가 NULL 이 되고 `BIT_XOR` 는 NULL 을 건너뛰어 그 행의 변화가 보이지 않는다),
+    SHA-256 의 앞 96비트를 32비트씩 `BIT_XOR`(행 순서 무관). **저장소에 명령이 없다 — 지금의 구현은 팩토리 스크립트다**(체크리스트 문제 F-14):
+    `DIGEST=<팩토리>/runtime/reports/T-20261109-203817-a9ce/scripts/db_digest.py`(backup-recovery §4 가 적은 저장소 밖 경로 — 사용법 `<container> <database> <out_file>`, SELECT 만,
+    컨테이너 안 앱 계정으로 `docker exec`, 표 이름·수·`BIT_XOR` 값·스키마 지문만 쓴다). 스크립트가 없으면 ① 은 "미실행" 과 이유.
+    세 시점 — `before`(풀스택 `up` 전) · `after-e2e`(풀스택 E2E 뒤) · `after-cleanup`(정리 뒤) — 마다 `PHASE` 를 바꿔 돌린다:
+```bash
+PHASE=before   # 다음은 after-e2e, 그다음 after-cleanup
+for db in taskflow taskflow_e2e; do python3 -I "$DIGEST" taskflow-mariadb-1 "$db" "$LOG/digest-$db-$PHASE.txt"; echo "$db $PHASE exit $?"; done
+```
+    정리 뒤 판정 — 네 `diff` 가 모두 exit 0 이어야 한다:
+```bash
+for db in taskflow taskflow_e2e; do for p in after-e2e after-cleanup; do diff -q "$LOG/digest-$db-before.txt" "$LOG/digest-$db-$p.txt"; echo "$db $p diff exit $?"; done; done
+```
   - ② 이번 실행의 계정 수(`users.email` 이 `e2e-%@taskflow.test` 이고 `-<run>-`·`-<run>@` 포함 — `apps/web/e2e/support/global-teardown.ts` `accountsOfRun` 과 같은 조건)가
     `taskflow`·`taskflow_e2e` 에서 0, `taskflow_fullstack` 에서 실행이 만든 수여야 한다. 개발 서버에 `taskflow_fullstack` 이 없고 풀스택 서버에 `taskflow`·`taskflow_e2e` 가 없는 것도 본다.
   - 조회 형태(비밀번호는 컨테이너 안 변수로만 — 명령·로그에 값을 쓰지 않는다): 개발 서버는 E2E 런처와 같은
@@ -98,7 +113,13 @@ python3 -I "$P12/p12.py" "$PWD" "$LOG/p12/tags.json" "$LOG/p12/p12.md" "$LOG/p12
 - **정리 — 따로 승인받는 명령**: `docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls` · `docker network rm taskflow_fullstack-edge taskflow_fullstack-db`.
   **`docker compose down` 금지**(개발 `mariadb`·`mailpit` 까지 지운다). 정리 증거(§3.4.1): `docker inspect …`(§0) 결과가 기준선과 같고(`diff` exit 0),
   볼륨 `taskflow-mariadb-data` 가 있고(`docker volume inspect taskflow-mariadb-data`), ① 의 다이제스트가 같고,
-  `docker volume ls -q -f dangling=true | diff "$LOG/dangling-before.txt" -` 가 exit 0(새 익명 볼륨 0).
+  **새 익명 볼륨 0**. 방식: **새 익명 볼륨만 판정한다** — `rm -v` 뒤에는 이름 있는 `taskflow-fullstack-*` 볼륨도 dangling 으로 나오므로(신규 설치 경로) 빼고 본다.
+  installation §6 의 볼륨 삭제는 이 판정에 넣지 않는다(따로 승인받는 명령 그대로):
+```bash
+comm -13 <(sort "$LOG/dangling-before.txt") <(docker volume ls -q -f dangling=true | sort) | grep -vE '^taskflow-fullstack-' > "$LOG/dangling-new.txt"
+[ -s "$LOG/dangling-new.txt" ] && xargs docker volume inspect -f '{{.Name}} {{.CreatedAt}}' < "$LOG/dangling-new.txt"   # 아무것도 나오지 않아야 한다
+```
+  줄이 나오면 exit 만 적지 말고 볼륨 이름과 CreatedAt 을 적는다. 다른 세션의 Testcontainers 가 이 사이에 익명 볼륨을 만들 수 있다 — CreatedAt 이 풀스택 단계 밖이면 그렇게 적고 판정은 Queen 이 한다.
 
 ## 3. (d) 보안 S1~S2 — 다시 검토하지 않고 최신 결과를 읽는다
 - **S1**: `docs/development/security-review.md` 의 가장 최근 Phase 8 검토 절(결함 표·실행 결과·결론 줄)에서 **미해결** CRITICAL·HIGH 수를 센다. 그 뒤의 수정 카드는 decision-log 로 대조한다.
@@ -119,7 +140,7 @@ for name, tag in [('lock.init.gradle', 'GRADLE'), ('osv-scanner.toml', 'TOML'), 
 EOF
 IMG=$(grep -m1 -oE 'ghcr.io/google/osv-scanner:[^ ]+' .github/workflows/ci.yml)   # 다이제스트 고정 그대로
 (cd apps/api && JAVA_DEPS_DIR="$LOG/java-deps" ./gradlew --init-script "$LOG/java-deps/lock.init.gradle" dependencies --write-locks > "$LOG/java-deps/dependencies.txt"); echo "exit $?"
-grep -E '^[^#].*[=,](runtimeClasspath|productionRuntimeClasspath)(,|$)' "$LOG/java-deps/all/gradle.lockfile" > "$LOG/java-deps/runtime/gradle.lockfile"
+grep -E '^[^#].*[=,](runtimeClasspath|productionRuntimeClasspath)(,|$)' "$LOG/java-deps/all/gradle.lockfile" > "$LOG/java-deps/runtime/gradle.lockfile"; echo "runtime grep exit $?"   # 0 = 런타임 줄 ≥ 1
 rc=0; docker run --rm -v "$LOG/java-deps:/deps:ro" "$IMG" scan source --config /deps/osv-scanner.toml -L /deps/runtime/gradle.lockfile --format json > "$LOG/java-deps/osv-runtime.json" || rc=$?; echo "osv exit $rc"
 P="$LOG/java-deps/policy.jq"; J="$LOG/java-deps/osv-runtime.json"
 echo "coords $(grep -c -E '^[^#=]+:[^=]+:[^=]+=' "$LOG/java-deps/runtime/gradle.lockfile")"   # 검사한 런타임 좌표 — ≥ 1
@@ -129,7 +150,8 @@ echo "blocking $(jq --arg mode count -f "$P" "$J") rows $(jq --arg mode rows -f 
 grep -vE '^[[:space:]]*(#|$)' "$LOG/java-deps/osv-scanner.toml"; echo "toml exit $?"          # 1 = 예외 줄 없음(간단형)
 ```
   전체(기록만)는 같은 `docker run` 에 `-L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile -L gradle.lockfile:/deps/all/settings-gradle.lockfile` 를 주고 `osv-all.json` 에.
-  **통과 = ci.yml 실패 정책 2) 의 조건이 모두 성립할 때만**: osv-scanner exit 0 또는 1(≥ 2 는 실패 — 127 도구·네트워크 오류, 128 검사할 패키지 없음) · 런타임 좌표 ≥ 1 · shape exit 0 ·
+  **통과 = ci.yml "Java 의존성 목록" 단계가 실패하지 않고(Gradle `dependencies --write-locks` exit 0 · 런타임 줄 grep exit 0 — 목록 단계가 실패하는 경우는 모두 실패로 친다)
+  실패 정책 2) 의 조건이 모두 성립할 때만**: osv-scanner exit 0 또는 1(≥ 2 는 실패 — 127 도구·네트워크 오류, 128 검사할 패키지 없음) · 런타임 좌표 ≥ 1 · shape exit 0 ·
   blocking·rows 가 숫자 · exit 1 이면 rows ≥ 1 · blocking(CRITICAL·HIGH·UNKNOWN) 0 · 예외 형식(정책 3) — toml 에 주석이 아닌 줄이 없다(간단형). 줄이 있으면 ci.yml "Java 의존성 목록" 단계의
   `awk` 형식 검사(`[[IgnoredVulns]]` 마다 `id`·`effectiveUntil` 날짜·`reason = "D-…"`)를 그대로 돌려 통과해야 한다. 하나라도 어긋나면 "실패" 또는 "판정 불가" 로 적는다.
   **정본은 ci.yml 이다** — 이 줄들은 base `bb51bde` 의 ci.yml 을 옮긴 것이고, P8-T16 2단계가 검사를 더 엄격하게 만든다(`--all-packages` 범위, `list-complete` 표지, `effectiveUntil` 상한).
