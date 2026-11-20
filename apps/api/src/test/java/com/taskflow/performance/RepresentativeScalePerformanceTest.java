@@ -130,6 +130,26 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             "FROM tasks t FORCE INDEX (ix_tasks__archived_at_status_category_due_date)";
     /** 리스트 기본 정렬의 고정(P8-T08 ①, Q12 — {@code JdbcTaskQueryRepository.LIST_DEFAULT_SORT_INDEX} 와 같은 글자). */
     private static final String LIST_DEFAULT_SORT_HINT = "FORCE INDEX (ix_tasks__project_id_archived_at_created_at)";
+    /** 상태별 개수의 고정(P8-FIX-B13 — {@code JdbcTaskQueryRepository.STATUS_SCOPE_INDEX} 와 같은 글자). */
+    private static final String STATUS_SCOPE_HINT = "FORCE INDEX (ix_tasks__project_id_archived_at_status_id_position)";
+    /**
+     * P8-FIX-B13 (DEF-20261120-01) 의 결정적 가드 — 문장 글자(공백 줄임)의 고정 표지. 리스트 개수({@code pageCountSql})·보드 열 개수
+     * ({@code boardCountSql})·상태 사용 수·프로젝트 대시보드 (상태, 담당자) 집계. 통계가 우연히 맞는 계획을 골라도 힌트가 빠지면 빨강.
+     */
+    private static final String LIST_COUNT_PINNED = "SELECT COUNT(*) FROM tasks t " + LIST_DEFAULT_SORT_HINT + " WHERE";
+    private static final String BOARD_COUNT_PINNED = "SELECT t.status_id, COUNT(*) AS task_count FROM tasks t "
+            + STATUS_SCOPE_HINT + " WHERE";
+    private static final String STATUS_USAGE_PINNED = "SELECT status_id, COUNT(*) AS task_count FROM tasks "
+            + STATUS_SCOPE_HINT + " WHERE";
+    private static final String STATUS_ASSIGNEE_PINNED = "FROM tasks t " + LIST_DEFAULT_SORT_HINT
+            + " LEFT JOIN users au ON au.id = t.assignee_id";
+    /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
+    private static final List<String> PROJECT_PREFIXED_CANDIDATES = List.of(
+            "FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)", PROJECT_SCOPE_HINT, LIST_DEFAULT_SORT_HINT,
+            STATUS_SCOPE_HINT);
+    /** 내 업무 항목의 후보(F3) — 프로젝트 범위 둘(A·B ↔ Queen 이 오간 것) + 담당자 인덱스. */
+    private static final List<String> MY_TASKS_CANDIDATES = List.of(PROJECT_SCOPE_HINT, STATUS_SCOPE_HINT,
+            "FORCE INDEX (ix_tasks__assignee_id_archived_at_status_category_due_date)");
 
     /** V10 후보(P8-T09 1단계) — 읽기는 기록이라 회수를 줄인다(계획 비교가 주 증거). 묶음 쓰기 문장은 단계마다 이만큼(중앙값). */
     private static final int V10_READ_WARMUP = 10;
@@ -552,7 +572,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                         + "&sort=priority,desc&sort=dueDate,asc&size=100"));
         firstStage.add(explainRequest("listTasks P101 q=" + SEARCH_COMMON + " (Q3b)", m, t101 + "?" + Q_COMMON + "&size=20"));
         firstStage.add(explainRequest("listTasks P101 q=" + SEARCH_RARE + " (Q3b 일치 없음)", m, t101 + "?" + Q_RARE + "&size=20"));
-        firstStage.add(explainRequest("getBoard P101 (Q13 기본 정렬)", m, TaskApi.boardPath(p101.toString())));
+        List<RequestPlan> listFiltered = List.copyOf(firstStage); // 필터가 있는 listTasks 4 요청(P103 q · P101 필터·q 둘)
+        RequestPlan board = explainRequest("getBoard P101 (Q13 기본 정렬)", m, TaskApi.boardPath(p101.toString()));
+        firstStage.add(board);
         firstStage.add(explainRequest("getTimeline P101", m, TaskApi.timelinePath(p101.toString())));
         firstStage.add(explainRequest("getTask", m, TaskApi.taskPath(detailTargets(1).getFirst().toString())));
         firstStage.add(explainRequest("listProjects", m, "/api/v1/projects"));
@@ -567,11 +589,36 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             firstStage.forEach(plan -> soft.assertThat(plan.forcedMismatches())
                     .as(plan.label() + " — 고정한 인덱스(FORCE INDEX)를 계획이 쓴다").isEmpty());
         });
-        planSummary.add(String.format(Locale.ROOT, "1단계 요청 계획(요청 %d · SELECT %d): 고정한 인덱스 %d 곳 중 실제로 쓰지 않은 것 %d"
-                        + " · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①)", firstStage.size(),
+        // 가드(P8-FIX-B13 — DEF-20261120-01: 고정하지 않은 개수 문장이 통계 표본에 따라 전체 훑기로 뒤집혔다): 1단계 요청 전부 tasks 전체
+        // 훑기 없음(대시보드 요청과 같은 단언) · listTasks 7 요청의 개수 문장은 힌트 글자(결정적 — 계획이 우연히 맞아도 힌트가 빠지면 빨강)와
+        // 그 인덱스 사용 · 보드의 상태별 개수 둘도 힌트 글자. 대시보드 단언과 한 묶음으로 메서드 끝에서 보고한다(여기서 빨강이어도 대시보드
+        // 요청의 계획을 기록하고 단언한다).
+        List<RequestPlan> listRequests = new ArrayList<>(listFiltered);
+        listRequests.addAll(listDefault);
+        SoftAssertions guard = new SoftAssertions();
+        {
+            SoftAssertions soft = guard;
+            firstStage.forEach(plan -> soft.assertThat(plan.fullTaskScans())
+                    .as(plan.label() + " — tasks 전체 훑기(type=ALL)").isEmpty());
+            listRequests.forEach(plan -> {
+                soft.assertThat(plan.compactSql()).as(plan.label() + " — 개수 문장의 고정 글자 (P8-FIX-B13)")
+                        .anyMatch(sql -> sql.startsWith(LIST_COUNT_PINNED));
+                soft.assertThat(plan.forced()).as(plan.label() + " — 개수 문장이 고정한 인덱스를 쓴다 (P8-FIX-B13)")
+                        .anyMatch(use -> use.contains(" t ix_tasks__project_id_archived_at_created_at ✓"));
+            });
+            soft.assertThat(board.compactSql()).as(board.label() + " — 보드 열 개수의 고정 글자 (P8-FIX-B13)")
+                    .anyMatch(sql -> sql.startsWith(BOARD_COUNT_PINNED));
+            soft.assertThat(board.compactSql()).as(board.label() + " — 상태 사용 수의 고정 글자 (P8-FIX-B13)")
+                    .anyMatch(sql -> sql.startsWith(STATUS_USAGE_PINNED));
+        }
+        planSummary.add(String.format(Locale.ROOT, "1단계 요청 계획(요청 %d · SELECT %d): tasks 전체 훑기 %d · 고정한 인덱스 %d 곳 중"
+                        + " 실제로 쓰지 않은 것 %d · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①) · listTasks %d 요청 모두 개수"
+                        + " 고정 글자 (P8-FIX-B13)", firstStage.size(),
                 firstStage.stream().mapToInt(RequestPlan::statements).sum(),
+                firstStage.stream().mapToInt(plan -> plan.fullTaskScans().size()).sum(),
                 firstStage.stream().mapToLong(plan -> plan.forced().size()).sum(),
-                firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), listDefault.size()));
+                firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), listDefault.size(),
+                listRequests.size()));
 
         planTable("기록 — 실행 계획 (2단계 — 대시보드): 요청이 보낸 SELECT 의 tasks 접근 · 전체 훑기 · 전역 인덱스 범위 · 고정한 인덱스의 실제"
                 + " 사용 (ANALYZE, 상세는 " + explainFileName() + ")");
@@ -599,11 +646,20 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 dashboard.stream().mapToInt(plan -> plan.largeScans().size()).sum(),
                 dashboard.stream().mapToInt(plan -> plan.globalRanges().size()).sum(), forcedStatements,
                 dashboard.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum()));
-        SoftAssertions.assertSoftly(soft -> dashboard.forEach(plan -> {
-            soft.assertThat(plan.fullTaskScans()).as(plan.label() + " — tasks 전체 훑기(type=ALL)").isEmpty();
-            soft.assertThat(plan.forcedMismatches()).as(plan.label() + " — 고정한 인덱스(FORCE INDEX, D-087)를 계획이 쓴다")
-                    .isEmpty();
-        }));
+        List<RequestPlan> projectDashboards = dashboard.subList(dashboard.size() - 2, dashboard.size());
+        {
+            SoftAssertions soft = guard;
+            dashboard.forEach(plan -> {
+                soft.assertThat(plan.fullTaskScans()).as(plan.label() + " — tasks 전체 훑기(type=ALL)").isEmpty();
+                soft.assertThat(plan.forcedMismatches()).as(plan.label() + " — 고정한 인덱스(FORCE INDEX, D-087)를 계획이 쓴다")
+                        .isEmpty();
+            });
+            // 가드(P8-FIX-B13 — DEF-20261120-01 의 그 문장): (상태, 담당자) 집계의 고정 글자 — 결정적.
+            projectDashboards.forEach(plan -> soft.assertThat(plan.compactSql())
+                    .as(plan.label() + " — (상태, 담당자) 집계의 고정 글자 (P8-FIX-B13)")
+                    .anyMatch(sql -> sql.contains(STATUS_ASSIGNEE_PINNED)));
+        }
+        guard.assertAll();
     }
 
     // ── 기록 — 수정안 비교 ──────────────────────────────────────────────────────────
@@ -669,6 +725,49 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         String openMine = statement(plans.capture(() -> m.get(DashboardApi.MY_TASKS + "?" + OPEN_FILTER).expect(200)),
                 "SELECT COUNT(*) FROM tasks t", "t.status_category IN");
         compare("내 업무 기본 개수 — listMyTasks 진행 전·중 (고정 안 함 — D-087)", openMine, "FROM tasks t", PROJECT_SCOPE_HINT);
+
+        // P8-FIX-B13 (DEF-20261120-01): 고정 인덱스를 고른 근거 — 같은 문장에서 앱의 힌트를 빼고 프로젝트로 시작하는 기존 인덱스마다 고정한
+        // 변형(F1·F2), 그리고 고정하지 않은 내 업무 항목의 후보(F3).
+        String projectDashboard = DashboardApi.projectDashboardPath(p101.toString());
+        compareCandidates("(상태, 담당자) 집계 — getProjectDashboard P101 (countsByStatusAndAssignee — DEF-20261120-01)",
+                statement(plans.capture(() -> m.get(projectDashboard).expect(200)), "GROUP BY t.status_id, t.assignee_id"),
+                LIST_DEFAULT_SORT_HINT, PROJECT_PREFIXED_CANDIDATES);
+        String filtered = TaskApi.tasksPath(p101.toString()) + "?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS"
+                + "&priority=HIGH&priority=URGENT&sort=priority,desc&sort=dueDate,asc&size=100";
+        compareCandidates("리스트 개수 — listTasks P101 상태 분류 2 + 우선순위 2 (pageCountSql)",
+                statement(plans.capture(() -> m.get(filtered).expect(200)), "SELECT COUNT(*) FROM tasks t", "t.priority IN"),
+                LIST_DEFAULT_SORT_HINT, PROJECT_PREFIXED_CANDIDATES);
+        String search = TaskApi.tasksPath(p101.toString()) + "?" + Q_COMMON + "&size=20";
+        compareCandidates("리스트 개수 — listTasks P101 q=" + SEARCH_COMMON + " (pageCountSql)",
+                statement(plans.capture(() -> m.get(search).expect(200)), "SELECT COUNT(*) FROM tasks t", "t.title LIKE"),
+                LIST_DEFAULT_SORT_HINT, PROJECT_PREFIXED_CANDIDATES);
+        compareCandidates("내 업무 항목 — listMyTasks 진행 전·중 size=20 (dashboardPage SELECT — 고정 안 함, F3)",
+                statement(plans.capture(() -> m.get(DashboardApi.MY_TASKS + "?" + OPEN_FILTER).expect(200)),
+                        "p.name AS project_name", "t.status_category IN"), null, MY_TASKS_CANDIDATES);
+        compareCandidates("내 업무 항목 — listMyTasks 범주 필터 없음 size=100 (dashboardPage SELECT — 고정 안 함, F3)",
+                statement(plans.capture(() -> m.get(DashboardApi.MY_TASKS + "?size=100").expect(200)),
+                        "p.name AS project_name", "LIMIT"), null, MY_TASKS_CANDIDATES);
+    }
+
+    /**
+     * 후보 인덱스 비교(P8-FIX-B13) — 앱의 힌트({@code appHint}, 없으면 {@code null})를 뺀 문장(옵티마이저 선택)과 후보마다
+     * {@code FROM tasks t} 뒤에 고정한 변형을 같은 값으로 ANALYZE 한다(3회 중 최소 ms). 기록 — 단언은 Order 6(앱 문장의 계획·글자).
+     */
+    private void compareCandidates(String label, String sql, String appHint, List<String> candidates) {
+        String base = appHint == null ? sql : QueryPlans.withoutHint(sql, appHint);
+        Map<String, String> variants = new LinkedHashMap<>();
+        variants.put(appHint == null ? "앱 그대로 (고정 안 함)" : "힌트 뺌 (옵티마이저 선택)", base);
+        candidates.forEach(hint -> variants.put("+ " + hint + (hint.equals(appHint) ? " — 앱 그대로 (고정)" : ""),
+                QueryPlans.withHint(base, "FROM tasks t", hint)));
+        List<String> summary = new ArrayList<>();
+        variants.forEach((name, variant) -> {
+            Plan plan = plans.plan(variant);
+            double best = IntStream.range(0, 3).mapToDouble(run -> plans.analyzedMillis(variant)).min().orElseThrow();
+            report.row(label, name, access(plan), plan.filesort() ? "예" : "아니오", plan.temporary() ? "예" : "아니오",
+                    String.format(Locale.ROOT, "%.2f", best));
+            summary.add(name + " " + access(plan).replace("<br>", "; ") + String.format(Locale.ROOT, " (%.2f ms)", best));
+        });
+        planSummary.add("후보 인덱스 비교 (P8-FIX-B13) — " + label + ": " + String.join(" ↔ ", summary));
     }
 
     private void compare(String label, String sql, String anchor, String hint) {
@@ -1869,12 +1968,13 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         if (!mismatches.isEmpty()) {
             planSummary.add("**고정한 인덱스를 쓰지 않음** — " + label + ": " + String.join(", ", mismatches));
         }
-        return new RequestPlan(label, statements.size(), fullTaskScans, largeScans, globalRanges, forced, mismatches);
+        return new RequestPlan(label, statements.size(), fullTaskScans, largeScans, globalRanges, forced, mismatches,
+                statements.stream().map(sql -> sql.replaceAll("\\s+", " ")).toList());
     }
 
-    /** 요청 하나의 계획 요약. */
+    /** 요청 하나의 계획 요약 — {@code compactSql} 은 보낸 문장(공백 줄임, 힌트 글자 단언용 — P8-FIX-B13). */
     private record RequestPlan(String label, int statements, List<String> fullTaskScans, List<String> largeScans,
-            List<String> globalRanges, List<String> forced, List<String> forcedMismatches) {
+            List<String> globalRanges, List<String> forced, List<String> forcedMismatches, List<String> compactSql) {
     }
 
     private String explainFileName() {
