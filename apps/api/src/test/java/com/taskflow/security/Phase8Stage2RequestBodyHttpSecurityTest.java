@@ -85,6 +85,8 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
             Pattern.compile("\\b(?:[a-z][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error)\\b");
     private static final Pattern PROBLEM_CODE = Pattern.compile("\"code\"\\s*:\\s*\"([A-Z_]+)\"");
     private static final Pattern CORP_HEADER = Pattern.compile("(?im)^Cross-Origin-Resource-Policy:[ \\t]*(\\S+)");
+    /** 415 problem 의 {@code type}({@code ErrorCode.type()} — 접두사 + 코드 이름 소문자, {@code _} → {@code -}). */
+    private static final String UNSUPPORTED_MEDIA_TYPE_PROBLEM = "urn:taskflow:problem:unsupported-media-type";
 
     @LocalServerPort
     private int port;
@@ -184,6 +186,16 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
                 softly.assertThat(response.code()).as(response.request()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
                 corp.add(response.first("Cross-Origin-Resource-Policy"));
             }
+            // 게이트가 쓴 problem 도 공용 작성기의 본문이다(P8-FIX-B14 ② — 리뷰 B12 R4): 거부된 요청 하나로 traceId = X-Trace-Id 머리,
+            // instance = 요청 경로, type. 게이트의 415 에는 Accept 머리가 없다 — 게이트의 예외에 지원 미디어 타입이 없어서다(핸들러 선택의
+            // 415 는 지원 타입을 Accept 로 싣는다). 동작은 그대로 두고 여기와 작업 메모에 적는다(Accept 를 더하지 않는다 — 단언하지 않음).
+            RealHttpBrowser.Response gateProblem = refused.getFirst();
+            softly.assertThat(gateProblem.<String>json("$.traceId")).as("게이트 415 — traceId = X-Trace-Id 머리")
+                    .isNotBlank().isEqualTo(gateProblem.first("X-Trace-Id"));
+            softly.assertThat(gateProblem.<String>json("$.instance")).as("게이트 415 — instance = 요청 경로")
+                    .isEqualTo("/api/v1/auth/login");
+            softly.assertThat(gateProblem.<String>json("$.type")).as("게이트 415 — type")
+                    .isEqualTo(UNSUPPORTED_MEDIA_TYPE_PROBLEM);
             softly.assertThat(csrfFirst.status()).as("자리 — 토큰 없는 쓰기는 보안 체인의 CSRF 403 이 먼저").isEqualTo(403);
             softly.assertThat(csrfFirst.code()).isEqualTo("CSRF_INVALID");
             softly.assertThat(plain.status()).as("대조 — text/plain 은 핸들러 선택의 415").isEqualTo(415);

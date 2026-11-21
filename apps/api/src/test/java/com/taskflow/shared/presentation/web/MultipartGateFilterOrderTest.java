@@ -3,7 +3,9 @@ package com.taskflow.shared.presentation.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
+import jakarta.servlet.DispatcherType;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -46,5 +48,25 @@ class MultipartGateFilterOrderTest extends IntegrationTest {
         assertThat(security).as("보안 체인 위임 프록시 %s", filters).hasSize(1);
         assertThat(gate).as("게이트 등록 %s", filters).isGreaterThan(security.getFirst());
         assertThat(filters.lastIndexOf(MultipartGateFilter.class.getName())).as("한 번만 등록").isEqualTo(gate);
+    }
+
+    /**
+     * 게이트 등록의 디스패치 종류(P8-FIX-B14 ① — 리뷰 B12 R1): 다섯 가지 모두(REQUEST·ERROR·FORWARD·INCLUDE·ASYNC). 하나가 빠지면 그 디스패치의
+     * multipart 는 게이트를 지나지 않는다 — ERROR 가 빠지면 HTTP 고정 ③({@code Phase8Stage2RequestBodyHttpSecurityTest})도 빨강이지만(코드 읽기),
+     * FORWARD·INCLUDE·ASYNC 는 이 단언만 잡는다. 값은 등록 자신이 컨테이너에 넘기는 것({@code determineDispatcherTypes()} — spring-boot 4.1.2
+     * {@code AbstractFilterRegistrationBean} 의 public 메서드)이다.
+     */
+    @Test
+    void theGateIsRegisteredForEveryDispatcherType() {
+        List<FilterRegistrationBean<?>> gates = new ArrayList<>();
+        for (ServletContextInitializer initializer : new ServletContextInitializerBeans(beanFactory)) {
+            if (initializer instanceof FilterRegistrationBean<?> registration
+                    && registration.getFilter() instanceof MultipartGateFilter) {
+                gates.add(registration);
+            }
+        }
+        assertThat(gates).as("게이트 등록").hasSize(1);
+        assertThat(gates.getFirst().determineDispatcherTypes()).as("게이트 등록의 디스패치 종류")
+                .isEqualTo(EnumSet.allOf(DispatcherType.class));
     }
 }

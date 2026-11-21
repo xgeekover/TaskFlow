@@ -29,11 +29,16 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * <ul>
  *   <li><b>판정 기준</b>: {@code Content-Type} 의 앞뒤 공백을 뗀 값이 {@code multipart/} 로 시작하면(대소문자 무시, 매개변수 무관) 대상이다 —
  *       Spring {@code StandardServletMultipartResolver.isMultipart}({@code multipart/} 접두사, 대소문자 무시)와 Tomcat
- *       {@code Request.parseParameters}(앞뒤 공백을 뗀 {@code multipart/form-data})가 해석할 값을 모두 덮는다.</li>
+ *       {@code Request.parseParameters}(앞뒤 공백을 떼고 소문자로 바꾼 {@code multipart/form-data} — tomcat-embed-core 11.0.27
+ *       {@code MediaType.parseMediaTypeOnly}, 리뷰 B12 R5)가 해석할 값을 모두 덮는다.</li>
  *   <li><b>REQUEST 디스패치</b>: 허락되지 않은 메서드·경로면 본문을 읽기 전에 415 {@code UNSUPPORTED_MEDIA_TYPE} problem 을 쓴다. 쓰는 방식은
  *       {@link QueryDecodingFilter} 와 같다 — MVC 예외 처리기({@link HttpMediaTypeNotSupportedException} → 핸들러 선택의 415 와 같은 본문) +
  *       보안 체인과 같은 보안 헤더 작성기(CORP 포함 — 이 필터는 체인의 응답 래퍼 안이라 체인도 쓰지만, 직접 부르는 것이 무해하고 자리를 옮겨도
- *       맞다 — 리뷰 c3 R2). {@code sendError} 는 쓰지 않는다 — ERROR 디스패치가 같은 본문을 다시 만나기 때문이다.</li>
+ *       맞다 — 리뷰 c3 R2). {@code sendError} 는 쓰지 않는다 — ERROR 디스패치가 같은 본문을 다시 만나기 때문이다. 상태만 쓰는
+ *       {@code setStatus(415)} 는 어느 처리기도 답하지 않을 때(처리기가 {@code null})의 대비다. 예외 처리기 자신이 실패하면(예: 클라이언트가
+ *       {@code image/png} 만 받는다) 기본 처리기({@code DefaultHandlerExceptionResolver})의 {@code sendError(415)} 로 떨어질 수 있다 —
+ *       그 ERROR 디스패치도 multipart 를 숨긴 요청을 받으므로(아래) 해석되지 않는다({@link QueryDecodingFilter} 도 같다. Spring 의 일반
+ *       동작을 읽은 것이고 실행하지 않았다 — 리뷰 B12 R2).</li>
  *   <li><b>그 밖의 디스패치(ERROR·FORWARD·INCLUDE·ASYNC)는 어떤 경우에도 해석하지 않는다</b>: 응답은 원래 오류 그대로(예: 방화벽 거부의
  *       400 {@code MALFORMED_REQUEST})이고, 뒤로는 multipart 를 숨긴 요청({@link MultipartHiddenRequest})을 넘긴다. 해석하는 자리 둘을 함께
  *       닫는다: ⓐ {@code DispatcherServlet.checkMultipart} → resolver 의 {@code isMultipart}(래퍼의 {@code Content-Type} 이 없다),
