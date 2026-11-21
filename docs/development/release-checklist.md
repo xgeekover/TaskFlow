@@ -139,11 +139,11 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 
 ## (f) 문서
 
-브리프 §14 가 요구하는 문서(26개 + 이 파일)와 운영 문서. "있음/없음" = P8-T18 이 worktree(base main `3b41d6c`) 루트에서 경로마다 파일이 있는지 본 결과(명령과 출력은 팩토리 진행 메모 `runtime/reports/T-20261116-222204-5375/progress.md`). 최종본에서 다시 본다.
+브리프 §14 가 요구하는 문서(26개 + 이 파일)와 운영 문서. "있음/없음" = P8-T18 최종본이 worktree(base main `56bca19`) 루트에서 경로마다 파일이 있는지 본 결과 — 31 행 모두 있음(스킬 §5 의 경로 확인과 같은 방법, 명령과 출력은 팩토리 진행 메모 `runtime/reports/T-20261121-154620-b282/progress.md`). P8-T24 가 다시 본다.
 
 | 문서 | 경로 | 있음/없음 | 비고 |
 |---|---|---|---|
-| README | `README.md` | 있음 | ⚠ "CI" 절은 잡 3개라고 적지만 ci.yml 머리 주석은 잡 4개(e2e 포함) — P8-T24 의 README 수치 정리 때 |
+| README | `README.md` | 있음 | ⚠ "CI" 절(`README.md:156`)은 "잡 4개" — ci.yml 머리 주석은 잡 5개(image 잡 — P8-T16 2단계, D-114). 초안의 "잡 3개 ↔ 4개" 는 맞춰졌다(P8-T19 리허설 F-9). P8-T24 의 README 수치 정리 때 |
 | 개발 지침 | `CLAUDE.md` | 있음 | |
 | 기여 안내 | `CONTRIBUTING.md` | 있음 | |
 | 요구사항 | `docs/requirements/requirements-v1.md` | 있음 | |
@@ -169,56 +169,64 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 | 테스트 전략 | `docs/development/testing-strategy.md` | 있음 | |
 | 저장소 점검 | `docs/development/repository-assessment.md` | 있음 | |
 | 결정 기록 | `docs/development/decision-log.md` | 있음 | |
-| 릴리스 체크리스트 | `docs/development/release-checklist.md` | 있음(이 파일 — P8-T18 초안, 그 전에는 없었다) | 최종본 P8-T24 |
+| 릴리스 체크리스트 | `docs/development/release-checklist.md` | 있음(이 파일 — 초안 P8-T18 11차 D-107, 최종본 19차) | 결과 칸은 P8-T24 |
 | 설치(운영 문서) | `docs/operations/installation.md` | 있음 | P8-T17(D-102) |
 | 운영(운영 문서) | `docs/operations/operations.md` | 있음 | P8-T17(D-102) |
 | 백업·복구(운영 문서) | `docs/operations/backup-recovery.md` | 있음 | P8-T17(D-102) · P8-T18 이 리뷰 R20~R23 문구 반영 |
 | 보안 검토(§14 목록 밖) | `docs/development/security-review.md` | 있음 | (d) 의 출처 |
 
-P8-T18 이 출처를 열다 본 문서 간 어긋남(이 카드의 수정 범위 밖이라 고치지 않았다 — 최종본 전에 Queen 이 판단):
-- current-status "미해결 위험·이슈" 의 "JSON 요청 본문 상한" 행이 `QueryDecodingFilter` CORP 를 "남은 것" 으로 적는다 — D-103 은 P8-FIX-B5 ① 에서 해결로 기록.
-- operations §7.1 의 ⚠ 줄이 빈 DB 브레이크를 "P8-FIX-B8 예정" 이라고 적는다 — 같은 절의 마지막 줄과 D-106 은 완료로 기록.
-- README "CI" 절의 잡 수(위 표).
+문서 간 어긋남(이 카드의 수정 범위 밖이라 고치지 않는다 — Queen 이 판단). 초안이 적은 셋은 base `bb51bde` 에서 이미 맞춰졌다(P8-T19 리허설 F-9 — base `56bca19` 에서 다시 봄):
+- ✅ current-status "미해결 위험·이슈" 의 "JSON 요청 본문 상한" 행 — 이제 `QueryDecodingFilter` CORP 를 "P8-FIX-B5 ①(D-103)에서 해결" 로 적는다.
+- ✅ operations §7.1 — "P8-FIX-B8 예정" 줄이 없다. 빈 표 브레이크는 같은 절 "빈 표 브레이크(P8-FIX-B8, D-106)" 로 완료.
+- ✅ README "CI" 절의 잡 3개 → 4개. **남음**(새로): 위 표의 README 행 — "잡 4개" ↔ ci.yml 잡 5개(D-114).
 
 ## (g) 미완성 기능·운영상 한계
 
-모든 행에 출처가 있다(파일과 절, 또는 결정 번호). "해결" 은 출처가 해결이라고 적은 것만.
+모든 행에 출처가 있다(파일과 절, 또는 결정 번호). "해결" 은 출처가 해결이라고 적은 것만. 해결된 행은 번호를 지키고 ✅ 와 출처를 적는다 — 지우지 않는다.
+19차 최종본에서 L1~L33 을 base `56bca19` 의 출처와 다시 대조했고(행마다 출처의 해당 글을 찾음 — 문서 대조, 팩토리 진행 메모), 새 행 L34~L40 은 출처가 "미검증"·"결정 대기"·알려진 것으로 적은 것만 더했다.
 
 | # | 한계 | 영향·상태 | 출처 |
 |---|---|---|---|
 | L1 | 레이트 리밋 카운터가 **메모리에만**(단일 인스턴스 고정 창) | 재시작·재생성하면 비워진다. 여러 인스턴스면 한도가 인스턴스 수만큼 는다(다중 인스턴스는 공유 저장소 필요) | ADR-005 §3.6·§5, D-031, operations §11 |
-| L2 | 마감 알림 작업(`@Scheduled`)의 **단일 인스턴스 가정** | 여러 인스턴스면 인스턴스마다 돈다 — 중복 알림은 dedupe 키로 막지만 비용이 인스턴스 수만큼 는다(ShedLock 미도입). api 는 한 번에 하나만 띄운다. 고아 파일 정리·첨부 저장소는 L24 | D-032, ADR-012 §3.10, security-review P8-2 #13, operations §8·§10 |
+| L2 | 마감 알림 작업(`@Scheduled`)의 **단일 인스턴스 가정** | 여러 인스턴스면 인스턴스마다 돈다 — 중복 알림은 dedupe 키로 막지만 비용이 인스턴스 수만큼 는다(ShedLock 미도입). api 는 한 번에 하나만 띄운다. 고아 파일 정리·첨부 저장소는 L24 | D-032, ADR-012 §3.10, security-review P8-2 #13, operations §8·§10·§11 |
 | L3 | P2(추후)로 남긴 것 — 실시간 WebSocket·외부 서비스 연동·고급 자동화·반복 Task·고급 보고서·포트폴리오 관리. 범위 밖 — 물리 삭제 API·미가입자 초대·워크스페이스 보관·팀 삭제·사용자 정의 필드 값 필터/정렬·계정 탈퇴·감사 로그 화면. P2 로 표시된 FR — 저장된 뷰(FR-033) | 만들지 않았다 | requirements-v1 §3A.1·§3A.2·§5.2(FR-033) |
-| L4 | CI 를 GitHub 에서 실행한 적이 없다 | 원격 저장소 없음 — push 필요(사람). 워크플로는 로컬 명령·actionlint 로만 확인 | README "CI", ci.yml 머리 주석, current-status "외부 승인·자격 증명이 필요한 작업", D-104 |
+| L4 | CI 를 GitHub 에서 실행한 적이 없다 | 원격 저장소 없음 — push 필요(사람). 워크플로는 로컬 명령·actionlint 로만 확인. P8-T16 2단계의 image 잡(`docker build` 두 개)도 원격에서 돈 적이 없다 — 첫 원격 실행 확인 항목은 (e) E4 | README "CI", ci.yml 머리 주석, current-status "외부 승인·자격 증명이 필요한 작업", D-104, D-114 |
 | L5 | 운영 SMTP 자격 증명 없음 | 실제 SMTP(인증·TLS·SPF/DKIM)로 보낸 적이 없다 — 개발은 Mailpit | current-status "외부 승인·자격 증명이 필요한 작업", operations §11 |
 | L6 | OpenAPI `info.license` 미결정 | Redocly 경고 1(`info-license`) — 임의로 정하지 않는다 | current-status "외부 승인·자격 증명이 필요한 작업", docs/api/README §13 |
 | L7 | 실제 화면 낭독기로 확인하지 않았다 | 자동 점검(axe)·키보드 흐름만. VoiceOver 스모크는 선택 항목 | testing-strategy §11, current-status Phase 5·6·7 게이트 표 "미검증(기록)", D-104·D-105 |
-| L8 | 쿠키 심기 남은 위험 D-099 ①~④ | (d) 표 — 수용·기록. ① 의 형제·상위 도메인 경로는 운영 `__Host-` 이름으로 닫힘(P8-T26 — D-111), 같은 호스트 다른 포트는 남음 | D-099, D-100, D-111 |
-| L9 | Docker Desktop 의 클라이언트 IP — 모든 호스트 연결이 게이트웨이 주소 하나 | IP 기준 리밋 버킷이 하나. 실제 클라이언트 IP 는 Linux 호스트·운영 앞단에서(미검증) | operations §6·§11, testing-strategy §3.4.1, D-101 |
+| L8 | 쿠키 심기 남은 위험 D-099 ①~④ | (d) 표 — 수용·기록. ① 의 형제·상위 도메인 경로는 운영 `__Host-` 이름으로 닫힘(P8-T26 — D-111), 같은 호스트 다른 포트는 남음 | D-099, D-100, D-111, operations §11 |
+| L9 | Docker Desktop 의 클라이언트 IP — 모든 호스트 연결이 게이트웨이 주소 하나 | IP 기준 리밋 버킷이 하나. 실제 클라이언트 IP 는 Linux 호스트·운영 앞단에서(미검증 — P8-T20 2단계도 UNVERIFIED) | operations §6·§11, testing-strategy §3.4.1, D-101, security-review P8-19 |
 | L10 | nginx 자체 오류(400·413·502)가 nginx 고정 HTML, 보안 헤더 없음(P8-S-06) | JSON·업로드 크기 초과·잘못된 요청 줄·api 없음이 `text/html` 로 온다(입력 반사 없음) | security-review P8-3, operations §11 |
-| L11 | prod api 로그 첫 줄이 JSON 이 아니었다 | **해결** — P8-FIX-B5 ⑦(JVM 옵션을 인자 파일로). `USE_SYSTEM_CA_CERTS` 를 켜거나 `JDK_JAVA_OPTIONS` 를 더하면 평문 줄이 다시 생긴다 | D-103, current-status "미해결 위험·이슈"(prod 로그 첫 줄 행) |
+| L11 | prod api 로그 첫 줄이 JSON 이 아니었다 | ✅ **해결** — P8-FIX-B5 ⑦(JVM 옵션을 인자 파일로). `USE_SYSTEM_CA_CERTS` 를 켜거나 `JDK_JAVA_OPTIONS` 를 더하면 평문 줄이 다시 생긴다 | D-103, current-status "미해결 위험·이슈"(prod 로그 첫 줄 행) |
 | L12 | 댓글 목록 최악 경우의 gzip CPU 비용 | 알고 받아들인 위험(사용자 승인 2026-11-16) — (d) 표 | D-106 |
 | L13 | 잔여 BREACH 계열 위험(T01 R8) | 기록, 후속 Fetch-Metadata — (d) 표 | D-106 |
-| L14 | Firefox·WebKit 스모크를 실행하지 않았다 | 프로젝트는 정의됨(opt-in). 브라우저 내려받기가 승인되지 않았다 | testing-strategy §13.9, D-103, D-106 |
+| L14 | Firefox·WebKit 스모크를 실행하지 않았다 | 프로젝트는 정의됨(opt-in). 브라우저 내려받기가 승인되지 않았다(사용자 결정으로 남김). CI 에도 그 잡은 없다(P8-T16 2단계 — 이 기계에서 돌릴 수 없음) | testing-strategy §13.9, D-103, D-106, D-114 |
 | L15 | 고아 첨부 파일 정리를 실제 저장소에서 켠 적이 없다 | 기본 꺼짐·켜도 드라이런. 빈 표 브레이크는 있음(D-106) | operations §7.1, current-status "미해결 위험·이슈"(첨부 고아 파일 행), D-105 |
-| L16 | 로그 보존 기간, 백업 주기·보존 기간·보관 위치 | **결정 대기**(사용자). 지금은 로그 회전(10m × 3)만 | operations §2·§11, backup-recovery §7, D-098, D-102 |
-| L17 | 결정 대기 — D-094(작업자 커밋 방식 — 형식상 Proposed, 기본값 B 로 진행) · 그 밖 current-status "다음 작업" ⏸ 목록 — Docker 정리(D-103) · T17 리허설 덤프·tar(D-102) · Playwright Firefox·WebKit 내려받기 · jf/* 브랜치 · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104) · T01 R1 후속 ① `listComments` `size`(계약 — D-106). D-092·D-093·D-097·D-100 은 결정됨(D-110 — P8-T02·P8-FIX-B2 ⑤·P8-T26 ✅ D-111, P8-T03 닫음) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | current-status "다음 작업" ⏸, D-094, D-105·D-106 "사용자 결정으로 남긴 것", D-110 |
+| L16 | 로그 보존 기간, 백업 주기·보존 기간·보관 위치 | **결정 대기**(사용자). 지금은 로그 회전(10m × 3)만 | operations §2·§11, backup-recovery §7, D-098, D-102, D-114 |
+| L17 | 결정 대기 — D-114 "사용자 결정으로 남긴 것": D-094(작업자 커밋 방식 — 형식상 Proposed, 기본값 B 로 진행) · 로그·백업 보존 기간(L16) · Firefox·WebKit 내려받기(L14) · Docker 정리 · jf/* 브랜치(1~18차) · 간트 막대의 실기기 확인 · Mantine 상류 이슈 · D-112 의 URL 통째 덮어쓰기를 닫는 카드(L29) · 한도기를 `shared` 로 · U-11 측정 카드(L33) · 내 업무 항목의 담당자 인덱스 고정(D-087 재검토) · nginx `/api/v1/auth/` 본문 상한(L38). 그 밖 current-status "다음 작업" ⏸ — T17 리허설 덤프·tar(D-102) · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104), T01 R1 후속 ① `listComments` `size`(계약 — D-106). D-092·D-093·D-097·D-100 은 결정됨(D-110 — P8-T02·P8-FIX-B2 ⑤·P8-T26 ✅ D-111, P8-T03 닫음) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | D-114 "사용자 결정으로 남긴 것", current-status "다음 작업" ⏸, D-094, D-105·D-106 "사용자 결정으로 남긴 것", D-110 |
 | L18 | 첨부 용량·쓰기 레이트 리밋 없음 | ✅ P8-T02(D-112) — 쓰기 한도 넷·워크스페이스 첨부 용량 2 GiB. 한도는 인스턴스 하나의 메모리(ADR-005) | current-status "미해결 위험·이슈"(첨부 용량 행), D-093 |
 | L19 | HTTPS 앞단 없음 | prod 쿠키가 `Secure` 라 `localhost` 밖의 http 로는 로그인이 유지되지 않는다 | operations §11, testing-strategy §3.4.1 |
 | L20 | 느린 연결(slowloris) — nginx `limit_conn`·짧은 시간 제한 없음(P8-S-02) | 연결 고갈 미측정 | security-review P8-3·P8-9, operations §11 |
 | L21 | 새 마이그레이션이 있는 업그레이드와 되돌리기 | 미검증(V1~V9 뿐). 무중단 배포 없음 — 업그레이드 동안 잠깐 멈춘다 | operations §10 |
 | L22 | 백업 — 암호화·오프호스트·Linux 호스트·운영 DB·시점 복구(binlog)·큰 데이터 시간·손상본 보존 블록 | 미검증 | backup-recovery §7 |
-| L23 | Linux 호스트(Docker Engine)·amd64 에서 실행하지 않았다 | 설치·운영·백업 기록은 Docker Desktop(macOS arm64)에서만 | backup-recovery 머리말·§7, D-102 |
+| L23 | Linux 호스트(Docker Engine)·amd64 에서 실행하지 않았다 | 설치·운영·백업 기록은 Docker Desktop(macOS arm64)에서만. amd64 는 첫 원격 CI 실행의 확인 항목이기도 하다((e) E4) | backup-recovery 머리말·§7, D-102, D-114 |
 | L24 | 고아 파일 정리와 첨부 저장소의 **단일 인스턴스 전제** | 정리는 같은 저장소를 두 인스턴스가 정리하지 않는다는 전제다 — 여러 인스턴스에서 안전하다는 출처는 없다. 첨부는 로컬 파일 저장소라 인스턴스가 여럿이면 모두 같은 볼륨을 써야 한다(로컬 FS 는 단일 인스턴스 가정) | operations §7.1·§10, security-review P8-2 #13, ADR-008 §5 |
 | L25 | 칸반 열 안 수동 순서(드래그 재정렬 — 아직 FR 번호 없음, 지금 열 안 순서는 FR-065 의 규칙 정렬) | P1 이지만 **Phase 미배정** — API 가 계약에 생길 때까지 열 안 순서는 규칙 정렬 | requirements-v1 §3A.1·A-10(D-041 C-02) |
 | L26 | 운영 CA 교체 절차 | **미검증** — 이 저장소에 운영 CA·PKI 가 없다(확인 순서는 제안만) | operations §4, current-status "미해결 위험·이슈"(운영 문서·백업/복구 행), D-101, D-102 |
 | L27 | 운영 배포·도메인·클라우드 | 범위 밖 — 사용자 승인 필요. 이 저장소의 배포 정의는 로컬 compose 풀스택뿐(운영 배포 정의 아님 — testing-strategy §3.4.1) | current-status "외부 승인·자격 증명이 필요한 작업", testing-strategy §3.4.1 |
 | L28 | (정보) Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만 — 실제 적용·테스트는 정상 | current-status "미해결 위험·이슈", D-038 |
-| L29 | 운영 DB URL 통째 덮어쓰기(D-112) | `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸면 `sslMode`·CA·DB 변수 모양 검사를 거치지 않는다 — 운영에서 하지 않는다. URL 변수 덧붙이기·주소별 `sslMode` 는 ✅ P8-FIX-B11 로 기동 거부(D-113) | D-112, D-113, operations "DB TLS" |
-| L30 | 로그인 없는 multipart 해석(P8-S-07, LOW) | 업로드가 아닌 경로·토큰 없는 GET·방화벽 거부 URL 의 ERROR 디스패치에서 multipart 를 해석 — ✅ P8-FIX-B12(D-114)로 해소. 남은 것: 2 MB 넘게 계속 보내는 클라이언트는 이른 415 를 놓칠 수 있음, nginx `/api/v1/auth/` 본문 상한 권고 | D-113, D-114, security-review P8-12·P8-22 |
+| L29 | 운영 DB URL 통째 덮어쓰기(D-112) | `SPRING_DATASOURCE_URL` 등으로 JDBC URL 을 통째로 바꾸면 `sslMode`·CA·DB 변수 모양 검사를 거치지 않는다 — 운영에서 하지 않는다. URL 변수 덧붙이기·주소별 `sslMode` 는 ✅ P8-FIX-B11 로 기동 거부(D-113). 닫는 카드는 사용자 결정(L17) | D-112, D-113, D-114, operations §4 |
+| L30 | 로그인 없는 multipart 해석(P8-S-07, LOW) | ✅ **해소** — P8-FIX-B12(D-114): 업로드 두 경로의 POST 밖은 415, 비 REQUEST 디스패치는 해석하지 않음. 남은 것은 L37·L38 | D-113, D-114, security-review P8-12·P8-22 |
 | L31 | JSON 본문 트리 값의 힙 보존 | 상한에서 요청 하나 최악 3.29 MB · 200 스레드 ≈ 운영 힙의 55 %(구성원만) — 상한 20,000 유지(사용자 결정) | D-113, testing-strategy §12 2단계 |
-| L32 | 대시보드·목록 개수 문장의 계획 불안정(DEF-20261120-01) | ✅ P8-FIX-B13(D-114) — `FORCE INDEX` 로 고정, Queen 재측정 전체 훑기 0. 남은 것: 선택성 필터도 프로젝트 범위를 읽는다(비용 상한 = 그 프로젝트의 크기) | D-113, D-114 |
-| L33 | 브라우저 쪽 이미지 디코드 폭탄(U-11) | UNVERIFIED(추정 LOW — 클릭해야 열리는 미리보기, 구성원만 올림) | D-113, security-review P8-18 |
+| L32 | 대시보드·목록 개수 문장의 계획 불안정(DEF-20261120-01) | ✅ **해소** — P8-FIX-B13(D-114): `FORCE INDEX` 로 고정, Queen 재측정 전체 훑기 0. 남은 것은 L39 | D-113, D-114 |
+| L33 | 브라우저 쪽 이미지 디코드 폭탄(U-11) | UNVERIFIED(추정 LOW — 클릭해야 열리는 미리보기, 구성원만 올림). 측정 카드는 사용자 결정(L17) | D-113, D-114, security-review P8-18 |
+| L34 | 첨부 볼륨의 디스크 사용량 감시 | **미검증** — 볼륨 크기를 재는 운영 감시가 없다(워크스페이스 첨부 용량 2 GiB 는 앱이 지킨다 — L18) | operations §7 |
+| L35 | Spring Session JDBC 의 만료 세션 정리 주기 | **미검증** — 설정하지 않아 라이브러리 기본값 | operations §9 |
+| L36 | MariaDB 이미지를 올릴 때의 자동 업그레이드(`MARIADB_AUTO_UPGRADE=1` 이 기존 볼륨에 `mariadb-upgrade`) | **미검증** | operations §10 |
+| L37 | 큰 multipart 의 이른 415(P8-FIX-B12 의 알려진 것) | 2 MB 넘게 계속 보내는 클라이언트는 Tomcat 의 swallow 한도로 연결이 닫혀 이른 415 를 받지 못할 수 있다(지금의 이른 401·403 과 같음) | D-114, security-review P8-22 |
+| L38 | nginx `/api/v1/auth/` 본문 상한 없음 | 다층 방어 권고(C-8 — 예 64k) — **사용자 결정 대기**. 정본 판정은 API 쪽(P8-FIX-B12) | security-review P8-20 #1·P8-22, D-114 "사용자 결정으로 남긴 것" |
+| L39 | 개수 고정의 맞바꿈 — 선택성 필터 비용(DEF-20261120-01 뒤) | 담당자·상태·마감일 같은 선택성 필터도 프로젝트 범위 인덱스를 읽는다 — 비용 상한 = 그 프로젝트의 활성 행 수(P101 ≈1.1~1.4 ms). Queen 결정(리뷰 R1 — 사용자 "그대로 둠"), 큰 프로젝트의 측정은 후속 후보 | D-114 |
+| L40 | P8-FIX-B14 열림(19차 — 18차 리뷰 low·info 묶음: 필터 등록 디스패치 유형 고정 테스트·JavaDoc·415 본문 단언·B13 단언·T16 OSV 커버리지·ci.yml 주석) | 이 최종본 시점에 진행 중 — P8-T24 전에 끝나지 않으면 "연기 — 한계로 기록" | D-114 "리뷰 low·info → 후속", implementation-plan P8-FIX-B14 |
 
 ## (h) 태그 절차
 
