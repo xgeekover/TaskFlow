@@ -374,7 +374,7 @@ Phase 6 에서 넘겨받은 것의 배치: P6-S-02 마감 작업 비용 → P7-T
 ### 5G.1 공통 규칙 (모든 카드에 적용 — 카드의 해당 항목은 이것을 포함한다)
 - **C-1 수정 금지(공통)**: 커밋된 마이그레이션 V1~V9 · `.env`·`.env.*`(읽기도 금지) · `JAVA_HOME` 변경·전역 `gradle`(항상 `./gradlew`) · `CLAUDE.md`·`docs/development/{decision-log,implementation-plan,current-status,repository-assessment}.md`·`.claude/**`(Queen) · 카드가 허용한 승인 단계 밖의 `contracts/openapi.yaml` · 다른 카드의 수정 가능 파일 · 팩토리 `JF/config/`·`JF/.claude/`·`JF/memory/` · push·원격·배포·외부 계정 생성·유료 서비스 · 원본 요구사항(vault)의 저장소 복사.
 - **C-2 진행 메모**: `JF/runtime/reports/<T>/progress.md`(T = 이 카드의 팩토리 task ID). 덩어리마다 갱신(한 일·남은 일·실행한 명령과 exit code·막힌 것).
-- **C-3 커밋**: "덩어리마다 커밋" — 이 카드의 worktree 브랜치 `jf/<T>` 에 로컬 커밋만, push·merge·reset·브랜치 삭제 금지. 방식은 **D-094 결정을 따른다**(B 안 = 덩어리마다 커밋·커밋마다 사람 승인 / A 안 = 작업자는 커밋하지 않고 진행 메모, 사이클 통과 뒤 Queen 이 카드당 커밋 제안).
+- **C-3 커밋**: "덩어리마다 커밋" — 이 카드의 worktree 브랜치 `jf/<T>` 에 로컬 커밋만, push·merge·reset·브랜치 삭제 금지. 방식은 **D-094 결정을 따른다 — B 로 확정(D-117)**(B 안 = 덩어리마다 커밋·커밋마다 사람 승인 / A 안 = 작업자는 커밋하지 않고 진행 메모, 사이클 통과 뒤 Queen 이 카드당 커밋 제안).
 - **C-4 작업 위치**: `JF/scripts/worktree.sh create taskflow <T>` → `JF/runtime/worktrees/taskflow/<T>`, 브랜치 `jf/<T>`, base = 배정 시 main HEAD. 명령은 `cd <worktree> && <명령>` 한 번에, git 은 `git -C <worktree>`.
 - **C-5 통합 방법(공통)**: 팩토리 단계(개발 → 테스트 → 새 리뷰어 → 통합 점검 → `python3 scripts/factory.py gate run <T>`) → Queen 이 `git -C <wt> diff --name-only <base>`(+ untracked)가 카드의 수정 가능 파일 안인지 대조 → 커밋(C-3) → main cherry-pick(사람 승인) → Queen 의 main 재실행(`cd apps/api && ./gradlew clean build`, `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build`, 표적 회귀) → 핵심 가드 1~2곳을 일부러 깨뜨려 빨강 확인 → 원복(sha1 대조) → 녹색 → decision-log·current-status 기록 → worktree·브랜치 정리(사람 승인).
 - **C-6 E2E 독점**: E2E 를 쓰는 일은 한 번에 하나 — 카드의 `npm run e2e`·`e2e:preview`·`e2e:render`·풀스택 E2E, 그리고 **팩토리 게이트의 `integration_test`(`CI=1 npm run e2e`)**. 포트 8091·5174, DB `taskflow_e2e`(매 기동 재생성), 고정 jar 사본 경로. 개발 DB `taskflow` 를 쓰는 E2E 는 없다(D-058).
@@ -409,7 +409,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-T10 | 보드 2,000 카드 렌더(F-1 — 메뉴 지연 생성) | frontend-engineer | — | 중간 | 가능 | **독점(`e2e:render`)** |
 | P8-T11 | 프런트 정리(`PagePlaceholder`·`placeholder.*`·`isIsoDate`·파일명 말줄임) | frontend-engineer | — | 낮음 | 가능 | 게이트만 |
 | P8-T12 | ko/en 전체 화면·뷰포트·키보드·axe·오류/빈 상태 점검 | qa-engineer | T10·T11 (+ T02 UI) · T13 1단계 | 낮음 | C-8 T13 | **독점** · ✅ 8차 완료(D-104 — DEF 6건 → P8-FIX-F1·F2) |
-| P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** · ✅ 7차 1단계 완료(D-103 — 스모크 실행 미검증, 2단계 남음) · 2단계 연기 — 한계 L14(D-116 — Firefox·WebKit 내려받기 승인 없음) |
+| P8-T13 | E2E-13 신규·전체 흐름 ko·en·Firefox/WebKit 스모크 | qa-engineer | — (2단계는 게이트 직전) | 중간 | C-8 T12 | **독점** · ✅ 7차 1단계 완료(D-103 — 스모크 실행 미검증, 2단계 남음) · 2단계 닫음 — 사용자 결정: Chromium 만(D-117) |
 | P8-T14 | 컨테이너 이미지(api·web) | devops-engineer | — | 중간 | 가능(C-7 Docker) | 없음 |
 | P8-T15 | compose 풀스택 + 신규 설치·마이그레이션 검증 | devops-engineer (+ qa 실행) | T14 | 중간 | 가능 | **독점(풀스택)** · ✅ 5차 완료(D-101) |
 | P8-T16 | CI 파이프라인 보강·로컬 검증 | devops-engineer | 1단계 — · 2단계 T13·T14 | 낮음 | 가능 | 2단계 로컬 실행 시 독점 · ✅ 8차 1단계 완료(D-104 — 원격 실행 미실행, 2단계 남음) · ✅ 18차 2단계 완료(D-114 — 원격 미실행) |
@@ -1180,6 +1180,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **18차** ✅ | **P8-FIX-B12** ∥ P8-FIX-B13 ∥ P8-T16 2단계 ∥ P8-T19 | 각 카드 게이트(직렬 — B13 측정 표지) | 2026-11-20~21 완료 — main `3ea4954`(D-114). 게이트는 모두 첫 실행에 통과. T19 리뷰 3회(Queen 되돌림 1). 새로 연 것: P8-FIX-B14 |
 | **19차** ✅ | P8-T18 최종본 ∥ P8-FIX-B14 | 각 카드 게이트(직렬) | 2026-11-21 완료 — main `68347ca`(D-115). 게이트는 모두 첫 실행에 통과. 새 카드 없음(리뷰 low → 후속 후보) |
 | **20차** ✅ | **P8-T24** Phase 8 게이트(스킬 `taskflow-release-check` — 체크리스트 최종본 전체, 풀스택 포함) | 단독(E2E 독점) | 2026-11-21 통과(D-116). 미실행·미검증 G10·G15·E4·C6 — 한계 L14·L4·L21. P8-T13 2단계 연기 |
+| 21차(제안) | Phase 8 후속 — 19차 P8-FIX-B14 리뷰 low·info 묶음(테스트·문구) ∥ nginx 앞단 셋(`/api/v1/auth/` 본문 상한 L38 · `limit_conn` P8-S-02 · nginx 자체 오류의 보안 헤더 P8-S-06) | 각 카드 게이트 · nginx 는 풀스택 확인(main 체크아웃·사용자 승인) | 카드는 21차 시작 때 쓴다(D-117 ⑧) |
 | 결정 뒤 | ✅ 결정 넷(D-110) — P8-T02 ✅ 16차 · P8-T03 닫음 · P8-T01·P8-T21·P8-T22 완료 · P8-FIX-B2 ⑤ ✅ 16차 · **P8-T26** ✅ 15차 | — | 끝 |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T08 — T03 닫음) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |

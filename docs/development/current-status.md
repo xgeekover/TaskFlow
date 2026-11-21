@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-116 — D-094 만 Proposed) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-117) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -203,7 +203,8 @@
    - ✅ **18차 완료**(2026-11-20~21 — 사용자 승인 "18차 작업 시작해줘. 변경도 함께 승인할게", 마무리 "예, 마무리 진행"): P8-FIX-B12 ∥ P8-FIX-B13 ∥ P8-T16 2단계 ∥ P8-T19 → main `3ea4954`(D-114, 아래 "Phase 8 진행 기록" 19). 업로드 경로 밖 multipart 415(D-052 변경), 개수 문장 계획 고정, CI OSV 커버리지·이미지 잡(원격 미실행), 릴리스 점검 스킬, E2E 133. 새 카드 P8-FIX-B14.
    - ✅ **19차 완료**(2026-11-21 — 사용자 승인 "19차 작업을 시작해주세요", 마무리 "예, 마무리 진행"): P8-T18 최종본 ∥ P8-FIX-B14 → main `68347ca`(D-115, 아래 "Phase 8 진행 기록" 20). 릴리스 체크리스트 최종본(L1~L41), 18차 리뷰 후속(동작 변화 없음), E2E 133.
    - ✅ **20차 완료 — Phase 8 게이트 통과**(2026-11-21 — 사용자 승인 "20차 작업 시작해주세요"): P8-T24 → main `060b805` 기준(D-116, 아래 "Phase 8 진행 기록" 21·"Phase 8 게이트" 표). 미실행·미검증 G10·G15·E4·C6(한계 L14·L4·L21), P8-T13 2단계 연기.
-   - ▶ **다음은 사람의 결정**: 버전·태그 이름(초안 팩토리 `runtime/reports/queen-wave20/release-check-20261121-2115/tag-message.txt`) · 원격 저장소와 push(그 뒤 첫 원격 CI — G15·E4) · Firefox·WebKit 내려받기(G10·P8-T13 2단계) · 결정 대기(D-094 · 로그·백업 보존 기간 · Docker 정리 · jf/* 브랜치 · 후속 후보). **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
+   - ✅ **사용자 결정 여덟**(2026-11-22 — D-117): 태그 `v1.0.0-rc.1`(이 기록 커밋) · GitHub 공개 저장소 `xgeekover/TaskFlow` 에 main(커밋 메일만 noreply 로 바꾼 사본 — 해시는 로컬과 다름) · 브라우저는 Chromium 만 · D-094 = B · 보존 기간은 배포 환경 때 · Docker·`jf/*` 브랜치 정리 · 후속 차수.
+   - ▶ **21차 제안**(D-117 ⑧): 19차 P8-FIX-B14 리뷰 low·info 묶음 ∥ nginx 앞단 셋(`/api/v1/auth/` 본문 상한 · `limit_conn` · nginx 자체 오류의 보안 헤더) — 카드는 시작 때. 그 전에 첫 원격 CI 결과로 체크리스트 G15·E4 를 채운다. **사용자 승인 전에는 작업자·worktree 를 만들지 않는다.**
    - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), Docker 정리(dangling 익명 볼륨 4개 — `b0fba58c…`·`b7e52614…` 는 P8-T15 cycle 1 의 것, `210b984f…`·`750b2222…` 는 출처 불명 · 검증 이미지 `taskflow-{api,web}:{local,p8-t15,p8-t14,main-dc49e8d}`) — D-101 · **로그·백업 보존 기간, 백업 주기·보관 위치**(P8-T17 문서에 결정 대기로 둠) · T17 리허설 덤프·tar(팩토리 증거 폴더, 0700/0600 — 일회용 계정 해시) — D-102 · **Playwright Firefox·WebKit 내려받기**(7차에 물었으나 답 없음 — 스모크 미검증) · jf/* 브랜치(1~9차 — 지울지) · 복구 검증 스크립트를 저장소 도구로 둘지 — D-103 · **commons-lang3 3.16.0 카드**(빌드 스크립트 클래스패스의 MODERATE GHSA-j288-q9x7-2f5v — CI 는 경고만, 카드로 올릴지) — D-104.
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
