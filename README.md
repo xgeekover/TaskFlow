@@ -153,10 +153,10 @@ TaskFlow/
 
 ## CI
 
-`.github/workflows/ci.yml` — push(main)·PR 마다 잡 4개가 병렬로 돈다.
+`.github/workflows/ci.yml` — push(main)·PR 마다 잡 5개가 돈다(넷은 병렬, `image` 는 `web`·`api` 다음).
 `web`(lint → typecheck → test → build + `npm audit`), `api`(`./gradlew build`, Testcontainers + OSV-Scanner Java 의존성 점검),
 `contract`(Redocly CLI 로 `contracts/openapi.yaml` 린트), `e2e`(compose 의 MariaDB·Mailpit + API jar(:8091, DB `taskflow_e2e`) + Vite(:5174) 로 실제 스택
-Playwright — testing-strategy §3.4, D-058).
+Playwright — testing-strategy §3.4, D-058), `image`(installation §5 의 두 `docker build` — 레지스트리 이름 없는 태그, 로그인·push 없음 — P8-T16 2단계).
 원격 저장소가 아직 없어 **GitHub 에서 실행된 적이 없다.** 워크플로 문법은 actionlint 로 검사했다.
 
 ## 문서

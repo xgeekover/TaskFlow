@@ -35,7 +35,7 @@
 
 | # | 명령 | 어디서 | 기대 결과 | 결과 | 일시 | 증거 | 최근 기록(참고 — 통과 아님) |
 |---|---|---|---|---|---|---|---|
-| G1 | `./gradlew clean build` | `apps/api` | exit 0 · JUnit 실패 0 · 건너뜀 0 · 테스트 수 기록(ArchUnit·계약 테스트·빈 MariaDB 마이그레이션 테스트 포함 — CLAUDE.md §2·§6·§7) | | | | D-114 — Queen main `3ea4954` 2430(263 스위트, 실패·오류·건너뜀 0) |
+| G1 | `./gradlew clean build` | `apps/api` | exit 0 · JUnit 실패 0 · 건너뜀 0 · 테스트 수 기록(ArchUnit·계약 테스트·빈 MariaDB 마이그레이션 테스트 포함 — CLAUDE.md §2·§6·§7) | | | | D-115 — Queen main `68347ca` 2431(263 스위트, 실패·오류·건너뜀 0) |
 | G2 | G1 이 만든 P-21 보고서 `apps/api/build/reports/contract/observed-error-codes.txt` 읽기 | `apps/api` | 계약 `ErrorCode` 54 중 미관측 0(testing-strategy §13.9). `perfTest` 는 다른 파일(`observed-error-codes-perfTest.txt` — D-103)에 쓴다 | | | | D-114 — 54/54 |
 | G3 | `./gradlew perfTest` | `apps/api` | exit 0 — **기록만**(기본 빌드 밖 `@Tag("performance")`, CI 게이트 아님 — CLAUDE.md §3). NFR-122·123 수치를 적는다. **언제**: 다른 작업의 성능 측정 창(팩토리 측정 표지 `MEASURING` — D-113·D-114)이 열려 있으면 돌리지 않는다. 이 실행 자신이 측정 창이다 — 시작 전에 표지를 두고 끝나면 지우며, 표지·대기 명령에는 Gradle 글자를 넣지 않는다(D-114 팩토리 운영 관찰). 조용한 장비에서(다른 스위트·E2E·이미지 빌드 없음 — load 만으로 판단하지 않는다, D-113). 시작·끝 load1 을 증거에 적는다 | | | | D-114 — Queen 재측정 25/25(P8-FIX-B13, 2026-11-21 00:49~00:56 — NFR-122 p95 최대 18.8 ms · NFR-123 41.5 ms) |
 | G4 | `npm run lint` | `apps/web` | exit 0(`--max-warnings 0`) | | | | D-114 — 0 |
@@ -46,7 +46,7 @@
 | G9 | `npm run e2e:preview` | `apps/web` | exit 0 · 빌드 산출물로 전체 E2E 통과. **P8-T24 에서 한 번**(implementation-plan §5G.6 "E2E" 목록) — G8 2회차 뒤, 다른 E2E 와 겹치지 않게((a)). 돌리지 못하면 "미실행" 과 이유 | | | | D-090 — Phase 7 게이트 30/30(Phase 8 기록 없음) |
 | G10 | `E2E_CROSS_BROWSER=1 npm run e2e -- --project=firefox-smoke --project=webkit-smoke` | `apps/web` | 먼저 브라우저 내려받기(`npx playwright install firefox webkit`)에 **사용자 승인**이 필요하다 — 지금 승인 없음(D-114 "사용자 결정으로 남긴 것"). 승인이 없으면 "미실행 — 내려받기 승인 없음" 으로 두고 (g) L14. 스스로 내려받지 않는다 | | | | 기록 없음 — 내려받기 승인 없음(D-103·D-106·D-114) |
 | G11 | `npm run e2e:render` | `apps/web` | exit 0 — **기록만**(게이트 아님 — testing-strategy §13.8.1). **P8-T24 에서 한 번, G9 뒤**(E2E 계열 — D-091). 게이트가 아니고 implementation-plan §5G.6 의 E2E 목록에도 없으므로 E2E 창이 모자라면 "미실행 — 기록만 행(게이트 아님)" 으로 둘 수 있다 | | | | D-096 — Queen 측정(P8-T10) |
-| G12 | `REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <repo>/contracts/openapi.yaml` | 저장소 밖 스크래치 디렉터리(docs/api/README §13 — 저장소에 `package.json` 을 만들지 않는다) | 오류 0. 경고 `info-license` 1 은 알려진 것((g) L6) | | | | D-114 — P8-T19 리허설(base `bb51bde`) exit 0 · 오류 0 · 경고 1(`info-license`) — 그 뒤 계약 변경 없음(`git log bb51bde..56bca19 -- contracts/openapi.yaml` 비어 있음) |
+| G12 | `REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint <repo>/contracts/openapi.yaml` | 저장소 밖 스크래치 디렉터리(docs/api/README §13 — 저장소에 `package.json` 을 만들지 않는다) | 오류 0. 경고 `info-license` 1 은 알려진 것((g) L6) | | | | D-114 — P8-T19 리허설(팩토리 `runtime/reports/T-20261120-225611-c934/rehearsal.md`, base `bb51bde`) exit 0 · 오류 0 · 경고 1(`info-license`) — 그 뒤 계약 변경 없음(`git log bb51bde..56bca19 -- contracts/openapi.yaml` 비어 있음) |
 | G13 | compose 풀스택 — testing-strategy §3.4.1 의 순서 = 명령 묶음 ③(기동 → installation §3.1 확인 → `compose.e2e.yml` 을 덧붙여 다시 `up` → `E2E_RUN_ID` 를 준 풀스택 E2E → 풀스택만 정리) | main 체크아웃 루트(worktree 금지 — §3.4.1) · 사람 승인 · 정리는 따로 승인 | 기동 exit 0 · 서비스 3 healthy · E2E 전체 통과 · **개발 DB 오염 0 의 대체 증거**(testing-strategy §3.4.1 — `E2E_BASE_URL` 이면 D-058 격리 확인이 건너뛰어져 G8 의 `0 in taskflow` 줄이 없다): ① 개발 서버의 `taskflow`·`taskflow_e2e` 표마다 `COUNT(*)` + 행 다이제스트가 `before`·`after-e2e`·`after-cleanup` 에 같다(`diff` 넷 모두 exit 0 — 명령 묶음 ④, 앱 계정·SELECT 만) ② 이번 실행 ID 의 계정 수 `taskflow` 0 · `taskflow_e2e` 0 · `taskflow_fullstack` = 실행이 만든 수 · **정리 증거**: 풀스택 컨테이너·네트워크 0, 개발 `mariadb`·`mailpit` id·`StartedAt` 그대로, `taskflow-mariadb-data` 있음, 새 익명 볼륨 0(스킬 §2 — `taskflow-fullstack-*` 이름 볼륨은 뺀다) | | | | D-101 — Queen main `832bd2a` 풀스택 E2E 30/30(`queenfs5` — 계정 0·0·47, 개발 서버 다이제스트 = 기준선, dangling 목록 = 기준선) · D-106 — 풀스택 기동·nginx 8088 응답 확인(E2E 아님) · Phase 8 의 133 테스트로는 기록 없음(풀스택은 P8-T24 때 — D-114) |
 | G14 | CI 워크플로 `.github/workflows/ci.yml` — 로컬: actionlint = 명령 묶음 ⑤ + 잡 5개의 단계를 아래 "CI 단계 ↔ 행" 표의 행으로 | 저장소 루트 | actionlint 출력 0 줄 · 잡 5개(web·api·contract·e2e·image — ci.yml 머리 주석)의 단계마다 대응 행이 통과. 차이(ci.yml): `./gradlew build`(`clean build` 아님) · `npm run e2e`(JSON 보고서 없음) · Redocly 는 저장소 루트에서 `npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml` · e2e 잡은 `bootJar` 를 따로 빌드해 `E2E_API_JAR` 로 넘긴다 · image 잡은 `docker build` 두 줄(installation §5 — 로컬에서는 C1 의 compose `--build` 가 같은 Dockerfile 을 빌드한다) | | | | D-114 — actionlint 1.7.12 0 줄(P8-T16 2단계 — Queen 직접 실행) · P8-T19 리허설(base `bb51bde`) 명령 묶음 ⑤ exit 0·0 줄 |
 | G15 | CI 워크플로의 **GitHub 원격 실행** | GitHub | 잡 5개 녹색 + (e) E4 의 첫 원격 실행 확인 항목. **지금은 실행할 수 없다** — 원격 저장소가 없다(push 필요 — 사람). 원격이 생기기 전에는 "미실행" 으로 두고 (g) L4 | | | | 기록 없음 — 원격 미실행(README "CI", ci.yml 머리 주석, D-104·D-114) |
@@ -130,10 +130,10 @@
 
 | # | 확인 | 방법(출처) | 기대 결과 | 결과 | 일시 | 증거 | 최근 기록(참고 — 통과 아님) |
 |---|---|---|---|---|---|---|---|
-| E1 | Java 런타임 의존성 | ci.yml `api` 잡의 세 단계 "Java 의존성 목록"·"Java 의존성 점검 — 전체"·"Java 의존성 점검 — 런타임"(OSV-Scanner v2.7.1 이미지 다이제스트 고정 — P8-T16 1단계 D-104, 2단계 D-114). **로컬 실행 형태 = 스킬 §4 E1 블록** — ci.yml 의 `lock.init.gradle`·`osv-scanner.toml`·`policy.jq` 를 그대로 옮겨 쓰고 같은 세 단계를 저장소 밖 `$LOG/java-deps` 에서(`./gradlew --init-script "$LOG/java-deps/lock.init.gradle" dependencies --write-locks` → 런타임 줄 → 같은 이미지로 `--all-packages` 검사). **정본은 실행하는 커밋의 ci.yml** — 다르면 ci.yml 을 따른다 | ci.yml 실패 정책 2) 가 모두 성립: 목록 단계 exit 0 · osv-scanner exit 0 또는 1 · 런타임 좌표 ≥ 1 · 런타임 좌표가 모두 출력에 있다(`--all-packages` — 2단계) · 출력 모양 확인 · 차단(CRITICAL·HIGH·UNKNOWN·판정 불가) 0 · 예외 형식(정책 3 — `effectiveUntil` ≤ 오늘(UTC) + 1년) | | | | D-114 — P8-T19 리허설(base `bb51bde`, 1단계 ci.yml) 런타임 차단 0 · D-104 — 런타임 0건 · 전체 MODERATE 1(commons-lang3 3.16.0, buildscript) |
-| E2 | 프런트 운영 의존성 | `npm audit --omit=dev --audit-level=high`(ci.yml `web` 잡 "의존성 점검 — 런타임") | exit 0 | | | | D-114 — P8-T19 리허설 exit 0(found 0) · security-review P8-16 — 0(P8-T20 2단계 — D-113) |
+| E1 | Java 런타임 의존성 | ci.yml `api` 잡의 세 단계 "Java 의존성 목록"·"Java 의존성 점검 — 전체"·"Java 의존성 점검 — 런타임"(OSV-Scanner v2.7.1 이미지 다이제스트 고정 — P8-T16 1단계 D-104, 2단계 D-114). **로컬 실행 형태 = 스킬 §4 E1 블록** — ci.yml 의 `lock.init.gradle`·`osv-scanner.toml`·`policy.jq` 를 그대로 옮겨 쓰고 같은 세 단계를 저장소 밖 `$LOG/java-deps` 에서(`(cd apps/api && JAVA_DEPS_DIR="$LOG/java-deps" ./gradlew --init-script "$LOG/java-deps/lock.init.gradle" dependencies --write-locks > "$LOG/java-deps/dependencies.txt")` → 런타임 줄 → 같은 이미지로 `--all-packages` 검사). **정본은 실행하는 커밋의 ci.yml** — 다르면 ci.yml 을 따른다 | ci.yml 실패 정책 2) 가 모두 성립: 목록 단계 exit 0 · osv-scanner exit 0 또는 1 · 런타임 좌표 ≥ 1 · 런타임 좌표가 모두 출력에 있다(`--all-packages` — 2단계) · 출력 모양 확인 · 차단(CRITICAL·HIGH·UNKNOWN·판정 불가) 0 · 예외 형식(정책 3 — `effectiveUntil` ≤ 오늘(UTC) + 1년) | | | | D-114 — P8-T19 리허설(base `bb51bde`, 1단계 ci.yml) 런타임 차단 0 · D-104 — 런타임 0건 · 전체 MODERATE 1(commons-lang3 3.16.0, buildscript) |
+| E2 | 프런트 운영 의존성 | `npm audit --omit=dev --audit-level=high`(ci.yml `web` 잡 "의존성 점검 — 런타임") | exit 0 | | | | D-114 — P8-T19 리허설(같은 rehearsal.md) exit 0(found 0) · security-review P8-16 — 0(P8-T20 2단계 — D-113) |
 | E3 | 프런트 전체(개발 의존성 포함) | `npm audit --audit-level=high`(ci.yml `web` 잡 "의존성 점검 — 전체" — 경고만, 차단 안 함) | 기록만 | | | | security-review P8-16 — 전체 `npm audit` 7 moderate(개발 의존성 `minimatch` 사슬, P8-T20 2단계 — D-113) |
-| E4 | CI 의 의존성·이미지 단계를 GitHub 에서 | G15 와 함께 — **첫 원격 실행 확인 항목**(P8-T16 2단계 — D-114): 익명 ghcr pull(OSV-Scanner 이미지) · `api.osv.dev` 접근 · amd64 러너 · bash 5.2 · 러너의 awk(예외 형식 검사 — mawk 1.3.4 에서 확인한 것과 같은 결과) · image 잡의 차가운 빌드(캐시 없는 `docker build` 두 개) | 녹색 · 항목마다 확인 결과 | | | | 기록 없음 — 원격 미실행(D-104·D-114) |
+| E4 | CI 의 의존성·이미지 단계를 GitHub 에서 | G15 와 함께 — **첫 원격 실행 확인 항목**(P8-T16 2단계 — D-114): 익명 ghcr pull(OSV-Scanner 이미지) · `api.osv.dev` 접근 · amd64 러너 · bash 5.2 · 러너의 awk(예외 형식 검사 — mawk 1.3.4 에서 확인한 것과 같은 결과) · image 잡의 차가운 빌드(캐시 없는 `docker build` 두 개) · 러너의 이미지 저장소(`docker info` — classic 이면 `{{.Size}}` 가 푼 크기, containerd 면 내용 크기; ci.yml 주석의 "러너 기본 = classic" 은 확인 안 됨 — D-115) | 녹색 · 항목마다 확인 결과 | | | | 기록 없음 — 원격 미실행(D-104·D-114) |
 
 P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원격 실행(E4·G15 — (g) L4), T16 리뷰 R1(예외가 있는 상태의 OSV 커버리지를 실제 osv 로 한 번)·R2~R6(주석) → P8-FIX-B14(19차 — (g) L40).
 
@@ -143,7 +143,7 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 
 | 문서 | 경로 | 있음/없음 | 비고 |
 |---|---|---|---|
-| README | `README.md` | 있음 | ⚠ "CI" 절(`README.md:156`)은 "잡 4개" — ci.yml 머리 주석은 잡 5개(image 잡 — P8-T16 2단계, D-114). 초안의 "잡 3개 ↔ 4개" 는 맞춰졌다(P8-T19 리허설 F-9). P8-T24 의 README 수치 정리 때 |
+| README | `README.md` | 있음 | ✅ "CI" 절의 잡 수 = ci.yml 잡 5개(D-115 문서 정리 — 4개 → 5개, image 잡 — P8-T16 2단계). 초안의 "잡 3개 ↔ 4개" 는 맞춰졌다(P8-T19 리허설 F-9) |
 | 개발 지침 | `CLAUDE.md` | 있음 | |
 | 기여 안내 | `CONTRIBUTING.md` | 있음 | |
 | 요구사항 | `docs/requirements/requirements-v1.md` | 있음 | |
@@ -178,12 +178,12 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 문서 간 어긋남(이 카드의 수정 범위 밖이라 고치지 않는다 — Queen 이 판단). 초안이 적은 셋은 base `bb51bde` 에서 이미 맞춰졌다(P8-T19 리허설 F-9 — base `56bca19` 에서 다시 봄):
 - ✅ current-status "미해결 위험·이슈" 의 "JSON 요청 본문 상한" 행 — 이제 `QueryDecodingFilter` CORP 를 "P8-FIX-B5 ①(D-103)에서 해결" 로 적는다.
 - ✅ operations §7.1 — "P8-FIX-B8 예정" 줄이 없다. 빈 표 브레이크는 같은 절 "빈 표 브레이크(P8-FIX-B8, D-106)" 로 완료.
-- ✅ README "CI" 절의 잡 3개 → 4개. **남음**(새로): 위 표의 README 행 — "잡 4개" ↔ ci.yml 잡 5개(D-114).
+- ✅ README "CI" 절의 잡 3개 → 4개. ✅ 위 표의 README 행 — "잡 4개" → 5개(D-115).
 
 ## (g) 미완성 기능·운영상 한계
 
 모든 행에 출처가 있다(파일과 절, 또는 결정 번호). "해결" 은 출처가 해결이라고 적은 것만. 해결된 행은 번호를 지키고 ✅ 와 출처를 적는다 — 지우지 않는다.
-19차 최종본에서 L1~L33 을 base `56bca19` 의 출처와 다시 대조했고(행마다 출처의 해당 글을 찾음 — 문서 대조, 팩토리 진행 메모), 새 행 L34~L40 은 출처가 "미검증"·"결정 대기"·알려진 것으로 적은 것만 더했다.
+19차 최종본에서 L1~L33 을 base `56bca19` 의 출처와 다시 대조했고(행마다 출처의 해당 글을 찾음 — 문서 대조, 팩토리 진행 메모), 새 행 L34~L40 은 출처가 "미검증"·"결정 대기"·알려진 것으로 적은 것만 더했다. L41 은 D-115 문서 정리에서 사용자 결정으로 더했다(출처 operations §1).
 
 | # | 한계 | 영향·상태 | 출처 |
 |---|---|---|---|
@@ -226,7 +226,8 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 | L37 | 큰 multipart 의 이른 415(P8-FIX-B12 의 알려진 것) | 2 MB 넘게 계속 보내는 클라이언트는 Tomcat 의 swallow 한도로 연결이 닫혀 이른 415 를 받지 못할 수 있다(지금의 이른 401·403 과 같음) | D-114, security-review P8-22 |
 | L38 | nginx `/api/v1/auth/` 본문 상한 없음 | 다층 방어 권고(C-8 — 예 64k) — **사용자 결정 대기**. 정본 판정은 API 쪽(P8-FIX-B12) | security-review P8-20 #1·P8-22, D-114 "사용자 결정으로 남긴 것" |
 | L39 | 개수 고정의 맞바꿈 — 선택성 필터 비용(DEF-20261120-01 뒤) | 담당자·상태·마감일 같은 선택성 필터도 프로젝트 범위 인덱스를 읽는다 — 비용 상한 = 그 프로젝트의 활성 행 수(P101 ≈1.1~1.4 ms). Queen 결정(리뷰 R1 — 사용자 "그대로 둠"), 큰 프로젝트의 측정은 후속 후보 | D-114 |
-| L40 | P8-FIX-B14 열림(19차 — 18차 리뷰 low·info 묶음: 필터 등록 디스패치 유형 고정 테스트·JavaDoc·415 본문 단언·B13 단언·T16 OSV 커버리지·ci.yml 주석) | 이 최종본 시점에 진행 중 — P8-T24 전에 끝나지 않으면 "연기 — 한계로 기록" | D-114 "리뷰 low·info → 후속", implementation-plan P8-FIX-B14 |
+| L40 | P8-FIX-B14(19차 — 18차 리뷰 low·info 묶음) | ✅ 19차 완료(D-115 — main `873746f`·`7c0636d`·`68347ca`, 동작 변화 없음). 남은 것: 그 리뷰의 low·info(성능 테스트 JavaDoc 위치·ci.yml 이미지 크기 주석의 러너 저장소 단정·전제 단언 가드·`Accept` 없음 고정·이름 바뀐 필드 픽스처·1단계 요약 "Q12 … 모두") — 후속 후보 | D-114, D-115 |
+| L41 | api·DB 까지 보는 바깥 헬스 경로 없음 | 바깥 감시는 nginx `/healthz`(nginx 만 확인)와 컨테이너 헬스 상태뿐 — api·DB 의 상태를 바깥에서 보려면 후속 카드(사용자 결정 2026-11-21 — 한계로 기록) | operations §1(바깥 감시 줄), D-115 |
 
 ## (h) 태그 절차
 

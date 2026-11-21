@@ -161,7 +161,8 @@ jq -r --arg mode report -f "$P" "$J"
 echo "blocking $(jq --arg mode count -f "$P" "$J") rows $(jq --arg mode rows -f "$P" "$J")"   # 둘 다 숫자 · blocking 0 · rc 1 이면 rows ≥ 1
 grep -vE '^[[:space:]]*(#|$)' "$LOG/java-deps/osv-scanner.toml"; echo "toml exit $?"          # 1 = 예외 줄 없음(간단형)
 ```
-  전체(기록만)는 같은 `docker run` 에 `-L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile -L gradle.lockfile:/deps/all/settings-gradle.lockfile` 를 주고 `osv-all.json` 에.
+  전체(기록만 — ci.yml "Java 의존성 점검 — 전체" 와 같은 꼴: `--all-packages`·런타임 잠금 파일 없음):
+  `rc=0; docker run --rm -v "$LOG/java-deps:/deps:ro" "$IMG" scan source --config /deps/osv-scanner.toml -L /deps/all/gradle.lockfile -L /deps/all/buildscript-gradle.lockfile -L gradle.lockfile:/deps/all/settings-gradle.lockfile --format json > "$LOG/java-deps/osv-all.json" || rc=$?; echo "osv all exit $rc"`.
   **통과 = ci.yml "Java 의존성 목록" 단계가 실패하지 않고(Gradle `dependencies --write-locks` exit 0 · 런타임 줄 grep exit 0 — 목록 단계가 실패하는 경우는 모두 실패로 친다)
   실패 정책 2) 의 조건이 모두 성립할 때만**: osv-scanner exit 0 또는 1(≥ 2 는 실패 — 127 도구·네트워크 오류, 128 검사할 패키지 없음) · 런타임 좌표 ≥ 1 · shape exit 0 ·
   런타임 좌표가 모두 출력에 있다(packages exit 0 · expected = coords · missing 0 — `--all-packages`) · blocking·rows 가 숫자 · exit 1 이면 rows ≥ 1 · blocking(CRITICAL·HIGH·UNKNOWN) 0 · 예외 형식(정책 3) — toml 에 주석이 아닌 줄이 없다(간단형). 줄이 있으면 ci.yml "Java 의존성 목록" 단계의
