@@ -137,6 +137,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
      * ({@code boardCountSql})·상태 사용 수·프로젝트 대시보드 (상태, 담당자) 집계. 통계가 우연히 맞는 계획을 골라도 힌트가 빠지면 빨강.
      */
     private static final String LIST_COUNT_PINNED = "SELECT COUNT(*) FROM tasks t " + LIST_DEFAULT_SORT_HINT + " WHERE";
+    /** 리스트 개수 문장의 모양 — 힌트가 있든 없든({@code pageCountSql}). 그 문장의 번호로 고정 사용을 본다(P8-FIX-B14 ⑦). */
+    private static final String LIST_COUNT_STATEMENT = "SELECT COUNT(*) FROM tasks t ";
     private static final String BOARD_COUNT_PINNED = "SELECT t.status_id, COUNT(*) AS task_count FROM tasks t "
             + STATUS_SCOPE_HINT + " WHERE";
     private static final String STATUS_USAGE_PINNED = "SELECT status_id, COUNT(*) AS task_count FROM tasks "
@@ -144,6 +146,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static final String STATUS_ASSIGNEE_PINNED = "FROM tasks t " + LIST_DEFAULT_SORT_HINT
             + " LEFT JOIN users au ON au.id = t.assignee_id";
     /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
+    /** Order 6 의 프로젝트 대시보드 요청 표지의 앞부분 — 그 계획을 이름으로 고른다(P8-FIX-B14 ⑦). */
+    private static final String PROJECT_DASHBOARD_LABEL = "getProjectDashboard ";
     private static final List<String> PROJECT_PREFIXED_CANDIDATES = List.of(
             "FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)", PROJECT_SCOPE_HINT, LIST_DEFAULT_SORT_HINT,
             STATUS_SCOPE_HINT);
@@ -592,7 +596,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         // 가드(P8-FIX-B13 — DEF-20261120-01: 고정하지 않은 개수 문장이 통계 표본에 따라 전체 훑기로 뒤집혔다): 1단계 요청 전부 tasks 전체
         // 훑기 없음(대시보드 요청과 같은 단언) · listTasks 7 요청의 개수 문장은 힌트 글자(결정적 — 계획이 우연히 맞아도 힌트가 빠지면 빨강)와
         // 그 인덱스 사용 · 보드의 상태별 개수 둘도 힌트 글자. 대시보드 단언과 한 묶음으로 메서드 끝에서 보고한다(여기서 빨강이어도 대시보드
-        // 요청의 계획을 기록하고 단언한다).
+        // 요청의 계획을 기록하고 단언한다). 개수 문장은 모양({@code LIST_COUNT_STATEMENT})으로 찾아 <b>그 문장 번호</b>의 고정 사용을 본다
+        // (P8-FIX-B14 ⑦ — 리뷰 B13 R6 (b)): 기본 정렬 세 요청은 Q12 항목 문장도 같은 인덱스를 고정하므로, "그 인덱스를 쓰는 문장이 있다" 는
+        // 개수 문장이 다른 인덱스를 써도 맞는다.
         List<RequestPlan> listRequests = new ArrayList<>(listFiltered);
         listRequests.addAll(listDefault);
         SoftAssertions guard = new SoftAssertions();
@@ -603,22 +609,29 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             listRequests.forEach(plan -> {
                 soft.assertThat(plan.compactSql()).as(plan.label() + " — 개수 문장의 고정 글자 (P8-FIX-B13)")
                         .anyMatch(sql -> sql.startsWith(LIST_COUNT_PINNED));
-                soft.assertThat(plan.forced()).as(plan.label() + " — 개수 문장이 고정한 인덱스를 쓴다 (P8-FIX-B13)")
-                        .anyMatch(use -> use.contains(" t ix_tasks__project_id_archived_at_created_at ✓"));
+                List<Integer> counts = statementNumbers(plan, LIST_COUNT_STATEMENT);
+                soft.assertThat(counts.size()).as(plan.label() + " — 개수 문장(" + LIST_COUNT_STATEMENT + "…) 하나 (P8-FIX-B14)")
+                        .isEqualTo(1);
+                counts.forEach(number -> soft.assertThat(plan.forced())
+                        .as(plan.label() + " — 개수 문장 #" + number + " 이 고정한 인덱스를 쓴다 (P8-FIX-B13·B14)")
+                        .contains("#" + number + " t ix_tasks__project_id_archived_at_created_at ✓"));
             });
             soft.assertThat(board.compactSql()).as(board.label() + " — 보드 열 개수의 고정 글자 (P8-FIX-B13)")
                     .anyMatch(sql -> sql.startsWith(BOARD_COUNT_PINNED));
             soft.assertThat(board.compactSql()).as(board.label() + " — 상태 사용 수의 고정 글자 (P8-FIX-B13)")
                     .anyMatch(sql -> sql.startsWith(STATUS_USAGE_PINNED));
         }
+        // 개수 고정 글자는 센 값이다(P8-FIX-B14 ⑤ — 리뷰 B13 R4: 빨강인 실행의 기록이 "모두" 라고 쓰지 않게).
+        long pinnedListCounts = listRequests.stream()
+                .filter(plan -> plan.compactSql().stream().anyMatch(sql -> sql.startsWith(LIST_COUNT_PINNED))).count();
         planSummary.add(String.format(Locale.ROOT, "1단계 요청 계획(요청 %d · SELECT %d): tasks 전체 훑기 %d · 고정한 인덱스 %d 곳 중"
-                        + " 실제로 쓰지 않은 것 %d · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①) · listTasks %d 요청 모두 개수"
-                        + " 고정 글자 (P8-FIX-B13)", firstStage.size(),
+                        + " 실제로 쓰지 않은 것 %d · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①) · listTasks 개수 고정 글자"
+                        + " %d/%d 요청 (P8-FIX-B13)", firstStage.size(),
                 firstStage.stream().mapToInt(RequestPlan::statements).sum(),
                 firstStage.stream().mapToInt(plan -> plan.fullTaskScans().size()).sum(),
                 firstStage.stream().mapToLong(plan -> plan.forced().size()).sum(),
                 firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), listDefault.size(),
-                listRequests.size()));
+                pinnedListCounts, listRequests.size()));
 
         planTable("기록 — 실행 계획 (2단계 — 대시보드): 요청이 보낸 SELECT 의 tasks 접근 · 전체 훑기 · 전역 인덱스 범위 · 고정한 인덱스의 실제"
                 + " 사용 (ANALYZE, 상세는 " + explainFileName() + ")");
@@ -635,8 +648,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         dashboard.add(explainRequest("listOverdueTasks", m, DashboardApi.OVERDUE));
         dashboard.add(explainRequest("listOverdueTasks size=100", m, DashboardApi.OVERDUE + "?size=100"));
         dashboard.add(explainRequest("listOverdueTasks assigneeId=M", m, DashboardApi.OVERDUE + "?assigneeId=" + measurer));
-        dashboard.add(explainRequest("getProjectDashboard P101 (활성 2,500)", m, DashboardApi.projectDashboardPath(p101.toString())));
-        dashboard.add(explainRequest("getProjectDashboard P103 (대표 400)", m, DashboardApi.projectDashboardPath(p103.toString())));
+        dashboard.add(explainRequest(PROJECT_DASHBOARD_LABEL + "P101 (활성 2,500)", m,
+                DashboardApi.projectDashboardPath(p101.toString())));
+        dashboard.add(explainRequest(PROJECT_DASHBOARD_LABEL + "P103 (대표 400)", m, DashboardApi.projectDashboardPath(p103.toString())));
 
         long forcedStatements = dashboard.stream().mapToLong(plan -> plan.forced().size()).sum();
         planSummary.add(String.format(Locale.ROOT, "대시보드 SQL 계획(요청 %d · SELECT %d): tasks 전체 훑기 %d · 1,000행 넘는 전체 훑기 %d ·"
@@ -646,7 +660,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 dashboard.stream().mapToInt(plan -> plan.largeScans().size()).sum(),
                 dashboard.stream().mapToInt(plan -> plan.globalRanges().size()).sum(), forcedStatements,
                 dashboard.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum()));
-        List<RequestPlan> projectDashboards = dashboard.subList(dashboard.size() - 2, dashboard.size());
+        // 프로젝트 대시보드 두 요청은 이름(요청 표지)으로 고른다 — 요청 순서에 기대지 않는다(P8-FIX-B14 ⑦ — 리뷰 B13 R6 (a)).
+        List<RequestPlan> projectDashboards = dashboard.stream()
+                .filter(plan -> plan.label().startsWith(PROJECT_DASHBOARD_LABEL)).toList();
         {
             SoftAssertions soft = guard;
             dashboard.forEach(plan -> {
@@ -654,6 +670,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 soft.assertThat(plan.forcedMismatches()).as(plan.label() + " — 고정한 인덱스(FORCE INDEX, D-087)를 계획이 쓴다")
                         .isEmpty();
             });
+            soft.assertThat(projectDashboards.size()).as(PROJECT_DASHBOARD_LABEL + "요청 둘 — 이름으로 고름 (P8-FIX-B14)")
+                    .isEqualTo(2);
             // 가드(P8-FIX-B13 — DEF-20261120-01 의 그 문장): (상태, 담당자) 집계의 고정 글자 — 결정적.
             projectDashboards.forEach(plan -> soft.assertThat(plan.compactSql())
                     .as(plan.label() + " — (상태, 담당자) 집계의 고정 글자 (P8-FIX-B13)")
@@ -1325,19 +1343,23 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             java.util.function.Function<HttpBrowser.Response, String> fingerprint) {
     }
 
-    /** V10 이 있을 때 계획이 바뀔 수 있는 고정하지 않은 문장의 요청 + 대조(고정한 지연 목록). */
+    /**
+     * V10 이 있을 때 계획이 바뀔 수 있는 고정하지 않은 {@code tasks} 문장이 든 요청(listTasks 필터의 항목·내 업무 둘·보드 열 항목) + 대조:
+     * 지연 목록(두 문장 고정)과 프로젝트 대시보드(P8-FIX-B13 부터 (상태, 담당자) 집계 — 그 요청의 {@code tasks} 문장 — 를 고정). 표지의
+     * 괄호가 P8-FIX-B13 뒤의 고정 상태다(리뷰 B13 R5 — listTasks 필터의 개수와 보드 열 개수·상태 사용 수도 그때부터 고정).
+     */
     private List<ReadOp> v10Reads() {
         java.util.function.Function<HttpBrowser.Response, String> page = response -> "totalElements "
                 + response.json().read("$.totalElements") + " · ids " + response.json().read("$.items[*].id");
         return List.of(
-                new ReadOp("listTasks P101 상태 분류 2 + 우선순위 2 + sort size=100 (고정 안 함)", m, TaskApi.tasksPath(p101.toString())
+                new ReadOp("listTasks P101 상태 분류 2 + 우선순위 2 + sort size=100 (항목 고정 안 함 — 개수는 P8-FIX-B13 부터 고정)", m, TaskApi.tasksPath(p101.toString())
                         + "?statusCategory=NOT_STARTED&statusCategory=IN_PROGRESS&priority=HIGH&priority=URGENT"
                         + "&sort=priority,desc&sort=dueDate,asc&size=100", page),
                 new ReadOp("listMyTasks 기본 (진행 전·중 — 고정 안 함)", m, DashboardApi.MY_TASKS + "?" + OPEN_FILTER, page),
                 new ReadOp("listMyTasks dueSoon=true (고정 안 함)", m, DashboardApi.MY_TASKS + "?dueSoon=true", page),
-                new ReadOp("getProjectDashboard P101 (고정 안 함)", m, DashboardApi.projectDashboardPath(p101.toString()),
+                new ReadOp("getProjectDashboard P101 (대조 — 집계 고정, P8-FIX-B13 부터)", m, DashboardApi.projectDashboardPath(p101.toString()),
                         HttpBrowser.Response::text),
-                new ReadOp("getBoard P101 (고정 안 함)", m, TaskApi.boardPath(p101.toString()), response -> "taskCount "
+                new ReadOp("getBoard P101 (열 항목 고정 안 함 — 개수 둘은 P8-FIX-B13 부터 고정)", m, TaskApi.boardPath(p101.toString()), response -> "taskCount "
                         + response.json().read("$.columns[*].taskCount") + " · ids " + response.json().read("$.columns[*].tasks[*].id")),
                 new ReadOp("listOverdueTasks (대조 — 고정)", m, DashboardApi.OVERDUE, page));
     }
@@ -1523,7 +1545,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 count("SELECT COUNT(*) FROM tasks"), created.toNanos() / 1e6, dropped.toNanos() / 1e6, v10Pages,
                 v10Pages * pageSize / 1048576.0, pageSize, otherPages, otherPages * pageSize / 1048576.0,
                 pages.getOrDefault("PRIMARY", 0L)));
-        report.table("기록 — V10 후보가 있을 때 고정하지 않은 문장의 계획 (요청이 보낸 SELECT 의 tasks 접근 — ANALYZE, 단계마다)", "요청",
+        report.table("기록 — V10 후보가 있을 때 요청의 계획 (고정 상태는 요청 표지의 괄호 — 요청이 보낸 SELECT 의 tasks 접근, ANALYZE,"
+                + " 단계마다)", "요청",
                 "A 없음", "B V10 있음", "A′ 없음");
         readPlans.forEach((operation, byPhase) -> report.row(operation, String.join("<br>", byPhase.get(a)),
                 String.join("<br>", byPhase.get(b)), String.join("<br>", byPhase.get(a2))));
@@ -1970,6 +1993,12 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         }
         return new RequestPlan(label, statements.size(), fullTaskScans, largeScans, globalRanges, forced, mismatches,
                 statements.stream().map(sql -> sql.replaceAll("\\s+", " ")).toList());
+    }
+
+    /** 요청이 보낸 문장 중 {@code prefix} 로 시작하는 것의 번호 — 계획 표·{@link RequestPlan#forced} 의 {@code #n} 과 같이 1부터. */
+    private static List<Integer> statementNumbers(RequestPlan plan, String prefix) {
+        return IntStream.range(0, plan.compactSql().size()).filter(i -> plan.compactSql().get(i).startsWith(prefix))
+                .mapToObj(i -> i + 1).toList();
     }
 
     /** 요청 하나의 계획 요약 — {@code compactSql} 은 보낸 문장(공백 줄임, 힌트 글자 단언용 — P8-FIX-B13). */
