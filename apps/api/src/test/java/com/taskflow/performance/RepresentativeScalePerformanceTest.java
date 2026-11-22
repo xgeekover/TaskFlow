@@ -585,11 +585,11 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         firstStage.add(explainRequest("listNotifications", m, "/api/v1/notifications"));
         firstStage.add(explainRequest("listNotifications unreadOnly=true", m, "/api/v1/notifications?unreadOnly=true"));
         firstStage.addAll(listDefault);
-        // 가드(P8-T08 ① 뒤): 리스트 기본 정렬 페이지는 D-051 인덱스를 고정하고 계획이 그것을 쓴다 · 1단계 요청 전부 — 앱이 고정한 인덱스를
-        // 계획이 쓴다(어기면 빨강).
+        // 가드(P8-T08 ① 뒤): 리스트 기본 정렬 페이지는 D-051 인덱스를 고정하고 계획이 그것을 쓴다(개수 문장 밖의 문장 — 개수 문장도 같은
+        // 인덱스를 고정하므로 그 번호는 빼고 본다, P8-FIX-B15 — usesQ12Pin) · 1단계 요청 전부 — 앱이 고정한 인덱스를 계획이 쓴다(어기면 빨강).
         SoftAssertions.assertSoftly(soft -> {
-            listDefault.forEach(plan -> soft.assertThat(plan.forced()).as(plan.label() + " — Q12 고정 (P8-T08 ①)")
-                    .anyMatch(use -> use.contains(" t ix_tasks__project_id_archived_at_created_at ✓")));
+            listDefault.forEach(plan -> soft.assertThat(usesQ12Pin(plan))
+                    .as(plan.label() + " — Q12 고정 (P8-T08 ①) — 개수 문장 밖 (P8-FIX-B15)").isTrue());
             firstStage.forEach(plan -> soft.assertThat(plan.forcedMismatches())
                     .as(plan.label() + " — 고정한 인덱스(FORCE INDEX)를 계획이 쓴다").isEmpty());
         });
