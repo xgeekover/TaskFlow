@@ -111,8 +111,9 @@
   깨진 chunked 본문 — 그래서 nginx 를 거치면 §2.2 끝의 `%ZZ` 는 API 에 닿지 않고 이 problem 이다. 리터럴 `\`·`{` 는 nginx 가 그대로 넘긴다. 8 KB 를 넘는 요청 줄은
   nginx 의 414 고정 HTML 이다 — 맞는 계약 코드가 없다), 413 `PAYLOAD_TOO_LARGE`(본문 상한: `/api/v1/auth/` 64k · 업로드 두 경로
   21m · 그 밖의 `/api/` 2m), 429 `RATE_LIMITED`(IP 당 처리 중 요청 수 초과 — `Retry-After: 1`; API 의 레이트 리밋과 별개), 502·503·504 `INTERNAL_ERROR`(api 에 닿지
-  못함·시간 초과 — **상태는 502·503·504 그대로**이고 코드 표의 500 과 다르다, 사용자 결정 2026-11-22 · 계약 변경 없음). 본문은 고정이라 요청에서 온 값이 없다:
-  `instance`·`traceId`·`detail` 은 `null`, `fieldErrors` 는 `[]`(API 가 만든 것이 아니라 추적 ID 가 없다). 헤더는 정적 응답의 보안 헤더 세 개다. API 가 돌려준
+  못함·시간 초과 — **상태는 502·503·504 그대로**이고 코드 표의 500 과 다르다, 사용자 결정 2026-11-22 · 계약 변경 없음). 본문에는 요청에서 온 값이 없다:
+  `instance` 는 고정 `"/api/"`(요청 경로가 아니다), `traceId` 는 **nginx 자신의 요청 ID**(`$request_id` — 16진 32자, 응답마다 다름; API 의 `traceId` 가 아니고 API 로그·
+  nginx access log 에는 없다), `detail` 은 `null`, `fieldErrors` 는 `[]`. 헤더는 정적 응답의 보안 헤더 세 개다. API 가 돌려준
   오류는 nginx 가 바꾸지 않는다. 프런트는 상태와 `code` 로 처리하므로 따로 다루지 않는다.
 
 ### 2.2 상태 코드 구분 규칙
