@@ -216,6 +216,10 @@ export function ProjectMilestones({ project }: { project: Project }) {
             { value: 'archived', label: t('list.viewArchived') },
           ]}
           style={{ alignSelf: 'flex-start' }}
+          // Mantine keeps each label on one line (`white-space: nowrap`), so the control was as wide as both labels:
+          // with a wider font (Linux: DejaVu Sans) the two English labels made it wider than the section at 360 px and
+          // the whole page scrolled sideways (DEF-20261122-01). A label wraps instead; where both fit, nothing changes.
+          styles={{ label: { whiteSpace: 'normal' } }}
         />
         {milestones.isPending ? (
           <Stack gap="xs" role="status">

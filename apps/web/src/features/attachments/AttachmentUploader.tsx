@@ -132,7 +132,17 @@ export function AttachmentUploader({ target, projectId, label, id }: AttachmentU
           inputProps={{ id: `${id}-input`, 'aria-label': t('upload.inputLabel') }}
         >
           {(props) => (
-            <Button {...props} ref={button} id={id} variant="default" leftSection={<PaperclipIcon size={16} />}>
+            // The label wraps (Mantine: one line, the rest cut off): in a comment on a phone the longer text did not fit
+            // its row with a wider font (Linux: DejaVu Sans — DEF-20261122-01) and was clipped. Two lines fit the
+            // button's height; where the text fits on one line, nothing changes.
+            <Button
+              {...props}
+              ref={button}
+              id={id}
+              variant="default"
+              leftSection={<PaperclipIcon size={16} />}
+              styles={{ label: { whiteSpace: 'normal' } }}
+            >
               {label}
             </Button>
           )}
