@@ -145,9 +145,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             + STATUS_SCOPE_HINT + " WHERE";
     private static final String STATUS_ASSIGNEE_PINNED = "FROM tasks t " + LIST_DEFAULT_SORT_HINT
             + " LEFT JOIN users au ON au.id = t.assignee_id";
-    /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
     /** Order 6 의 프로젝트 대시보드 요청 표지의 앞부분 — 그 계획을 이름으로 고른다(P8-FIX-B14 ⑦). */
     private static final String PROJECT_DASHBOARD_LABEL = "getProjectDashboard ";
+    /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
     private static final List<String> PROJECT_PREFIXED_CANDIDATES = List.of(
             "FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)", PROJECT_SCOPE_HINT, LIST_DEFAULT_SORT_HINT,
             STATUS_SCOPE_HINT);
@@ -610,6 +610,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 soft.assertThat(plan.compactSql()).as(plan.label() + " — 개수 문장의 고정 글자 (P8-FIX-B13)")
                         .anyMatch(sql -> sql.startsWith(LIST_COUNT_PINNED));
                 List<Integer> counts = statementNumbers(plan, LIST_COUNT_STATEMENT);
+                // 개수 문장이 꼭 하나 — 아래 번호별 단언이 빈 목록으로 지나가지 않게(모양이 바뀌면 0개라 빨강 — P8-FIX-B15 ③ 가드로 확인).
                 soft.assertThat(counts.size()).as(plan.label() + " — 개수 문장(" + LIST_COUNT_STATEMENT + "…) 하나 (P8-FIX-B14)")
                         .isEqualTo(1);
                 counts.forEach(number -> soft.assertThat(plan.forced())
@@ -624,14 +625,16 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         // 개수 고정 글자는 센 값이다(P8-FIX-B14 ⑤ — 리뷰 B13 R4: 빨강인 실행의 기록이 "모두" 라고 쓰지 않게).
         long pinnedListCounts = listRequests.stream()
                 .filter(plan -> plan.compactSql().stream().anyMatch(sql -> sql.startsWith(LIST_COUNT_PINNED))).count();
+        // Q12 고정 사용도 센 값이다(P8-FIX-B15 ⑥ — 리뷰 B14 R6): 개수 문장 밖의 문장이 그 인덱스를 고정하고 계획이 쓴 요청 수.
+        long q12PinnedRequests = listDefault.stream().filter(RepresentativeScalePerformanceTest::usesQ12Pin).count();
         planSummary.add(String.format(Locale.ROOT, "1단계 요청 계획(요청 %d · SELECT %d): tasks 전체 훑기 %d · 고정한 인덱스 %d 곳 중"
-                        + " 실제로 쓰지 않은 것 %d · 리스트 기본 정렬 %d 요청 모두 Q12 고정 사용 (P8-T08 ①) · listTasks 개수 고정 글자"
+                        + " 실제로 쓰지 않은 것 %d · 리스트 기본 정렬 Q12 고정 사용 %d/%d 요청 (P8-T08 ①) · listTasks 개수 고정 글자"
                         + " %d/%d 요청 (P8-FIX-B13)", firstStage.size(),
                 firstStage.stream().mapToInt(RequestPlan::statements).sum(),
                 firstStage.stream().mapToInt(plan -> plan.fullTaskScans().size()).sum(),
                 firstStage.stream().mapToLong(plan -> plan.forced().size()).sum(),
-                firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), listDefault.size(),
-                pinnedListCounts, listRequests.size()));
+                firstStage.stream().mapToInt(plan -> plan.forcedMismatches().size()).sum(), q12PinnedRequests,
+                listDefault.size(), pinnedListCounts, listRequests.size()));
 
         planTable("기록 — 실행 계획 (2단계 — 대시보드): 요청이 보낸 SELECT 의 tasks 접근 · 전체 훑기 · 전역 인덱스 범위 · 고정한 인덱스의 실제"
                 + " 사용 (ANALYZE, 상세는 " + explainFileName() + ")");
@@ -1999,6 +2002,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static List<Integer> statementNumbers(RequestPlan plan, String prefix) {
         return IntStream.range(0, plan.compactSql().size()).filter(i -> plan.compactSql().get(i).startsWith(prefix))
                 .mapToObj(i -> i + 1).toList();
+    }
+
+    /**
+     * 리스트 기본 정렬 요청이 Q12 고정(P8-T08 ① — 항목 문장의 D-051 인덱스)을 실제로 쓰는가 — 개수 문장({@link #LIST_COUNT_STATEMENT}
+     * 모양)이 아닌 문장의 고정 사용만 본다. 개수 문장도 같은 인덱스를 고정하므로(P8-FIX-B13) 그것까지 세면 항목 문장의 고정이 빠져도
+     * 맞는다(P8-FIX-B15 ⑥).
+     */
+    private static boolean usesQ12Pin(RequestPlan plan) {
+        List<String> countNumbers = statementNumbers(plan, LIST_COUNT_STATEMENT).stream().map(n -> "#" + n + " ").toList();
+        return plan.forced().stream().anyMatch(use -> use.contains(" t ix_tasks__project_id_archived_at_created_at ✓")
+                && countNumbers.stream().noneMatch(use::startsWith));
     }
 
     /** 요청 하나의 계획 요약 — {@code compactSql} 은 보낸 문장(공백 줄임, 힌트 글자 단언용 — P8-FIX-B13). */
