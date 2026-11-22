@@ -137,7 +137,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
   처음 마운트될 때 그 소유·권한을 물려받는다. 그 아래 디렉터리 0700 · 파일 0600(기록 — backup-recovery §2.2 의 `tar -tvf`·`find -printf`). `.staging/` = 업로드 임시 영역(같은 파일 시스템 — 원자적 이동).
 - api 컨테이너는 `read_only` 루트 + tmpfs `/tmp`(256m — multipart 임시) + 첨부 볼륨만 쓴다.
 - 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 경로(`/api/v1/{tasks|comments}/<id>/attachments`) `client_max_body_size 21m`,
-  그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
+  인증 경로(`/api/v1/auth/`) 64k(계약의 가장 큰 인증 요청 ≈ 5 KB — P8-T27), 그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 넘으면 nginx 의 413 problem(§11). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
 - 워크스페이스 첨부 용량: 워크스페이스마다 삭제되지 않은 첨부 바이트 합 ≤ `TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA`(기본 2GB = 2 GiB — P8-T02, D-112), 넘으면 422. 보관된 프로젝트의 첨부도 센다, 사용자별 용량은 없다(한 구성원이 공유 워크스페이스 용량을 다 쓸 수 있다 — 설계대로). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
 - 백업 대상이다(backup-recovery §1).
 
@@ -193,8 +193,8 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 | 한계 | 영향 | 출처 |
 |---|---|---|
 | **단일 인스턴스 전제** — 레이트 리밋 카운터가 메모리에만 있다 | 재시작·재생성하면 비워진다. 여러 인스턴스면 한도가 인스턴스 수만큼 늘고 마감 알림이 중복 실행된다 | D-047·§5·§8 |
-| nginx 자체 오류(400·413·502)는 nginx 고정 HTML, **보안 헤더 없음** | JSON 2 MiB·업로드 21 MiB 초과(413)·잘못된 요청 줄(400)·api 없음(502)이 `text/html` 로 온다(입력 반사 없음) | P8-S-06(LOW) — nginx 카드 |
-| 느린 연결(slowloris) 대응 | nginx 가 본문을 버퍼링해 api 스레드는 쥐지 못한다. nginx 쪽 `limit_conn`·짧은 시간 제한은 없다(연결 고갈 미측정) | P8-S-02(LOW) |
+| nginx 자체 오류의 problem(P8-T27 — P8-S-06 고침) | `/api/` 에서 nginx 가 직접 답하는 400·413·429·502·503·504 는 고정 `application/problem+json`(`MALFORMED_REQUEST`·`PAYLOAD_TOO_LARGE`·`RATE_LIMITED`·502~504 `INTERNAL_ERROR` — 상태는 그대로) + 정적 보안 헤더 3종. 남은 것: `instance`·`traceId` 가 `null`(요청을 싣지 않고, API 를 거치지 않아 추적 ID 가 없다 — 로그와 맞추려면 시각·경로로 nginx access log 를 본다), `/api/` 밖의 nginx 오류는 고정 HTML(보안 헤더 있음), 요청 줄 8 KB 초과의 414 는 계약 코드가 없어 nginx HTML(보안 헤더 없음) 그대로, 503 은 설정 읽기(지금 설정에는 nginx 가 503 을 내는 길이 없다 — 측정은 400·413·429·502·504) | P8-S-06 · api README §2.1 · `deploy/docker/web/nginx.conf`(`@taskflow_problem_*`·`/.taskflow-errors/400`) |
+| 느린 연결(slowloris) — nginx 앞단 한도(P8-T27) | 요청 머리 10 s(`client_header_timeout`)·본문 읽기 간격 15 s(`client_body_timeout`)를 넘으면 응답 없이 끊고(측정), IP 당 처리 중 요청 256(`limit_conn` — 넘으면 429 `RATE_LIMITED`)이다. 본문은 nginx 가 다 받은 뒤 api 로 넘겨(`proxy_request_buffering on`) api 스레드를 쥐지 못한다. 키가 소켓 주소라 Docker Desktop 에서는 호스트 전체가 한 IP(위 행)이고, nginx 앞에 프록시를 두면 그 프록시 하나가 한 IP 다 — 그때 값을 다시 정한다. 값은 모두 `deploy/docker/web/nginx.conf` 에서 바꾼다(이미지 다시 빌드). 많은 IP 에서 오는 연결 고갈과 api Tomcat 시간 제한(기본 60 s — 범위 밖)은 재지 않았다 | P8-S-02(LOW) · §7 |
 | 쿠키 심기 남은 위험 | 같은 호스트의 다른 포트가 쿠키를 덮어쓰는 경로만 남음(`__Host-` 로도 못 막음 — 같은 호스트에 다른 서비스를 두지 않는 배치 규칙). 형제·상위 도메인의 심기는 운영 `__Host-` 이름으로 닫힘 | D-099 · D-100 = A — P8-T26(D-111) |
 | 메일 네트워크 | 풀스택의 api 는 mailpit 때문에 개발 mariadb 와 같은 `default` 네트워크에도 붙는다(잘못된 DB 쓰기는 호스트 이름·verify-full·계정이 막는다). **운영 구성에서는 메일(SMTP)로 가는 길을 따로 두고 api 가 다른 DB 와 같은 네트워크에 있지 않게 한다** | D-101(P8-T15 리뷰 R5) |
 | Docker Desktop 의 클라이언트 IP | 모든 연결이 게이트웨이 주소 하나 → IP 기준 리밋 버킷 하나 | §6 — Linux 호스트 미검증 |

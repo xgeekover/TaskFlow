@@ -12,7 +12,7 @@
 
 | 구성 요소 | 이미지 / 정의 | 비고 |
 |---|---|---|
-| web | `taskflow-web:<태그>` — `apps/web/Dockerfile`(Node 24 빌드 → 비루트 nginx 1.30, uid 101) | 사용자가 닿는 유일한 포트. SPA 를 주고 `/api/` 를 `api:8090` 으로 넘긴다(`deploy/docker/web/nginx.conf`) |
+| web | `taskflow-web:<태그>` — `apps/web/Dockerfile`(Node 24 빌드 → 비루트 nginx 1.30, uid 101) | 사용자가 닿는 유일한 포트. SPA 를 주고 `/api/` 를 `api:8090` 으로 넘긴다(`deploy/docker/web/nginx.conf`). 앞단 한도 — 본문(인증 64k · 업로드 21m · 그 밖의 `/api/` 2m), 머리 10 s · 본문 읽기 간격 15 s, IP 당 처리 중 요청 256(→ 429) — 와 nginx 자체 오류의 problem+json 도 같은 파일에서 바꾼다(이미지 다시 빌드 — operations §7·§11) |
 | api | `taskflow-api:<태그>` — `apps/api/Dockerfile`(JDK 21 + `./gradlew bootJar` → JRE 21, uid 10001) | 기본 `SPRING_PROFILES_ACTIVE=prod`. 호스트에 포트를 게시하지 않는다(D-099) |
 | DB | `mariadb:12.3`(= 12.3.3) | 서버 설정 정본 `deploy/docker/mariadb/conf.d/taskflow.cnf`(utf8mb4 · `utf8mb4_uca1400_ai_ci` · `+00:00` · READ COMMITTED — D-035·D-007·D-042) |
 | 첨부 저장소 | 볼륨(컨테이너 경로 `/var/lib/taskflow/attachments`) | `TASKFLOW_STORAGE_DIR`. 백업 대상(backup-recovery §1) |
