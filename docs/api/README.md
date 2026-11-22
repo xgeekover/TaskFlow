@@ -423,7 +423,7 @@ npx --yes openapi-typescript@7.13.0 <repo>/contracts/openapi.yaml -o <scratch>/s
 ```
 
 마지막 실행(2026-10-25, P0-T08-API + D-049·D-050 판)의 실제 결과: Redocly **오류 0 · 경고 1**(`info-license` — 비공개 로컬 프로젝트라 라이선스가
-정해지지 않았다. 임의로 정하지 않고 경고로 둔다), openapi-typescript **생성 성공**(종료 코드 0). 스크래치 규칙 검사(아래 (1), P0-T05 스크립트
+정해지지 않았다. 임의로 정하지 않고 경고로 둔다 — 2026-11-22 MIT 로 정해 `info.license` 를 넣었고 경고 0, D-120), openapi-typescript **생성 성공**(종료 코드 0). 스크래치 규칙 검사(아래 (1), P0-T05 스크립트
 재사용) 위반 0 — 오퍼레이션 88(원본 48 + 추가 40), `ErrorCode` 54. P0-T08-API 수정 전 판과의 비교 검사: `ErrorCode` 이름·순서 동일, HTTP 상태는
 `CUSTOM_FIELD_ARCHIVED` 422→409 **1건만** 다름(D-049), 오퍼레이션·operationId·메서드/경로·`x-taskflow-*`·`security`·파라미터 동일, 구조 변경은
 `CreateMilestoneRequest`(`status` 제거)·`DateTimeCustomFieldValueInput`(소수 초 6자리 패턴), 422 응답 추가 5건(`LIMIT_EXCEEDED`), 422 응답 제거
@@ -719,6 +719,6 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
 - D-050 의 첨부 검사(서식 문자 제거·형식 이중 검사)와 필드 오류 경로 규칙은 첨부(Phase 6)·사용자 정의 필드(Phase 4) 구현에서 테스트로 고정한다 —
   RTLO 파일명·`.jar`·`.apk`·확장자 없음·대문자 확장자·다른 프로젝트 필드 ID 의 경로(`fieldKey` 비노출)가 부정 테스트 후보다. Phase 6 보안 검토 항목.
 - ~~깨진 multipart 는 백엔드에서 현재 500 이다~~ — Phase 6(P6-T01 — D-076)에서 계약대로 400 `MALFORMED_REQUEST` 로 맞췄다. 쿼리 문자열 해석 실패도 Phase 7 에서 400 `MALFORMED_REQUEST`(D-086).
-- `info-license` 경고 — 라이선스 결정 시 `info.license` 추가.
+- ✅ `info-license` 경고 — MIT 로 정해 `info.license` 추가(D-120 — Redocly 경고 0).
 - 범위 밖으로 남긴 것: 워크스페이스 보관(P2), 팀 삭제·보관(P2), 저장된 뷰(P1/P2), 칸반 수동 순서(P1), 옵션·상태 복원, 사용자 정의 필드로 필터·정렬,
   이메일 변경, 프로젝트·Task 삭제(보관·복원만 제공), 보관분 목록의 페이지네이션(위험 수용 — §4.1, 필요하면 P2).

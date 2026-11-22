@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-119) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-120) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -61,7 +61,7 @@
 | 실행 방법 문서 | `docs/operations/{installation,operations,backup-recovery}.md`(P8-T17 — D-102) · 체크리스트 (f) 31/31 있음 · 이 게이트가 installation §3·§3.1·§3.2 의 명령을 글자 그대로 실행 |
 | 미완성 기능·운영 한계 | 체크리스트 (g) L1~L41 — 모든 행에 출처(결정 번호 누락 0), 해결된 행은 ✅·출처 |
 | (기록) 성능 | `./gradlew perfTest` **25 통과**(측정 창, load1 3.2 → 2.5) — NFR-122 p95 최대 17.5 ms · NFR-123 54.9 ms(대표 타임라인)/49.3 ms(보드·타임라인 2,000) · 실행 계획 가드 전체 훑기 0·고정 인덱스 23·18 곳 모두 사용 · `npm run e2e:render` 기록 1 |
-| (기록) CI | actionlint 1.7.12 0 줄 · 잡 5개의 단계 = 위 행들(로컬) · Redocly 오류 0(경고 `info-license` 1 — L6). **미실행**: GitHub 원격 실행(G15·E4 — 원격 없음, L4) |
+| (기록) CI | actionlint 1.7.12 0 줄 · 잡 5개의 단계 = 위 행들(로컬) · Redocly 오류 0(경고 `info-license` 1 — L6). **미실행**: GitHub 원격 실행(G15·E4 — 원격 없음, L4) → ✅ 2026-11-22 2차 원격 실행 녹색 · Redocly 경고 0(D-120) |
 | 미검증(기록) | Firefox·WebKit · GitHub 원격 CI · 새 마이그레이션 업그레이드 · U-11 브라우저 쪽 디코드 폭탄 · 실제 화면 낭독기 · Linux 호스트·amd64 · 운영 SMTP·HTTPS 앞단 — 모두 체크리스트 (g) 의 행 |
 
 ### Phase 7 게이트 (P7-T06 — 원본 §11 Phase 7 + 카드 §5F) — ✅ 통과 (Queen, 2026-11-07)
@@ -204,9 +204,10 @@
    - ✅ **19차 완료**(2026-11-21 — 사용자 승인 "19차 작업을 시작해주세요", 마무리 "예, 마무리 진행"): P8-T18 최종본 ∥ P8-FIX-B14 → main `68347ca`(D-115, 아래 "Phase 8 진행 기록" 20). 릴리스 체크리스트 최종본(L1~L41), 18차 리뷰 후속(동작 변화 없음), E2E 133.
    - ✅ **20차 완료 — Phase 8 게이트 통과**(2026-11-21 — 사용자 승인 "20차 작업 시작해주세요"): P8-T24 → main `060b805` 기준(D-116, 아래 "Phase 8 진행 기록" 21·"Phase 8 게이트" 표). 미실행·미검증 G10·G15·E4·C6(한계 L14·L4·L21), P8-T13 2단계 연기.
    - ✅ **사용자 결정 여덟**(2026-11-22 — D-117): 태그 `v1.0.0-rc.1`(이 기록 커밋) · GitHub 공개 저장소 `xgeekover/TaskFlow` 에 main(커밋 메일만 noreply 로 바꾼 사본 — 해시는 로컬과 다름) · 브라우저는 Chromium 만 · D-094 = B · 보존 기간은 배포 환경 때 · Docker·`jf/*` 브랜치 정리 · 후속 차수.
-   - ✅ **공개 저장소**(D-117·D-118): `xgeekover/TaskFlow` — main·`v1.0.0-rc.1`(공개 사본 — 커밋 메일만 noreply, 해시는 로컬과 다르다; 로컬 저장소에는 원격을 두지 않는다). 첫 원격 CI: web·contract·api·image 녹색, **e2e 2 실패**(DEF-20261122-01).
+   - ✅ **공개 저장소**(D-117·D-118): `xgeekover/TaskFlow` — main·`v1.0.0-rc.1`(공개 사본 — 커밋 메일만 noreply, 해시는 로컬과 다르다; 로컬 저장소에는 원격을 두지 않는다). 첫 원격 CI: web·contract·api·image 녹색, **e2e 2 실패**(DEF-20261122-01) → 2차 모두 녹색(D-120).
    - ✅ **21차 완료**(2026-11-22 — D-119): P8-FIX-F8(DEF-20261122-01) ∥ P8-FIX-B15 ∥ P8-T27 → main `4548d5b` + 이 문서 커밋. 풀스택 E2E 가 새 nginx 를 거쳐 133 통과(429 0).
-   - ▶ **다음**: 공개 사본 다시 → main push → 원격 CI(F8 의 최종 확인) → 모두 녹색이면 `v1.0.0`(사용자 승인 2026-11-22). 그 뒤의 차수는 사용자 결정(후속 후보 — D-119).
+   - ✅ **v1.0.0**(2026-11-22 — D-120): 원격 CI 2차 run 45013630852 잡 5개 녹색(e2e 133) → 태그 `v1.0.0`(로컬 `9a4b57e` · 공개 `446b7ea`) · 라이선스 MIT · GitHub Release.
+   - ▶ **다음**: 사용자 결정(2026-11-22) — **여기서 멈춤(유지보수)**. 후속 후보(D-119)·남은 한계(release-checklist (g))는 기록만. 운영 준비(HTTPS 앞단·Linux 호스트·SMTP·보존 기간)는 배포 대상이 정해질 때, 새 기능은 요구사항부터.
    - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), Docker 정리(dangling 익명 볼륨 4개 — `b0fba58c…`·`b7e52614…` 는 P8-T15 cycle 1 의 것, `210b984f…`·`750b2222…` 는 출처 불명 · 검증 이미지 `taskflow-{api,web}:{local,p8-t15,p8-t14,main-dc49e8d}`) — D-101 · **로그·백업 보존 기간, 백업 주기·보관 위치**(P8-T17 문서에 결정 대기로 둠) · T17 리허설 덤프·tar(팩토리 증거 폴더, 0700/0600 — 일회용 계정 해시) — D-102 · **Playwright Firefox·WebKit 내려받기**(7차에 물었으나 답 없음 — 스모크 미검증) · jf/* 브랜치(1~9차 — 지울지) · 복구 검증 스크립트를 저장소 도구로 둘지 — D-103 · **commons-lang3 3.16.0 카드**(빌드 스크립트 클래스패스의 MODERATE GHSA-j288-q9x7-2f5v — CI 는 경고만, 카드로 올릴지) — D-104.
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
@@ -481,6 +482,7 @@
    - 동작 변화: 좁은 화면 영어의 두 라벨이 줄바꿈 · nginx — 인증 본문 64k·머리 10 s/본문 15 s·IP 당 처리 중 256 → 429, nginx 자체 오류는 problem+json(보안 헤더·접근 로그에 같은 추적 ID).
    - 사고: T27 cycle 2 팩토리 test 의 웹 단위 테스트 하나가 부하로 시간 초과 → 환경, 조용한 때 다시 PASS · Queen 의 첫 가드 코드가 컴파일되지 않음(다시 돌림).
    - 정리: worktree 3개 제거·브랜치 삭제(main 에 들어간 것 확인 뒤)·F8 재현용 Playwright 이미지 삭제(사람 승인). 공개 저장소는 이 문서 커밋 뒤 다시 만들어 push.
+23. ✅ **v1.0.0**(2026-11-22 — D-120): 공개 사본 다시 → main push → 원격 CI 2차 run 45013630852 잡 5개 녹색(e2e 133 — F8 확인) → 태그 `v1.0.0`(로컬 `9a4b57e` · 공개 `446b7ea`) → 라이선스 MIT(`LICENSE`·계약 `info.license` — Redocly 경고 0, 계약 테스트 26) → 이 문서 커밋 → GitHub Release. 사용자 결정: 여기서 멈춤(유지보수).
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -584,7 +586,7 @@
 | 원인 분류 | 코드(배치 — 추정: 리눅스 글꼴 폭에서 줄바꿈 없는 요소가 넘침, **확인 안 함**) |
 | 심각도 | 보통(작은 화면 영어에서 가로 스크롤·깨진 컨트롤 — 우회 가능) |
 | 재현 | GitHub 러너(ubuntu-24.04)의 `CI=1 npm run e2e` — 131 통과 · 2 실패. macOS Chromium 은 133 통과(D-116) |
-| 조치 | ✅ **P8-FIX-F8**(21차 — main `9c12941`, D-119: 두 라벨 줄바꿈, 리눅스 브라우저(DejaVu Sans) 재현 빨강 → 녹색). 최종 확인 = 다음 원격 CI |
+| 조치 | ✅ **P8-FIX-F8**(21차 — main `9c12941`, D-119: 두 라벨 줄바꿈, 리눅스 브라우저(DejaVu Sans) 재현 빨강 → 녹색). 최종 확인 ✅ 2차 원격 CI e2e 133(D-120) |
 
 - 이력: `ContractDriftTest.errorCodesMatchTheContract` — 백엔드 ErrorCode 12 vs 계약 49→54, 의도된 게이트 → P1-T06 동기화로 해소
 
@@ -626,6 +628,6 @@
 
 ## 외부 승인·자격 증명이 필요한 작업
 - 운영 SMTP 자격 증명(비밀번호 재설정 메일 실제 발송) — 개발은 Mailpit
-- GitHub 원격 저장소·CI 실제 실행(push 필요) — 로컬에서 같은 명령으로 검증
+- ✅ GitHub 원격 저장소·CI 실제 실행 — 공개 저장소 `xgeekover/TaskFlow`(공개 사본), 2차 실행 녹색(D-117·D-120)
 - 운영 배포·도메인·클라우드 — 범위 밖(승인 필요)
-- 라이선스 결정(OpenAPI `info.license` 경고 해소)
+- ✅ 라이선스 MIT(D-120 — `LICENSE`, 계약 `info.license`)

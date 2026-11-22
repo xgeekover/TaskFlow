@@ -2,6 +2,9 @@ openapi: 3.1.1
 info:
   title: TaskFlow API
   version: 0.1.0-draft
+  license:
+    name: MIT
+    identifier: MIT
   summary: TaskFlow REST API 계약 — 정본 (contract-first)
   description: |
     개인 Todo 와 팀 프로젝트 관리를 하나로 묶은 TaskFlow 의 REST API 계약이다. **이 파일이 API 의 정본**이며

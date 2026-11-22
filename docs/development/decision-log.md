@@ -289,6 +289,31 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-120 · v1.0.0 발행 — 원격 CI 2차 녹색, 라이선스 MIT, GitHub Release, 여기서 멈춤 · Accepted · 2026-11-22
+- **원격 CI 2차**: 사용자 승인 "push 하고 녹색이면 v1.0.0". 공개 사본을 1차와 같은 방식으로 다시 만들었다(커밋 메일만 noreply). 바꿈이 결정적이라 옛 공개 main `8951109` 가 새 이력의 조상이었고, 커밋 402/402·트리·메시지가 같았으며 개인 메일은 0 이었다. → main push `8951109..446b7ea`(`446b7ea` = 로컬 `9a4b57e`).
+  - run 45013630852(2026-11-22 19:41~19:58 KST): **잡 5개 모두 success**. e2e 133 passed(15.9 m), 실패·flaky·재시도 0 → DEF-20261122-01 해소를 리눅스 러너에서 확인(P8-FIX-F8 — D-119).
+  - OSV: 전체 의존성 MODERATE 1·런타임 0(CRITICAL·HIGH 0).
+  - E4 — 1차에서 로그에 없던 셋:
+    - bash 5.2.21(x86_64).
+    - 러너의 awk = `/usr/bin/gawk`(GNU Awk 5.2.1). 예외 형식 검사는 지금 예외가 없는 파일로만 통과했다. **예외 줄이 있을 때의 gawk 결과는 미확인**(로컬 mawk 1.3.4 에서만 확인).
+    - 이미지 저장소 = 저장 드라이버 overlay2, DriverStatus 에 `io.containerd.snapshotter` 없음 → classic. ci.yml 주석이 단정하지 않은 값이 확인됐다.
+  - → (b) G15 통과 · (e) E4 통과(1 항목 미확인) · (g) L4 해소.
+- **태그 `v1.0.0`**(annotated — 메시지에 CI 결과·검증 수·범위 밖을 적었다):
+  - 로컬은 `9a4b57e`.
+  - 공개 사본은 `446b7ea`. 태그를 만든 사람은 noreply 다. 태그 객체 `57f9b61` 하나만 push 했다.
+  - 태그 뒤의 이 문서 커밋은 태그에 들어가지 않는다. 태그는 옮기지 않는다.
+- **라이선스**(사용자 결정 2026-11-22 "1. A"): **MIT**. 저작권자는 GitHub 아이디 `xgeekover`(실명 아님).
+  - 저장소 루트에 `LICENSE`.
+  - 계약 `info.license`(`name: MIT`·`identifier: MIT` — OpenAPI 3.1).
+  - Redocly 오류 0·**경고 0**(L6 해소) · openapi-typescript 생성물 변화 0 · 백엔드 계약 테스트 5 스위트·26 통과(Queen).
+  - 계약의 다른 곳·API 동작·생성 타입은 그대로다.
+- **GitHub Release**(사용자 결정 "3. 예"): 태그 `v1.0.0` 에 Release 항목을 만들었다. 본문은 태그 메시지를 줄인 것이고 첨부 파일은 없다. 이 문서 커밋을 push 한 뒤에 만든다.
+- **다음 방향**(사용자 결정 "4. A"): **여기서 멈춤(유지보수)**.
+  - 후속 후보(D-119)와 남은 한계(release-checklist (g))는 기록만 둔다.
+  - 운영 준비(HTTPS 앞단 L19·Linux 호스트 L22·L23·SMTP L5·보존 기간 L16·바깥 헬스 L41)는 배포 대상이 정해질 때 사용자가 고른다.
+  - 새 기능(L3·L25)은 요구사항부터 정한다.
+- **커밋**: 이 문서 커밋(LICENSE·계약 `info.license`·문서·ci.yml 머리 주석) — 사용자 답 "2. 예". 공개 사본으로 다시 push 한다.
+
 ## D-119 · Phase 8 후속 21차(P8-FIX-F8·P8-FIX-B15·P8-T27) 결과 — DEF-20261122-01 고침·nginx 앞단 셋 · Accepted · 2026-11-22
 - **실행**: 사용자 승인 "결함 수정 + 권고 둘"(D-118). 팩토리 task — P8-FIX-F8 = `T-20261122-091734-a9d6`, P8-FIX-B15 = `T-20261122-091734-0512`, P8-T27 = `T-20261122-091734-07e8`, 셋 다 simple, base main `5de746e`, 세 worktree 동시(파일 겹침 없음). 경로 — F8 리뷰 1회 APPROVE · B15 리뷰 1회 APPROVE(Queen 이 덩어리 D 를 더함 — 아래) · T27 리뷰 c1 APPROVE → Queen 되돌림(R1 medium) → c2 APPROVE → Queen 되돌림(F1 medium) → c3 APPROVE(재시도 2/2). 게이트 — B15 12:09·F8 12:20·T27 12:56(cycle 3), 모두 8/8·E2E 133. T27 cycle 2 의 팩토리 test 가 웹 단위 테스트 하나의 시간 초과(`ProjectBoardPage.test.tsx` FR-063 — 15 s 를 16.9 s, load1 10~33 — T27 은 웹을 바꾸지 않음)로 FAIL → **환경(부하)** 으로 분류, 조용한 때(load1 6.7) 같은 단계를 다시 돌려 957 통과(재시도를 쓰지 않음). 마무리 승인(사용자 "예, 마무리 진행"·"아홉 다 승인함") → cherry-pick 세 명령(F8 `--ff` 같은 해시 `9c12941`, B15 `2b8316d`·`1250a41`·`d34a64b`·`7eee90e`, T27 `6c1ea30`·`33cd57d`·`0e2f1f9`·`4548d5b`).
 - **P8-FIX-F8**(DEF-20261122-01 — main `9c12941`, 2 파일 +15 −1): 원인(리눅스 Chromium 에서 CDP 로 잰 값) — SCR-12 마일스톤 보기 전환(Mantine `SegmentedControl`)이 라벨 `white-space: nowrap` 때문에 286 px 칸에서 348.7 px · SCR-15 댓글 첨부 버튼(Mantine `Button`)의 라벨(`nowrap` + `overflow: hidden`)이 223.8 px 글을 202 px 상자에서 잘랐다. 고침 = 두 라벨이 줄바꿈되게(`styles={{ label: { whiteSpace: 'normal' } }}`) — 글이 맞으면 화면 그대로, 문구·i18n·점검 함수·공용 컴포넌트는 그대로. 재현: 공식 Playwright 리눅스 이미지 그대로는 재현되지 않았고(그 이미지의 `system-ui` = WenQuanYi Zen Hei), 이 Mac 에 있던 DejaVu Sans 를 읽기 전용으로 붙이자 CI 와 같은 표지로만 빨강 → 고친 뒤 DejaVu·기본 이미지 모두 `p8-viewports` 26/26, macOS 133(Queen 이 이 재현을 AC1 로 받아들임 — 러너의 기본 글꼴이 DejaVu 라는 것은 추정, **최종 확인은 다음 원격 CI**).
@@ -1146,6 +1171,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-22 | D-120(v1.0.0 — 원격 CI 2차 녹색(e2e 133, F8 확인), 태그·GitHub Release, 라이선스 MIT(LICENSE·계약 info.license), 여기서 멈춤) | Queen |
 | 2026-11-22 | D-119(21차 결과 — P8-FIX-F8 DEF-20261122-01 고침(두 라벨 줄바꿈), P8-FIX-B15 리뷰 후속·Q12 빈 단언 조임·E4 정보 출력, P8-T27 nginx 인증 본문 64k·시간 제한·limit_conn 256·자체 오류 problem+json·접근 로그 추적 ID, 풀스택 E2E 429 0) | Queen |
 | 2026-11-22 | D-118(첫 원격 CI — e2e 2 실패 DEF-20261122-01, 나머지 녹색, E4 부분 확인 · 공개 사본 운영 규칙 · 정리 완료 · 21차 카드 F8·B15·T27, 502~504 는 INTERNAL_ERROR) | Queen |
 | 2026-11-22 | D-117(Phase 8 게이트 뒤 사용자 결정 여덟 — 태그 v1.0.0-rc.1, 공개 저장소(커밋 메일만 바꾼 사본), Chromium 만, D-094 = B, 보존 기간 연기, Docker·jf/* 정리, 21차 후속) | Queen |
