@@ -188,8 +188,11 @@ class Phase8Stage2RequestBodyHttpSecurityTest extends IntegrationTest {
             }
             // 게이트가 쓴 problem 도 공용 작성기의 본문이다(P8-FIX-B14 ② — 리뷰 B12 R4): 거부된 요청 하나로 traceId = X-Trace-Id 머리,
             // instance = 요청 경로, type. 게이트의 415 에는 Accept 머리가 없다 — 게이트의 예외에 지원 미디어 타입이 없어서다(핸들러 선택의
-            // 415 는 지원 타입을 Accept 로 싣는다). 동작은 그대로 두고 여기와 작업 메모에 적는다(Accept 를 더하지 않는다 — 단언하지 않음).
+            // 415 는 지원 타입을 Accept 로 싣는다). 지금 동작을 단언으로 고정한다(P8-FIX-B15 ④ — 리뷰 B14 R4: Accept 를 더하지 않는다 —
+            // 게이트 예외에 지원 타입을 넣으면 빨강).
             RealHttpBrowser.Response gateProblem = refused.getFirst();
+            softly.assertThat(gateProblem.first("Accept")).as("게이트 415 — Accept 머리 없음 (지원 타입 없는 예외 — 지금 동작)")
+                    .isNull();
             softly.assertThat(gateProblem.<String>json("$.traceId")).as("게이트 415 — traceId = X-Trace-Id 머리")
                     .isNotBlank().isEqualTo(gateProblem.first("X-Trace-Id"));
             softly.assertThat(gateProblem.<String>json("$.instance")).as("게이트 415 — instance = 요청 경로")
