@@ -28,7 +28,7 @@
 
 ```bash
 docker compose logs --no-log-prefix api | grep -iE 'due-reminder'      # api: 이벤트마다 JSON 한 줄(prod)
-docker compose logs --no-log-prefix web | grep -m1 'GET /api'          # nginx: access log(combined) stdout, error log stderr
+docker compose logs --no-log-prefix web | grep -m1 'GET /api'          # nginx: access log(taskflow_combined = combined + 줄 끝 $request_id — §11) stdout, error log stderr
 docker inspect -f '{{.Name}} {{.HostConfig.LogConfig.Type}} {{.HostConfig.LogConfig.Config}}' taskflow-api-1 taskflow-web-1 taskflow-fullstack-db-1
 ```
 

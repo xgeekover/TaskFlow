@@ -101,8 +101,8 @@
 
 | 위험 | 상태 | 출처 |
 |---|---|---|
-| P8-S-02 slowloris — nginx 에 `limit_conn`·짧은 시간 제한 없음(nginx 가 본문을 버퍼링해 api 스레드는 쥐지 못한다, 연결 고갈 미측정) | LOW · 열림(nginx 카드) | security-review P8-3·P8-9, operations §11 |
-| P8-S-06 nginx 자체 오류(400·413·502)가 고정 HTML, 보안 헤더 없음 | LOW · 열림(nginx 카드) | security-review P8-3, operations §11 |
+| P8-S-02 slowloris — nginx 에 `limit_conn`·짧은 시간 제한 없음(nginx 가 본문을 버퍼링해 api 스레드는 쥐지 못한다, 연결 고갈 미측정) | ✅ P8-T27(D-119 — 시간 제한·`limit_conn` 256). 남은 것: IP 당 열린 연결 수 | security-review P8-3·P8-9, operations §11 |
+| P8-S-06 nginx 자체 오류(400·413·502)가 고정 HTML, 보안 헤더 없음 | ✅ P8-T27(D-119 — problem+json + 보안 헤더). 남은 것: 414 HTML | security-review P8-3, operations §11 |
 | 쿠키 심기 남은 위험 D-099 ①~④ — ① 중복이 생기지 않는 심기(형제 서브도메인의 저장소 넘치기·같은 호스트 다른 포트) · ② 중복이 있는 채 로그아웃하면 정본 쿠키에 죽은 id 가 남는다 · ③ 예산 밖 깊은 좌표의 쿠키는 만료하지 못해 매번 다시 로그인(DoS 맞바꿈) · ④ 만료 범위가 운영 호스트 이름 길이에 따라 줄어든다 | 수용·기록 · `__Host-` ✅ P8-T26(D-100 = A — D-110·D-111): ① 의 형제·상위 도메인 경로는 닫힘, 같은 호스트 다른 포트는 남음(같은 호스트에 다른 서비스를 두지 않는 배치 규칙 — operations §11) | D-099, D-100, D-111, operations §11, current-status "미해결 위험·이슈"(세션 쿠키 심기 행) |
 | 댓글 목록 최악 경우의 gzip CPU 비용(main 재측정 p50 20.4 → 276.4 ms) | **알고 받아들인 위험**(R1 medium — 사용자 승인 2026-11-16) · 후속 `listComments` `size` 최댓값(계약 — 사용자 결정)·최상위 본문 예산·P8-T02 | D-106, current-status "미해결 위험·이슈" |
 | 잔여 BREACH 계열 위험 — 압축이 켜져 공격자가 쓸 수 있는 내용과 숨겨진 내용이 섞인 JSON 목록(관찰자·같은 프로젝트·많은 강제 GET 필요) | 기록 · 후속 Fetch-Metadata | D-106(T01 R8) |
@@ -199,7 +199,7 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 | L7 | 실제 화면 낭독기로 확인하지 않았다 | 자동 점검(axe)·키보드 흐름만. VoiceOver 스모크는 선택 항목 | testing-strategy §11, current-status Phase 5·6·7 게이트 표 "미검증(기록)", D-104·D-105 |
 | L8 | 쿠키 심기 남은 위험 D-099 ①~④ | (d) 표 — 수용·기록. ① 의 형제·상위 도메인 경로는 운영 `__Host-` 이름으로 닫힘(P8-T26 — D-111), 같은 호스트 다른 포트는 남음 | D-099, D-100, D-111, operations §11 |
 | L9 | Docker Desktop 의 클라이언트 IP — 모든 호스트 연결이 게이트웨이 주소 하나 | IP 기준 리밋 버킷이 하나. 실제 클라이언트 IP 는 Linux 호스트·운영 앞단에서(미검증 — P8-T20 2단계도 UNVERIFIED) | operations §6·§11, testing-strategy §3.4.1, D-101, security-review P8-19 |
-| L10 | nginx 자체 오류(400·413·502)가 nginx 고정 HTML, 보안 헤더 없음(P8-S-06) | JSON·업로드 크기 초과·잘못된 요청 줄·api 없음이 `text/html` 로 온다(입력 반사 없음) | security-review P8-3, operations §11 |
+| L10 | nginx 자체 오류(400·413·502)가 nginx 고정 HTML, 보안 헤더 없음(P8-S-06) | ✅ P8-T27(D-119) — `/api/` 의 400·413·429·502~504 는 problem+json + 정적 보안 헤더(추적 ID 는 접근 로그에). 남은 것: 414 는 HTML, 503 은 설정만(재지 않음), `/api/` 밖은 HTML(헤더 있음) | security-review P8-3·P8-23, operations §11, D-119 |
 | L11 | prod api 로그 첫 줄이 JSON 이 아니었다 | ✅ **해결** — P8-FIX-B5 ⑦(JVM 옵션을 인자 파일로). `USE_SYSTEM_CA_CERTS` 를 켜거나 `JDK_JAVA_OPTIONS` 를 더하면 평문 줄이 다시 생긴다 | D-103, current-status "미해결 위험·이슈"(prod 로그 첫 줄 행) |
 | L12 | 댓글 목록 최악 경우의 gzip CPU 비용 | 알고 받아들인 위험(사용자 승인 2026-11-16) — (d) 표 | D-106 |
 | L13 | 잔여 BREACH 계열 위험(T01 R8) | 기록, 후속 Fetch-Metadata — (d) 표 | D-106 |
@@ -209,7 +209,7 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 | L17 | 결정 대기 — D-114 "사용자 결정으로 남긴 것"(✅ D-117 로 정한 것: D-094 = B · 보존 기간은 배포 환경 때(L16) · 브라우저는 Chromium 만(L14) · Docker 정리·jf/* 브랜치 정리 = 하기로 — 남은 것:) · 간트 막대의 실기기 확인 · Mantine 상류 이슈 · D-112 의 URL 통째 덮어쓰기를 닫는 카드(L29) · 한도기를 `shared` 로 · U-11 측정 카드(L33) · 내 업무 항목의 담당자 인덱스 고정(D-087 재검토) · nginx `/api/v1/auth/` 본문 상한(L38). 그 밖 current-status "다음 작업" ⏸ — T17 리허설 덤프·tar(D-102) · 복구 검증 스크립트를 저장소 도구로 둘지(D-103) · commons-lang3 카드(D-104), T01 R1 후속 ① `listComments` `size`(계약 — D-106). D-092·D-093·D-097·D-100 은 결정됨(D-110 — P8-T02·P8-FIX-B2 ⑤·P8-T26 ✅ D-111, P8-T03 닫음) | 결정에 따라 카드 완료 또는 "연기 — 한계로 기록"(implementation-plan P8-T24 선행) | D-114 "사용자 결정으로 남긴 것", current-status "다음 작업" ⏸, D-094, D-105·D-106 "사용자 결정으로 남긴 것", D-110 |
 | L18 | 첨부 용량·쓰기 레이트 리밋 없음 | ✅ P8-T02(D-112) — 쓰기 한도 넷·워크스페이스 첨부 용량 2 GiB. 한도는 인스턴스 하나의 메모리(ADR-005) | current-status "미해결 위험·이슈"(첨부 용량 행), D-093 |
 | L19 | HTTPS 앞단 없음 | prod 쿠키가 `Secure` 라 `localhost` 밖의 http 로는 로그인이 유지되지 않는다 | operations §11, testing-strategy §3.4.1 |
-| L20 | 느린 연결(slowloris) — nginx `limit_conn`·짧은 시간 제한 없음(P8-S-02) | 연결 고갈 미측정 | security-review P8-3·P8-9, operations §11 |
+| L20 | 느린 연결(slowloris) — nginx `limit_conn`·짧은 시간 제한 없음(P8-S-02) | ✅ P8-T27(D-119) — 머리 10 s·본문 15 s·IP 당 처리 중 256(→ 429). 남은 것: IP 당 열린 연결 수 상한 없음(`worker_connections` 가 천장), 앞단 프록시가 생기면 키가 하나가 된다 | security-review P8-3·P8-9·P8-23, operations §11, D-119 |
 | L21 | 새 마이그레이션이 있는 업그레이드와 되돌리기 | 미검증(V1~V9 뿐). 무중단 배포 없음 — 업그레이드 동안 잠깐 멈춘다 | operations §10 |
 | L22 | 백업 — 암호화·오프호스트·Linux 호스트·운영 DB·시점 복구(binlog)·큰 데이터 시간·손상본 보존 블록 | 미검증 | backup-recovery §7 |
 | L23 | Linux 호스트(Docker Engine)·amd64 에서 실행하지 않았다 | 설치·운영·백업 기록은 Docker Desktop(macOS arm64)에서만. amd64 는 첫 원격 CI 실행의 확인 항목이기도 하다((e) E4) | backup-recovery 머리말·§7, D-102, D-114 |
@@ -227,7 +227,7 @@ P8-T16 2단계(1단계 리뷰 C2-R1·R2·R4·R5)는 ✅ D-114. 남은 것: 원�
 | L35 | Spring Session JDBC 의 만료 세션 정리 주기 | **미검증** — 설정하지 않아 라이브러리 기본값 | operations §9 |
 | L36 | MariaDB 이미지를 올릴 때의 자동 업그레이드(`MARIADB_AUTO_UPGRADE=1` 이 기존 볼륨에 `mariadb-upgrade`) | **미검증** | operations §10 |
 | L37 | 큰 multipart 의 이른 415(P8-FIX-B12 의 알려진 것) | 2 MB 넘게 계속 보내는 클라이언트는 Tomcat 의 swallow 한도로 연결이 닫혀 이른 415 를 받지 못할 수 있다(지금의 이른 401·403 과 같음) | D-114, security-review P8-22 |
-| L38 | nginx `/api/v1/auth/` 본문 상한 없음 | 다층 방어 권고(C-8 — 예 64k) — **사용자 결정 대기**. 정본 판정은 API 쪽(P8-FIX-B12) | security-review P8-20 #1·P8-22, D-114 "사용자 결정으로 남긴 것" |
+| L38 | nginx `/api/v1/auth/` 본문 상한 없음 | ✅ P8-T27(D-119) — 64k(계약의 가장 큰 인증 요청 5,267 B). 정본 판정은 API 쪽(P8-FIX-B12) | security-review P8-20 #1·P8-22, D-114 "사용자 결정으로 남긴 것" |
 | L39 | 개수 고정의 맞바꿈 — 선택성 필터 비용(DEF-20261120-01 뒤) | 담당자·상태·마감일 같은 선택성 필터도 프로젝트 범위 인덱스를 읽는다 — 비용 상한 = 그 프로젝트의 활성 행 수(P101 ≈1.1~1.4 ms). Queen 결정(리뷰 R1 — 사용자 "그대로 둠"), 큰 프로젝트의 측정은 후속 후보 | D-114 |
 | L40 | P8-FIX-B14(19차 — 18차 리뷰 low·info 묶음) | ✅ 19차 완료(D-115 — main `873746f`·`7c0636d`·`68347ca`, 동작 변화 없음). 남은 것: 그 리뷰의 low·info(성능 테스트 JavaDoc 위치·ci.yml 이미지 크기 주석의 러너 저장소 단정·전제 단언 가드·`Accept` 없음 고정·이름 바뀐 필드 픽스처·1단계 요약 "Q12 … 모두") — 후속 후보 | D-114, D-115 |
 | L41 | api·DB 까지 보는 바깥 헬스 경로 없음 | 바깥 감시는 nginx `/healthz`(nginx 만 확인)와 컨테이너 헬스 상태뿐 — api·DB 의 상태를 바깥에서 보려면 후속 카드(사용자 결정 2026-11-21 — 한계로 기록) | operations §1(바깥 감시 줄), D-115 |

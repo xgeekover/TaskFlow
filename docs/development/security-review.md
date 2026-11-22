@@ -1310,3 +1310,10 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
 | P8-S-07 (LOW) 로그인 없는 multipart 해석 | ✅ `MultipartGateFilter` — 보안 체인 뒤에서 업로드 두 경로의 POST REQUEST 디스패치만 multipart 해석, 그 밖 415 (`sendError` 없이, 보안 헤더·CORP), ERROR·FORWARD·INCLUDE·ASYNC 디스패치는 `Content-Type` 을 숨기고 `getParameter*`·`getParts`·`getPart` 를 Tomcat 에 넘기지 않는다. 업로드 경로 밖의 D-052 를 바꿈 (사용자 승인 2026-11-20) | `Phase8Stage2RequestBodyHttpSecurityTest` 의 고정 셋을 뒤집음 (① 업로드 경로 밖 POST·PUT·PATCH·DELETE 415, ② 토큰 없는 GET·OPTIONS·HEAD·공개 액추에이터 415, ③ 방화벽 거부 — `;`·`//`·`X-XSRF-TOKEN` C1 바이트 — 의 ERROR 디스패치 해석 0 + 양성 대조) · `MultipartGateFilterTest` 46 · `AttachmentUploadLimitHttpIntegrationTest` ④. 가드 GA1~GA11·GB1·GB2 (팩토리 `runtime/reports/T-20261120-225611-fb0c/progress.md`) |
 
 남은 것: 2 MB 넘게 계속 보내는 클라이언트는 Tomcat 의 swallow 한도로 이른 415 를 놓칠 수 있다 (지금의 이른 401·403 과 같음) · nginx `/api/v1/auth/` 본문 상한 (C-8) 권고 · 등록의 디스패치 유형을 고정하는 테스트는 P8-FIX-B14.
+
+## P8-23. 조치 상태 (P8-T27 — main `6c1ea30`..`4548d5b`, D-119 — Queen 기록)
+
+| 결함 | 조치 | 확인 |
+|---|---|---|
+| P8-S-02 (LOW) 느린 연결 | ✅ nginx `client_header_timeout 10s`·`client_body_timeout 15s`·IP 당 `limit_conn 256`(→ 429 `RATE_LIMITED`·`Retry-After: 1`), 본문 버퍼링 유지 | 작업자 측정(nginx 만 — 느린 머리 10.0 s·느린 본문 15.0 s 에 끊김, 256 + 1 → 429) · Queen 풀스택 E2E 133 에서 429 줄 0 / 18,329. 남은 것: IP 당 열린 연결 수 상한 없음 |
+| P8-S-06 (LOW) nginx 자체 오류 HTML·헤더 없음 | ✅ `/api/` 의 nginx 자체 400·494·413·429·502·503·504 → 계약 `Problem` 의 problem+json(502~504 `INTERNAL_ERROR` — 사용자 결정, `instance` 고정 `"/api/"`, `traceId` = `$request_id` — 접근 로그 줄 끝에도) + 정적 보안 헤더, 입력 반사 없음 | 작업자 측정(전후 대조) · 리뷰 c2·c3 가 여섯 본문을 계약 스키마로 대조 · Queen 풀스택에서 `%ZZ` → 400 problem·헤더 3종·추적 ID 가 로그에 1 줄. 남은 것: 414 HTML, 503 은 재지 않음 |

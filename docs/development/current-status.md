@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-118) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-119) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -205,7 +205,8 @@
    - ✅ **20차 완료 — Phase 8 게이트 통과**(2026-11-21 — 사용자 승인 "20차 작업 시작해주세요"): P8-T24 → main `060b805` 기준(D-116, 아래 "Phase 8 진행 기록" 21·"Phase 8 게이트" 표). 미실행·미검증 G10·G15·E4·C6(한계 L14·L4·L21), P8-T13 2단계 연기.
    - ✅ **사용자 결정 여덟**(2026-11-22 — D-117): 태그 `v1.0.0-rc.1`(이 기록 커밋) · GitHub 공개 저장소 `xgeekover/TaskFlow` 에 main(커밋 메일만 noreply 로 바꾼 사본 — 해시는 로컬과 다름) · 브라우저는 Chromium 만 · D-094 = B · 보존 기간은 배포 환경 때 · Docker·`jf/*` 브랜치 정리 · 후속 차수.
    - ✅ **공개 저장소**(D-117·D-118): `xgeekover/TaskFlow` — main·`v1.0.0-rc.1`(공개 사본 — 커밋 메일만 noreply, 해시는 로컬과 다르다; 로컬 저장소에는 원격을 두지 않는다). 첫 원격 CI: web·contract·api·image 녹색, **e2e 2 실패**(DEF-20261122-01).
-   - ▶ **21차**(사용자 승인 2026-11-22 — D-118): **P8-FIX-F8**(DEF-20261122-01) ∥ **P8-FIX-B15**(B14 리뷰 low + E4 정보 출력) ∥ **P8-T27**(nginx 앞단 셋). 끝나면 공개 사본으로 원격 CI → 녹색이면 `v1.0.0`.
+   - ✅ **21차 완료**(2026-11-22 — D-119): P8-FIX-F8(DEF-20261122-01) ∥ P8-FIX-B15 ∥ P8-T27 → main `4548d5b` + 이 문서 커밋. 풀스택 E2E 가 새 nginx 를 거쳐 133 통과(429 0).
+   - ▶ **다음**: 공개 사본 다시 → main push → 원격 CI(F8 의 최종 확인) → 모두 녹색이면 `v1.0.0`(사용자 승인 2026-11-22). 그 뒤의 차수는 사용자 결정(후속 후보 — D-119).
    - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), Docker 정리(dangling 익명 볼륨 4개 — `b0fba58c…`·`b7e52614…` 는 P8-T15 cycle 1 의 것, `210b984f…`·`750b2222…` 는 출처 불명 · 검증 이미지 `taskflow-{api,web}:{local,p8-t15,p8-t14,main-dc49e8d}`) — D-101 · **로그·백업 보존 기간, 백업 주기·보관 위치**(P8-T17 문서에 결정 대기로 둠) · T17 리허설 덤프·tar(팩토리 증거 폴더, 0700/0600 — 일회용 계정 해시) — D-102 · **Playwright Firefox·WebKit 내려받기**(7차에 물었으나 답 없음 — 스모크 미검증) · jf/* 브랜치(1~9차 — 지울지) · 복구 검증 스크립트를 저장소 도구로 둘지 — D-103 · **commons-lang3 3.16.0 카드**(빌드 스크립트 클래스패스의 MODERATE GHSA-j288-q9x7-2f5v — CI 는 경고만, 카드로 올릴지) — D-104.
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
@@ -468,6 +469,18 @@
    - 벗어난 것: B14 ⑧ 이 CI 가 보내는 좌표에 공개 픽스처 좌표 하나를 더해 api.osv.dev 로 보냄(사용자에게 알림). 게이트는 모두 첫 실행에 통과.
    - 정리: worktree 2개는 이 문서 커밋 뒤에 제거한다(사람 승인 — 브랜치 `jf/T-20261121-154620-b282`·`-1c41` 는 남김). 풀스택은 띄우지 않았다(P8-T24 때).
 21. ✅ **20차 — P8-T24 Phase 8 게이트**(2026-11-21 21:16~22:47, Queen — main 체크아웃 `060b805`, 팩토리 작업 없음, 스킬 `taskflow-release-check` 순서): 위 "Phase 8 게이트" 표 — **통과**(D-116). G3 성능 측정 창 → G1·G2·웹·Redocly·actionlint → S2 빈 기록 가드 둘(Queen) → E1~E3 → G16 → E2E(G8 두 번 → G9 → G11) → 풀스택(C1·C2·G13·C5 — 사용자 승인) → 정리(사용자 승인 — 이번 실행 볼륨 4개까지). 미실행·미검증: G10(내려받기 승인 없음)·G15·E4(원격 없음)·C6(새 마이그레이션 없음). P8-T13 2단계는 연기 — 한계 L14. 커밋: 이 기록 한 커밋(사람 승인). 다음: 사람의 결정 — 버전·태그·원격·push.
+22. ✅ **21차**(2026-11-22 09:17 생성 → 작업자 셋(동시) → 게이트 B15 12:09·F8 12:20·T27 12:56 → Queen 마무리, simple 셋, D-094 B — 작업자 커밋 9개("아홉 다 승인함") → cherry-pick 3 명령):
+
+   | 카드 | 팩토리 task | 경로 | main |
+   |---|---|---|---|
+   | P8-FIX-F8 리눅스 360px 영어 화면(DEF-20261122-01) | `T-20261122-091734-a9d6` | developer(DejaVu 재현) → test PASS → reviewer APPROVE → 게이트 8/8 | `9c12941`(fast-forward) |
+   | P8-FIX-B15 B14 리뷰 후속 + E4 정보 출력 | `T-20261122-091734-0512` | developer(+ Queen 덩어리 D) → test PASS → reviewer APPROVE → 게이트 8/8 | `2b8316d`..`7eee90e`(4) |
+   | P8-T27 nginx 앞단 셋 | `T-20261122-091734-07e8` | developer → c1 APPROVE → Queen 되돌림 → c2 APPROVE → Queen 되돌림 → c3 APPROVE → 게이트 8/8 | `6c1ea30`..`4548d5b`(4) |
+
+   - **Queen 재검증**(main `4548d5b`): 백엔드 2431·실패 0, P-21 54/54 · 웹 957 · 전체 E2E 133 · 가드(게이트 415 의 Accept) 빨강 → 녹색 · **풀스택 E2E 133 — 새 nginx 를 거쳐, 429 줄 0 / 18,329**, nginx 400 problem·추적 ID 가 로그에 · 개발 DB 다이제스트 그대로 (D-119).
+   - 동작 변화: 좁은 화면 영어의 두 라벨이 줄바꿈 · nginx — 인증 본문 64k·머리 10 s/본문 15 s·IP 당 처리 중 256 → 429, nginx 자체 오류는 problem+json(보안 헤더·접근 로그에 같은 추적 ID).
+   - 사고: T27 cycle 2 팩토리 test 의 웹 단위 테스트 하나가 부하로 시간 초과 → 환경, 조용한 때 다시 PASS · Queen 의 첫 가드 코드가 컴파일되지 않음(다시 돌림).
+   - 정리: worktree 3개 제거·브랜치 삭제(main 에 들어간 것 확인 뒤)·F8 재현용 Playwright 이미지 삭제(사람 승인). 공개 저장소는 이 문서 커밋 뒤 다시 만들어 push.
 
 ## Phase 7 진행 기록 (카드: `implementation-plan.md` §5F)
 1. ✅ **Phase 7 카드화**(2026-11-06 — §5F, D-081): 대상 4 오퍼레이션(`getDashboardOverview`·`listMyTasks`·`listOverdueTasks`·`getProjectDashboard`) → 계약 89/89, 계약·스키마 변경 예상 없음. 카드 P7-T01 백엔드 dashboard(+ 2단계 P6-S-02) · P7-T02 프런트 · P7-T03 대표 규모 시드·성능(1·2단계) · P7-T04 E2E · P7-T05 보안 · P7-T06 게이트. 경계: dashboard 는 범위·조합만, 판정식·투영은 task 의 새 공개 API `TaskDashboardQueries`(판정식 한 곳 — `TaskCounting`). 범위 파라미터는 교집합, 보관된 접근 가능 프로젝트는 200·빈 결과. 동시 작업자 최대 3, 전부 worktree, Queen 메모 `queen/p7/agents.md`.
@@ -571,7 +584,7 @@
 | 원인 분류 | 코드(배치 — 추정: 리눅스 글꼴 폭에서 줄바꿈 없는 요소가 넘침, **확인 안 함**) |
 | 심각도 | 보통(작은 화면 영어에서 가로 스크롤·깨진 컨트롤 — 우회 가능) |
 | 재현 | GitHub 러너(ubuntu-24.04)의 `CI=1 npm run e2e` — 131 통과 · 2 실패. macOS Chromium 은 133 통과(D-116) |
-| 조치 | **P8-FIX-F8**(21차 — 리눅스 브라우저로 재현 → 배치 수정) |
+| 조치 | ✅ **P8-FIX-F8**(21차 — main `9c12941`, D-119: 두 라벨 줄바꿈, 리눅스 브라우저(DejaVu Sans) 재현 빨강 → 녹색). 최종 확인 = 다음 원격 CI |
 
 - 이력: `ContractDriftTest.errorCodesMatchTheContract` — 백엔드 ErrorCode 12 vs 계약 49→54, 의도된 게이트 → P1-T06 동기화로 해소
 
