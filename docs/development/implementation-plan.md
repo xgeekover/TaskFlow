@@ -444,6 +444,9 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | P8-FIX-B12 | 로그인 없는 multipart 해석 막기(P8-S-07) — 업로드 두 경로의 POST REQUEST 디스패치만 해석, 그 밖 415(`sendError` 없이), Tomcat 자신의 해석까지 | backend-engineer | **D-052 변경 승인** · 17차(완료) | 중간 | C-8 `SecurityConfiguration`·yml | 게이트 · ✅ 18차 완료(D-114 — D-052 변경) |
 | P8-FIX-B13 | 대시보드·목록 개수 문장의 계획 고정(DEF-20261120-01 — `FORCE INDEX`) | backend-engineer (+ database 측정) | 17차(완료) | 낮음 | 측정 창 단독(C-7) | 게이트만 · ✅ 18차 완료(D-114) |
 | P8-FIX-B14 | 18차 리뷰 후속(테스트·문구·CI 확인) — 게이트 필터 디스패치 유형 고정·B13 문구/단언·예외 있는 OSV 커버리지 실제 실행 | backend-engineer (+ devops) | 18차(완료) | 낮음 | 가능(T18 최종본과 파일 다름) | 게이트만 · ✅ 19차 완료(D-115) |
+| P8-FIX-F8 | 리눅스 러너의 360px 영어 화면 넘침(DEF-20261122-01 — SCR-12 마일스톤·SCR-15 댓글/첨부) | frontend-engineer | 20차(완료) | 낮음 | 가능(파일 다름) | **독점** |
+| P8-FIX-B15 | 19차 B14 리뷰 후속(테스트·주석) + E4 빈칸의 정보 출력 | backend-engineer (+ devops) | 20차(완료) | 낮음 | 가능(파일 다름) | 게이트만 |
+| P8-T27 | nginx 앞단 셋 — `/api/v1/auth/` 본문 상한 · 느린 연결 · nginx 자체 오류의 problem+json | devops-engineer | 20차(완료) | 중간 | C-8 nginx 단독 | 마무리 풀스택 |
 
 수정 라운드는 결함이 나오면 `P8-FIX-B<n>`(backend)·`P8-FIX-F<n>`(frontend)·`P8-FIX-D<n>`(devops)로 같은 11항목 형식의 카드를 만든다(원 작업자에게 되돌리는 것이 원칙 — §7).
 
@@ -1155,6 +1158,48 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: P8-T18 최종본과 파일 다름 · E2E 게이트만
 - 결과(D-115): ✅ 19차 완료 — main `873746f`·`7c0636d`·`68347ca`. ①~⑨ 모두 — 테스트·JavaDoc·주석만(동작 변화 없음), 새 단언마다 가드 빨강, OSV 예외 픽스처 실제 실행 (예외 없음 exit 1 CRITICAL · 예외 있음 exit 0·좌표 88/88 — 공개 픽스처 좌표 하나를 더 보냄, 사용자에게 알림), actionlint 0. 리뷰 APPROVE — low 2·info 4 는 후속 후보(D-115).
 
+**P8-FIX-F8 — 리눅스 러너의 360px 영어 화면 넘침(DEF-20261122-01)** (첫 원격 CI — D-118)
+- 작업 ID: P8-FIX-F8
+- 목표: 첫 원격 CI 의 e2e 에서 `p8-viewports.spec.ts` 의 폰 360×740 영어 점검 두 곳이 실패했다 — `SCR-12 milestones`(페이지 폭·본문 폭이 360 px 창을 넘음), `SCR-15 a comment`·`SCR-15 an attachment`(NFR-065 "글자 때문에 깨진 컨트롤"). macOS Chromium 에서는 통과한다. ① 리눅스 글꼴에서 재현한다 — Playwright 리눅스 컨테이너 이미지(`mcr.microsoft.com/playwright` 의 설치된 Playwright 와 같은 버전 — 내려받기는 사용자 승인 2026-11-22)의 브라우저 서버에 연결해 그 테스트만 돌린다(연결 방식은 작업자가 확정 — 예: `run-server` + 원격 연결 + 로컬 루프백 노출). 필요하면 CI 실패 보고서의 스크린샷만 본다(트레이스의 네트워크 데이터는 열지 않는다) ② 어느 요소가 넘치는지 찾아 배치를 고친다(줄바꿈 허용·최소 폭·말줄임 등 — 글을 줄이거나 바꾸지 않는다) ③ 리눅스 브라우저와 macOS 둘 다에서 `p8-viewports` 녹색, RTL 녹색
+- 선행: 20차(완료)
+- 담당: frontend-engineer
+- 수정 가능 파일: `WEB/src/features/{milestones,comments,attachments}/**`(화면 배치·그 RTL). 공용 컴포넌트(`WEB/src/components/**`)가 원인이면 BLOCKED 로 보고한다(Queen 이 범위를 정한다)
+- 수정 금지 파일: C-1 · `WEB/e2e/**`(점검 함수 `e2e/support/screens.ts` 는 오라클이라 그대로) · 계약 · 백엔드 · i18n 문구
+- 입력: D-118 · 실패 출력(팩토리 `runtime/reports/queen-wave20/ci-run-1-failed.log` — 이름·수만) · testing-strategy §11(NFR-065·화면 점검표)
+- 산출물: 배치 수정 + 재현·확인 기록
+- 테스트 명령: 리눅스 브라우저로 `npx playwright test e2e/p8-viewports.spec.ts`(E2E 표지 — C-6) · `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · macOS `CI=1 npm run e2e` 한 번
+- 완료 조건: 두 점검이 리눅스 브라우저에서 고치기 전 빨강 → 고친 뒤 녹색(재현이 가드) · macOS 133 · 동작·문구 변화 없음
+- 통합 방법: C-5 + Queen 이 마무리에서 공개 사본으로 원격 CI 를 다시 돌린다(사람 승인)
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: B15·T27 과 파일 다름 · **E2E 독점**(C-6)
+
+**P8-FIX-B15 — 19차 P8-FIX-B14 리뷰 후속(테스트·주석) + 첫 원격 실행 E4 빈칸의 정보 출력** (B14 리뷰 R1~R6 · E4 — D-118)
+- 작업 ID: P8-FIX-B15
+- 목표: ① (R1) `RepresentativeScalePerformanceTest` 의 떨어진 JavaDoc(`PROJECT_PREFIXED_CANDIDATES` 위)을 제자리로 ② (R2) ci.yml 이미지 크기 주석 — 러너의 이미지 저장소 방식을 단정하지 않는다(첫 원격 실행 값 api 352,804,594 B · web 14,468,373 B) ③ (R3) "개수 문장 하나" 전제 단언 — 가드로 빨강을 보이거나 전제로 표시 ④ (R4) 게이트 415 에 `Accept` 머리가 없음을 단언으로 고정 + 가드(동작은 그대로) ⑤ (R5) 가드 목록의 "이름이 바뀐 필드" 픽스처는 아직 없다고 주석에 ⑥ (R6) 1단계 요약의 "Q12 … 모두" → 실제 수 N/3 ⑦ (E4) image 잡 "이미지 정보" 단계에 `docker info` 의 저장소 방식·`bash --version` 첫 줄, api 잡 OSV 목록 단계에 awk 의 이름·버전 한 줄을 찍는다 — 판정을 바꾸지 않는 정보 출력만
+- 선행: 20차(완료)
+- 담당: backend-engineer (+ devops ②⑤⑦)
+- 수정 가능 파일: `BT/performance/RepresentativeScalePerformanceTest.java` · `BT/security/Phase8Stage2RequestBodyHttpSecurityTest.java` · `.github/workflows/ci.yml`(주석 + ⑦ 의 정보 출력 줄만)
+- 수정 금지 파일: C-1 · 운영 코드 · 계약 · `RES/**`
+- 입력: D-118 · 리뷰 `JF/runtime/reports/T-20261121-154620-1c41/artifacts/review-c1-192118-683b.json`
+- 산출물: 테스트·주석·정보 출력
+- 테스트 명령: `cd apps/api && ./gradlew clean build` · (①③⑥) `./gradlew perfTest --tests '…RepresentativeScalePerformanceTest…'`(측정 창 — 표지) · actionlint 1.7.12
+- 완료 조건: 새 단언마다 가드 빨강 · actionlint 0 · ⑦ 은 판정 단계의 동작 변화 없음
+- 통합 방법: C-5
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 낮음 · 병렬: F8·T27 과 파일 다름 · E2E 게이트만
+
+**P8-T27 — nginx 앞단 셋: `/api/v1/auth/` 본문 상한 · 느린 연결 · nginx 자체 오류의 problem+json** (L38 · P8-S-02 · P8-S-06 — D-118)
+- 작업 ID: P8-T27
+- 목표: ① `/api/v1/auth/` 본문 상한(권고 64k — security-review P8-20 #1·C-8; 계약의 인증 요청 최대 크기를 확인해 정한다) — `/api/` 의 2m·업로드 두 경로의 21m 는 그대로, location 매칭 순서를 지킨다 ② 느린 연결(P8-S-02): `client_header_timeout`·`client_body_timeout`(권고 10~15 s), IP 당 `limit_conn` — 값은 Docker Desktop 의 게이트웨이 IP 하나(L9)와 풀스택 E2E 가 막히지 않는 값으로 잰다, 요청 본문 버퍼링은 유지 ③ `/api/` 의 nginx 자체 오류 400·413·502·503·504 → `application/problem+json` 고정 본문(400 `MALFORMED_REQUEST` · 413 `PAYLOAD_TOO_LARGE` · 502·503·504 `INTERNAL_ERROR` — 계약 그대로, 사용자 결정 2026-11-22) + 보안 헤더(`always`), 입력 반사 없음 ④ 문서: `docs/api/README.md` §2(앞단 오류 한 단락)·operations §11·installation 의 해당 줄
+- 선행: 20차(완료)
+- 담당: devops-engineer
+- 수정 가능 파일: `deploy/docker/web/nginx.conf` · `deploy/docker/web/` 아래 새 include·본문 파일(필요하면) · `docs/operations/{operations,installation}.md`(해당 줄) · `docs/api/README.md` §2(한 단락)
+- 수정 금지 파일: C-1 · `docker-compose.yml` · 계약 · 백엔드·프런트 코드 · `apps/web/Dockerfile`
+- 입력: D-118 · security-review P8-3·P8-9·P8-20 #1·P8-S-02·P8-S-06 행(측정 방식) · release-checklist L9·L10·L20·L38
+- 산출물: nginx 설정 + 측정 기록(전후 대조)
+- 테스트 명령: `docker build -f apps/web/Dockerfile -t taskflow-web:t27-<덩어리> .`(임시 태그 — 끝나고 지운다) · `docker run --rm --entrypoint nginx taskflow-web:t27-<덩어리> -t` · 사용자 정의 네트워크에서 nginx 만 띄워(P8-S-06 측정과 같은 방식 — 127.0.0.1 의 임시 포트, 끝나고 컨테이너·네트워크 지움) 502·400·413 의 상태·`Content-Type`·본문 `code`·보안 헤더, 느린 머리·본문의 시간 제한, `limit_conn` 초과 응답. **worktree 에서 `docker compose` 를 쓰지 않는다**. 풀스택 E2E 는 Queen 이 마무리에서 main 체크아웃으로(사람 승인)
+- 완료 조건: 측정마다 고치기 전·뒤 대조 · nginx 문법 0 · 입력 반사 0 · 정상 요청(정적·API·업로드 21m)은 그대로
+- 통합 방법: C-5 + Queen 의 풀스택 E2E
+- 부가: 진행 메모 C-2 · 덩어리마다 커밋 C-3 · 위험 중간(모든 요청의 앞단) · 병렬: C-8 nginx 묶음 단독 · E2E: 마무리 풀스택
+
 ### 5G.5 순서·병렬 그룹 (동시 작업자 최대 3 — 3번째는 훅이 사람 승인을 묻는다 · E2E 는 C-6 하나)
 
 | 차수 | 카드 (∥ = 동시) | E2E 슬롯 | 선행·비고 |
@@ -1180,7 +1225,7 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 | **18차** ✅ | **P8-FIX-B12** ∥ P8-FIX-B13 ∥ P8-T16 2단계 ∥ P8-T19 | 각 카드 게이트(직렬 — B13 측정 표지) | 2026-11-20~21 완료 — main `3ea4954`(D-114). 게이트는 모두 첫 실행에 통과. T19 리뷰 3회(Queen 되돌림 1). 새로 연 것: P8-FIX-B14 |
 | **19차** ✅ | P8-T18 최종본 ∥ P8-FIX-B14 | 각 카드 게이트(직렬) | 2026-11-21 완료 — main `68347ca`(D-115). 게이트는 모두 첫 실행에 통과. 새 카드 없음(리뷰 low → 후속 후보) |
 | **20차** ✅ | **P8-T24** Phase 8 게이트(스킬 `taskflow-release-check` — 체크리스트 최종본 전체, 풀스택 포함) | 단독(E2E 독점) | 2026-11-21 통과(D-116). 미실행·미검증 G10·G15·E4·C6 — 한계 L14·L4·L21. P8-T13 2단계 연기 |
-| 21차(제안) | Phase 8 후속 — 19차 P8-FIX-B14 리뷰 low·info 묶음(테스트·문구) ∥ nginx 앞단 셋(`/api/v1/auth/` 본문 상한 L38 · `limit_conn` P8-S-02 · nginx 자체 오류의 보안 헤더 P8-S-06) | 각 카드 게이트 · nginx 는 풀스택 확인(main 체크아웃·사용자 승인) | 카드는 21차 시작 때 쓴다(D-117 ⑧) |
+| 21차 | **P8-FIX-F8** ∥ P8-FIX-B15 ∥ P8-T27 | 각 카드 게이트(직렬) · F8 은 E2E 독점 · T27 은 마무리 풀스택(main 체크아웃·승인) | 사용자 승인 2026-11-22 "결함 수정 + 권고 둘"(D-118). 끝나면 공개 사본으로 원격 CI → 녹색이면 `v1.0.0` |
 | 결정 뒤 | ✅ 결정 넷(D-110) — P8-T02 ✅ 16차 · P8-T03 닫음 · P8-T01·P8-T21·P8-T22 완료 · P8-FIX-B2 ⑤ ✅ 16차 · **P8-T26** ✅ 15차 | — | 끝 |
 | 후반 | P8-T13 1단계 → P8-T12 · P8-T16 1·2단계 · P8-T09 2단계(← T01·T08 — T03 닫음) · P8-T20 2단계 | T13 → T12 순 | 수정 라운드 P8-FIX-* 는 결함이 나오는 대로 |
 | 마무리 | P8-T17 → P8-T18 → P8-T19 → P8-T13 2단계 → **P8-T24** | T19 리허설·T13 2단계·T24 | 다른 작업자 없음 |
