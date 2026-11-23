@@ -1,8 +1,8 @@
 /**
  * E2E-14 colour scheme (D-121): dark by default, a menu of exactly 다크 / 라이트 / 시스템 (Dark / Light / System) in the
  * auth screens' header and the signed-in header, applied at once, remembered in this browser only, set before the first
- * paint. Runs in both projects; each test sets the stored scheme itself (the `en` project starts with light stored,
- * playwright.config.ts).
+ * paint; the brand bar of the TaskFlow mark (D-122) takes the scheme's `--tf-brand` in both headers. Runs in both
+ * projects; each test sets the stored scheme itself (the `en` project starts with light stored, playwright.config.ts).
  */
 import type { Locator, Page, Route } from '@playwright/test';
 
@@ -15,6 +15,12 @@ const ATTRIBUTE = 'data-mantine-color-scheme';
 /** Mantine 9.7.3 indigo.3 / indigo.7 — the focus ring in dark / light (providers/theme.ts `--tf-focus-ring`). */
 const DARK_RING = 'rgb(145, 167, 255)';
 const LIGHT_RING = 'rgb(66, 99, 235)';
+/**
+ * Mantine 9.7.3 indigo.4 / indigo.7 — the brand bar of the TaskFlow mark in dark / light (providers/theme.ts
+ * `--tf-brand`, D-122). jsdom cannot resolve `var()`, so only the browser proves the bar takes the token.
+ */
+const DARK_BRAND = 'rgb(116, 143, 252)';
+const LIGHT_BRAND = 'rgb(66, 99, 235)';
 /** The app's module entry: the dev server's source module or the build's bundle (`npm run e2e:preview`). */
 const ENTRY_SCRIPT = /\/(src\/main\.tsx|assets\/index-[\w-]+\.js)(\?.*)?$/;
 
@@ -24,13 +30,26 @@ interface PageStorage {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
-type PageGlobals = { localStorage: PageStorage; getComputedStyle(element: unknown): { outlineColor: string } };
+type PageGlobals = {
+  localStorage: PageStorage;
+  getComputedStyle(element: unknown): { outlineColor: string; fill: string };
+};
 
 const h1 = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 const html = (page: Page) => page.locator('html');
 
 function themeButton(page: Page, t: Translate): Locator {
   return page.getByRole('banner').getByRole('button', { name: t('common:colorScheme.label'), exact: true });
+}
+
+/** The computed fill of the brand bar (the mark's third bar) inside the banner's `TaskFlow` link (D-122). */
+function brandBarFill(page: Page, t: Translate): Promise<string> {
+  return page
+    .getByRole('banner')
+    .getByRole('link', { name: t('common:appName'), exact: true })
+    .locator('svg rect')
+    .nth(2)
+    .evaluate((element) => (globalThis as unknown as PageGlobals).getComputedStyle(element).fill);
 }
 
 function choiceNames(t: Translate): string[] {
@@ -78,6 +97,7 @@ test.describe('E2E-14 colour scheme (D-121)', () => {
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'dark');
         await expect(page.getByRole('banner').getByRole('combobox', { name: t('common:language.label') })).toBeVisible();
         await expect(themeButton(page, t)).toHaveAttribute('aria-haspopup', 'menu');
+        await expect.poll(() => brandBarFill(page, t), { message: 'the brand bar above the card, dark (D-122)' }).toBe(DARK_BRAND);
         await openAndCheckMenu(page, t, 0);
         await checkScreen(page, `SCR-01 theme menu open, dark (${lang})`);
         await page.keyboard.press('Escape');
@@ -92,6 +112,7 @@ test.describe('E2E-14 colour scheme (D-121)', () => {
         await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'dark');
         await expect(page.getByRole('banner').getByRole('combobox', { name: t('common:language.label') })).toBeVisible();
+        await expect.poll(() => brandBarFill(page, t), { message: 'the brand bar in the header, dark (D-122)' }).toBe(DARK_BRAND);
         await openAndCheckMenu(page, t, 0);
         await checkScreen(page, `SCR-04 theme menu open, dark (${lang})`);
       });
@@ -121,6 +142,7 @@ test.describe('E2E-14 colour scheme (D-121)', () => {
         await choose(page, t, 1);
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'light');
         expect(await storedScheme(page)).toBe('light');
+        await expect.poll(() => brandBarFill(page, t), { message: 'the brand bar in the header, light (D-122)' }).toBe(LIGHT_BRAND);
         await openAndCheckMenu(page, t, 1);
         await checkScreen(page, `SCR-04 theme menu open, light (${lang})`);
         await page.keyboard.press('Escape');
@@ -143,6 +165,7 @@ test.describe('E2E-14 colour scheme (D-121)', () => {
         await page.getByRole('menuitem', { name: t('common:header.signOut'), exact: true }).click();
         await expect(h1(page, t('pages:login.title'))).toBeVisible();
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'light');
+        await expect.poll(() => brandBarFill(page, t), { message: 'the brand bar above the card, light (D-122)' }).toBe(LIGHT_BRAND);
         await page.getByRole('textbox', { name: t('auth:fields.email'), exact: true }).fill(account.email);
         await page.getByRole('textbox', { name: t('auth:fields.password'), exact: true }).fill(account.password);
         await page.getByRole('button', { name: t('auth:login.submit'), exact: true }).click();

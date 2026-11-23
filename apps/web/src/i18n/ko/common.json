@@ -1,5 +1,6 @@
 {
   "appName": "TaskFlow",
+  "tagline": "할 일과 일정을 한 흐름으로",
   "skipToContent": "본문으로 건너뛰기",
   "loading": "불러오는 중…",
   "language": {

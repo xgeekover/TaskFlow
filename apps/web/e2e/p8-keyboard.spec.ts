@@ -213,7 +213,9 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       const skip = { name: 'skip link', locator: page.getByRole('link', { name: t('common:skipToContent') }) };
       const home = { name: 'app name', locator: page.getByRole('link', { name: t('common:appName'), exact: true }) };
       const language = { name: 'language', locator: page.getByRole('combobox', { name: t('common:language.label'), exact: true }) };
-      // D-121: the colour-scheme menu follows the language select in the auth screens' header.
+      // D-121: the colour-scheme menu follows the language select in the auth screens' header. D-122 (login layout 1):
+      // the two controls have the top row to themselves and the brand block (the app name link) sits under them, so
+      // the app name now comes after the theme button, as on the screen.
       const theme = { name: 'theme', locator: page.getByRole('button', { name: t('common:colorScheme.label'), exact: true }) };
       const email = page.getByRole('textbox', { name: t('auth:fields.email'), exact: true });
       const password = page.getByRole('textbox', { name: t('auth:fields.password'), exact: true });
@@ -224,9 +226,9 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         await expect(h1(page, t('pages:login.title'))).toBeVisible();
         await expectTabOrder(page, [
           skip,
-          home,
           language,
           theme,
+          home,
           { name: 'email', locator: email },
           { name: 'password', locator: password },
           { name: 'show password', locator: toggles },
@@ -268,9 +270,10 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
         const submit = signUp.getByRole('button', { name: t('auth:register.submit'), exact: true });
         await expectTabOrder(signUp, [
           { name: 'skip link', locator: signUp.getByRole('link', { name: t('common:skipToContent') }) },
-          { name: 'app name', locator: signUp.getByRole('link', { name: t('common:appName'), exact: true }) },
           { name: 'language', locator: signUp.getByRole('combobox', { name: t('common:language.label'), exact: true }) },
           { name: 'theme', locator: signUp.getByRole('button', { name: t('common:colorScheme.label'), exact: true }) },
+          // D-122: the app name under the controls row.
+          { name: 'app name', locator: signUp.getByRole('link', { name: t('common:appName'), exact: true }) },
           { name: 'email', locator: field('auth:fields.email') },
           { name: 'display name', locator: field('auth:fields.displayName') },
           { name: 'password', locator: field('auth:fields.password') },

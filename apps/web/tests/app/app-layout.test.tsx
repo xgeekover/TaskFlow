@@ -405,3 +405,31 @@ describe('AppLayout: the header language select from 576 px up, the theme button
     expect(within(banner).getByRole('button', { name: '테마' })).toBeInTheDocument();
   });
 });
+
+/** D-122: the TaskFlow mark stands before the app name inside the header's home link; the link keeps its name. */
+describe('AppLayout: the TaskFlow mark in the header (D-122)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+    installEmptyDashboard(installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] }));
+  });
+
+  it('the home link is named exactly TaskFlow, leads to / and holds the decorative mark before the text', async () => {
+    const { banner } = await signedInShell();
+
+    const home = within(banner).getByRole('link', { name: koCommon.appName });
+    expect(home).toHaveAccessibleName('TaskFlow');
+    expect(home).toHaveAttribute('href', '/');
+    const marks = home.querySelectorAll('svg');
+    expect(marks).toHaveLength(1);
+    const mark = marks[0];
+    expect(mark).toHaveAttribute('aria-hidden', 'true');
+    expect(mark).toHaveAttribute('viewBox', '0 0 32 32');
+    // The mark comes first, the name last: what the link shows besides the mark is exactly the app name.
+    const text = [...home.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+    expect(text.map((node) => node.textContent)).toEqual([koCommon.appName]);
+    expect(home.lastChild).toBe(text[0]);
+    expect(mark?.compareDocumentPosition(text[0] as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The banner holds one mark only.
+    expect(banner.querySelectorAll('svg[viewBox="0 0 32 32"]')).toHaveLength(1);
+  });
+});

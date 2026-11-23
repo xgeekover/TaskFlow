@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
+import { BrandMark } from '@/components/BrandMark';
 import { ColorSchemeMenu } from '@/components/ColorSchemeMenu';
 import { SkipLink } from '@/components/SkipLink';
 import { AccountLanguageSwitcher } from '@/features/account/AccountLanguageSwitcher';
@@ -168,7 +169,18 @@ function AppShellLayout() {
                 aria-controls={NAVBAR_ID}
               />
             )}
-            <Anchor component={Link} to="/" fw={700} fz={{ base: 'md', sm: 'lg' }} underline="never">
+            {/* The mark (D-122) is decorative, so the link's name stays the app name. 22 px with a 6 px gap below `sm`,
+                26 px with 8 px from `sm` up: 28 px of the 320 px header (NFR-104, p8-viewports). */}
+            <Anchor
+              component={Link}
+              to="/"
+              fw={700}
+              fz={{ base: 'md', sm: 'lg' }}
+              underline="never"
+              display="inline-flex"
+              style={{ alignItems: 'center' }}
+            >
+              <BrandMark size={{ base: 22, sm: 26 }} me={{ base: 6, sm: 8 }} />
               {t('appName')}
             </Anchor>
           </Flex>

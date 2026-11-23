@@ -118,7 +118,10 @@ const SURFACE_PAIRS: ColourPair[] = [DEFAULT_BG, DEFAULT_HOVER].flatMap((backgro
 
 /** Text on the app's own tokens (`--tf-*`, theme.ts `appTokens`) and on the fixed shades kept in both schemes. */
 const TOKEN_PAIRS: ColourPair[] = [
-  { usage: 'app name on the sign-in page background', text: '--mantine-color-anchor', background: '--tf-auth-bg' },
+  // D-122: the app name above the sign-in card is body text (the link no longer takes the anchor colour), and the
+  // tagline under it is dimmed text; no link sits directly on this background any more.
+  { usage: 'app name on the sign-in page background', text: '--mantine-color-text', background: '--tf-auth-bg' },
+  { usage: 'tagline on the sign-in page background', text: '--mantine-color-dimmed', background: '--tf-auth-bg' },
   { usage: 'deleted comment', text: '--mantine-color-text', background: '--tf-surface-muted' },
   {
     usage: 'link inside a gray light alert (workspace members)',
@@ -162,6 +165,8 @@ const NON_TEXT_PAIRS: { usage: string; mark: CssVariable; background: CssVariabl
   { usage: 'gantt milestone line', mark: '--tf-mark-milestone', background: BODY },
   { usage: 'gantt dependency arrow (fixed gray.6)', mark: '--mantine-color-gray-6', background: BODY },
   { usage: 'gantt conflict arrow (fixed orange.8)', mark: '--mantine-color-orange-8', background: BODY },
+  { usage: 'brand bar of the TaskFlow mark in the header (D-122)', mark: '--tf-brand', background: BODY },
+  { usage: 'brand bar of the TaskFlow mark on the sign-in pages (D-122)', mark: '--tf-brand', background: '--tf-auth-bg' },
 ];
 
 describe('contrast oracle', () => {
@@ -188,6 +193,13 @@ describe('contrast oracle', () => {
     expect(schemeColor('dark', DEFAULT_HOVER)).toBe('#3b3b3b');
     expect(schemeColor('light', '--mantine-primary-color-filled')).toBe('#4263eb');
     expect(schemeColor('dark', '--mantine-primary-color-filled')).toBe('#4263eb');
+  });
+
+  it('resolves the brand colour of the mark (D-122): indigo.7 in light, indigo.4 in dark', () => {
+    expect(schemeColor('light', '--tf-brand')).toBe('#4263eb');
+    expect(schemeColor('light', '--tf-brand')).toBe(DEFAULT_THEME.colors.indigo[7]);
+    expect(schemeColor('dark', '--tf-brand')).toBe('#748ffc');
+    expect(schemeColor('dark', '--tf-brand')).toBe(DEFAULT_THEME.colors.indigo[4]);
   });
 });
 
@@ -242,6 +254,8 @@ describe('light-scheme colour tokens', () => {
       '--tf-gantt-warning-bg': 'var(--mantine-color-white)',
       '--tf-gantt-warning-text': 'var(--mantine-color-gray-9)',
       '--tf-gantt-bar-edge': 'transparent',
+      // New with the brand mark (D-122), not a shade from before the dark scheme: the primary filled colour.
+      '--tf-brand': 'var(--mantine-primary-color-filled)',
     });
     // The light focus ring is exactly the ring Mantine draws, and the default border the gantt uses is gray.4.
     expect(schemeColor('light', '--tf-focus-ring')).toBe(schemeColor('light', '--mantine-primary-color-filled'));

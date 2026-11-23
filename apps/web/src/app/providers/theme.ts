@@ -45,6 +45,10 @@ function shade(color: string, index: number): string {
  *   #1b2864 (title text 8.26); the milestone label violet.0 / violet.9 → Mantine's violet light pair (#301f62 / violet.0);
  *   the conflict label white / gray.9 → dark.6 / dark.0 (8.20); a 1 px bar edge, transparent in light, dark.1 in dark,
  *   so a bar's extent stays above 3:1 against the dark body (gray.7 alone is 1.89 there; its white label 8.17).
+ * - `--tf-brand` (D-122, new — no earlier shade) — the brand bar of the TaskFlow mark (components/BrandMark.tsx) in the
+ *   header and on the sign-in pages, a non-text mark (at least 3:1): Mantine's primary filled colour indigo.7 #4263eb
+ *   in light, 4.98 on the white header and 4.73 on the sign-in background gray.0; indigo.4 #748ffc in dark, 5.23 on
+ *   the header dark.7 and 5.55 on the sign-in background dark.8 (indigo.7 would keep only ~3.1 and ~3.3 there).
  */
 function appTokens(primary: string): { light: Record<string, string>; dark: Record<string, string> } {
   const tokens: Record<string, [light: string, dark: string]> = {
@@ -70,6 +74,7 @@ function appTokens(primary: string): { light: Record<string, string>; dark: Reco
     '--tf-gantt-warning-bg': ['var(--mantine-color-white)', shade('dark', 6)],
     '--tf-gantt-warning-text': [shade('gray', 9), shade('dark', 0)],
     '--tf-gantt-bar-edge': ['transparent', shade('dark', 1)],
+    '--tf-brand': ['var(--mantine-primary-color-filled)', shade(primary, 4)],
   };
   const entries = Object.entries(tokens);
   return {
