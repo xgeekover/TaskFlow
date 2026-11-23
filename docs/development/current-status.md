@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-121) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-122) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
@@ -210,6 +210,7 @@
    - ▶ **다음**: 사용자 결정(2026-11-22) — **여기서 멈춤(유지보수)**. 후속 후보(D-119)·남은 한계(release-checklist (g))는 기록만. 운영 준비(HTTPS 앞단·Linux 호스트·SMTP·보존 기간)는 배포 대상이 정해질 때, 새 기능은 요구사항부터.
    - ✅ **v1.0.0 뒤 첫 변경 — 다크 기본 테마**(2026-11-23 — D-121, 사용자 요청): 우측 상단 테마 메뉴(다크·라이트·시스템, 이 브라우저에만 저장), 다크 명도 대비 감사(간트 포함), 576px 미만 머리글은 언어 선택을 숨김(사용자 결정). 팩토리 태스크 `T-20261123-201927-1bd1` 게이트 통과(백엔드 2431 · vitest 1086 · E2E 143 = ko 71 + en 72) → main `4c76293`. 리뷰 낮음 3(R1 저장소가 막혔을 때 인라인 스크립트의 기본값, R2 대비 수치 반올림 통일, R3 좁은 화면 설정 페이지 언어 바꾸기 E2E)·정보 4 는 후속 후보. 공개 저장소에는 올리지 않았다(v1.0.0 그대로).
    - ✅ **내부망 임시 배포**(2026-11-23, 사용자 결정): 공용 서버 `http://192.168.0.71:8083`, HTTP 전용 외부 프로필 `lan`(쿠키만 평문 HTTP 용, 코드 변경 없음), 메일·백업 없음. 기록은 팩토리 `runtime/reports/taskflow-deploy-lan-20261123/`. 정식 운영은 HTTPS 앞단과 prod 프로필로 되돌린다.
+   - ✅ **브랜드 로고**(2026-11-24 — D-122, 사용자 요청·선택): 시안 A(오른쪽 아래로 이어지는 간트 막대 3개, 마지막 막대만 `--tf-brand`)를 로그인 뒤 머리글의 이름 옆과 인증 화면(배치 1 — 카드 위 가운데 마크·이름·한 줄 소개)에 두고, 파비콘을 같은 모양의 타일로 바꿨다. 인증 화면 Tab 순서는 언어 → 테마 → TaskFlow. 팩토리 태스크 `T-20261124-071847-4ff1` 게이트 통과(백엔드 2431 · vitest 1125 · E2E 143 = ko 71 + en 72) → main `ee960f9`. 리뷰 낮음 3(R1 머리글 반응형 크기가 홈 링크 안에 `<style>` 을 넣음, R2 인증 화면 색 사용을 고정하는 테스트, R3 “이 배경에 링크 없음” 문구)·정보 2 는 후속 후보. 공개 저장소에는 올리지 않았다.
    - ⏸ 사용자 결정 추가: 운영 로그 **보존 기간**(P8-T05 정책 초안 — P8-T17 문서 전에), Docker 정리(dangling 익명 볼륨 4개 — `b0fba58c…`·`b7e52614…` 는 P8-T15 cycle 1 의 것, `210b984f…`·`750b2222…` 는 출처 불명 · 검증 이미지 `taskflow-{api,web}:{local,p8-t15,p8-t14,main-dc49e8d}`) — D-101 · **로그·백업 보존 기간, 백업 주기·보관 위치**(P8-T17 문서에 결정 대기로 둠) · T17 리허설 덤프·tar(팩토리 증거 폴더, 0700/0600 — 일회용 계정 해시) — D-102 · **Playwright Firefox·WebKit 내려받기**(7차에 물었으나 답 없음 — 스모크 미검증) · jf/* 브랜치(1~9차 — 지울지) · 복구 검증 스크립트를 저장소 도구로 둘지 — D-103 · **commons-lang3 3.16.0 카드**(빌드 스크립트 클래스패스의 MODERATE GHSA-j288-q9x7-2f5v — CI 는 경고만, 카드로 올릴지) — D-104.
    - 별도 승인이 필요한 것(해당 카드 때): Playwright Firefox·WebKit 내려받기(P8-T13), 3번째 동시 작업자(팩토리 훅이 묻는다), 계약 변경(T01·T02·T03), 새 마이그레이션 번호(T02·T03·T09), V10 채택(T09 3단계).
 2. Phase 8 로 넘긴 것 → 카드 대응:
