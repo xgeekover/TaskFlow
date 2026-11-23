@@ -5,6 +5,12 @@
   "language": {
     "label": "Language"
   },
+  "colorScheme": {
+    "label": "Theme",
+    "dark": "Dark",
+    "light": "Light",
+    "system": "System"
+  },
   "header": {
     "notifications": "Notifications",
     "notificationsUnread": "Notifications, {{unread}} unread",

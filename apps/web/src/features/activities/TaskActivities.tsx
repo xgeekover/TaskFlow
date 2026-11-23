@@ -111,7 +111,7 @@ function ActivityEntry({ activity, format }: { activity: TaskActivity; format: A
   const message = describeActivity(activity, format);
   const translateMessage = t as unknown as MessageT;
   return (
-    <Box component="li" py={6} style={{ borderBottom: '1px solid var(--mantine-color-gray-3)' }}>
+    <Box component="li" py={6} style={{ borderBottom: '1px solid var(--tf-border-subtle)' }}>
       <Stack gap={2}>
         <Group gap="xs" wrap="wrap">
           <Text size="sm" fw={700}>

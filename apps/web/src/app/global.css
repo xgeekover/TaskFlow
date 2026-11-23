@@ -6,7 +6,7 @@
   inset-inline-start: var(--mantine-spacing-xs);
   z-index: 1000;
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
-  border: 2px solid var(--mantine-primary-color-filled);
+  border: 2px solid var(--tf-focus-ring);
   border-radius: var(--mantine-radius-sm);
   background: var(--mantine-color-body);
   color: var(--mantine-color-text);
@@ -27,15 +27,45 @@ main[tabindex='-1']:focus {
 /* A scrolling box that takes the focus so the arrow keys scroll it (WCAG 2.1.1). The ring is drawn inside the box:
    the ScrollArea around it clips whatever lies outside. */
 .tf-scroll-region:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
+  outline: 2px solid var(--tf-focus-ring);
   outline-offset: -2px;
 }
 
 /* A page's title takes the focus after a change of page (NFR-083, `app/router/route-focus.ts`); like every control it
-   shows the ring when the browser shows focus (after a keyboard action), Mantine's ring colour and offset. */
+   shows the ring when the browser shows focus (after a keyboard action), the app's ring colour and Mantine's offset. */
 h1[tabindex='-1']:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
+  outline: 2px solid var(--tf-focus-ring);
   outline-offset: calc(0.125rem * var(--mantine-scale));
+}
+
+/* One focus-ring colour in both schemes (NFR-083, WCAG 1.4.11 — at least 3:1): `--tf-focus-ring` (providers/theme.ts)
+   is Mantine's primary filled colour in light, so nothing changes there, and indigo.3 in dark, where the filled
+   indigo.7 that Mantine draws its rings with is only 3.11:1 on the body and 2.72:1 on inputs and cards (D-121). These
+   rules give Mantine's rings that token: the static focus classes (every button, action icon, tab, menu item,
+   checkbox, radio, link), a switch's track, a segmented control's label and the focus border of default and filled
+   inputs. Same specificity as Mantine's rules, later in the document (see the Mantine-internals note below). */
+.mantine-focus-auto:focus-visible,
+.mantine-focus-always:focus,
+.mantine-Switch-input:focus-visible + .mantine-Switch-track {
+  outline-color: var(--tf-focus-ring);
+}
+
+.mantine-SegmentedControl-input[data-focus-ring='auto']:focus:focus-visible + .mantine-SegmentedControl-label,
+.mantine-SegmentedControl-input[data-focus-ring='always']:focus + .mantine-SegmentedControl-label {
+  --segmented-control-outline: 2px solid var(--tf-focus-ring);
+}
+
+[data-mantine-color-scheme] .mantine-Input-wrapper[data-variant='default'],
+[data-mantine-color-scheme] .mantine-Input-wrapper[data-variant='filled'] {
+  --input-bd-focus: var(--tf-focus-ring);
+}
+
+/* Links are underlined in dark (D-121, WCAG 1.4.1 — axe `link-in-text-block`). A link inside running text must differ
+   from that text by more than its colour: in light the link indigo.7 has 4.22:1 against the black text, but in dark no
+   colour has both 4.5:1 on the body and 3:1 against the light text dark.0, so the underline carries it. Anchors with
+   `underline="never"` (the app name) keep theirs. */
+[data-mantine-color-scheme='dark'] .mantine-Anchor-root[data-underline='hover'] {
+  text-decoration: underline;
 }
 
 /* Touch targets of at least 44 × 44 CSS px (NFR-104, WCAG 2.5.5) on a phone — narrower than Mantine's `sm` (768 px,
@@ -65,7 +95,14 @@ h1[tabindex='-1']:focus-visible {
    `--mantine-spacing-xs` and `--mantine-scale`); and they win against
    Mantine's rules of the same specificity by import order alone (src/main.tsx imports this file after Mantine's style
    sheets). An upgrade that renames any of these drops a rule without an error: after a Mantine upgrade, re-run the
-   touch tests of e2e/p8-viewports.spec.ts (describe 'phone 360×740 touch targets') and check this list. */
+   touch tests of e2e/p8-viewports.spec.ts (describe 'phone 360×740 touch targets') and check this list.
+   The focus-ring rules above rely on Mantine 9.7.3 internals the same way (D-121): the static classes
+   `.mantine-focus-auto`, `.mantine-focus-always`, `.mantine-Switch-input` / `.mantine-Switch-track`,
+   `.mantine-SegmentedControl-input` (its `data-focus-ring`) / `.mantine-SegmentedControl-label` and
+   `.mantine-Input-wrapper` (its `data-variant`), the dark link rule's `.mantine-Anchor-root` (its `data-underline`),
+   and the variables `--segmented-control-outline` and `--input-bd-focus`
+   (set by Mantine per scheme under `[data-mantine-color-scheme]`). After an upgrade, check that the dark focus ring is
+   still indigo.3 (e2e/e2e-14-theme.spec.ts). */
 @media (max-width: 47.99375em), (pointer: coarse) {
   :root {
     --tf-touch-target: 44px;

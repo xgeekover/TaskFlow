@@ -413,7 +413,7 @@ function ArchiveProject({ project }: { project: Project }) {
         <Group>
           <Button
             variant="outline"
-            color="red.9"
+            color="var(--tf-danger-outline)"
             onClick={() => {
               setVersion(project.version);
               setOpened(true);

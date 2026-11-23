@@ -434,7 +434,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
             variant="default"
             tt="none"
             size="lg"
-            leftSection={<AlertIcon size={14} color="var(--mantine-color-orange-9)" />}
+            leftSection={<AlertIcon size={14} color="var(--tf-mark-warning)" />}
           >
             {t('toolbar.warnings', { count: timeline.warnings.length })}
           </Badge>

@@ -101,12 +101,12 @@ export function DueDate({ task }: { task: Pick<TaskSummary, 'dueDate' | 'overdue
       <Text size="sm">{date(task.dueDate)}</Text>
       {/* Default badges keep dark text on white (contrast, NFR-085); only the icon is tinted, as a secondary cue. */}
       {task.overdue ? (
-        <Badge variant="default" tt="none" leftSection={<AlertIcon size={12} color="var(--mantine-color-red-9)" />}>
+        <Badge variant="default" tt="none" leftSection={<AlertIcon size={12} color="var(--tf-mark-danger)" />}>
           {t('overdue')}
         </Badge>
       ) : null}
       {task.dueSoon ? (
-        <Badge variant="default" tt="none" leftSection={<ClockIcon size={12} color="var(--mantine-color-orange-9)" />}>
+        <Badge variant="default" tt="none" leftSection={<ClockIcon size={12} color="var(--tf-mark-warning)" />}>
           {t('dueSoon')}
         </Badge>
       ) : null}

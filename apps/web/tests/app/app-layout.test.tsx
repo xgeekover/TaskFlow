@@ -360,3 +360,48 @@ describe('AppLayout: the main navigation folds below 1280 px (NFR-102)', () => {
     });
   });
 });
+
+/**
+ * D-121, the user's choice Q1 = B: the theme button is in the signed-in header at every width; the language select
+ * joins it from 576 px (Mantine `xs`) up and is not rendered below (the settings page keeps it, FR-323).
+ */
+describe('AppLayout: the header language select from 576 px up, the theme button at every width (D-121)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+    installEmptyDashboard(installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] }));
+  });
+
+  afterEach(() => {
+    window.matchMedia = setupMatchMedia;
+    changeListeners.clear();
+  });
+
+  it.each([320, 575])('%i px: the theme button, no language select', async (width) => {
+    windowWidth(width);
+    const { banner } = await signedInShell();
+
+    expect(within(banner).getByRole('button', { name: '테마' })).toBeInTheDocument();
+    expect(within(banner).queryByRole('combobox', { name: '언어' })).not.toBeInTheDocument();
+  });
+
+  it.each([576, 1280])('%i px: the language select and the theme button', async (width) => {
+    windowWidth(width);
+    const { banner } = await signedInShell();
+
+    expect(within(banner).getByRole('combobox', { name: '언어' })).toBeInTheDocument();
+    expect(within(banner).getByRole('button', { name: '테마' })).toBeInTheDocument();
+  });
+
+  it('the select appears when the window grows to 576 px and goes when it shrinks again', async () => {
+    windowWidth(400);
+    const { banner } = await signedInShell();
+    expect(within(banner).queryByRole('combobox', { name: '언어' })).not.toBeInTheDocument();
+
+    windowWidth(800);
+    expect(within(banner).getByRole('combobox', { name: '언어' })).toBeInTheDocument();
+
+    windowWidth(400);
+    expect(within(banner).queryByRole('combobox', { name: '언어' })).not.toBeInTheDocument();
+    expect(within(banner).getByRole('button', { name: '테마' })).toBeInTheDocument();
+  });
+});

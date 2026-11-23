@@ -166,8 +166,9 @@ export function WorkspaceMembersSection({ workspace }: { workspace: Workspace })
         <Alert color="gray" variant="light" icon={<InfoIcon />}>
           <Stack gap={6} align="flex-start">
             <Text size="sm">{t('members.personalRestricted')}</Text>
-            {/* indigo.7 on the gray alert background is 4.48:1 — indigo.8 keeps the link above 4.5:1 (P2-T03 axe). */}
-            <Anchor component={Link} to="/workspaces" size="sm" c="indigo.8">
+            {/* indigo.7 on the gray alert background is 4.48:1 — indigo.8 keeps the link above 4.5:1 (P2-T03 axe). The
+                token is indigo.8 in light and indigo.3 in dark (D-121, providers/theme.ts). */}
+            <Anchor component={Link} to="/workspaces" size="sm" c="var(--tf-alert-link)">
               {t('members.goToWorkspaces')}
             </Anchor>
           </Stack>

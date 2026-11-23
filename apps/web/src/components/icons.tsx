@@ -75,6 +75,38 @@ export function InfoIcon(props: IconProps) {
   );
 }
 
+/* Colour-scheme settings (`ColorSchemeMenu`, D-121): the header's theme button shows the current one. */
+
+/** The dark scheme (a crescent moon). */
+export function MoonIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+    </StrokeIcon>
+  );
+}
+
+/** The light scheme (a sun). */
+export function SunIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+    </StrokeIcon>
+  );
+}
+
+/** The operating system's scheme (a monitor). */
+export function MonitorIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M8.5 20h7" />
+      <path d="M12 16v4" />
+    </StrokeIcon>
+  );
+}
+
 /* Status categories: each has its own shape, so they are told apart without colour (NFR-084). */
 
 export function NotStartedIcon(props: IconProps) {

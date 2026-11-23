@@ -91,7 +91,7 @@ export function MilestoneLegend({ chartId, milestones }: { chartId: string; mile
           {milestones.map((milestone) => (
             <List.Item key={milestone.id}>
               <Group gap={4} wrap="nowrap" align="center">
-                <MilestoneIcon size={12} color="var(--mantine-color-violet-7)" />
+                <MilestoneIcon size={12} color="var(--tf-mark-milestone)" />
                 <Text size="sm">
                   {t('milestones.item', { name: milestone.name, date: format(toDay(milestone.dueDate)) })}
                 </Text>

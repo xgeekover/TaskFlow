@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 import { E2E_API_URL, E2E_WEB_ORIGIN, E2E_WEB_PORT } from './e2e/support/start-api';
+import { COLOR_SCHEME_STORAGE_KEY } from './src/app/providers/color-scheme-config';
 import { LANGUAGE_STORAGE_KEY } from './src/i18n/config';
 
 /**
@@ -60,7 +61,9 @@ export default defineConfig({
       // Every flow runs in English too (Phase 8, testing-strategy §5.3 — no grep since P8-T13), starting with English
       // already chosen, the same way a returning visitor's stored choice would (src/i18n/config.ts
       // LANGUAGE_STORAGE_KEY). The browser is in another time zone than the Korean project, so times shown in the
-      // account's zone are checked away from Asia/Seoul.
+      // account's zone are checked away from Asia/Seoul. It also runs in the light colour scheme, stored the same way
+      // (src/app/providers/color-scheme-config.ts), while `ko` keeps the default dark: every screen and its axe check
+      // run once in each scheme at no extra cost (D-121; e2e-14-theme.spec.ts switches schemes in both projects).
       name: 'en',
       use: {
         ...devices['Desktop Chrome'],
@@ -68,7 +71,15 @@ export default defineConfig({
         timezoneId: 'America/New_York',
         storageState: {
           cookies: [],
-          origins: [{ origin: new URL(BASE_URL).origin, localStorage: [{ name: LANGUAGE_STORAGE_KEY, value: 'en' }] }],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [
+                { name: LANGUAGE_STORAGE_KEY, value: 'en' },
+                { name: COLOR_SCHEME_STORAGE_KEY, value: 'light' },
+              ],
+            },
+          ],
         },
       },
     },

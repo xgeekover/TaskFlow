@@ -9,6 +9,8 @@ import { I18nextProvider, useTranslation } from 'react-i18next';
 import { toAppLanguage } from '@/i18n/config';
 import { i18n } from '@/i18n/i18n';
 
+import { colorSchemeManager } from './color-scheme';
+import { DEFAULT_COLOR_SCHEME } from './color-scheme-config';
 import { createQueryClient } from './query-client';
 import { cssVariablesResolver, theme } from './theme';
 
@@ -20,13 +22,23 @@ interface AppProvidersProps {
   env?: 'default' | 'test';
 }
 
-/** Everything that must also wrap the router's error screens: i18n, theme, notifications, dates, server state. */
+/**
+ * Everything that must also wrap the router's error screens: i18n, theme, notifications, dates, server state. The
+ * colour scheme is the one stored in this browser, dark when none is (D-121); index.html has already set it on `<html>`
+ * before the first paint, and Mantine sets the same value again.
+ */
 export function AppProviders({ children, queryClient, env = 'default' }: AppProvidersProps) {
   const [defaultClient] = useState(createQueryClient);
 
   return (
     <I18nextProvider i18n={i18n}>
-      <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} env={env}>
+      <MantineProvider
+        theme={theme}
+        cssVariablesResolver={cssVariablesResolver}
+        colorSchemeManager={colorSchemeManager}
+        defaultColorScheme={DEFAULT_COLOR_SCHEME}
+        env={env}
+      >
         <LocalizedDatesProvider>
           <QueryClientProvider client={queryClient ?? defaultClient}>
             <Notifications position="top-right" />

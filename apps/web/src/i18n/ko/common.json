@@ -5,6 +5,12 @@
   "language": {
     "label": "언어"
   },
+  "colorScheme": {
+    "label": "테마",
+    "dark": "다크",
+    "light": "라이트",
+    "system": "시스템"
+  },
   "header": {
     "notifications": "알림",
     "notificationsUnread": "알림, 읽지 않음 {{unread}}",

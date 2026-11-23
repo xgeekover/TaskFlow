@@ -219,7 +219,7 @@ function DependencyItem({ dependency, side, editable, removing, onRemove }: Depe
           <Badge
             variant="default"
             tt="none"
-            leftSection={<AlertIcon size={12} color="var(--mantine-color-orange-9)" />}
+            leftSection={<AlertIcon size={12} color="var(--tf-mark-warning)" />}
             title={conflictDetail}
           >
             {t('conflict')}

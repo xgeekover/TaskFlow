@@ -104,12 +104,26 @@ async function viaNavigation(page: Page, t: Translate, item: 'dashboard' | 'myTa
   await nav.getByRole('link', { name: t(`nav:items.${item}`), exact: true }).click();
 }
 
-/** The header's controls of a signed-in screen (the menu button only where the navigation is folded). */
+/**
+ * From this window width up the signed-in header also holds the language select (Mantine `xs`, src/app/layouts/
+ * AppLayout.tsx `HEADER_LANGUAGE_WIDTH`); below it only the settings page has it, and the theme button stays (D-121, the
+ * user's choice Q1 = B).
+ */
+const HEADER_LANGUAGE_MIN_WIDTH = 576;
+
+/**
+ * The header's controls of a signed-in screen (the menu button only where the navigation is folded, the language select
+ * only from {@link HEADER_LANGUAGE_MIN_WIDTH} up).
+ */
 function headerTargets(page: Page, t: Translate): { name: string; locator: Locator }[] {
   const banner = page.getByRole('banner');
+  const withLanguage = (page.viewportSize()?.width ?? 0) >= HEADER_LANGUAGE_MIN_WIDTH;
   return [
     { name: 'header: open menu', locator: banner.getByRole('button', { name: t('nav:open'), exact: true }) },
-    { name: 'header: language', locator: banner.getByRole('combobox', { name: t('common:language.label') }) },
+    ...(withLanguage
+      ? [{ name: 'header: language', locator: banner.getByRole('combobox', { name: t('common:language.label') }) }]
+      : []),
+    { name: 'header: theme', locator: banner.getByRole('button', { name: t('common:colorScheme.label'), exact: true }) },
     { name: 'header: notifications', locator: banner.getByRole('link', { name: startingWith(t('common:header.notifications')) }) },
     { name: 'header: user menu', locator: banner.getByRole('button', { name: t('common:header.userMenu'), exact: true }) },
   ];
@@ -931,6 +945,69 @@ test.describe('P8-T12 viewports', () => {
         expect(sizes.filter((size) => size.width === 0), 'every secondary target was found on its screen').toEqual([]);
         expect(watch.report(), 'automatic E2E checks').toEqual([]);
         expect(tooSmall(sizes), 'secondary touch targets below 44×44 CSS px (NFR-104, F3)').toEqual([]);
+      },
+    );
+  });
+
+  // D-121 (the user's choice Q1 = B): the theme button joins the header at every width; below 576 px the signed-in
+  // header leaves the language to the settings page, so the header still fits 320 CSS px (WCAG 1.4.10, NFR-104).
+  test.describe('narrow phones: the headers at 320×568, 360×740 and 576 px', () => {
+    test.use({ viewport: { width: 320, height: 568 }, hasTouch: true });
+
+    test(
+      'NFR-104 the auth and signed-in headers fit without sideways scrolling, every control whole and at least 44×44',
+      { tag: ['@NFR-104', '@NFR-103'] },
+      async ({ page, t, lang, watch }, testInfo) => {
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        const banner = page.getByRole('banner');
+        const headerLanguage = banner.getByRole('combobox', { name: t('common:language.label') });
+        const theme = { name: 'theme', locator: page.getByRole('button', { name: t('common:colorScheme.label'), exact: true }) };
+        const sizes: { name: string; width: number; height: number }[] = [];
+        const expectWhole = async (targets: readonly { name: string; locator: Locator }[], where: string) => {
+          for (const { name, locator } of targets) {
+            await expect.soft(locator, `${where}: ${name} inside the window`).toBeInViewport({ ratio: 1 });
+          }
+          const measured = (await targetSizes(targets)).map((size) => ({ ...size, name: `${where} ${size.name}` }));
+          sizes.push(...measured);
+          expect.soft(measured.filter((size) => size.width === 0), `${where}: every header control found`).toEqual([]);
+        };
+
+        for (const width of [320, 360]) {
+          await page.setViewportSize(width === 320 ? { width: 320, height: 568 } : PHONE);
+          await page.goto('/login');
+          await expect(h1(page, t('pages:login.title'))).toBeVisible();
+          await checkLayout(page, lang, 'SCR-01 sign-in header');
+          await expect.soft(page.getByRole('link', { name: t('common:appName'), exact: true })).toBeInViewport({ ratio: 1 });
+          await expectWhole(
+            [{ name: 'language', locator: page.getByRole('combobox', { name: t('common:language.label') }) }, theme],
+            `auth ${width}`,
+          );
+        }
+
+        const account = newAccount('p8v', testInfo, lang === 'ko' ? '좁은' : 'Narrow');
+        await register(page.request, account, { locale: lang, timeZone });
+        for (const width of [320, 360]) {
+          await page.setViewportSize(width === 320 ? { width: 320, height: 568 } : PHONE);
+          await page.goto('/');
+          await expect(h1(page, t('pages:dashboard.title'))).toBeVisible();
+          await checkLayout(page, lang, 'SCR-04 dashboard header');
+          await expect(headerLanguage, `${width} px: the header has no language select (Q1 = B)`).toHaveCount(0);
+          await expectWhole(headerTargets(page, t), `signed in ${width}`);
+        }
+
+        await page.setViewportSize({ width: HEADER_LANGUAGE_MIN_WIDTH, height: 740 });
+        await expect(headerLanguage, '576 px: the language select is back in the header').toBeVisible();
+        await checkLayout(page, lang, 'SCR-04 dashboard header');
+        await expectWhole(headerTargets(page, t), `signed in ${HEADER_LANGUAGE_MIN_WIDTH}`);
+
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.goto('/settings');
+        await expect(h1(page, t('pages:settings.title'))).toBeVisible();
+        await expect(page.getByRole('main').getByRole('combobox', { name: t('settings:language.label') })).toBeVisible();
+
+        await testInfo.attach('header targets 320 / 360 / 576', { body: JSON.stringify(sizes, null, 2), contentType: 'application/json' });
+        expect(watch.report(), 'automatic E2E checks').toEqual([]);
+        expect(tooSmall(sizes), 'header controls below 44×44 CSS px (NFR-104)').toEqual([]);
       },
     );
   });

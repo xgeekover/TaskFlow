@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet } from 'react-router';
 
+import { ColorSchemeMenu } from '@/components/ColorSchemeMenu';
 import { SkipLink } from '@/components/SkipLink';
 import { AccountLanguageSwitcher } from '@/features/account/AccountLanguageSwitcher';
 import { RequireAuth } from '@/features/auth/guards';
@@ -22,6 +23,14 @@ const MAIN_CONTENT_ID = 'main-content';
  * query, the AppShell navbar breakpoint and the menu button.
  */
 const NAV_FOLD_WIDTH = '80em';
+
+/**
+ * From this width up (Mantine `xs`, 576 px) the header also holds the language select; below it the header keeps the
+ * theme button (D-121, the user's choice Q1 = B) and leaves the language to the settings page (FR-323), so the header
+ * still fits a 320 px screen with 44 px targets (NFR-104). The select is not rendered below it (not hidden by CSS), so
+ * it also leaves the tab order.
+ */
+const HEADER_LANGUAGE_WIDTH = '36em';
 
 /**
  * Escape is left to these: inside a dialog, a menu or a list box, or on a popup trigger whose popup is open
@@ -55,6 +64,9 @@ function AppShellLayout() {
   const { t } = useTranslation();
   const { t: tNav } = useTranslation('nav');
   const isDesktop = useMediaQuery(`(min-width: ${NAV_FOLD_WIDTH})`, true, {
+    getInitialValueInEffect: false,
+  });
+  const showsHeaderLanguage = useMediaQuery(`(min-width: ${HEADER_LANGUAGE_WIDTH})`, true, {
     getInitialValueInEffect: false,
   });
   const [navOpened, { toggle: toggleNav, close: closeNav }] = useDisclosure(false);
@@ -161,7 +173,8 @@ function AppShellLayout() {
             </Anchor>
           </Flex>
           <Flex gap={{ base: 0, sm: 6 }} align="center" wrap="nowrap">
-            <AccountLanguageSwitcher />
+            {showsHeaderLanguage ? <AccountLanguageSwitcher /> : null}
+            <ColorSchemeMenu />
             <NotificationBell />
             <UserMenu />
           </Flex>

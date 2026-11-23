@@ -3,7 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- The stored colour scheme (else dark; "auto" = the OS setting) on <html> before the first paint, so a light
+         choice never flashes dark nor the default light (D-121). Mantine's ColorSchemeScript logic with the app's key
+         and default: src/app/providers/color-scheme-config.ts, kept equal by tests/app/color-scheme-script.test.ts.
+         A future Content-Security-Policy for this page must allow this script by its hash. -->
+    <script>
+      try {
+        var storedColorScheme = window.localStorage.getItem('taskflow.color-scheme');
+        var colorScheme =
+          storedColorScheme === 'light' || storedColorScheme === 'dark' || storedColorScheme === 'auto'
+            ? storedColorScheme
+            : 'dark';
+        if (colorScheme === 'auto') {
+          colorScheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-mantine-color-scheme', colorScheme);
+      } catch (e) {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>TaskFlow</title>
   </head>

@@ -72,7 +72,7 @@ export function TaskMilestone({ task, editable }: TaskMilestoneProps) {
     <Stack gap="sm">
       {current ? (
         <Group gap={6} wrap="wrap" align="center">
-          <MilestoneIcon size={14} color="var(--mantine-color-violet-7)" />
+          <MilestoneIcon size={14} color="var(--tf-mark-milestone)" />
           <Text size="sm">{t('task.current', { name: current.name })}</Text>
           <Anchor
             component={Link}

@@ -43,8 +43,8 @@ const TILES: readonly Tile[] = [
   { field: 'inProgress', Icon: InProgressIcon },
   { field: 'done', Icon: DoneIcon },
   { field: 'cancelled', Icon: CancelledIcon },
-  { field: 'overdue', Icon: AlertIcon, tint: 'var(--mantine-color-red-9)' },
-  { field: 'dueSoon', Icon: ClockIcon, tint: 'var(--mantine-color-orange-9)' },
+  { field: 'overdue', Icon: AlertIcon, tint: 'var(--tf-mark-danger)' },
+  { field: 'dueSoon', Icon: ClockIcon, tint: 'var(--tf-mark-warning)' },
 ];
 
 interface CountLinkProps extends CountLinkTarget {

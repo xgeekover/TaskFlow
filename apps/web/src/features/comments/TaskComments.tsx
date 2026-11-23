@@ -400,7 +400,7 @@ export function TaskComments({ task, project }: TaskCommentsProps) {
                       m={0}
                       ml={{ base: 'sm', sm: 'xl' }}
                       pl="md"
-                      style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-gray-4)' }}
+                      style={{ listStyle: 'none', borderLeft: '2px solid var(--mantine-color-default-border)' }}
                     >
                       {replies.map((reply) => (
                         <li key={reply.id}>
@@ -584,7 +584,7 @@ function CommentView({
         aria-label={t('item.deletedLabel')}
         withBorder
         p="sm"
-        bg="var(--mantine-color-gray-0)"
+        bg="var(--tf-surface-muted)"
       >
         <Text size="sm" fs="italic">
           {t('item.deleted')}
