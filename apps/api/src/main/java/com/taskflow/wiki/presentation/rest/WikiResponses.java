@@ -4,13 +4,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.taskflow.wiki.application.WikiViews.WikiPageDetailView;
 import com.taskflow.wiki.application.WikiViews.WikiPageSummaryView;
+import com.taskflow.wiki.application.WikiViews.WikiTrashEntryView;
 import com.taskflow.wiki.application.WikiViews.WikiUserView;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * wiki 응답 본문 — 계약 {@code WikiPageSummary}·{@code WikiPage}·{@code WikiPageList} 와 필드명·nullable 이 같다(필드는 항상 존재 — D-028).
+ * wiki 응답 본문 — 계약 {@code WikiPageSummary}·{@code WikiPage}·{@code WikiPageList}·{@code WikiTrashEntry}·{@code WikiTrashList} 와 필드명·nullable 이 같다(필드는 항상 존재 — D-028).
  * 제목·본문은 {@code toString()} 에 싣지 않는다(로그로 새지 않게 — ADR-013 §6).
  */
 final class WikiResponses {
@@ -67,6 +68,30 @@ final class WikiResponses {
         public String toString() {
             return "WikiPageResponse[id=" + id + ", workspaceId=" + workspaceId + ", parentId=" + parentId + ", position="
                     + position + ", doc=<" + doc.length() + " chars>, version=" + version + "]";
+        }
+    }
+
+    /** 계약 {@code WikiTrashEntry} — 휴지통 묶음의 뿌리. {@code id} 가 복원·영구 삭제 경로의 {@code pageId} 다. */
+    @JsonPropertyOrder({"id", "title", "deletedAt", "deletedBy", "pageCount"})
+    record WikiTrashEntryResponse(UUID id, String title, Instant deletedAt, UserSummaryResponse deletedBy, int pageCount) {
+
+        static WikiTrashEntryResponse from(WikiTrashEntryView view) {
+            return new WikiTrashEntryResponse(view.id(), view.title(), view.deletedAt(), UserSummaryResponse.from(view.deletedBy()),
+                    view.pageCount());
+        }
+
+        @Override
+        public String toString() {
+            return "WikiTrashEntryResponse[id=" + id + ", deletedAt=" + deletedAt + ", pageCount=" + pageCount + "]";
+        }
+    }
+
+    /** 계약 {@code WikiTrashList}. */
+    record WikiTrashListResponse(List<WikiTrashEntryResponse> items) {
+
+        @Override
+        public String toString() {
+            return "WikiTrashListResponse[items=" + items.size() + "]";
         }
     }
 

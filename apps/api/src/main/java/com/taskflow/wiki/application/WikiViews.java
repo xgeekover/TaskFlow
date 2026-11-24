@@ -37,6 +37,21 @@ public final class WikiViews {
     }
 
     /**
+     * 계약 {@code WikiTrashEntry} — 휴지통 묶음의 뿌리(FR-354).
+     *
+     * @param pageCount 묶음의 페이지 수(뿌리 포함)
+     */
+    public record WikiTrashEntryView(UUID id, UUID workspaceId, String title, Instant deletedAt, WikiUserView deletedBy,
+            int pageCount) {
+
+        @Override
+        public String toString() {
+            return "WikiTrashEntryView[id=" + id + ", workspaceId=" + workspaceId + ", deletedAt=" + deletedAt + ", pageCount="
+                    + pageCount + "]";
+        }
+    }
+
+    /**
      * 계약 {@code WikiPage} — 페이지와 저장된 정규형 본문 JSON(그대로 — 다시 해석하지 않는다).
      *
      * @param doc 저장된 정규형 {@code WikiDocument} JSON 문자열({@code wiki_pages.content} — CHECK {@code JSON_VALID})

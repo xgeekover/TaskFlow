@@ -305,7 +305,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `actor_id` | `UUID` | NULL | NULL | 행위자(미식별 — 예: 존재하지 않는 계정의 로그인 실패 — 이면 NULL). FK 없음 |
 | `workspace_id` | `UUID` | NULL | NULL | 관련 워크스페이스(로그인 등은 NULL). FK 없음 |
 | `project_id` | `UUID` | NULL | NULL | 관련 프로젝트. FK 없음 |
-| `target_type` | `VARCHAR(50)` `COLLATE utf8mb4_nopad_bin` | NULL | NULL | 대상 종류 코드(`USER`·`PROJECT`·`TASK`·`CUSTOM_FIELD`·`ATTACHMENT` — 이벤트별 값은 비고의 표) |
+| `target_type` | `VARCHAR(50)` `COLLATE utf8mb4_nopad_bin` | NULL | NULL | 대상 종류 코드(`USER`·`PROJECT`·`TASK`·`CUSTOM_FIELD`·`ATTACHMENT`·`COMMENT`·`WIKI_PAGE` — 이벤트별 값은 비고의 표) |
 | `target_id` | `UUID` | NULL | NULL | 대상 ID(`target_type` 과 함께 설정) |
 | `ip_address` | `VARCHAR(45)` `COLLATE utf8mb4_nopad_bin` | NULL | NULL | 요청 IP(IPv6 표기 최대 45자). 프록시 뒤에서는 신뢰 가능한 헤더만 사용(앱) |
 | `user_agent` | `VARCHAR(500)` | NULL | NULL | User-Agent(앱이 500자로 절단) |
@@ -360,8 +360,11 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `CUSTOM_FIELD_ARCHIVED` | `archiveCustomField` | MANAGER | `CUSTOM_FIELD` | D-027, FR-166 |
 | `ATTACHMENT_DELETED` | `deleteAttachment` | 업로더 또는 MANAGER | `ATTACHMENT` | D-027, FR-228 |
 | `COMMENT_DELETED` | `deleteComment`(이미 삭제된 댓글의 멱등 204 는 기록 안 함) — `details` 에 `taskId`, **본문 없음** | 작성자 또는 MANAGER | `COMMENT` | D-046, D-051 |
+| `WIKI_PAGE_TRASHED` | `trashWikiPage`(묶음의 뿌리 1건 — `details.pageCount` = 묶음의 페이지 수), **제목·본문 없음** | 그 페이지를 만든 사람 또는 ADMIN·OWNER | `WIKI_PAGE`(묶음의 뿌리) | D-123, FR-365 |
+| `WIKI_PAGE_RESTORED` | `restoreWikiPage` — `details.pageCount`·`details.toRoot`(원래 부모로 못 가 루트로 갔으면 true), **제목·본문 없음** | 그 묶음을 보낸 사람 또는 ADMIN·OWNER | `WIKI_PAGE`(묶음의 뿌리) | D-123, FR-365 |
+| `WIKI_PAGE_PURGED` | `purgeWikiPage` — `details.pageCount`, **제목·본문 없음**(행이 사라진 뒤에도 남는 유일한 기록) | ADMIN·OWNER | `WIKI_PAGE`(지운 묶음의 뿌리 ID) | D-123, FR-365 |
 
-`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 20개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
+`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 23개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED`, 위키 카드 W5(D-123·FR-365)의 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
 
 ### 2.6 `workspaces`
 

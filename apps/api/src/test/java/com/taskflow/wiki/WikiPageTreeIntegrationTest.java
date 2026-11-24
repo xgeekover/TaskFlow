@@ -182,7 +182,10 @@ class WikiPageTreeIntegrationTest extends IntegrationTest {
         assertThat(createPage(owner, w, "깊이 10 의 형제", chain.get(8), null)).isNotBlank();
     }
 
-    /** NFR-227: 목록은 페이지 수와 관계없이 같은 문장 수(N+1 없음) — 같은 문장이 두 번 나오지 않는다. */
+    /**
+     * NFR-227: 목록은 페이지 수와 관계없이 같은 문장 수(N+1 없음) — 같은 문장이 두 번 나오지 않는다. 큰 워크스페이스의 페이지는 서로 다른 만든
+     * 사람 4명·고친 사람 3명이 돌아가며 맡는다(W4 리뷰 R5 — 사용자마다 따로 읽는 N+1 도 드러나게).
+     */
     @Test
     void listingUsesTheSameStatementsForAnyNumberOfPages() throws Exception {
         RegisteredUser owner = api.register("wikisql");
@@ -191,7 +194,10 @@ class WikiPageTreeIntegrationTest extends IntegrationTest {
         for (int i = 0; i < 3; i++) {
             createPage(owner, small, "작은 " + i);
         }
-        insertBulkPages(UUID.fromString(large), owner.id(), 60, 0);
+        List<RegisteredUser> creators = List.of(owner, api.register("wikisql-c2"), api.register("wikisql-c3"), api.register("wikisql-c4"));
+        List<RegisteredUser> updaters = List.of(api.register("wikisql-u1"), api.register("wikisql-u2"), creators.get(1));
+        insertBulkPages(UUID.fromString(large), creators.stream().map(RegisteredUser::id).toList(),
+                updaters.stream().map(RegisteredUser::id).toList(), 60);
         String child = createPage(owner, large, "자식", jdbc.sql("SELECT id FROM wiki_pages WHERE workspace_id = :w AND position = 0")
                 .param("w", UUID.fromString(large)).query(String.class).single(), null);
         assertThat(child).isNotBlank();
@@ -205,6 +211,15 @@ class WikiPageTreeIntegrationTest extends IntegrationTest {
         List<String> manyWork = withoutSessionStatements(many.statements());
         assertThat(manyWork).as("문장이 페이지 수에 따라 늘지 않는다(N+1 없음): %s", manyWork).isEqualTo(fewWork).doesNotHaveDuplicates();
         assertThat(manyWork).filteredOn(sql -> sql.contains("created_by_name")).as("페이지 목록은 한 문장").hasSize(1);
+        assertThat(many.result()).extracting(item -> nameOf(item, "createdBy")).as("만든 사람 4명이 모두 이름으로 온다")
+                .containsAll(creators.stream().map(RegisteredUser::displayName).toList());
+        assertThat(many.result()).extracting(item -> nameOf(item, "updatedBy")).as("고친 사람 3명(+자식을 만든 소유자)이 모두 이름으로 온다")
+                .containsAll(updaters.stream().map(RegisteredUser::displayName).toList());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object nameOf(Map<String, Object> item, String field) {
+        return ((Map<String, Object>) item.get(field)).get("displayName");
     }
 
     private static List<String> withoutSessionStatements(List<String> statements) {
@@ -220,15 +235,25 @@ class WikiPageTreeIntegrationTest extends IntegrationTest {
 
     /** 루트 페이지 {@code count} 개를 SQL 로 넣는다 — 그중 앞의 {@code trashed} 개는 휴지통 묶음 뿌리(살아 있는 형제는 0..n−1 빽빽하게). */
     private void insertBulkPages(UUID workspaceId, UUID actorId, int count, int trashed) {
+        insertBulkPages(workspaceId, List.of(actorId), List.of(actorId), count, trashed);
+    }
+
+    /** 살아 있는 루트 페이지 {@code count} 개 — i 번째 페이지는 {@code creators[i % n]} 가 만들고 {@code updaters[i % m]} 가 고쳤다. */
+    private void insertBulkPages(UUID workspaceId, List<UUID> creators, List<UUID> updaters, int count) {
+        insertBulkPages(workspaceId, creators, updaters, count, 0);
+    }
+
+    private void insertBulkPages(UUID workspaceId, List<UUID> creators, List<UUID> updaters, int count, int trashed) {
         Timestamp now = Timestamp.valueOf(LocalDateTime.of(2026, 11, 24, 0, 0));
         List<Object[]> rows = new ArrayList<>();
         int livePosition = 0;
         for (int i = 0; i < count; i++) {
             String id = UUID.randomUUID().toString();
             boolean inTrash = i < trashed;
+            String createdBy = creators.get(i % creators.size()).toString();
             rows.add(new Object[] {id, workspaceId.toString(), inTrash ? i : livePosition++, "대량 " + i,
-                    WikiPageService.EMPTY_DOCUMENT, actorId.toString(), actorId.toString(), inTrash ? now : null,
-                    inTrash ? actorId.toString() : null, inTrash ? id : null, now, now});
+                    WikiPageService.EMPTY_DOCUMENT, createdBy, updaters.get(i % updaters.size()).toString(), inTrash ? now : null,
+                    inTrash ? createdBy : null, inTrash ? id : null, now, now});
         }
         jdbcTemplate.batchUpdate("""
                 INSERT INTO wiki_pages (id, workspace_id, parent_id, position, title, content, content_schema, created_by, updated_by,

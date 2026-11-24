@@ -23,6 +23,10 @@ final class WikiRequests {
         }
     }
 
+    /** 계약 {@code VersionRequest} — {@code trashWikiPage} 의 뿌리 페이지 {@code version}(필수, 낡으면 409). */
+    record VersionRequest(@NotNull @Min(0) Long version) {
+    }
+
     /** 계약 {@code UpdateWikiPageRequest} — {@code version}·제목 둘 다 필수. */
     record UpdateWikiPageRequest(@NotNull @Min(0) Long version, @NotNull String title) {
 

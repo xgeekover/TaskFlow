@@ -53,6 +53,34 @@ public final class WikiApi {
         return actor.browser().patch(pagePath(pageId), Map.of("version", version, "title", title));
     }
 
+    public static String trashListPath(String workspaceId) {
+        return "/api/v1/workspaces/" + workspaceId + "/wiki/trash";
+    }
+
+    public static String trashEntryPath(String pageId) {
+        return "/api/v1/wiki/trash/" + pageId;
+    }
+
+    /** {@code trashWikiPage} — 뿌리 페이지의 {@code version} 과 함께(카드 W5). */
+    public static ApiResponse trash(RegisteredUser actor, String pageId, long version) {
+        return actor.browser().post(pagePath(pageId) + "/trash", Map.of("version", version));
+    }
+
+    /** {@code restoreWikiPage} — 본문 없음. */
+    public static ApiResponse restore(RegisteredUser actor, String pageId) {
+        return actor.browser().post(trashEntryPath(pageId) + "/restore");
+    }
+
+    /** {@code purgeWikiPage}. */
+    public static ApiResponse purge(RegisteredUser actor, String pageId) {
+        return actor.browser().delete(trashEntryPath(pageId));
+    }
+
+    /** 휴지통 묶음 뿌리 목록의 항목들(응답 순서 그대로). */
+    public static List<Map<String, Object>> trashList(RegisteredUser actor, String workspaceId) {
+        return actor.browser().get(trashListPath(workspaceId)).expectStatus(200).json("$.items");
+    }
+
     /** 살아 있는 페이지 목록의 항목들(응답 순서 그대로). */
     public static List<Map<String, Object>> list(RegisteredUser actor, String workspaceId) {
         return actor.browser().get(pagesPath(workspaceId)).expectStatus(200).json("$.items");

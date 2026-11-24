@@ -71,6 +71,22 @@ final class WikiTree {
         return childrenByParent.getOrDefault(parentId, List.of());
     }
 
+    /** {@code pageId} 와 그 살아 있는 자손 전부 — 휴지통 묶음(FR-354). 위에서부터 층 순서(뿌리가 맨 앞). */
+    List<UUID> subtreeOf(UUID pageId) {
+        if (!contains(pageId)) {
+            throw new IllegalArgumentException("살아 있는 페이지가 아니다: " + pageId);
+        }
+        List<UUID> subtree = new ArrayList<>();
+        subtree.add(pageId);
+        for (int next = 0; next < subtree.size(); next++) {
+            subtree.addAll(childrenOf(subtree.get(next)));
+            if (subtree.size() > nodes.size()) {
+                throw new IllegalStateException("위키 트리에 순환이 있다: " + pageId);
+            }
+        }
+        return subtree;
+    }
+
     /** 새 순서에서 자리가 지금과 다른 기존 페이지만 "ID → 새 position". 트리에 없는 ID(새 페이지)는 넣지 않는다. */
     Map<UUID, Integer> changedPositions(List<UUID> order) {
         Map<UUID, Integer> changed = new LinkedHashMap<>();

@@ -3,11 +3,13 @@ package com.taskflow.wiki.infrastructure.persistence;
 import com.taskflow.shared.infrastructure.persistence.JdbcValues;
 import com.taskflow.wiki.application.WikiViews.WikiPageDetailView;
 import com.taskflow.wiki.application.WikiViews.WikiPageSummaryView;
+import com.taskflow.wiki.application.WikiViews.WikiTrashEntryView;
 import com.taskflow.wiki.application.WikiViews.WikiUserView;
 import com.taskflow.wiki.application.port.WikiPageRepository;
 import com.taskflow.wiki.domain.WikiPage;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +28,8 @@ import org.springframework.stereotype.Repository;
  *       {@code id} — MariaDB 는 오름차순에서 NULL 을 먼저 두므로 루트가 먼저다.</li>
  *   <li>구조 잠금: 살아 있는 페이지 행을 {@code FOR UPDATE} 로 한 문장에 — 호출자가 워크스페이스 행을 먼저 잠근다(ADR-013 §3.3).</li>
  *   <li>다시 매기기: 바뀐 행만 {@code CASE} 한 문장으로(묶음 {@value #POSITION_CHUNK}행씩) — 형제 2,000 을 한 칸씩 밀어도 문장 수가 작다.</li>
+ *   <li>휴지통(W5): 묶음 = 같은 {@code trash_root_id}. 보내기·되돌리기·층마다 지우기는 ID 목록 한 문장씩({@value #ID_CHUNK}개씩). 바뀐 행 수가
+ *       잠근 행 수와 다르면 {@link IllegalStateException} — 트랜잭션이 롤백된다(잠금 아래에서는 일어나지 않아야 한다).</li>
  * </ul>
  */
 @Repository
@@ -33,6 +37,16 @@ public class JdbcWikiPageRepository implements WikiPageRepository {
 
     /** 다시 매기기 한 문장에 넣는 행 수 — 바인딩 자리 3 × 500 은 MariaDB 의 65,535 자리 한도보다 훨씬 작다. */
     static final int POSITION_CHUNK = 500;
+
+    /** ID 목록 한 문장에 넣는 ID 수(휴지통 보내기·층 삭제·다른 묶음 떼기). 2,000 페이지면 많아야 두 문장. */
+    static final int ID_CHUNK = 1_000;
+
+    private static final String TRASH_ENTRY_SELECT = """
+            SELECT r.id, r.workspace_id, r.title, r.deleted_at, r.deleted_by, du.display_name AS deleted_by_name,
+                   (SELECT COUNT(*) FROM wiki_pages m WHERE m.workspace_id = r.workspace_id AND m.trash_root_id = r.id) AS page_count
+              FROM wiki_pages r
+              JOIN users du ON du.id = r.deleted_by
+            """;
 
     private static final String PAGE_COLUMNS = """
             p.id, p.workspace_id, p.parent_id, p.position, p.title, p.created_by, p.created_at, p.updated_by, p.updated_at,
@@ -201,6 +215,156 @@ public class JdbcWikiPageRepository implements WikiPageRepository {
                 .param("id", renamed.id())
                 .param("version", expectedVersion)
                 .update() == 1;
+    }
+
+    @Override
+    public Optional<WikiPage> findTrashRoot(UUID pageId) {
+        return jdbc.sql("SELECT " + PAGE_COLUMNS + " FROM wiki_pages p WHERE p.id = :id AND p.trash_root_id = p.id")
+                .param("id", pageId)
+                .query((rs, rowNum) -> mapPage(rs))
+                .optional();
+    }
+
+    @Override
+    public Optional<WikiTrashEntryView> findTrashEntry(UUID rootId) {
+        return jdbc.sql(TRASH_ENTRY_SELECT + " WHERE r.id = :id AND r.trash_root_id = r.id")
+                .param("id", rootId)
+                .query((rs, rowNum) -> mapTrashEntry(rs))
+                .optional();
+    }
+
+    @Override
+    public List<WikiTrashEntryView> listTrash(UUID workspaceId) {
+        return jdbc.sql(TRASH_ENTRY_SELECT + """
+                 WHERE r.workspace_id = :workspaceId AND r.trash_root_id = r.id
+                 ORDER BY r.deleted_at DESC, r.id DESC
+                """)
+                .param("workspaceId", workspaceId)
+                .query((rs, rowNum) -> mapTrashEntry(rs))
+                .list();
+    }
+
+    @Override
+    public List<BundleMember> lockBundle(UUID workspaceId, UUID rootId) {
+        return jdbc.sql("""
+                SELECT id, parent_id
+                  FROM wiki_pages
+                 WHERE workspace_id = :workspaceId AND trash_root_id = :rootId
+                 ORDER BY id
+                   FOR UPDATE
+                """)
+                .param("workspaceId", workspaceId)
+                .param("rootId", rootId)
+                .query((rs, rowNum) -> new BundleMember(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_id")))
+                .list();
+    }
+
+    @Override
+    public void trash(UUID workspaceId, UUID rootId, List<UUID> pageIds, UUID actorId, Instant deletedAt) {
+        for (List<UUID> chunk : chunks(pageIds)) {
+            int updated = jdbc.sql("""
+                    UPDATE wiki_pages SET deleted_at = :deletedAt, deleted_by = :deletedBy, trash_root_id = :rootId
+                     WHERE workspace_id = :workspaceId AND deleted_at IS NULL AND id IN (:ids)
+                    """)
+                    .param("deletedAt", JdbcValues.utc(deletedAt))
+                    .param("deletedBy", actorId)
+                    .param("rootId", rootId)
+                    .param("workspaceId", workspaceId)
+                    .param("ids", chunk)
+                    .update();
+            requireCount("휴지통으로 보낸", updated, chunk.size());
+        }
+    }
+
+    @Override
+    public void restore(UUID workspaceId, UUID rootId, UUID parentId, int position, int pageCount) {
+        int placed = jdbc.sql("""
+                UPDATE wiki_pages SET parent_id = :parentId, position = :position
+                 WHERE id = :rootId AND workspace_id = :workspaceId AND trash_root_id = :rootId
+                """)
+                .param("parentId", parentId)
+                .param("position", position)
+                .param("rootId", rootId)
+                .param("workspaceId", workspaceId)
+                .update();
+        requireCount("복원 자리에 둔 뿌리", placed, 1);
+        int restored = jdbc.sql("""
+                UPDATE wiki_pages SET deleted_at = NULL, deleted_by = NULL, trash_root_id = NULL
+                 WHERE workspace_id = :workspaceId AND trash_root_id = :rootId
+                """)
+                .param("workspaceId", workspaceId)
+                .param("rootId", rootId)
+                .update();
+        requireCount("되돌린", restored, pageCount);
+    }
+
+    @Override
+    public int detachOtherBundles(UUID workspaceId, UUID rootId, List<UUID> purgedPageIds) {
+        int detached = 0;
+        for (List<UUID> chunk : chunks(purgedPageIds)) {
+            detached += jdbc.sql("""
+                    UPDATE wiki_pages SET parent_id = NULL
+                     WHERE workspace_id = :workspaceId AND parent_id IN (:ids) AND trash_root_id = id AND id <> :rootId
+                    """)
+                    .param("workspaceId", workspaceId)
+                    .param("ids", chunk)
+                    .param("rootId", rootId)
+                    .update();
+        }
+        return detached;
+    }
+
+    @Override
+    public void deleteBundlePages(UUID workspaceId, UUID rootId, List<UUID> pageIds) {
+        for (List<UUID> chunk : chunks(pageIds)) {
+            int deleted = jdbc.sql("""
+                    DELETE FROM wiki_pages
+                     WHERE workspace_id = :workspaceId AND trash_root_id = :rootId AND id <> :rootId AND id IN (:ids)
+                    """)
+                    .param("workspaceId", workspaceId)
+                    .param("rootId", rootId)
+                    .param("ids", chunk)
+                    .update();
+            requireCount("영구 삭제한", deleted, chunk.size());
+        }
+    }
+
+    @Override
+    public void deleteTrashRoot(UUID workspaceId, UUID rootId) {
+        int cleared = jdbc.sql("""
+                UPDATE wiki_pages SET deleted_at = NULL, deleted_by = NULL, trash_root_id = NULL
+                 WHERE id = :rootId AND workspace_id = :workspaceId AND trash_root_id = :rootId
+                """)
+                .param("rootId", rootId)
+                .param("workspaceId", workspaceId)
+                .update();
+        requireCount("휴지통 표시를 비운 뿌리", cleared, 1);
+        int deleted = jdbc.sql("DELETE FROM wiki_pages WHERE id = :rootId AND workspace_id = :workspaceId")
+                .param("rootId", rootId)
+                .param("workspaceId", workspaceId)
+                .update();
+        requireCount("영구 삭제한 뿌리", deleted, 1);
+    }
+
+    private static List<List<UUID>> chunks(List<UUID> ids) {
+        List<List<UUID>> chunks = new ArrayList<>();
+        for (int from = 0; from < ids.size(); from += ID_CHUNK) {
+            chunks.add(ids.subList(from, Math.min(from + ID_CHUNK, ids.size())));
+        }
+        return chunks;
+    }
+
+    private static void requireCount(String what, int actual, int expected) {
+        if (actual != expected) {
+            throw new IllegalStateException(what + " 행 수가 다르다: " + actual + " ≠ " + expected);
+        }
+    }
+
+    private static WikiTrashEntryView mapTrashEntry(ResultSet rs) throws SQLException {
+        return new WikiTrashEntryView(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "workspace_id"), rs.getString("title"),
+                JdbcValues.getInstant(rs, "deleted_at"),
+                new WikiUserView(JdbcValues.getUuid(rs, "deleted_by"), rs.getString("deleted_by_name")),
+                rs.getInt("page_count"));
     }
 
     private static WikiPage mapPage(ResultSet rs) throws SQLException {

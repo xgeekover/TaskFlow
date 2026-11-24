@@ -1,5 +1,6 @@
 package com.taskflow.wiki;
 
+import static com.taskflow.support.api.WikiApi.create;
 import static com.taskflow.support.api.WikiApi.createPage;
 import static com.taskflow.support.api.WikiApi.move;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,6 +93,66 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
         assertThat(response.<String>json("$.title")).isEqualTo("잠금 생성");
     }
 
+    /**
+     * W4 리뷰 R4 — 잠근 뒤 다시 하는 구성원 판정(생성): 생성이 워크스페이스 행 배타 잠금을 기다리는 동안 별도 연결이 그 사람의 구성원 행을 지우고
+     * 커밋하면, 놓인 뒤 404 이고 무작위 워크스페이스 ID 와 같은 problem 이다. 페이지는 생기지 않는다. 가드 깨뜨려 보기: {@code WikiPageService#create}
+     * 의 잠근 뒤 {@code requireMember} 를 빼면 201 이 되어 빨갛다(작업자 보고에 기록).
+     */
+    @Test
+    void aWaitingCreateIsRejectedWhenTheMemberIsRemovedMeanwhile() throws Exception {
+        RegisteredUser owner = world.owner1();
+        RegisteredUser leaving = new TestApi(mockMvc).register("wikilock-leave-create");
+        String w = ProjectWorld.createWorkspace(owner, "위키 잠금 탈퇴 생성");
+        ProjectWorld.addWorkspaceMember(owner, w, leaving, "MEMBER");
+        Map<String, Object> random = create(leaving, UUID.randomUUID().toString(), "무작위", null, null)
+                .expectProblem(404, "RESOURCE_NOT_FOUND").problemWithoutTraceAndInstance();
+
+        ApiResponse response;
+        try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+            Future<ApiResponse> created = pool.submit(() -> create(leaving, w, "탈퇴 중 생성", null, null));
+            LockWaits.awaitAtLeast(1, "생성이 워크스페이스 행 배타 잠금을 기다려야 한다(첫 판정은 통과)");
+            removeMembership(w, leaving);
+            assertThat(created.isDone()).as("워크스페이스 행을 놓기 전에는 끝나지 않는다").isFalse();
+            blocker.release();
+            response = created.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+        assertThat(response.expectProblem(404, "RESOURCE_NOT_FOUND").problemWithoutTraceAndInstance())
+                .as("무작위 워크스페이스 ID 와 같은 404").isEqualTo(random);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM wiki_pages WHERE workspace_id = :w").param("w", UUID.fromString(w))
+                .query(Integer.class).single()).as("페이지가 생기지 않았다").isZero();
+    }
+
+    /**
+     * W4 리뷰 R4 — 잠근 뒤 다시 하는 구성원 판정(이동): 위와 같은 순서로 이동이 기다리는 동안 구성원 행이 지워지면 404 이고 무작위 페이지 ID 와
+     * 같은 problem 이다. 페이지는 제자리. 가드 깨뜨려 보기: {@code WikiPageService#move} 의 잠근 뒤 {@code requireMemberOf} 를 빼면 200 이 되어
+     * 빨갛다(작업자 보고에 기록).
+     */
+    @Test
+    void aWaitingMoveIsRejectedWhenTheMemberIsRemovedMeanwhile() throws Exception {
+        RegisteredUser owner = world.owner1();
+        RegisteredUser leaving = new TestApi(mockMvc).register("wikilock-leave-move");
+        String w = ProjectWorld.createWorkspace(owner, "위키 잠금 탈퇴 이동");
+        ProjectWorld.addWorkspaceMember(owner, w, leaving, "MEMBER");
+        String parent = createPage(owner, w, "새 부모");
+        String page = createPage(owner, w, "옮길 페이지");
+        Map<String, Object> random = move(leaving, UUID.randomUUID().toString(), null, null)
+                .expectProblem(404, "RESOURCE_NOT_FOUND").problemWithoutTraceAndInstance();
+
+        ApiResponse response;
+        try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+            Future<ApiResponse> moved = pool.submit(() -> move(leaving, page, parent, null));
+            LockWaits.awaitAtLeast(1, "이동이 워크스페이스 행 배타 잠금을 기다려야 한다(첫 판정은 통과)");
+            removeMembership(w, leaving);
+            assertThat(moved.isDone()).as("워크스페이스 행을 놓기 전에는 끝나지 않는다").isFalse();
+            blocker.release();
+            response = moved.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+        assertThat(response.expectProblem(404, "RESOURCE_NOT_FOUND").problemWithoutTraceAndInstance())
+                .as("무작위 페이지 ID 와 같은 404").isEqualTo(random);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM wiki_pages WHERE id = :id AND parent_id IS NULL AND deleted_at IS NULL")
+                .param("id", UUID.fromString(page)).query(Integer.class).single()).as("페이지는 루트에 그대로").isEqualTo(1);
+    }
+
     /** AC-358: 두 이동이 함께 기다린 뒤 놓이면 하나만 200, 다른 하나는 최신 트리를 보고 422 — 트리는 비순환. */
     @Test
     @Tag("AC-358")
@@ -158,6 +219,13 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
             responses.add(response);
         }
         return responses;
+    }
+
+    /** 구성원 행을 별도 연결(자동 커밋)로 바로 지운다 — 구성원 제거 API 는 워크스페이스 행을 잠가 blocker 뒤에서 기다리므로 쓰지 않는다. */
+    private void removeMembership(String workspaceId, RegisteredUser member) {
+        int removed = jdbc.sql("DELETE FROM workspace_members WHERE workspace_id = :w AND user_id = :u")
+                .param("w", UUID.fromString(workspaceId)).param("u", member.id()).update();
+        assertThat(removed).as("지운 구성원 행").isEqualTo(1);
     }
 
     /** 살아 있는 페이지마다 부모를 따라 올라가 루트에 닿는가(페이지 수보다 많이 오르면 순환). */

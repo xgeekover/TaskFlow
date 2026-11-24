@@ -49,7 +49,7 @@ info:
 
     ## 확장 필드
     - `x-taskflow-status`: `planned`(아직 구현되지 않음) | `implemented`(백엔드에 실제 매핑됨). 백엔드 계약 테스트가
-      "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 Phase 2~7 의 89개가 `implemented`, 위키 15개(Phase 9)가 `planned` 이다
+      "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 Phase 2~7 의 89개와 위키 9개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4)가 `implemented`, 위키 6개가 `planned` 이다
       (`docs/api/README.md` §12).
     - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 개발 단계(1~8, `docs/development/implementation-plan.md`).
       **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키(tag `wiki`, D-127)뿐이고 구현 카드(구현 계획 §5H)가 오퍼레이션마다 `implemented` 로 바꾼다.
@@ -3994,10 +3994,11 @@ paths:
       description: |
         페이지와 그 살아 있는 자손 전부를 한 묶음으로 휴지통에 보낸다(`deleted_at`·`deleted_by`·`trash_root_id` — FR-354). `version` 필수
         (`archiveTask` 처럼 `VersionRequest` — 뿌리 페이지의 `version`, 낡으면 409). 휴지통의 페이지와 그 파일은 보이지 않는다(GET 404,
-        트리에서 빠짐). 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_TRASHED`(제목·본문 없이 — FR-365).
+        트리에서 빠짐). 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_TRASHED`(제목·본문 없이 — FR-365). 어느 페이지의
+        `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다(이동과 같다 — README §17.5). 이미 따로 휴지통에 있던 아래 묶음은 따로 남는다.
         - 권한(FR-364): 그 페이지를 만든 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`. 복원할 수 있으므로 하위 트리 전체에 미친다.
         - 이미 휴지통에 있는 페이지는 404(휴지통 항목은 `/wiki/trash/{pageId}` 의 따로 된 리소스다).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4042,7 +4043,7 @@ paths:
         휴지통 묶음의 **뿌리**만 돌려준다(제목·`deletedAt`·`deletedBy`·`pageCount` — FR-354). 페이지 없이 `{items}` — 워크스페이스당 페이지는
         휴지통을 포함해 최대 2,000개라 최대 2,000건이다. 정렬(고정): `deletedAt` 내림차순 → `id` 내림차순(최근 것 먼저).
         권한: 구성원(MEMBER 이상 — FR-364). 비구성원은 404.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4068,10 +4069,11 @@ paths:
       summary: 휴지통 묶음 복원
       description: |
         휴지통 묶음(경로의 `pageId` = 묶음의 뿌리)을 되돌린다(FR-354). 원래 부모가 살아 있고 결과 깊이가 10 이하면 그 아래(맨 뒤)로, 아니면
-        루트의 맨 뒤로. 본문 없음. 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_RESTORED`(FR-365).
+        루트의 맨 뒤로. 본문 없음. 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_RESTORED`(FR-365). 어느 페이지의
+        `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다(README §17.5).
         - 권한(FR-364): 그 묶음을 휴지통에 보낸 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`.
         - 휴지통 항목이 아닌 ID(살아 있는 페이지·묶음의 뿌리가 아닌 페이지·없음)는 404 — 휴지통은 따로 된 리소스라 코드를 더 만들지 않는다(D-127).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4105,7 +4107,7 @@ paths:
         워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_PURGED`(FR-365).
         - 권한(FR-364): ADMIN/OWNER 만 — MEMBER 는 403 `ACCESS_DENIED`.
         - 휴지통 항목이 아닌 ID(살아 있는 페이지 포함)는 404. 본문 안의 이 페이지 링크·파일 참조는 죽은 링크(404)가 된다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []

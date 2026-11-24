@@ -7,5 +7,6 @@ public enum AuditTargetType {
     TASK,
     CUSTOM_FIELD,
     ATTACHMENT,
-    COMMENT
+    COMMENT,
+    WIKI_PAGE
 }

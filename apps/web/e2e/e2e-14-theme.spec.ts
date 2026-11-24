@@ -295,13 +295,23 @@ test.describe('E2E-14 colour scheme (D-121)', () => {
         await page.keyboard.press('Enter');
         await expect(menu).toBeHidden();
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'dark');
+        await expect(button, 'the next step presses Enter on the button').toBeFocused();
       });
 
       await test.step('the ring in light is the primary filled colour, as before the dark scheme', async () => {
         await page.keyboard.press('Enter');
+        await expect(menu).toBeVisible();
         await light.click();
         await expect(html(page)).toHaveAttribute(ATTRIBUTE, 'light');
+        // DEF-20261124-01: Mantine 9.7.3 (useFocusReturn) gives the focus back to the button in a 10 ms timer after
+        // the menu closes, and any Tab keydown (Shift+Tab too) cancels that timer. A Shift+Tab sent right after the
+        // click left the focus in the closing menu, so the Tab did not come back to the button. Wait for the menu to
+        // go and the focus to return first. That return is scripted after a mouse pick; the ring checked below comes
+        // from the keyboard walk away and back (`:focus-visible`), each press checked before the next.
+        await expect(menu).toBeHidden();
+        await expect(button, 'the focus is back on the button after the mouse pick').toBeFocused();
         await page.keyboard.press('Shift+Tab');
+        await expect(button, 'Shift+Tab left the button').not.toBeFocused();
         await page.keyboard.press('Tab');
         await expect(button).toBeFocused();
         await expect.poll(ring, { message: 'the light focus ring' }).toBe(LIGHT_RING);

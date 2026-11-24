@@ -20,7 +20,7 @@
 | 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | Phase 2~7 의 89개는 `x-taskflow-status: implemented`, 위키 15개(Phase 9)는 `planned` — 구현한 카드가 자기 오퍼레이션만 바꾼다(구현 계획 §5H, D-127) |
+| 구현 상태 | Phase 2~7 의 89개와 위키 9개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4)는 `x-taskflow-status: implemented`, 나머지 위키 6개(W6 본문 1·W7 파일 5)는 `planned` — 구현한 카드가 자기 오퍼레이션만 바꾼다(구현 계획 §5H, D-127) |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키) | 합계 |
 |---|---|---|---|---|---|---|---|---|
@@ -416,7 +416,7 @@
   "변경됨"만 남긴다(D-044).
 
 ## 12. 확장 필드
-- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 위키 15개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
+- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 위키 6개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개와 위키 9개). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
   ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
   같은 변경에서 `implemented` 로 바꾼다.
 - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키 15개(tag `wiki`,
@@ -729,9 +729,10 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
     — 최상위 댓글 본문은 개수 상한(`size` ≤ 100)만 받는다.
 
 ### 17.5 위키 계약 규칙 (Phase 9 — D-123~D-127, ADR-013)
-tag `wiki` 의 15 오퍼레이션은 모두 `x-taskflow-status: planned`·`x-taskflow-phase: 9` 로 들어왔다(카드 W2). 구현한 카드(W4 — 트리 5 · W5 — 휴지통 3 ·
+tag `wiki` 의 15 오퍼레이션은 모두 `x-taskflow-status: planned`·`x-taskflow-phase: 9` 로 들어왔다(카드 W2). 구현한 카드(W4 — 트리 5 · W5 — 휴지통 4 ·
 W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이션만 `implemented` 로 바꾼다 — W4 의 다섯(`listWikiPages`·`createWikiPage`·`getWikiPage`·
-`updateWikiPage`·`moveWikiPage`)은 `implemented`. 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
+`updateWikiPage`·`moveWikiPage`)과 W5 의 넷(`trashWikiPage`·`listWikiTrash`·`restoreWikiPage`·`purgeWikiPage`)은 `implemented`(W5 카드 글의 "3
+오퍼레이션"은 셈 실수 — 5 + 4 + 1 + 5 = 15). 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
 
 **권한**(FR-364 — D-123 역할 표, 워크스페이스 역할 D-013):
 
@@ -762,7 +763,15 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
   있는 자식이 아니면(화면의 트리가 낡았다) 409 다.
 - **version**: 이름 바꾸기(`updateWikiPage`)는 바뀌면 `version` + 1·`updatedAt`·`updatedBy`(같은 제목이면 바꾸지 않고 200 — `version` 그대로).
   생성·이동의 형제 다시 매기기와 이동 자체는 어느 페이지의 `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다(§17.4-4 와 같다 — ADR-013 §3.3).
-  휴지통 보내기·복원이 `version` 을 바꾸는지는 그 오퍼레이션을 구현하는 카드 W5 가 정해 여기에 적는다.
+  **휴지통 보내기·복원은 어느 페이지의 `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다**(카드 W5 가 정함 — 묶음의 모든 페이지, 남은 형제의 다시
+  매기기 포함, 테스트가 고정): 이동과 같은 구조 변경이라 제목·본문이 바뀌지 않고, 휴지통의 페이지는 GET·쓰기가 모두 404 라 그사이 잃을 쓰기가 없다.
+  그래서 복원한 뒤에도 화면이 들고 있던 `version` 으로 이름·본문을 저장할 수 있다. `trashWikiPage` 의 `version` 은 뿌리 페이지의 지금 판을 본
+  사람만 보내게 하는 확인이다(낡으면 409 `VERSION_CONFLICT` + `currentVersion` — 아무것도 바꾸지 않는다).
+- **휴지통 판정 순서**(카드 W5): 요청 형식 400 → 리소스 접근 404(비구성원 포함 — 휴지통 경로는 휴지통 묶음의 뿌리만) → 역할 403(FR-364 표) →
+  워크스페이스 행을 잠근 뒤 같은 판정을 다시(그사이 구성원에서 빠졌거나 강등됐거나 묶음이 복원·영구 삭제됐으면 404·403) → `trashWikiPage` 만 409.
+  보내기는 이미 따로 휴지통에 있던 아래 묶음을 그대로 따로 둔다(그 묶음의 `pageCount` 는 그대로). 복원은 원래 부모가 살아 있고 결과 깊이가 10
+  이하면 그 아래 맨 뒤, 아니면(부모가 휴지통·영구 삭제로 떼어짐·깊이 초과) 루트의 맨 뒤다 — 묶음 안의 모양·순서는 그대로. 영구 삭제의 순서는
+  ADR-013 §3.3(① 위키 파일 행 — 카드 W7 의 자리 → ② 부모가 이 묶음 안인 다른 휴지통 묶음을 루트로 → ③ 잎부터 → ④ 뿌리 → ⑤ 커밋 뒤 파일).
 - **휴지통 보내기·복원은 멱등이 아니다**(Queen 결정 R4 — §17.4-3 "보관·복원 멱등"의 예외): 휴지통 항목은 `/wiki/trash/{pageId}` 의 따로 된
   리소스라, 다시 보낸 `trashWikiPage` 는 살아 있는 페이지가 없어 404, 다시 보낸 `restoreWikiPage` 는 휴지통 항목이 없어 404 다(보관·복원처럼 200 이
   아니다). 화면은 404 를 받으면 트리·휴지통 목록을 다시 받는다. `restoreWikiPage` 는 `VersionRequest` 를 받지 않는다 — 휴지통 묶음은 편집할 수
