@@ -14,12 +14,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * erd-v1 §4 의 "DB 가 강제하는 불변식" INV-01~INV-43 이 모두 최소 1개의 제약 테스트를 갖는지 확인한다
+ * erd-v1 §4 의 "DB 가 강제하는 불변식" INV-01~INV-48 이 모두 최소 1개의 제약 테스트를 갖는지 확인한다
  * (테스트의 {@code @DisplayName} 에 적힌 INV 번호로 추적). 불변식을 추가하면 이 숫자와 테스트를 함께 늘린다.
  */
 class InvariantCoverageTest {
 
-    static final int INVARIANT_COUNT = 43;
+    static final int INVARIANT_COUNT = 48;
 
     static final List<Class<?>> CONSTRAINT_SUITES = List.of(
             IdentityWorkspaceConstraintsTest.class,
@@ -28,12 +28,13 @@ class InvariantCoverageTest {
             CollaborationConstraintsTest.class,
             MemberRemovalOrderTest.class,
             DepthGuardConcurrencyTest.class,
-            NopadCollationTest.class);
+            NopadCollationTest.class,
+            WikiSchemaMigrationTest.class);
 
     private static final Pattern INVARIANT_ID = Pattern.compile("INV-(\\d{2})");
 
     @Test
-    @DisplayName("INV-01~INV-43 각각에 최소 1개의 부정 테스트가 있다")
+    @DisplayName("INV-01~INV-48 각각에 최소 1개의 부정 테스트가 있다")
     void everyInvariantIsTested() {
         Set<String> covered = new TreeSet<>();
         for (Class<?> suite : CONSTRAINT_SUITES) {

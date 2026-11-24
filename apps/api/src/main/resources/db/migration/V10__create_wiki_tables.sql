@@ -1,0 +1,75 @@
+-- V10 · wiki(wiki_pages) + attachment(wiki_files) — 위키 카드 W3 (D-123·D-125, ADR-013 §3.2)
+-- 정본: docs/database/schema-specification.md §2.35·§2.36 · 관계·불변식: docs/database/erd-v1.md (INV-44~INV-48)
+-- 규칙: InnoDB · utf8mb4/utf8mb4_uca1400_ai_ci 명시, 정확 일치 컬럼은 utf8mb4_nopad_bin(D-035/D-041 P-08),
+--       복합 키는 (범위, id) 순서(P-07), FK 는 기본 RESTRICT, 시각 컬럼에 DB 기본값 없음(앱 Clock — D-007).
+-- ⚠ 커밋한 마이그레이션은 고치지 않는다(CLAUDE.md §6) — 바꿀 것은 새 버전 파일로. 위키의 모든 컬럼·제약은 여기 한 번에(NFR-231).
+-- 같은 워크스페이스 무결성은 앱 판정과 복합 FK 둘 다로(D-019): 부모·휴지통 묶음 뿌리·파일의 페이지는 같은 워크스페이스의 페이지다.
+-- content 에는 DB 기본값이 없다 — 빈 문서는 서버가 만들 때 쓴다(W4, 계약 createWikiPage). 휴지통 세 컬럼은 함께 NULL 이거나 함께 값이고,
+-- 묶음 뿌리는 trash_root_id = 자기 id 다(영구 삭제는 잎부터 — 자기 FK 가 RESTRICT).
+
+CREATE TABLE wiki_pages (
+  id             UUID         NOT NULL,
+  workspace_id   UUID         NOT NULL,
+  parent_id      UUID         NULL,
+  position       INT          NOT NULL,
+  title          VARCHAR(200) NOT NULL,
+  content        MEDIUMTEXT   NOT NULL,
+  content_schema SMALLINT     NOT NULL DEFAULT 1,
+  created_by     UUID         NOT NULL,
+  updated_by     UUID         NOT NULL,
+  deleted_at     DATETIME(6)  NULL,
+  deleted_by     UUID         NULL,
+  trash_root_id  UUID         NULL,
+  version        BIGINT       NOT NULL DEFAULT 0,
+  created_at     DATETIME(6)  NOT NULL,
+  updated_at     DATETIME(6)  NOT NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_wiki_pages__workspace_id_id UNIQUE (workspace_id, id),
+  KEY ix_wiki_pages__workspace_id_deleted_at_parent_id_position (workspace_id, deleted_at, parent_id, position),
+  KEY ix_wiki_pages__workspace_id_parent_id (workspace_id, parent_id),
+  KEY ix_wiki_pages__workspace_id_trash_root_id (workspace_id, trash_root_id),
+  KEY ix_wiki_pages__created_by (created_by),
+  KEY ix_wiki_pages__updated_by (updated_by),
+  KEY ix_wiki_pages__deleted_by (deleted_by),
+  CONSTRAINT fk_wiki_pages__workspaces FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_pages__wiki_pages__parent FOREIGN KEY (workspace_id, parent_id) REFERENCES wiki_pages (workspace_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_pages__wiki_pages__trash_root FOREIGN KEY (workspace_id, trash_root_id) REFERENCES wiki_pages (workspace_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_pages__users__created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_pages__users__updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_pages__users__deleted_by FOREIGN KEY (deleted_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT ck_wiki_pages__title_not_blank CHECK (CHAR_LENGTH(TRIM(title)) > 0),
+  CONSTRAINT ck_wiki_pages__position_not_negative CHECK (position >= 0),
+  CONSTRAINT ck_wiki_pages__content_json CHECK (JSON_VALID(content)),
+  CONSTRAINT ck_wiki_pages__content_size CHECK (OCTET_LENGTH(content) <= 1048576),
+  CONSTRAINT ck_wiki_pages__content_schema_positive CHECK (content_schema >= 1),
+  CONSTRAINT ck_wiki_pages__not_own_parent CHECK (parent_id IS NULL OR parent_id <> id),
+  CONSTRAINT ck_wiki_pages__deleted_triple CHECK ((deleted_at IS NULL) = (deleted_by IS NULL) AND (deleted_at IS NULL) = (trash_root_id IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
+CREATE TABLE wiki_files (
+  id           UUID         NOT NULL,
+  workspace_id UUID         NOT NULL,
+  page_id      UUID         NOT NULL,
+  uploaded_by  UUID         NOT NULL,
+  file_name    VARCHAR(255) NOT NULL,
+  storage_key  VARCHAR(255) COLLATE utf8mb4_nopad_bin NOT NULL,
+  content_type VARCHAR(255) COLLATE utf8mb4_nopad_bin NOT NULL,
+  size_bytes   BIGINT       NOT NULL,
+  sha256       BINARY(32)   NOT NULL,
+  deleted_at   DATETIME(6)  NULL,
+  deleted_by   UUID         NULL,
+  created_at   DATETIME(6)  NOT NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_wiki_files__storage_key UNIQUE (storage_key),
+  KEY ix_wiki_files__workspace_id_page_id_created_at (workspace_id, page_id, created_at),
+  KEY ix_wiki_files__uploaded_by (uploaded_by),
+  KEY ix_wiki_files__deleted_by (deleted_by),
+  CONSTRAINT fk_wiki_files__wiki_pages FOREIGN KEY (workspace_id, page_id) REFERENCES wiki_pages (workspace_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_files__users__uploaded_by FOREIGN KEY (uploaded_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_wiki_files__users__deleted_by FOREIGN KEY (deleted_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT ck_wiki_files__file_name_not_blank CHECK (CHAR_LENGTH(TRIM(file_name)) > 0),
+  CONSTRAINT ck_wiki_files__storage_key_format CHECK (storage_key REGEXP '^[a-z0-9][a-z0-9/._-]*$' AND storage_key NOT LIKE '%..%'),
+  CONSTRAINT ck_wiki_files__content_type_format CHECK (content_type REGEXP '^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$'),
+  CONSTRAINT ck_wiki_files__size_positive CHECK (size_bytes > 0),
+  CONSTRAINT ck_wiki_files__deleted_pair CHECK ((deleted_at IS NULL) = (deleted_by IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;

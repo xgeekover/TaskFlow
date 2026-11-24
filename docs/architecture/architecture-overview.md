@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |---|---|
 | 상태 | v2 (P0-T08-ADR) — Phase 1 골격 코드가 있다: 보안 체인·CSRF(`identity.infrastructure.security`), 오류 처리·traceId(`shared.presentation`), 시간·ID·JDBC 헬퍼, ArchUnit AR-01~AR-15(`ArchitectureRulesTest`), 격리 수준 고정, 마이그레이션 V1~V9. 업무 모듈의 application 코드는 Phase 2 부터. 구현과 달라지면 이 문서를 고치고, 결정이 바뀌면 결정 로그부터 고친다 |
-| 작성 | solution-architect · 2026-10-25 (P0-T03 초안 → P0-T08-ADR: P0-T07 검토·D-038~D-051·P1-T06 실측 반영) → 2026-10-31 P4-T06: §3.1 공개 API·§3.3 조회 SPI·§4.3 `WorkflowStatusArchiving` 을 Phase 4 구현(D-061·D-062)의 실제 이름에 맞춤 → 2026-11-24 위키 카드 W1: §3.1 `wiki` 행·attachment 의 위키 파일, §3.2 계획 간선, §3.3 위키 경로, §7.3 L3a, §15 V10/V11 — 결정은 D-123~D-127·ADR-013, 코드는 아직 없다(**[계획 — 카드 Wn]** 표시 — 표기 줄) |
+| 작성 | solution-architect · 2026-10-25 (P0-T03 초안 → P0-T08-ADR: P0-T07 검토·D-038~D-051·P1-T06 실측 반영) → 2026-10-31 P4-T06: §3.1 공개 API·§3.3 조회 SPI·§4.3 `WorkflowStatusArchiving` 을 Phase 4 구현(D-061·D-062)의 실제 이름에 맞춤 → 2026-11-24 위키 카드 W1: §3.1 `wiki` 행·attachment 의 위키 파일, §3.2 계획 간선, §3.3 위키 경로, §7.3 L3a, §15 V10/V11 — 결정은 D-123~D-127·ADR-013, 코드는 아직 없다(**[계획 — 카드 Wn]** 표시 — 표기 줄) → 2026-11-24 위키 카드 W3: §3.1 `wiki` 행·§3.2 간선(42 → 46 — 그림·레벨 표·AR-07·ADR-001·ADR-002 함께)의 계획 표시를 지움(V10·`wiki.domain`·AR-01·AR-07), 오류 코드 수 56(§11) |
 | 정본 순서 | `docs/development/decision-log.md`(D-xxx) → ADR(`decisions/ADR-*.md`) → 이 문서. 서로 어긋나면 앞쪽이 이긴다. 오류 코드·HTTP 상태·권한은 계약(`contracts/openapi.yaml` + `docs/api/README.md`), 테이블·컬럼은 `docs/database/schema-specification.md`, 구현된 규칙은 실제 코드가 정본 |
 | 표기 | **[D-0xx]** 결정 로그에 있는 결정 · **[구현 채택]** Queen 이 배정한 구현(P1-T06 등)으로 실제 코드에 들어가 빌드가 강제하지만 결정 로그에 D-번호는 없는 것(등록 대상) · **[구현]** 실제 코드에 있는 것(파일 명시) · **[Proposed]** 이 문서·ADR 이 새로 제안한 것(Queen 승인 전) · **[실측]** 직접 실행해 확인한 사실 · **[계획 — 카드 Wn]** 결정(위키 D-123~D-127)은 있지만 아직 코드가 없는 항목 — 그 카드(구현 계획 §5H)가 구현하는 변경에서 표시를 지운다. 이 표시가 붙은 의존 칸·간선은 §3.2 의 간선 대조에 들지 않는다 |
 
@@ -135,7 +135,7 @@ flowchart LR
 | `collaboration` | 댓글과 한 단계 대댓글, 댓글 첨부 조정 | `task_comments` | `CommentService.create / edit / delete`, `CommentQueryService.listByTask` · 이벤트 `CommentCreated` | attachment, task, project, identity, shared |
 | `notification` | 알림 생성(이벤트·스케줄)·조회·읽음 처리 | `notifications` | `NotificationQueryService.list / unreadCount`, `NotificationService.markRead / markAllRead`, `DueReminderService.run` · 구독 `TaskAssigneeChanged`, `CommentCreated` | collaboration, task, project, identity, shared |
 | `dashboard` | 읽기 전용 집계: 개요·내 업무·지연·프로젝트 대시보드 — **범위와 조합만**(SQL 없음 — 범위는 project `ProjectScopeQueries`·`ProjectAccessService`·workspace `WorkspaceAccessService`, 판정식·투영은 task `TaskDashboardQueries`, 상태 목록은 workflow — D-081·D-083) | 없음 — 읽기만 | `DashboardQueryService.overview / myTasks / overdue / project` | milestone, task, workflow, project, workspace, identity, shared |
-| `wiki` **[계획 — 카드 W3]** | 워크스페이스마다 하나인 위키: 페이지 트리(빽빽한 형제 순서·깊이 10·페이지 2,000, 구조 변경은 워크스페이스 행 잠금), 제목·본문(검증한 TipTap JSON — 허용 목록·상한 스트리밍 판독, D-124), 휴지통·복원·영구 삭제, 위키 파일 엔드포인트(권한을 본 뒤 attachment 에 위임 — D-125). 권한은 workspace `WorkspaceAccessService`. 설계 ADR-013 | `wiki_pages` | 없음 — 다른 모듈이 쓰지 않는다(최상위). 구현 `WikiPageFileTarget`(attachment 가 정의) | **[계획 — 카드 W3]** attachment, workspace, identity, shared — AR-07 에 아직 없어 §3.2 의 간선 42개 대조에서 뺀다 |
+| `wiki` | 워크스페이스마다 하나인 위키: 페이지 트리(빽빽한 형제 순서·깊이 10·페이지 2,000, 구조 변경은 워크스페이스 행 잠금), 제목·본문(검증한 TipTap JSON — 허용 목록·상한 스트리밍 판독, D-124), 휴지통·복원·영구 삭제, 위키 파일 엔드포인트(권한을 본 뒤 attachment 에 위임 — D-125). 권한은 workspace `WorkspaceAccessService`. 설계 ADR-013. [구현] 카드 W3: 마이그레이션 V10, 순수 domain(`WikiPage`·`WikiTreeRules`·`WikiTitles`) — application·REST 는 W4 부터 | `wiki_pages` | 없음 — 다른 모듈이 쓰지 않는다(최상위). 구현 `WikiPageFileTarget`(attachment 가 정의) | attachment, workspace, identity, shared |
 
 ### 3.2 의존 그래프 — 비순환 **[구현 채택: 허용 목록 = AR-07]**
 
@@ -153,6 +153,9 @@ flowchart TB
     dashboard --> project
     dashboard --> workspace
     dashboard --> identity
+    wiki --> attachment
+    wiki --> workspace
+    wiki --> identity
     collaboration --> attachment
     collaboration --> task
     collaboration --> project
@@ -188,12 +191,12 @@ flowchart TB
 | L5 | workflow · customfield | project(4) |
 | L6 | task | workflow(5), customfield(5), project(4), identity(1) |
 | L7 | milestone · attachment | task(6), project(4) |
-| L8 | collaboration · dashboard | collaboration: attachment(7), task(6), project(4), identity(1) / dashboard: milestone(7), task(6), workflow(5), project(4), workspace(2), identity(1) |
+| L8 | collaboration · dashboard · wiki | collaboration: attachment(7), task(6), project(4), identity(1) / dashboard: milestone(7), task(6), workflow(5), project(4), workspace(2), identity(1) / wiki: attachment(7), workspace(2), identity(1) |
 | L9 | notification | collaboration(8), task(6), project(4), identity(1) |
 
-허용 목록은 `ArchitectureRulesTest` 의 AR-07 이 그대로 강제한다(ADR-002 §3.3 — P1-T06 이식, 위반하면 빌드 실패). P0-T08-ADR 검증 스크립트로 §3.1 표·위 그래프·레벨 표·ADR-001 §3.3·ADR-002 코드 블록·테스트 코드의 간선 42개가 같음을 확인했다(2026-11-24 에 §3.1 에 더한 `wiki` 행은 **[계획 — 카드 W3]** 이라 이 대조에 들지 않는다 — W3 가 AR-07 에 넣으며 다시 센다). `shared` 는 어떤 모듈에도 의존하지 않고, 다른 모듈은 **같은 계층에서** `shared` 를 쓴다(D-038 D-029a). 새 화살표가 필요하면 이 표·AR-07·ADR-001·ADR-002 를 **함께** 바꾸고 Queen 승인을 받는다 — 순환이 아니어도 마찬가지다(의도하지 않은 결합을 리뷰 대상으로 끌어올리기 위해).
+허용 목록은 `ArchitectureRulesTest` 의 AR-07 이 그대로 강제한다(ADR-002 §3.3 — P1-T06 이식, 위반하면 빌드 실패). P0-T08-ADR 검증 스크립트로 §3.1 표·위 그래프·레벨 표·ADR-001 §3.3·ADR-002 코드 블록·테스트 코드의 간선 42개가 같음을 확인했다. 위키 카드 W3(2026-11-24)가 `wiki` 의 간선 4개(그림에는 `shared` 를 뺀 3개)를 AR-07·ADR-001 §3.3·ADR-002 와 함께 넣어 지금은 **간선 46개**다 — 같은 여섯 곳(§3.1 표·그래프·레벨 표·ADR-001 §3.3·ADR-002 코드 블록·`ArchitectureRulesTest.ALLOWED`)을 다시 대조했다. `shared` 는 어떤 모듈에도 의존하지 않고, 다른 모듈은 **같은 계층에서** `shared` 를 쓴다(D-038 D-029a). 새 화살표가 필요하면 이 표·AR-07·ADR-001·ADR-002 를 **함께** 바꾸고 Queen 승인을 받는다 — 순환이 아니어도 마찬가지다(의도하지 않은 결합을 리뷰 대상으로 끌어올리기 위해).
 
-**계획된 간선 [계획 — 카드 W3]**(D-123 — W3 가 AR-07·ADR-001 §3.3·ADR-002 와 함께 들이고 이 표시를 지운다): `wiki → attachment` · `wiki → workspace` · `wiki → identity`(+ `shared`). 레벨은 **L8**(attachment 7, workspace 2, identity 1)이고 wiki 에 의존하는 모듈은 없다 — 순환이 생기지 않는다. attachment 는 위키 파일을 맡아도 새 간선을 얻지 않는다(콜백 `WikiPageFileTarget` — §3.3, D-125). 위 그림·레벨 표·간선 수는 지금 AR-07 과 같은 상태라 W3 전에는 wiki 를 넣지 않는다.
+**위키 간선**(D-123 — 카드 W3 가 AR-07·ADR-001 §3.3·ADR-002 와 함께 들였다): `wiki → attachment` · `wiki → workspace` · `wiki → identity`(+ `shared`). 레벨은 **L8**(attachment 7, workspace 2, identity 1)이고 wiki 에 의존하는 모듈은 없다 — 순환이 생기지 않는다. attachment 는 위키 파일을 맡아도 새 간선을 얻지 않는다(콜백 `WikiPageFileTarget` — §3.3, D-125).
 
 ### 3.3 엔드포인트 → 모듈 배정 (헷갈리는 것만)
 
@@ -386,7 +389,7 @@ sequenceDiagram
 
 | 규칙 | 한 줄 요약 |
 |---|---|
-| AR-01 | 모든 클래스는 `com.taskflow.<13개 모듈>.<domain\|application\|infrastructure\|presentation>..` 안에 있다(`@SpringBootApplication` 클래스 제외) |
+| AR-01 | 모든 클래스는 `com.taskflow.<14개 모듈>.<domain\|application\|infrastructure\|presentation>..` 안에 있다(`@SpringBootApplication` 클래스 제외) |
 | AR-02 | domain 은 Spring·Jakarta·JDBC·Jackson·SLF4J·MariaDB 드라이버·Flyway·Hikari 에 의존하지 않는다 |
 | AR-03 | 계층 방향: presentation·infrastructure 는 누구도 접근 못 하고, application 은 presentation·infrastructure 만 접근한다(application 계층은 `optionalLayer` — 클래스가 Phase 2 부터 생긴다) |
 | AR-04 | application 은 Servlet·Spring Web·HTTP·JDBC 타입을 모른다 |
@@ -564,8 +567,8 @@ flowchart LR
 
 ### 11.1 정본과 구현
 
-- **오류 코드 이름과 HTTP 상태의 유일한 정본은 계약(`contracts/openapi.yaml`)의 `ErrorCode` enum(54개)과 그 설명 표**다(코드마다 상태 하나). 이 문서와 ADR 이 쓰는 코드 이름은 그것을 그대로 옮긴 것이고, 어긋나면 계약이 이긴다. 다른 문서에서 쓰던 옛 이름 → 정본 이름은 계약 README §16. 필드 오류 코드는 계약의 `FieldErrorCode`(`REQUIRED`·`INVALID_FORMAT`·`TOO_SHORT`·`TOO_LONG`·`OUT_OF_RANGE`·`INVALID_VALUE`·`DUPLICATE`·`UNKNOWN_FIELD`).
-- [구현] `shared.domain.ErrorCode` 는 계약과 같은 54개이고 **코드마다 HTTP 상태·고정 제목(개발자용 영어 — D-043)·기본 detail 을 필드로 가진다**(순수 Java 값 — AR-02 통과). 계약과의 일치(이름 집합 + 코드별 HTTP 상태)는 `ContractDriftTest` 가 강제한다(D-028 ④). 초안의 "presentation 의 `ErrorCode → HttpStatus` 완전 `switch`"[Proposed]는 이 구현으로 대체됐다 — 상태가 enum 의 필드라 매핑 누락이 생길 수 없다.
+- **오류 코드 이름과 HTTP 상태의 유일한 정본은 계약(`contracts/openapi.yaml`)의 `ErrorCode` enum(56개)과 그 설명 표**다(코드마다 상태 하나). 이 문서와 ADR 이 쓰는 코드 이름은 그것을 그대로 옮긴 것이고, 어긋나면 계약이 이긴다. 다른 문서에서 쓰던 옛 이름 → 정본 이름은 계약 README §16. 필드 오류 코드는 계약의 `FieldErrorCode`(`REQUIRED`·`INVALID_FORMAT`·`TOO_SHORT`·`TOO_LONG`·`OUT_OF_RANGE`·`INVALID_VALUE`·`DUPLICATE`·`UNKNOWN_FIELD`).
+- [구현] `shared.domain.ErrorCode` 는 계약과 같은 56개이고 **코드마다 HTTP 상태·고정 제목(개발자용 영어 — D-043)·기본 detail 을 필드로 가진다**(순수 Java 값 — AR-02 통과). 계약과의 일치(이름 집합 + 코드별 HTTP 상태)는 `ContractDriftTest` 가 강제한다(D-028 ④). 초안의 "presentation 의 `ErrorCode → HttpStatus` 완전 `switch`"[Proposed]는 이 구현으로 대체됐다 — 상태가 enum 의 필드라 매핑 누락이 생길 수 없다.
 - 도메인·애플리케이션 예외는 `DomainException(ErrorCode, detail[, fieldViolations])` 이다. `VERSION_CONFLICT` 는 `DomainException.versionConflict(detail, currentVersion)` 으로만 만든다(`currentVersion` 필수 — D-009).
 - problem 본문은 한 곳에서 만든다 — [구현] `shared.presentation.rest` 의 `Problems`·`GlobalExceptionHandler`(`@RestControllerAdvice`). 보안 진입점·거부 처리기(`ProblemSecurityHandler`)는 `HandlerExceptionResolver` 로 위임하고, 서블릿 컨테이너의 ERROR 디스패치는 `ProblemErrorController` 가 problem 으로 바꾼다. 모든 필드가 항상 있다(`currentVersion` 은 `VERSION_CONFLICT` 가 아니면 null — D-028).
 - 500 은 `INTERNAL_ERROR` + traceId 만. 예외 메시지·SQL·스택은 로그에만(traceId 와 함께).
@@ -669,7 +672,7 @@ P0-T03 초안이 Proposed 로 올린 12건의 현재 상태(P0-T08-ADR 시점). 
 
 - [x] ArchUnit 테스트 `apps/api/src/test/java/com/taskflow/architecture/ArchitectureRulesTest.java` 에 AR-01~AR-15(`@ArchTest` 19개)가 있다 — P1-T06 이식, 소스로 확인.
 - [ ] 그 19개가 `./gradlew test` 에서 실행·통과하고(Gradle 보고서로 실행 수 확인), 규칙마다 위반 클래스를 일부러 넣어 빨간불을 본 뒤 원복했다(D-030 — P1-T06 완료 조건, 기록은 `current-status.md`).
-- [x] AR-07 의 허용 목록이 §3.2 표와 글자 그대로 같다 — P0-T08-ADR 검증 스크립트(간선 42개 일치).
+- [x] AR-07 의 허용 목록이 §3.2 표와 글자 그대로 같다 — P0-T08-ADR 검증 스크립트(간선 42개 일치) → 위키 카드 W3 에서 46개로 다시 대조.
 - [ ] 이벤트 카탈로그(§4.3)의 각 행에 대해 결과 기준 통합 테스트가 있다(가입 연쇄, 구성원 제거 정리 — 보관된 Task 포함, 역할 강등 해제, 상태 보관 이동, 알림 생성).
 - [ ] 이벤트 동기성 테스트: 테스트 리스너가 발행자와 같은 스레드·같은 트랜잭션에서 실행되고, 리스너 예외가 원 트랜잭션을 롤백한다. `applicationEventMulticaster` 빈을 재정의하지 않았다.
 - [ ] `SELECT @@transaction_isolation` 이 애플리케이션 연결에서 `READ-COMMITTED` 이고 서버 기본이 REPEATABLE READ 여도 새 연결이 READ COMMITTED 다 — 테스트 있음(`TransactionIsolationTest`, D-042·D-049). 동시 수정 테스트에서 409 의 `currentVersion` 이 실제 최신값이다(Phase 2~).

@@ -52,6 +52,8 @@ class SchemaSnapshotTest extends IntegrationTest {
             Map.entry("team_members", List.of(4, 3, 2, 0)),
             Map.entry("teams", List.of(9, 3, 2, 1)),
             Map.entry("users", List.of(9, 2, 0, 4)),
+            Map.entry("wiki_files", List.of(12, 5, 3, 5)),
+            Map.entry("wiki_pages", List.of(15, 8, 6, 7)),
             Map.entry("workflow_statuses", List.of(13, 4, 1, 7)),
             Map.entry("workflow_transitions", List.of(4, 2, 2, 1)),
             Map.entry("workspace_members", List.of(8, 4, 2, 3)),
@@ -71,7 +73,8 @@ class SchemaSnapshotTest extends IntegrationTest {
             "task_field_datetime_values.field_type", "task_field_boolean_values.field_type", "task_field_option_values.field_type",
             "task_field_multi_option_values.field_type", "task_field_user_values.field_type",
             "milestones.status", "attachments.storage_key", "attachments.content_type",
-            "notifications.type", "notifications.dedupe_key");
+            "notifications.type", "notifications.dedupe_key",
+            "wiki_files.storage_key", "wiki_files.content_type");
 
     /** MariaDB 의 JSON 별칭이 강제로 utf8mb4_bin 을 붙이는 컬럼. */
     private static final Set<String> JSON_COLUMNS = Set.of(
@@ -82,7 +85,7 @@ class SchemaSnapshotTest extends IntegrationTest {
     JdbcClient jdbc;
 
     @Test
-    @DisplayName("테이블 34개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 270·124·70·94)")
+    @DisplayName("테이블 36개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 297·137·79·106)")
     void objectCountsMatchTheSpecification() {
         Map<String, List<Integer>> actual = new TreeMap<>();
         for (String table : tableNames()) {
@@ -93,14 +96,14 @@ class SchemaSnapshotTest extends IntegrationTest {
                     count("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ?", table)));
         }
         assertThat(actual).isEqualTo(TABLES);
-        assertThat(sum(actual, 0)).isEqualTo(270);
-        assertThat(sum(actual, 1)).isEqualTo(124);
-        assertThat(sum(actual, 2)).isEqualTo(70);
-        assertThat(sum(actual, 3)).isEqualTo(94);
+        assertThat(sum(actual, 0)).isEqualTo(297);
+        assertThat(sum(actual, 1)).isEqualTo(137);
+        assertThat(sum(actual, 2)).isEqualTo(79);
+        assertThat(sum(actual, 3)).isEqualTo(106);
     }
 
     @Test
-    @DisplayName("모든 테이블이 InnoDB + utf8mb4_uca1400_ai_ci, 정확 일치 37개 컬럼은 nopad_bin, utf8mb4_bin 은 JSON 5개뿐")
+    @DisplayName("모든 테이블이 InnoDB + utf8mb4_uca1400_ai_ci, 정확 일치 39개 컬럼은 nopad_bin, utf8mb4_bin 은 JSON 5개뿐")
     void enginesAndCollations() {
         assertThat(jdbc.sql("SELECT DISTINCT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'")
                 .query(String.class).set()).containsExactly("InnoDB");
@@ -129,7 +132,7 @@ class SchemaSnapshotTest extends IntegrationTest {
                 .query((rs, n) -> Map.entry(rs.getString(1), rs.getLong(2)))
                 .list()
                 .forEach(e -> rules.put(e.getKey(), e.getValue()));
-        assertThat(rules).containsExactly(Map.entry("RESTRICT/CASCADE", 2L), Map.entry("RESTRICT/RESTRICT", 68L));
+        assertThat(rules).containsExactly(Map.entry("RESTRICT/CASCADE", 2L), Map.entry("RESTRICT/RESTRICT", 77L));
 
         assertThat(jdbc.sql("SELECT TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND DELETE_RULE = 'CASCADE'")
                 .query(String.class).set()).containsExactlyInAnyOrder("password_reset_tokens", "SPRING_SESSION_ATTRIBUTES");

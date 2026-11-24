@@ -22,7 +22,7 @@
 
 ## 2. 아키텍처 원칙
 - **Modular Monolith + Clean Architecture**, REST `/api/v1`, 계약 우선(OpenAPI 3.1). 마이크로서비스로 쪼개지 않는다.
-- 백엔드 모듈(`com.taskflow.<module>`): `shared identity workspace team project workflow customfield task milestone collaboration attachment notification dashboard`.
+- 백엔드 모듈(`com.taskflow.<module>`): `shared identity workspace team project workflow customfield task milestone collaboration attachment notification dashboard wiki`.
 - 모듈 안 계층: `domain` → `application` → `infrastructure` / `presentation.rest`.
   - `domain` 은 순수 Java — Spring·JDBC·Servlet·웹 DTO 에 의존하지 않는다.
   - `application` 은 `presentation`·`infrastructure` 를 모른다. 포트는 **경계**(영속성·파일·메일·시계·현재 사용자)에만 둔다.

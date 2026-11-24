@@ -79,7 +79,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 class ArchitectureRulesTest {
 
     static final String MODULES = "shared|identity|workspace|team|project|workflow|customfield"
-            + "|task|milestone|collaboration|attachment|notification|dashboard";
+            + "|task|milestone|collaboration|attachment|notification|dashboard|wiki";
 
     // AR-01 모든 클래스는 com.taskflow.<모듈>.<계층>.. 안에 있다 (진입점 @SpringBootApplication 하나만 예외)
     @ArchTest
@@ -168,7 +168,8 @@ class ArchitectureRulesTest {
             .fromModule("attachment").toModules("task", "project", "shared")
             .fromModule("collaboration").toModules("attachment", "task", "project", "identity", "shared")
             .fromModule("notification").toModules("collaboration", "task", "project", "identity", "shared")
-            .fromModule("dashboard").toModules("milestone", "task", "workflow", "project", "workspace", "identity", "shared");
+            .fromModule("dashboard").toModules("milestone", "task", "workflow", "project", "workspace", "identity", "shared")
+            .fromModule("wiki").toModules("attachment", "workspace", "identity", "shared");
 
     @ArchTest
     static final ArchRule AR07_modules_respect_allowed_dependencies = modules()

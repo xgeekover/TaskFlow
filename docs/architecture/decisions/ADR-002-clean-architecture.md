@@ -53,7 +53,7 @@ com.taskflow
 | 스케줄 트리거 | `infrastructure.scheduling` | `@Scheduled` 메서드는 application 서비스를 부르기만 한다 |
 | 컨트롤러·요청/응답 DTO | `presentation.rest` | Bean Validation 은 요청 DTO 에. 필수 필드는 wrapper + `@NotNull`(§3.5, D-049) |
 | 보안 필터 체인·CSRF 핸들러·보안 진입점 | `identity.infrastructure.security` | **프레임워크 설정은 infrastructure**(D-047 — 실제 코드가 정본, 초안의 `identity.presentation.security` 를 대체). 진입점(`ProblemSecurityHandler`)은 problem 을 직접 만들지 않고 `HandlerExceptionResolver` 로 전역 예외 처리기에 넘긴다 — infrastructure 가 presentation 을 import 하지 않아 AR-03 을 지킨다 |
-| 오류 코드·도메인 예외 | `shared.domain` | `ErrorCode`(계약 54개 — 코드마다 HTTP 상태·고정 제목을 가진 순수 Java 값), `FieldErrorCode`(8개), `DomainException` |
+| 오류 코드·도메인 예외 | `shared.domain` | `ErrorCode`(계약 56개 — 코드마다 HTTP 상태·고정 제목을 가진 순수 Java 값), `FieldErrorCode`(8개), `DomainException` |
 | problem 작성·전역 예외 처리·필드 오류 매핑 | `shared.presentation.rest` | `GlobalExceptionHandler`(`@RestControllerAdvice`)·`Problems`·`FieldErrorCodes`·`RequestErrors`, 컨테이너 ERROR 디스패치용 `ProblemErrorController` — 모든 모듈이 공유 |
 | traceId 필터·UUID 바인딩 | `shared.presentation.web` | `TraceIdFilter`(order `HIGHEST_PRECEDENCE + 10` — 보안 체인보다 앞), `UuidBindingAdvice`(`@ControllerAdvice` — AR-13 대상)·`UuidFormatConfiguration` |
 | JDBC 예외 번역 | `shared.infrastructure.persistence` | `MariaDbSqlExceptionTranslator` — MariaDB 1020 → `OptimisticLockingFailureException`(→ 409, overview §11) |
@@ -85,7 +85,7 @@ com.taskflow
 class ArchitectureRulesTest {
 
     static final String MODULES = "shared|identity|workspace|team|project|workflow|customfield"
-        + "|task|milestone|collaboration|attachment|notification|dashboard";
+        + "|task|milestone|collaboration|attachment|notification|dashboard|wiki";
 
     // AR-01 모든 클래스는 com.taskflow.<모듈>.<계층>.. 안에 있다 (진입점 @SpringBootApplication 하나만 예외)
     @ArchTest static final ArchRule AR01_every_class_in_module_layer = classes()
@@ -159,7 +159,8 @@ class ArchitectureRulesTest {
         .fromModule("attachment").toModules("task", "project", "shared")
         .fromModule("collaboration").toModules("attachment", "task", "project", "identity", "shared")
         .fromModule("notification").toModules("collaboration", "task", "project", "identity", "shared")
-        .fromModule("dashboard").toModules("milestone", "task", "workflow", "project", "workspace", "identity", "shared");
+        .fromModule("dashboard").toModules("milestone", "task", "workflow", "project", "workspace", "identity", "shared")
+        .fromModule("wiki").toModules("attachment", "workspace", "identity", "shared");
 
     @ArchTest static final ArchRule AR07_modules_respect_allowed_dependencies = modules()
         .definedByPackages("com.taskflow.(*)..")
@@ -370,7 +371,7 @@ AR-09 번호는 비워 두었다(초안의 "shared 는 아무 모듈에도 의�
 - [x] `ArchitectureRulesTest` 에 AR-01~AR-08, AR-10~AR-15(`@ArchTest` 19개)가 있다 — P1-T06 이식본, 소스로 확인(§3.3).
 - [ ] 그 19개가 `./gradlew test` 에서 실행·통과한다 — Phase 1 게이트(P1-T05)의 Gradle 테스트 보고서로 실행 수 확인("실행 0개인데 성공" 방지, 테스트 전략 §9).
 - [ ] 조회 SPI 5종(`PersonalWorkspaceLookup`·`ProjectTaskStatistics`·`StatusUsageLookup`·`TaskMilestoneLookup`·`CustomFieldUserLookup`)이 각각 구현 빈 정확히 하나를 가진다(둘 이상이면 기동 실패 — 의도된 단일 제공자). 구현은 ID 묶음 단위로 조회하고 쓰기를 하지 않는다. `customfield.application.spi.CustomFieldUserLookup`(USER 값의 표시 이름 — customfield → identity 는 AR-07 허용 목록 밖)은 D-062 로 추가됐고 구현은 `task.application.CustomFieldUserLookupProvider`(`TaskRepository.displayNames` 한 문장)다 — 상향 조회가 아니라 허용 목록 밖 모듈의 데이터라는 점만 다르고 AR-15 규칙은 같다(overview §3.3). 현재 구현이 있는 것은 `TaskMilestoneLookup`(Phase 5) 을 뺀 4종.
-- [x] AR-07 의 `ALLOWED` 가 ADR-001 §3.3 표와 글자 그대로 같다 — P0-T08-ADR 스크립트로 간선 42개·`MODULES` 정규식 일치 확인.
+- [x] AR-07 의 `ALLOWED` 가 ADR-001 §3.3 표와 글자 그대로 같다 — P0-T08-ADR 스크립트로 간선 42개·`MODULES` 정규식 일치 확인. 위키 카드 W3 에서 `wiki`(`MODULES` 와 간선 4개)를 더해 간선 46개로 다시 대조했다.
 - [ ] 규칙마다 위반을 일부러 넣어 실패를 확인하고 원복했다 — P1-T06 완료 조건, 결과를 `current-status.md` 에 기록(D-030).
 - [ ] 대상이 생긴 규칙에서 `optionalLayer`·`allowEmptyShould(true)` 를 지웠다(§3.3.1 해제 조건 — Phase 2~5).
 - [ ] 메인 클래스에 `@SpringBootApplication` 이 있고 AR-01 이 그것만 예외로 둔다.

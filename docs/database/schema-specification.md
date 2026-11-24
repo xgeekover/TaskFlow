@@ -2,11 +2,11 @@
 
 > 작성 database-engineer · P0-T04(설계) → P1-T02(마이그레이션 구현) → **P0-T08-DB(Phase 0 데이터·계약 검토 P0-T07-A 반영)** · 상태 **확정**(D-041·D-042·D-044·D-046·D-048·D-049 반영, 2026-10-25)
 >
-> - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 이 문서는 그 결정을 MariaDB 스키마로 옮긴 **테이블·컬럼·제약·인덱스의 정본**이고, 실제 스키마는 `apps/api/src/main/resources/db/migration/V1~V9` 가 만든다 — **§2 는 그 마이그레이션 파일을 빈 DB 에 적용한 결과에서 생성**했으므로 둘은 같다. 관계 그림·불변식 목록·삭제 정책은 `erd-v1.md`. 감사 로그 `event_type` 허용 목록의 정본도 이 문서(§2.5 표)다.
+> - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 이 문서는 그 결정을 MariaDB 스키마로 옮긴 **테이블·컬럼·제약·인덱스의 정본**이고, 실제 스키마는 `apps/api/src/main/resources/db/migration/V1~V10`(V10 = 위키 — 카드 W3, §2.35·§2.36)이 만든다 — **§2 는 그 마이그레이션 파일을 빈 DB 에 적용한 결과에서 생성**했으므로 둘은 같다. 관계 그림·불변식 목록·삭제 정책은 `erd-v1.md`. 감사 로그 `event_type` 허용 목록의 정본도 이 문서(§2.5 표)다.
 > - 스키마를 바꿀 때는 이 명세 → 새 버전 마이그레이션(V10~, 커밋한 파일은 고치지 않음 — V1~V9 는 아직 한 번도 커밋되지 않아 P0-T08-DB 가 V5·V8 을 직접 고쳤다, 첫 커밋 뒤에는 불변) → `com.taskflow.migration` 테스트(스냅샷 포함) 순서로 함께 바꾼다. 계약(OpenAPI) 이름 정합은 **§8**, 미해결 문제는 **§9**.
 
 ## 목차
-0. 이 명세는 어떻게 검증됐나 · 1. 공통 규칙(1.13 앱이 강제하는 개수 상한 · 1.14 CHECK 와 NULL) · 2. 테이블 명세(34개) · 3. 조회 패턴 → 인덱스 · 4. 칸반 순서 `position` · 5. 제목 검색 `q` · 6. 마이그레이션(구현)과 테스트 · 7. 결정 로그와의 관계 · 8. 계약 이름 정합 · 9. 미해결 문제 · 부록 A 실측 기록 · 부록 B Spring Session 공식 DDL
+0. 이 명세는 어떻게 검증됐나 · 1. 공통 규칙(1.13 앱이 강제하는 개수 상한 · 1.14 CHECK 와 NULL) · 2. 테이블 명세(36개) · 3. 조회 패턴 → 인덱스 · 4. 칸반 순서 `position` · 5. 제목 검색 `q` · 6. 마이그레이션(구현)과 테스트 · 7. 결정 로그와의 관계 · 8. 계약 이름 정합 · 9. 미해결 문제 · 부록 A 실측 기록 · 부록 B Spring Session 공식 DDL
 
 ## 0. 이 명세는 어떻게 검증됐나
 
@@ -40,7 +40,7 @@
 
 ### 1.3 문자셋·콜레이션 (D-035 · D-041 P-08)
 - 기본 `utf8mb4` / `utf8mb4_uca1400_ai_ci` — 서버 기본값과 같다(공용 cnf `collation-server`). 이름·제목·설명처럼 사람이 읽고 검색하는 텍스트. 대소문자·악센트 무시(`'owner' = 'OWNER'`, `'résumé' = 'resume'` — 실측).
-- **정확 일치 컬럼 37개는 `COLLATE utf8mb4_nopad_bin`**: `users.email`·`password_hash`·`locale`·`time_zone`, 모든 코드 컬럼(`type`·`role`·`status`·`category`·`priority`·`view_type`·`field_type`·`workspace_type`·`status_category`, 활동의 `type`·`field`·`cause`, 의존성의 `type`), `field_key`, `color`, `storage_key`, `content_type`, `dedupe_key`, 감사의 `event_type`·`target_type`·`ip_address`. 정확한 목록은 `SchemaSnapshotTest.NOPAD_COLUMNS`. 해시는 `BINARY(32)`.
+- **정확 일치 컬럼 39개는 `COLLATE utf8mb4_nopad_bin`**: `users.email`·`password_hash`·`locale`·`time_zone`, 모든 코드 컬럼(`type`·`role`·`status`·`category`·`priority`·`view_type`·`field_type`·`workspace_type`·`status_category`, 활동의 `type`·`field`·`cause`, 의존성의 `type`), `field_key`, `color`, `storage_key`·`content_type`(첨부·위키 파일), `dedupe_key`, 감사의 `event_type`·`target_type`·`ip_address`. 정확한 목록은 `SchemaSnapshotTest.NOPAD_COLUMNS`. 해시는 `BINARY(32)`.
 - **왜 `utf8mb4_bin` 이 아닌가**: `utf8mb4_bin` 은 PAD SPACE 라 끝 공백을 무시하고 비교한다(`'OWNER ' = 'OWNER'` → 1). 그래서 `CHECK (role IN ('OWNER', …))` 가 `'OWNER '` 를 통과시키고, UNIQUE 는 `'k'`·`'k '` 를 같은 키로 본다(실측 E05). `utf8mb4_nopad_bin` 은 끝 공백까지 구분한다 — **P1-T02 에서 재검증**(`NopadCollationTest`: 끝 공백 코드 값 4025 거부, 끝 공백만 다른 `dedupe_key` 두 개 공존·`=` 조회 구분, 서버 비교 동작 고정).
 - `utf8mb4_bin` 이 남는 곳은 MariaDB 의 `JSON` 별칭이 강제로 붙이는 JSON 컬럼 5개뿐이다(`SchemaSnapshotTest.JSON_COLUMNS`).
 - FK 로 묶이는 문자열 컬럼(`workspace_type`↔`type`, `status_category`↔`category`, 값 테이블 `field_type`↔정의 `field_type`)은 문자셋·콜레이션이 같아야 한다(다르면 errno 150, 실측 E07) — 양쪽 모두 `nopad_bin`.
@@ -131,6 +131,9 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | 프로젝트당 활성 마일스톤 | 500 | `archived_at IS NULL` 인 마일스톤(복원 포함) | `uq_milestones__project_id_id` | D-048 A-23 |
 | Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함** | `ix_attachments__task_id_comment_id_created_at` | D-048 A-23, D-049 |
 | 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `ix_attachments__task_id_comment_id_created_at` | D-048 A-23 |
+| 워크스페이스당 위키 페이지 | 2,000 | 살아 있는 + 휴지통 페이지(워크스페이스 행 잠금 뒤 — ADR-013 §3.3) | `uq_wiki_pages__workspace_id_id` | D-123 · FR-355 |
+| 위키 페이지당 파일 | 100 | 그 페이지의 삭제되지 않은 파일 | `ix_wiki_files__workspace_id_page_id_created_at` | D-125 · FR-355 |
+| 위키 페이지 깊이 | 10 | 루트 = 1, 하위 트리 포함(행 사이 성질 — `WikiTreeRules`) | — | D-123 · FR-355 |
 | 부모 Task 당 하위 Task | 200 | 보관된 하위 Task 포함 | `ix_tasks__project_id_parent_task_id_parent_depth` | D-049 |
 | 최상위 댓글당 대댓글 | 500 | 삭제된 대댓글 포함 | `ix_task_comments__task_id_parent_comment_id_created_at` | D-049 |
 | Task 당 의존성 | 100 | 선행 + 후행(보관된 상대 포함) | `uq_task_dependencies__predecessor_task_id_successor_task_id` + `ix_task_dependencies__project_id_successor_task_id` | D-049 |
@@ -146,7 +149,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 
 ## 2. 테이블 명세
 
-> 마이그레이션 순서(= 모듈 순서)로 적었다. 표의 타입·NULL·기본값·제약 식은 **실제 마이그레이션 V1~V9 를 적용한 서버**가 만든 값이다(§0). 서버는 `BOOLEAN` 을 `tinyint(1)`, `JSON` 을 `longtext … utf8mb4_bin` 으로 보여 준다. "—" 는 기본값 없음(NOT NULL 이면 반드시 값을 넣어야 함). 공통 컬럼 `id`·`version`·`created_at`·`updated_at` 의 규칙은 §1.2·§1.5·§1.6. 비고의 "실측"은 P0-T04 스파이크(부록 A), "테스트 INV-xx"는 P1-T02 자동 테스트다.
+> 마이그레이션 순서(= 모듈 순서)로 적었다. 표의 타입·NULL·기본값·제약 식은 **실제 마이그레이션 V1~V9 를 적용한 서버**가 만든 값이다(§0). §2.35·§2.36(V10 — 카드 W3)도 같은 방식으로 Testcontainers 빈 DB 의 `information_schema` 에서 옮겼다. 서버는 `BOOLEAN` 을 `tinyint(1)`, `JSON` 을 `longtext … utf8mb4_bin` 으로 보여 준다. "—" 는 기본값 없음(NOT NULL 이면 반드시 값을 넣어야 함). 공통 컬럼 `id`·`version`·`created_at`·`updated_at` 의 규칙은 §1.2·§1.5·§1.6. 비고의 "실측"은 P0-T04 스파이크(부록 A), "테스트 INV-xx"는 P1-T02 자동 테스트다.
 
 ### 2.1 `users`
 
@@ -1675,6 +1678,133 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
   - 수신자가 나중에 프로젝트 접근 권한을 잃어도 알림 행은 지우지 않는다(FK 는 권한을 모름) — 목록·미읽음 수는 **현재 접근 가능한 프로젝트의 알림만** 센다(조회에서 제외 — D-046, ADR-012).
   - 보존 기간 정리는 P2.
 
+### 2.35 `wiki_pages`
+
+- **목적**: 워크스페이스마다 하나인 위키의 페이지 트리와 본문(D-123·D-124, ADR-013 §3.2·§3.3). 본문은 서버가 허용 목록으로 검증한 TipTap/ProseMirror JSON 의 정규형이다.
+- **소유 모듈**: `wiki` · **마이그레이션**: V10(카드 W3) · **version**: 있음(제목·본문 편집 — D-009, 이동은 올리지 않는다)
+
+| 컬럼 | 타입 | NULL | 기본값 | 설명 |
+|---|---|---|---|---|
+| `id` | `UUID` | NOT NULL | — | PK. UUIDv7 — 애플리케이션 생성(D-006). DB 기본값 없음 |
+| `workspace_id` | `UUID` | NOT NULL | — | 소속 워크스페이스(TEAM·PERSONAL) — 위키는 프로젝트에 속하지 않는다 |
+| `parent_id` | `UUID` | NULL | NULL | 부모 페이지(같은 워크스페이스), NULL = 루트 |
+| `position` | `int(11)` | NOT NULL | — | 형제 안의 빽빽한 순서 0..n−1 — 생성·이동 때 형제를 다시 매긴다(ADR-013 §3.3) |
+| `title` | `VARCHAR(200)` | NOT NULL | — | 제목 — 앱이 앞뒤 공백(유니코드)을 걷고 1~200 코드 포인트·제어 문자 없음을 본다(`WikiTitles`, FR-350) |
+| `content` | `MEDIUMTEXT` | NOT NULL | — | 본문 — 정규형 문서 JSON(≤ 1,048,576 UTF-8 바이트). **DB 기본값 없음** — 빈 문서 `{"type":"doc","content":[{"type":"paragraph"}]}` 는 서버가 만들 때 쓴다(W4, 계약 `createWikiPage`). `JSON` 별칭이 아니라 `MEDIUMTEXT` + 이름 있는 CHECK 다 — 별칭은 `LONGTEXT … utf8mb4_bin` 이 되어 크기·콜레이션 규칙을 벗어난다(§1.3) |
+| `content_schema` | `smallint(6)` | NOT NULL | `1` | 본문 형식 판(허용 목록 표 — ADR-013 §3.5). 노드를 더하면 앱이 올린다(§7 의 이전 표지) |
+| `created_by` | `UUID` | NOT NULL | — | 만든 사용자 — 휴지통 보내기 권한(만든 사람 또는 ADMIN 이상 — ADR-013 §3.4) |
+| `updated_by` | `UUID` | NOT NULL | — | 마지막으로 제목·본문을 바꾼 사용자 — API `updatedBy` |
+| `deleted_at` | `DATETIME(6)` | NULL | NULL | 휴지통에 보낸 시각(묶음 전체가 같은 값) |
+| `deleted_by` | `UUID` | NULL | NULL | 휴지통에 보낸 사용자 — 복원 권한(ADR-013 §3.4) |
+| `trash_root_id` | `UUID` | NULL | NULL | 휴지통 묶음의 뿌리 페이지 — 뿌리는 자기 `id`, 자손은 뿌리의 `id` |
+| `version` | `bigint(20)` | NOT NULL | `0` | 낙관적 잠금(§1.5) |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | 생성 시각 |
+| `updated_at` | `DATETIME(6)` | NOT NULL | — | 마지막 제목·본문 변경 시각 |
+
+- **PK**: `(id)`
+- **FK**
+
+| 이름 | 컬럼 → 참조 | ON DELETE / ON UPDATE | 이유 |
+|---|---|---|---|
+| `fk_wiki_pages__users__created_by` | `(created_by)` → `users(id)` | RESTRICT / RESTRICT | 사용자는 MVP 에서 물리 삭제하지 않는다 — RESTRICT 는 실수로 인한 삭제를 막는 안전망 |
+| `fk_wiki_pages__users__deleted_by` | `(deleted_by)` → `users(id)` | RESTRICT / RESTRICT | 위와 같다 |
+| `fk_wiki_pages__users__updated_by` | `(updated_by)` → `users(id)` | RESTRICT / RESTRICT | 위와 같다 |
+| `fk_wiki_pages__wiki_pages__parent` | `(workspace_id, parent_id)` → `wiki_pages(workspace_id, id)` | RESTRICT / RESTRICT | 부모 = 같은 워크스페이스의 페이지(D-019 방식, 실측 1452). 자식이 있는 페이지는 지울 수 없고 워크스페이스를 바꿀 수 없다(1451) — 영구 삭제는 잎부터(INV-44·48) |
+| `fk_wiki_pages__wiki_pages__trash_root` | `(workspace_id, trash_root_id)` → `wiki_pages(workspace_id, id)` | RESTRICT / RESTRICT | 묶음 뿌리 = 같은 워크스페이스의 페이지(1452). **뿌리 자신의 `trash_root_id = id` 도 InnoDB 는 참조로 센다** — 뿌리를 지우려면 같은 트랜잭션에서 휴지통 세 컬럼을 먼저 비운다(실측 1451 — INV-48) |
+| `fk_wiki_pages__workspaces` | `(workspace_id)` → `workspaces(id)` | RESTRICT / RESTRICT | 워크스페이스는 지우지 않는다(삭제 오퍼레이션 없음 — ADR-013 §3.2) |
+
+- **UNIQUE**
+
+| 이름 | 컬럼 | 목적 |
+|---|---|---|
+| `uq_wiki_pages__workspace_id_id` | `(workspace_id, id)` | 같은 워크스페이스 복합 FK(부모·묶음 뿌리·`wiki_files`)의 참조 대상 + FK(workspace) 자식 + 워크스페이스의 페이지 수(2,000 — §1.13) |
+
+- **CHECK**
+
+| 이름 | 식 (서버가 정규화한 형태) | 의미 |
+|---|---|---|
+| `ck_wiki_pages__content_json` | `json_valid(content)` | 본문은 유효한 JSON(테스트 INV-46). 문서 모양(허용 목록)은 앱이 본다(W6). 노드 깊이 32(저장되는 `doc` 의 JSON 66단계 — ADR-013 §3.5) 문서를 상한 크기에서도 받는다(MariaDB 12.3.3 실측, INV-46 이 고정) |
+| `ck_wiki_pages__content_schema_positive` | `content_schema >= 1` | 본문 형식 판은 1 이상 |
+| `ck_wiki_pages__content_size` | `octet_length(content) <= 1048576` | 본문 ≤ 1,048,576 **바이트**(문자 수가 아니다 — 한글은 3바이트, INV-46). 앱의 413 뒤의 마지막 방어선(ADR-013 §3.6) |
+| `ck_wiki_pages__deleted_triple` | `deleted_at is null = (deleted_by is null) and deleted_at is null = (trash_root_id is null)` | 휴지통 세 컬럼은 함께 NULL 이거나 함께 값(INV-45) |
+| `ck_wiki_pages__not_own_parent` | `parent_id is null or parent_id <> id` | 자기 자신은 부모가 될 수 없다(더 긴 순환은 앱 — `WikiTreeRules`, 구조 변경 잠금) |
+| `ck_wiki_pages__position_not_negative` | `position >= 0` | 순서는 0 이상 |
+| `ck_wiki_pages__title_not_blank` | `char_length(trim(title)) > 0` | 공백만 있는 제목 금지(앱은 유니코드 공백까지) |
+
+- **인덱스**
+
+| 이름 | 컬럼 | 위한 조회 |
+|---|---|---|
+| `ix_wiki_pages__created_by` | `(created_by)` | FK 자식 인덱스 |
+| `ix_wiki_pages__deleted_by` | `(deleted_by)` | FK 자식 인덱스 |
+| `ix_wiki_pages__updated_by` | `(updated_by)` | FK 자식 인덱스 |
+| `ix_wiki_pages__workspace_id_deleted_at_parent_id_position` | `(workspace_id, deleted_at, parent_id, position)` | 살아 있는 페이지 전부를 부모·순서대로 한 문장(`listWikiPages` — `deleted_at IS NULL`, NFR-227)·형제 다시 매기기 |
+| `ix_wiki_pages__workspace_id_parent_id` | `(workspace_id, parent_id)` | FK(parent) 자식 인덱스 — 영구 삭제의 RESTRICT 검사와 "부모가 지워지는 다른 휴지통 묶음을 루트로" 갱신. 위 인덱스는 `deleted_at` 이 가운데에 있어 이 FK 를 덮지 못한다(없으면 InnoDB 가 `fk_` 인덱스를 만든다 — `SchemaSnapshotTest`). ADR-013 §3.2 의 두 KEY 에 더한 것 |
+| `ix_wiki_pages__workspace_id_trash_root_id` | `(workspace_id, trash_root_id)` | 휴지통 묶음(복원·영구 삭제) + FK(trash_root) 자식 |
+
+- **비고**
+  - 순환(자손 아래로 옮기기)·깊이 10(루트 = 1)·워크스페이스당 살아 있는 + 휴지통 페이지 2,000 은 앱이다 — 구조 변경은 `WorkspaceAccessService.lockForUpdate` → 페이지 행 `FOR UPDATE` 아래에서 `WikiTreeRules` 로 판정한다(ADR-013 §3.3, §1.13).
+  - 휴지통: 페이지와 살아 있는 자손이 한 묶음(`deleted_at`·`deleted_by` 같은 값, `trash_root_id` = 뿌리). 휴지통의 페이지는 트리·GET 에서 빠진다.
+  - **영구 삭제 순서(W5 — 테스트 INV-48 이 고정)**: 그 묶음의 파일 행 → 페이지를 잎부터(자기 FK 가 RESTRICT) → 부모가 지워지는 다른 휴지통 묶음은 먼저 `parent_id = NULL` → 묶음 구성원을 다 지운 뒤 **뿌리는 휴지통 세 컬럼을 한 UPDATE 로 비우고**(CHECK 를 지킨다) 지운다 — 뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다(실측). 파일은 커밋 뒤 지운다(D-078).
+  - 감사 로그·애플리케이션 로그에 제목·본문을 남기지 않는다(ADR-013 §6 — `WikiPage.toString()` 도 제목을 싣지 않는다).
+
+### 2.36 `wiki_files`
+
+- **목적**: 위키 페이지의 파일 메타데이터(D-125, ADR-013 §3.8). 바이너리는 attachment 의 `FileStorage` 포트가 `storage_key` 로 저장한다 — V8 `attachments` 와 같은 모양·같은 CHECK.
+- **소유 모듈**: `attachment`(쓰기 소유 — 위키 페이지를 모르고 콜백 `WikiPageFileTarget` 으로 받는다) · **마이그레이션**: V10(카드 W3, 쓰기는 W7) · **version**: 없음 (소프트 삭제만)
+
+| 컬럼 | 타입 | NULL | 기본값 | 설명 |
+|---|---|---|---|---|
+| `id` | `UUID` | NOT NULL | — | PK. UUIDv7 — 애플리케이션 생성(D-006). DB 기본값 없음 |
+| `workspace_id` | `UUID` | NOT NULL | — | 페이지의 워크스페이스 사본(같은 워크스페이스 복합 FK — 바뀌지 않는다) |
+| `page_id` | `UUID` | NOT NULL | — | 소속 페이지(같은 워크스페이스) |
+| `uploaded_by` | `UUID` | NOT NULL | — | 업로드한 사용자 — 삭제 권한(올린 사람 또는 ADMIN 이상) |
+| `file_name` | `VARCHAR(255)` | NOT NULL | — | 사용자 원본 파일명(표시·`Content-Disposition` 용). 저장 경로에 쓰지 않는다 |
+| `storage_key` | `VARCHAR(255)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | 서버가 만든 저장 키(상대 경로). API 비노출. 고아 파일 정리의 활성 키 출처에 이 테이블도 들어간다(W7 — ADR-013 §3.8 ②) |
+| `content_type` | `VARCHAR(255)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | 바이트로 판별한 MIME(소문자, 매개변수 없음 — D-025) |
+| `size_bytes` | `bigint(20)` | NOT NULL | — | 크기(바이트) ≥ 1. 상한(20MB)은 앱 설정 |
+| `sha256` | `BINARY(32)` | NOT NULL | — | 내용 SHA-256(32바이트) |
+| `deleted_at` | `DATETIME(6)` | NULL | NULL | 소프트 삭제 시각 |
+| `deleted_by` | `UUID` | NULL | NULL | 삭제한 사용자 |
+| `created_at` | `DATETIME(6)` | NOT NULL | — | 업로드 시각 |
+
+- **PK**: `(id)`
+- **FK**
+
+| 이름 | 컬럼 → 참조 | ON DELETE / ON UPDATE | 이유 |
+|---|---|---|---|
+| `fk_wiki_files__users__deleted_by` | `(deleted_by)` → `users(id)` | RESTRICT / RESTRICT | 사용자는 MVP 에서 물리 삭제하지 않는다 — RESTRICT 는 실수로 인한 삭제를 막는 안전망 |
+| `fk_wiki_files__users__uploaded_by` | `(uploaded_by)` → `users(id)` | RESTRICT / RESTRICT | 위와 같다 |
+| `fk_wiki_files__wiki_pages` | `(workspace_id, page_id)` → `wiki_pages(workspace_id, id)` | RESTRICT / RESTRICT | 파일의 페이지 = 같은 워크스페이스의 페이지(실측 1452 — INV-47). 파일이 있는 페이지는 지울 수 없다(1451 — 영구 삭제는 파일 행부터). 워크스페이스 FK 는 따로 두지 않는다 — 이 복합 FK 가 페이지를 거쳐 보장한다(`task_participants` 와 같은 방식) |
+
+- **UNIQUE**
+
+| 이름 | 컬럼 | 목적 |
+|---|---|---|
+| `uq_wiki_files__storage_key` | `(storage_key)` | 저장 키 충돌 방지(`attachments` 와의 교차 유일성은 서버가 만드는 키 형식이 지킨다) |
+
+- **CHECK**
+
+| 이름 | 식 (서버가 정규화한 형태) | 의미 |
+|---|---|---|
+| `ck_wiki_files__content_type_format` | `content_type regexp '^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$'` | `type/subtype` 소문자, 매개변수 없음 |
+| `ck_wiki_files__deleted_pair` | `deleted_at is null = (deleted_by is null)` | `deleted_at`·`deleted_by` 함께 설정/해제 |
+| `ck_wiki_files__file_name_not_blank` | `char_length(trim(file_name)) > 0` | 공백만 있는 값 금지(앱은 유니코드 공백까지) |
+| `ck_wiki_files__size_positive` | `size_bytes > 0` | 빈 파일 거부 — 1바이트 이상 |
+| `ck_wiki_files__storage_key_format` | `storage_key regexp '^[a-z0-9][a-z0-9/._-]*$' and storage_key  not like '%..%'` | 경로 탐색 방어: 소문자·숫자·`/._-` 만, `..` 금지, 절대 경로 금지 |
+
+- **인덱스**
+
+| 이름 | 컬럼 | 위한 조회 |
+|---|---|---|
+| `ix_wiki_files__deleted_by` | `(deleted_by)` | FK 자식 인덱스 |
+| `ix_wiki_files__uploaded_by` | `(uploaded_by)` | FK 자식 인덱스 |
+| `ix_wiki_files__workspace_id_page_id_created_at` | `(workspace_id, page_id, created_at)` | 페이지의 파일 목록(올린 순)·페이지당 살아 있는 파일 100(§1.13)·영구 삭제의 페이지 묶음 + FK(page) 자식 |
+
+- **비고**
+  - 권한은 위키 페이지의 워크스페이스 구성원 + 살아 있는 페이지(ADR-013 §3.4·§3.8). 내려받기·미리보기마다 그 검사를 한다 — 본문의 파일 참조 판정은 무결성 규칙이다(§3.7).
+  - 파일 규칙(바이트 판별·정규화·20MB·응답 헤더·롤백 정리)은 V8 첨부와 같고 attachment 가 맡는다(ADR-008·ADR-013 §3.8).
+
 ## 3. 조회 패턴 → 인덱스 (실측 EXPLAIN)
 
 표본: 프로젝트 P1 Task 10,003개(활성 2,002), P2 3,001개, 활동 30,000, 알림 6,000(약 1/3 안 읽음), 감사 5,000 — `ANALYZE TABLE … PERSISTENT FOR ALL` 후 MariaDB 12.3.3 에서 EXPLAIN(실측 E10~E12).
@@ -1748,25 +1878,26 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | V7 | `V7__create_milestone_tables.sql` | milestone | `milestones` → `milestone_tasks` | projects, tasks | 5 |
 | V8 | `V8__create_comment_and_attachment_tables.sql` | collaboration, attachment | `task_comments` → `attachments` | tasks, users | 6 |
 | V9 | `V9__create_notification_tables.sql` | notification | `notifications` | users, projects, tasks, task_comments | 6 |
+| V10 | `V10__create_wiki_tables.sql` | wiki, attachment | `wiki_pages` → `wiki_files` | workspaces, users | 9(위키 — 카드 W3, ADR-013 §3.2. WBS 는 V11 — 모든 DB 에 V10 이 먼저) |
 
 - 모든 Phase 가 첫날부터 전체 스키마 위에서 동작한다(모듈·Phase 로 나눈 것은 리뷰 단위와 소유를 드러내기 위함). 순서는 FK 의존 순서와 같다.
 - 각 파일 머리에 정본 문서·규칙·"커밋 후 수정 금지"를 주석으로 적었다. 파일에는 `CREATE TABLE` 만 있다(데이터 시드 없음 — 기본 상태 4종·기본 프로젝트는 앱이 만든다, D-012).
 - **Spring Session**(V1): 공식 DDL 을 `-- spring-session-jdbc:begin` / `-- spring-session-jdbc:end` 표지 사이에 원문 그대로 두고, 원문 SHA-256 `12681613b92971e864acd78fd83f4124fa84a167585c09286ecafcc5aaa7a5f9`(jar SHA-1 `012ba9200d149037afe924f0433fe91f77959f96`)을 주석과 테스트(`MigrationFilesTest`)에 기록했다.
-- **커밋한 마이그레이션은 고치지 않는다**(CLAUDE.md §6). 스키마를 바꿀 일은 V10 이후 새 파일로 하고, 이 명세와 `SchemaSnapshotTest` 를 함께 고친다. 예외는 첫 커밋 전뿐이다 — V1~V9 는 아직 커밋되지 않아 P0-T08-DB 가 V5·V8 을 직접 고쳤고(D-048), 두 파일 머리에 그 사실을 주석으로 남겼다. 첫 커밋 뒤에는 V1~V9 모두 불변이다.
+- **커밋한 마이그레이션은 고치지 않는다**(CLAUDE.md §6). 스키마를 바꿀 일은 새 버전 파일로 하고(V10 = 위키, V11 = WBS 예약 — ADR-013 §3.2), 이 명세와 `SchemaSnapshotTest` 를 함께 고친다. 예외는 첫 커밋 전뿐이다 — V1~V9 는 아직 커밋되지 않아 P0-T08-DB 가 V5·V8 을 직접 고쳤고(D-048), 두 파일 머리에 그 사실을 주석으로 남겼다. 첫 커밋 뒤에는 V1~V9 모두 불변이다.
 - MariaDB DDL 은 트랜잭션이 아니다(문마다 암묵 커밋) — 파일 중간에서 실패하면 일부 테이블이 남는다. 로컬·테스트에서 실패한 마이그레이션은 DB 초기화로 복구한다(운영 DB 금지). 빈 DB 적용 테스트가 게이트다.
 - **Flyway 12.4 경고(실측 그대로)** — 기동할 때마다 한 번:
   `o.f.c.internal.database.base.Database : Using MariaDB 12.3 which is newer than the version Flyway has been verified with. The latest verified version of MariaDB is 11.7.`
   (D-038 의 판단대로 경고만 내고 동작 — 12.3 에서 실제 마이그레이션 테스트로 위험을 관리.) 그 밖에 Flyway 가 V1 적용 중 서버 노트 2건을 WARN 으로 전달한다: `DB: Name 'SPRING_SESSION_PK' ignored for PRIMARY key. (SQL State:  - Error Code: 1280)`, `DB: Name 'SPRING_SESSION_ATTRIBUTES_PK' ignored for PRIMARY key. (… Error Code: 1280)` — 공식 DDL 의 PK 이름을 MariaDB 가 무시한다는 뜻으로 무해하다.
 
-### 6.2 자동 테스트 (`apps/api/src/test/java/com/taskflow/migration/**`, 69건)
+### 6.2 자동 테스트 (`apps/api/src/test/java/com/taskflow/migration/**`, 74건)
 
 기존 싱글턴 베이스 `com.taskflow.support.IntegrationTest`/`MariaDbTestContainer`(compose 와 같은 cnf 복사, D-030·D-035)를 그대로 쓴다. 제약 테스트는 테스트마다 JDBC 연결 하나를 열어 **트랜잭션 안에서 실행하고 항상 롤백**한다 — 같은 DB 를 쓰는 다른 통합 테스트에 데이터를 남기지 않는다. 오류 코드와 함께 **거부한 제약 이름**까지 확인해 다른 제약이 우연히 막아 통과하는 거짓 녹색을 막는다.
 
 | 클래스 | 건수 | 확인하는 것 |
 |---|---|---|
-| `MigrationHistoryTest` | 2 | ① 애플리케이션 DB: Spring Boot Flyway 가 V1~V9 를 순서대로 성공 적용(`flyway_schema_history` 9행, 실패 0) ② **빈 DB**(root 로 새 DB 생성 → 앱 사용자에게만 권한)에 앱 사용자 권한으로 Flyway 실행 → 9개 성공·`validate` 통과·테이블 34개·두 번째 실행은 할 일 없음 |
-| `MigrationFilesTest` | 4 | 파일이 정확히 V1~V9, Spring Session 블록 SHA-256 = jar 원문, 금지 구문 없음(`utf8mb4_bin`, `SET NULL`, `ON UPDATE CASCADE`, `CURRENT_TIMESTAMP`/`NOW(`, `USE`·`CREATE DATABASE`, `DROP/INSERT/UPDATE/DELETE`, 검사 끄기), 업무 테이블 32개 옵션 명시 |
-| `SchemaSnapshotTest` | 5 | ④ 테이블 34개와 테이블별 [컬럼·인덱스·FK·CHECK] 개수(합계 270·**124**·70·**94**), 엔진·콜레이션(nopad 37개 정확한 목록, utf8mb4_bin 은 JSON 5개뿐), FK 규칙(RESTRICT 68 + CASCADE 2, 이름 스키마 유일), 자동 `fk_` 인덱스 0, 생성 컬럼 3개 |
+| `MigrationHistoryTest` | 2 | ① 애플리케이션 DB: Spring Boot Flyway 가 V1~V10 을 순서대로 성공 적용(`flyway_schema_history` 10행, 실패 0) ② **빈 DB**(root 로 새 DB 생성 → 앱 사용자에게만 권한)에 앱 사용자 권한으로 Flyway 실행 → 10개 성공(현재 버전 10, `flyway_schema_history` 10행 모두 성공)·`validate` 통과·테이블 36개·두 번째 실행은 할 일 없음 |
+| `MigrationFilesTest` | 4 | 파일이 정확히 V1~V10, Spring Session 블록 SHA-256 = jar 원문, 금지 구문 없음(`utf8mb4_bin`, `SET NULL`, `ON UPDATE CASCADE`, `CURRENT_TIMESTAMP`/`NOW(`, `USE`·`CREATE DATABASE`, `DROP/INSERT/UPDATE/DELETE`, 검사 끄기), 업무 테이블 34개 옵션 명시 |
+| `SchemaSnapshotTest` | 5 | ④ 테이블 36개와 테이블별 [컬럼·인덱스·FK·CHECK] 개수(합계 **297·137·79·106** — V10 이 15+12 · 8+5 · 6+3 · 7+5 를 더했다), 엔진·콜레이션(nopad **39**개 정확한 목록, utf8mb4_bin 은 JSON 5개뿐), FK 규칙(RESTRICT **77** + CASCADE 2, 이름 스키마 유일), 자동 `fk_` 인덱스 0, 생성 컬럼 3개 |
 | `IdentityWorkspaceConstraintsTest` | 12 | INV-01~07, 29~32, 36 |
 | `TaskConstraintsTest` | 15 | INV-08~16, 31~35, 38 |
 | `CustomFieldConstraintsTest` | 8 | INV-17~22, 34, 35 |
@@ -1775,7 +1906,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `MemberRemovalOrderTest` | 2 | D-019a·P-03 절차: 프로젝트 구성원(담당 — 보관된 Task 포함 — · 참여 · USER 값을 모두 정리해야 삭제), 워크스페이스 구성원(프로젝트 멤버십 · 소유권 · 팀 소속 정리 후 삭제) |
 | `DepthGuardConcurrencyTest` | 2 | INV-14 동시성(READ COMMITTED, D-042): 두 방향 모두 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽 커밋 → 1451/1452. 이 테스트만 실제로 커밋하고 끝에 지운다 |
 | `NopadCollationTest` | 3 | ③ D-041 P-08 재검증: 끝 공백 코드 값 4025 거부, 끝 공백만 다른 키 공존·`=` 구분, 서버 비교 동작 고정 |
-| `InvariantCoverageTest` | 1 | `@DisplayName` 의 INV 번호로 INV-01~INV-43 이 모두 테스트되는지 확인(불변식을 추가하면 숫자와 테스트를 함께 늘린다) |
+| `WikiSchemaMigrationTest` | 5 | (카드 W3) INV-44~48: 다른 워크스페이스의 부모 1452·`parent_id = id` 4025·워크스페이스 변경 1451/1452 · 휴지통 세 컬럼 조합 4025·다른 워크스페이스의 묶음 뿌리 1452 · 본문 `JSON_VALID`·정확히 1,048,576 바이트 통과 / +1 바이트·한글로 넘긴 바이트 4025·`content` 기본값 없음 1364·제목·`position`·`content_schema` · 위키 파일의 같은 워크스페이스 페이지 1452·저장 키·MIME·크기·삭제 짝 · 영구 삭제 순서(파일 → 잎부터 → 다른 묶음 루트로 → 뿌리는 휴지통 표시를 비운 뒤 — 뿌리의 자기 참조도 1451) |
+| `InvariantCoverageTest` | 1 | `@DisplayName` 의 INV 번호로 INV-01~INV-48 이 모두 테스트되는지 확인(불변식을 추가하면 숫자와 테스트를 함께 늘린다) |
 
 실행: `cd apps/api && ./gradlew test`(마이그레이션만 `./gradlew test --tests 'com.taskflow.migration.*'`). 실행 기록:
 - P1-T02(2026-10-25): 마이그레이션 65건 전부 통과, 전체 143건 중 142건 통과 — 실패 1건은 `ContractDriftTest.errorCodesMatchTheContract`(계약에만 있는 ErrorCode 42개, 계약 확정 전이라 Queen 이 예고한 실패).
@@ -1795,6 +1927,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | F (P0-T08-DB) | `ck_task_activities__field_matches_type` 삭제 | INV-41, 스냅샷(CHECK 개수) — 2건 |
 | G (P0-T08-DB) | `cause` 를 `NULL` 허용·기본값 없음으로 + 첨부 CHECK 를 `size_bytes >= 0` 으로 | INV-39("생략하면 USER" 단언), INV-43(0바이트 통과) — 2건 |
 | H (P0-T08-DB) | `cause` 허용 목록에서 `PARENT_RESTORED` 제거 | INV-39(계약 값 삽입 실패), `ContractEnumAlignmentTest`(계약 `TaskActivityCause` 와 불일치 — `could not find ["PARENT_RESTORED"]`) — 2건 |
+
+카드 W3(2026-11-24): V10 의 네 곳 — 부모 복합 FK → 단일 FK, 휴지통 세 컬럼 CHECK → 두 컬럼, `OCTET_LENGTH` → `CHAR_LENGTH`, 파일 복합 FK → 단일 FK — 을 한 번에 깨서 `WikiSchemaMigrationTest` 5건 중 INV-44~47 의 4건이 실패함을 확인하고 원복했다(파일 비교 일치). `ArchitectureRulesTest` 는 `MODULES` 에서 `wiki` 를 빼면 AR-01, 허용 목록 줄을 빼면 AR-07 이 실패했다.
 
 P0-T08-DB 회차(E~H)는 `./gradlew test --tests 'com.taskflow.migration.*'` 로 돌렸고, 회차마다 V1~V9 를 변경 후 상태로 되돌려 SHA-256 9개가 모두 일치함을 확인했다.
 

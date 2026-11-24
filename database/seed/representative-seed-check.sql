@@ -2,7 +2,7 @@
 -- TaskFlow — 대표 규모 시드 확인 (representative-seed.sql 뒤에, 같은 DB 에서)
 --
 -- 표마다 행 수와 CHECKSUM TABLE 을 낸다. 같은 @seed_today 로 두 DB 에 적재하면 두 결과가 같아야 한다(결정성 — NFR-121
--- "시드 스크립트로 재현 가능"). flyway_schema_history 는 적용 시각이 들어 있어 빼고, 나머지 34개 표를 모두 본다(시드가 넣지
+-- "시드 스크립트로 재현 가능"). flyway_schema_history 는 적용 시각이 들어 있어 빼고, 나머지 36개 표를 모두 본다(시드가 넣지
 -- 않는 표는 0행·검사합 0). 앱을 띄워 쓰기 시작하면(로그인 세션·마감 작업의 알림 등) 값이 바뀐다 — 적재 직후에 잰다.
 -- =============================================================================
 
@@ -39,7 +39,9 @@ UNION ALL SELECT 'milestones', COUNT(*) FROM milestones
 UNION ALL SELECT 'milestone_tasks', COUNT(*) FROM milestone_tasks
 UNION ALL SELECT 'task_comments', COUNT(*) FROM task_comments
 UNION ALL SELECT 'attachments', COUNT(*) FROM attachments
-UNION ALL SELECT 'notifications', COUNT(*) FROM notifications;
+UNION ALL SELECT 'notifications', COUNT(*) FROM notifications
+UNION ALL SELECT 'wiki_pages', COUNT(*) FROM wiki_pages
+UNION ALL SELECT 'wiki_files', COUNT(*) FROM wiki_files;
 
 CHECKSUM TABLE users, password_reset_tokens, SPRING_SESSION, SPRING_SESSION_ATTRIBUTES, audit_logs, workspaces,
                workspace_members, teams, team_members, projects, project_members, project_settings, project_views,
@@ -47,4 +49,4 @@ CHECKSUM TABLE users, password_reset_tokens, SPRING_SESSION, SPRING_SESSION_ATTR
                custom_field_definitions, custom_field_options, task_field_text_values, task_field_number_values,
                task_field_date_values, task_field_datetime_values, task_field_boolean_values, task_field_option_values,
                task_field_multi_option_values, task_field_user_values, milestones, milestone_tasks, task_comments,
-               attachments, notifications;
+               attachments, notifications, wiki_pages, wiki_files;

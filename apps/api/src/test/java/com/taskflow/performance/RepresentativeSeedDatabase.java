@@ -33,7 +33,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
 /**
  * 대표 규모 시드 DB (NFR-121 · 테스트 전략 §12 · D-081) — 같은 Testcontainers 컨테이너 안에 <b>새 데이터베이스</b>를 만들어 Flyway 로
  * 마이그레이션을 적용한 뒤 {@code database/seed/representative-seed.sql} 을 적재한다(사람이 쓰는 절차 {@code database/seed/README.md} 와
- * 같은 순서·같은 파일). 단계마다 시간을 재고, 적재 직후 표 34개의 행 수와 {@code CHECKSUM TABLE} 을 찍어 둔다(결정성 확인 — 같은 기준
+ * 같은 순서·같은 파일). 단계마다 시간을 재고, 적재 직후 표 36개의 행 수와 {@code CHECKSUM TABLE} 을 찍어 둔다(결정성 확인 — 같은 기준
  * 날짜로 다시 적재하면 같아야 한다).
  *
  * <ul>
@@ -60,14 +60,14 @@ final class RepresentativeSeedDatabase {
     /** 시드 계정의 비밀번호 — 시험 전용 값(시드 머리말·README). */
     static final String PASSWORD = "seed-test-only-Passw0rd";
 
-    /** 앱 스키마의 표 전부(V1~V9 — flyway_schema_history 는 적용 시각이 있어 뺀다). representative-seed-check.sql 과 같은 목록. */
+    /** 앱 스키마의 표 전부(V1~V10 — flyway_schema_history 는 적용 시각이 있어 뺀다). representative-seed-check.sql 과 같은 목록. */
     static final List<String> TABLES = List.of("users", "password_reset_tokens", "SPRING_SESSION", "SPRING_SESSION_ATTRIBUTES",
             "audit_logs", "workspaces", "workspace_members", "teams", "team_members", "projects", "project_members",
             "project_settings", "project_views", "workflow_statuses", "workflow_transitions", "tasks", "task_participants",
             "task_dependencies", "task_activities", "custom_field_definitions", "custom_field_options", "task_field_text_values",
             "task_field_number_values", "task_field_date_values", "task_field_datetime_values", "task_field_boolean_values",
             "task_field_option_values", "task_field_multi_option_values", "task_field_user_values", "milestones",
-            "milestone_tasks", "task_comments", "attachments", "notifications");
+            "milestone_tasks", "task_comments", "attachments", "notifications", "wiki_pages", "wiki_files");
 
     private static final String SEED_DIR_PROPERTY = "taskflow.seed.dir";
     private static final String DEFAULT_SEED_DIR = "../../database/seed";

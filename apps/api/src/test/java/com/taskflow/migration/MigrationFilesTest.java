@@ -36,13 +36,14 @@ class MigrationFilesTest {
             "V6__create_custom_field_tables.sql",
             "V7__create_milestone_tables.sql",
             "V8__create_comment_and_attachment_tables.sql",
-            "V9__create_notification_tables.sql");
+            "V9__create_notification_tables.sql",
+            "V10__create_wiki_tables.sql");
 
     private static final String TABLE_OPTIONS = ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;";
 
     @Test
-    @DisplayName("db/migration 에는 V1~V9 아홉 파일만 있다")
-    void filesAreExactlyV1ToV9() throws IOException {
+    @DisplayName("db/migration 에는 V1~V10 열 파일만 있다")
+    void filesAreExactlyV1ToV10() throws IOException {
         assertThat(migrations().keySet()).containsExactlyElementsOf(FILE_NAMES);
     }
 
@@ -78,11 +79,11 @@ class MigrationFilesTest {
     }
 
     @Test
-    @DisplayName("업무 테이블 32개는 InnoDB·utf8mb4·uca1400_ai_ci 를 명시하고, Spring Session 2개는 공식 옵션 그대로")
+    @DisplayName("업무 테이블 34개는 InnoDB·utf8mb4·uca1400_ai_ci 를 명시하고, Spring Session 2개는 공식 옵션 그대로")
     void everyTableDeclaresItsOptions() throws IOException {
         String all = String.join("\n", migrations().values());
-        assertThat(count(all, "CREATE TABLE ")).isEqualTo(34);
-        assertThat(count(all, TABLE_OPTIONS)).isEqualTo(32);
+        assertThat(count(all, "CREATE TABLE ")).isEqualTo(36);
+        assertThat(count(all, TABLE_OPTIONS)).isEqualTo(34);
         assertThat(count(all, ") ENGINE=InnoDB ROW_FORMAT=DYNAMIC;")).isEqualTo(2);
     }
 

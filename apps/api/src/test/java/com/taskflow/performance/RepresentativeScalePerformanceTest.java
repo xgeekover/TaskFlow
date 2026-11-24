@@ -81,10 +81,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p><b>기록</b>: 실행 계획(앱이 보낸 SQL 의 ANALYZE — {@link QueryPlans}; 대시보드 SQL 은 {@code tasks} 전체 훑기·전역 인덱스 범위·고정한
  * 인덱스의 실제 사용을 본다), 수정안 비교(이미 고정한 문장은 "힌트를 뺀 변형 = 고정 전" 과, 고정하지 않은 문장은 "힌트를 넣은 후보" 와 —
- * 앱 코드는 그대로, V10 후보 인덱스는 결정성 확인용 DB 에서만), 순환 판정 문턱 32 의 대표 규모 재확인(D-072 — 권고만), 마감 작업 1회 실행
- * 시간·문장 수(P6-S-02 수정 뒤 — 1단계 기준선과 나란히, 새 알림 수는 따로 센 기대값과), 시드 결정성(두 번째 DB 에 다시 적재 → 표 34개의 행
+ * 앱 코드는 그대로, 덮는 인덱스 후보는 결정성 확인용 DB 에서만), 순환 판정 문턱 32 의 대표 규모 재확인(D-072 — 권고만), 마감 작업 1회 실행
+ * 시간·문장 수(P6-S-02 수정 뒤 — 1단계 기준선과 나란히, 새 알림 수는 따로 센 기대값과), 시드 결정성(두 번째 DB 에 다시 적재 → 표 36개의 행
  * 수·검사합 비교), 접근 프로젝트 수 축(P7-S-04 — 워크스페이스 OWNER 가 1,000·5,000·10,000 프로젝트에 접근, 판정 아님 —
- * {@link AccessAxisFixture}, 측정 DB 에 시드 뒤 더하므로 조회 측정의 마지막). 그 뒤 P8-T09 1단계: V10 후보 인덱스의 쓰기 비용·읽기 영향
+ * {@link AccessAxisFixture}, 측정 DB 에 시드 뒤 더하므로 조회 측정의 마지막). 그 뒤 P8-T09 1단계: 덮는 인덱스 후보의 쓰기 비용·읽기 영향
  * (측정 DB 에만 만들었다 지운다 — {@link CoveringIndexCandidate}), 토큰 상한 근처 트리 값의 보존량(P8-FIX-B3 R5 — {@link TokenLimitRetention}).
  */
 @Tag("performance")
@@ -113,8 +113,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             "overdue", "dueSoon");
     /** 프로젝트 묶음 범위 집계·지연 목록의 고정(D-087 — {@code JdbcTaskQueryRepository.PROJECT_SCOPE_INDEX} 와 같은 글자). */
     private static final String PROJECT_SCOPE_HINT = "FORCE INDEX (ix_tasks__project_id_archived_at_due_date)";
-    /** V10 후보(D-087 보류) — 집계 판정식의 열을 모두 덮는 인덱스. 결정성 확인용 DB 에만 만든다. */
-    private static final String V10_INDEX = "ix_tasks__project_id_archived_at_status_category_due_date";
+    /** 덮는 인덱스 후보(D-087 보류) — 집계 판정식의 열을 모두 덮는 인덱스. 결정성 확인용 DB 에만 만든다. */
+    private static final String CANDIDATE_INDEX = "ix_tasks__project_id_archived_at_status_category_due_date";
 
     /** 마감 작업 1단계 기준선(P6-S-02 수정 전 — D-084, 작업자 실행 B `cb8e7d1`). */
     private static final int BASELINE_CHUNKS = 3;
@@ -155,10 +155,10 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static final List<String> MY_TASKS_CANDIDATES = List.of(PROJECT_SCOPE_HINT, STATUS_SCOPE_HINT,
             "FORCE INDEX (ix_tasks__assignee_id_archived_at_status_category_due_date)");
 
-    /** V10 후보(P8-T09 1단계) — 읽기는 기록이라 회수를 줄인다(계획 비교가 주 증거). 묶음 쓰기 문장은 단계마다 이만큼(중앙값). */
-    private static final int V10_READ_WARMUP = 10;
-    private static final int V10_READ_RUNS = 100;
-    private static final int V10_BULK_REPEATS = 5;
+    /** 덮는 인덱스 후보(P8-T09 1단계) — 읽기는 기록이라 회수를 줄인다(계획 비교가 주 증거). 묶음 쓰기 문장은 단계마다 이만큼(중앙값). */
+    private static final int CANDIDATE_READ_WARMUP = 10;
+    private static final int CANDIDATE_READ_RUNS = 100;
+    private static final int CANDIDATE_BULK_REPEATS = 5;
     /**
      * 토큰 상한 보존량(P8-FIX-B3 R5)의 동시 요청 수. 1단계의 둘째 열(낮춘 상한 후보 20,000)은 P8-T21 ⑦ 로 설정된 상한과 같아져 뺐다(D-102 —
      * {@link #recordsTheHeapRetainedByATreeValueNearTheTokenLimit}).
@@ -209,7 +209,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private PerformanceReport explain;
     private DashboardOracle oracle;
     private final List<String> planSummary = new ArrayList<>();
-    /** 수정안 비교에서 잡은 문장(앱이 보낸 그대로) — V10 후보 비교의 재료(이름 → SQL). */
+    /** 수정안 비교에서 잡은 문장(앱이 보낸 그대로) — 덮는 인덱스 후보 비교의 재료(이름 → SQL). */
     private final Map<String, String> fixStatements = new LinkedHashMap<>();
 
     private int dueSoonDays;
@@ -961,15 +961,15 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     // ── 기록 — 시드 결정성 ──────────────────────────────────────────────────────────
 
     /**
-     * 같은 기준 날짜로 새 DB 에 다시 적재해 표 34개의 행 수·검사합을 측정 DB 의 적재 직후 값과 비교한다. 그 DB 는 버리기 전에 집계 문장의
-     * 덮는 인덱스 후보(V10 제안 — Queen 승인 전이라 마이그레이션이 아니다)를 만들어 계획을 본다 — 측정 DB 의 스키마는 그대로 둔다.
+     * 같은 기준 날짜로 새 DB 에 다시 적재해 표 36개의 행 수·검사합을 측정 DB 의 적재 직후 값과 비교한다. 그 DB 는 버리기 전에 집계 문장의
+     * 덮는 인덱스 후보(D-087 — Queen 승인 전이라 마이그레이션이 아니다)를 만들어 계획을 본다 — 측정 DB 의 스키마는 그대로 둔다.
      */
     @Test
     @Order(10)
     void seedLoadIsDeterministic() throws SQLException {
         RepresentativeSeedDatabase twin = RepresentativeSeedDatabase.load(RepresentativeSeedDatabase.TWIN);
         try {
-            report.table("기록 — 시드 결정성: 같은 기준 날짜로 새 DB(" + twin.name + ")에 다시 적재 → 표 34개 비교", "표", "행 수 (측정 DB)",
+            report.table("기록 — 시드 결정성: 같은 기준 날짜로 새 DB(" + twin.name + ")에 다시 적재 → 표 36개 비교", "표", "행 수 (측정 DB)",
                     "행 수 (다시 적재)", "CHECKSUM (측정 DB — 적재 직후)", "CHECKSUM (다시 적재)", "같음");
             SoftAssertions soft = new SoftAssertions();
             for (Map.Entry<String, TableSnapshot> entry : database.snapshot.entrySet()) {
@@ -994,7 +994,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     }
 
     /**
-     * V10 후보(D-087 보류) — 집계 판정식의 열을 모두 덮는 인덱스. 다시 적재한 DB 에만 만들고 그 DB 와 함께 지운다. 앱 문장은 이미 기존
+     * 덮는 인덱스 후보(D-087 보류) — 집계 판정식의 열을 모두 덮는 인덱스. 다시 적재한 DB 에만 만들고 그 DB 와 함께 지운다. 앱 문장은 이미 기존
      * 인덱스로 고정돼 있어(D-087) 인덱스만 더하면 계획이 그대로다 — 그래서 고정 힌트를 후보로 <b>바꾼</b> 변형을 함께 잰다.
      */
     private void recordCoveringIndexCandidate(String twinName) throws SQLException {
@@ -1006,18 +1006,18 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             beforeMillis.put(name, best(twinPlans, sql));
         });
         try (Connection root = RepresentativeSeedDatabase.rootOn(twinName); Statement admin = root.createStatement()) {
-            admin.execute("CREATE INDEX " + V10_INDEX + " ON tasks (project_id, archived_at, status_category, due_date)");
+            admin.execute("CREATE INDEX " + CANDIDATE_INDEX + " ON tasks (project_id, archived_at, status_category, due_date)");
             admin.execute("ANALYZE TABLE tasks");
         }
-        report.table("기록 — V10 후보 인덱스 " + V10_INDEX + " (project_id, archived_at, status_category, due_date) — 다시 적재한 DB 에서만"
+        report.table("기록 — 덮는 인덱스 후보 " + CANDIDATE_INDEX + " (project_id, archived_at, status_category, due_date) — 다시 적재한 DB 에서만"
                         + " (D-087 보류의 재료)", "문장", "변형", "접근 (별칭 type/key rows→r_rows)", "filesort", "temporary",
                 "ANALYZE ms (3회 중 최소)");
-        String candidateHint = "FORCE INDEX (" + V10_INDEX + ")";
+        String candidateHint = "FORCE INDEX (" + CANDIDATE_INDEX + ")";
         for (Map.Entry<String, String> entry : fixStatements.entrySet()) {
             String name = entry.getKey();
             String sql = entry.getValue();
             Plan old = before.get(name);
-            report.row(name, "인덱스 없음 (V1~V9) — 앱 그대로", access(old), old.filesort() ? "예" : "아니오",
+            report.row(name, "인덱스 없음 (마이그레이션 그대로) — 앱 그대로", access(old), old.filesort() ? "예" : "아니오",
                     old.temporary() ? "예" : "아니오", String.format(Locale.ROOT, "%.2f", beforeMillis.get(name)));
             Plan same = twinPlans.plan(sql);
             report.row(name, "후보 추가 — 앱 그대로 (기존 인덱스 고정이라 안 쓴다)", access(same), same.filesort() ? "예" : "아니오",
@@ -1028,8 +1028,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 double afterMillis = best(twinPlans, swapped);
                 report.row(name, "후보 추가 — 힌트를 후보로 바꿈", access(after), after.filesort() ? "예" : "아니오",
                         after.temporary() ? "예" : "아니오", String.format(Locale.ROOT, "%.2f", afterMillis));
-                planSummary.add(String.format(Locale.ROOT, "V10 후보(%s) — %s: %s (%.2f ms) → %s (%.2f ms) (다시 적재한 DB — 측정 DB"
-                                + " 스키마는 V1~V9 그대로)", V10_INDEX, name, old.taskAccess(), beforeMillis.get(name),
+                planSummary.add(String.format(Locale.ROOT, "덮는 인덱스 후보(%s) — %s: %s (%.2f ms) → %s (%.2f ms) (다시 적재한 DB — 측정 DB"
+                                + " 스키마는 마이그레이션 그대로)", CANDIDATE_INDEX, name, old.taskAccess(), beforeMillis.get(name),
                         after.taskAccess(), afterMillis));
             }
         }
@@ -1167,15 +1167,15 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         }
     }
 
-    // ── 기록 — V10 후보 인덱스의 쓰기 비용·읽기 영향 (P8-T09 1단계 — Queen 결정 자료) ──────────────────────
+    // ── 기록 — 덮는 인덱스 후보의 쓰기 비용·읽기 영향 (P8-T09 1단계 — Queen 결정 자료) ──────────────────────
 
     /**
-     * V10 후보 {@value CoveringIndexCandidate#NAME} {@value CoveringIndexCandidate#COLUMNS} 를 <b>측정 DB 에만</b> 만들었다 지우며(마이그레이션
+     * 덮는 인덱스 후보 {@value CoveringIndexCandidate#NAME} {@value CoveringIndexCandidate#COLUMNS} 를 <b>측정 DB 에만</b> 만들었다 지우며(마이그레이션
      * 아님 — 3단계는 Queen 승인 뒤) 같은 요청을 세 단계로 잰다: <b>A 없음 → B 있음 → A′ 없음(다시)</b>. 단계마다 같은 대상·같은 순서이고 쓰기는
      * 단계 안에서 되돌린다(재지 않음) — 그래서 단계마다 읽는 데이터가 같고(응답이 A 와 같은지 단언), 추정값 B − (A + A′)/2 가 단계 사이의 일정한
      * 흐름(load·캐시)을 지운다. A 와 A′ 의 차이가 곧 잡음의 크기다.
      * <p>쓰기 되돌리기는 단계 안(재고 난 바로 뒤)과 {@code finally}(best effort — {@link #revertBestEffort}, 1단계 리뷰 R2) 두 곳에서 한다:
-     * 단언이 단계 중간에 던져도 그 단계의 쓰기(마감일·상태·만든 P103 Task·보관한 부모)를 되돌린 뒤 V10 후보를 지운다. finally 의 되돌리기마저
+     * 단언이 단계 중간에 던져도 그 단계의 쓰기(마감일·상태·만든 P103 Task·보관한 부모)를 되돌린 뒤 덮는 인덱스 후보를 지운다. finally 의 되돌리기마저
      * 실패하면(앱이 응답하지 않는 등 — 보고서 메모에 남긴다) 측정 DB {@code taskflow_representative} 는 그 단계의 쓰기가 남은 채다 — 같은
      * 실행의 Order 13 은 새로 읽은 version 과 손대지 않은 TEXT 필드를 써 영향이 없고, 다음 실행이 DB 를 지우고 다시 만든다.
      * <ul>
@@ -1185,57 +1185,57 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
      *       단언).</li>
      *   <li>쓰기의 서버 쪽 몫(JDBC 직접 — {@link CoveringIndexCandidate#bulk}, 트랜잭션 안에서 실행 후 되돌림): P101 의 활성 행 전부를 바꾸는
      *       묶음 문장 4개 — 행당 µs 의 차이가 인덱스 하나의 유지 비용이다.</li>
-     *   <li>읽기: 고정하지 않은 문장이 V10 을 고르는지(계획 — 단계마다 ANALYZE) · 그 요청들의 HTTP p50/p95 · B 에서도 고정한 인덱스를 계획이 쓰고
-     *       {@code tasks} 전체 훑기가 없는지(가드 — 단언). 고정 힌트를 V10 으로 <b>바꾼</b> 변형의 이득(D-087 의 수치 재확인)은
-     *       {@link #seedLoadIsDeterministic} 의 결정성 확인용 DB 에서 잰다(앱 코드는 그대로라 V10 을 쓰려면 힌트를 바꿔야 한다).</li>
+     *   <li>읽기: 고정하지 않은 문장이 후보 인덱스를 고르는지(계획 — 단계마다 ANALYZE) · 그 요청들의 HTTP p50/p95 · B 에서도 고정한 인덱스를 계획이 쓰고
+     *       {@code tasks} 전체 훑기가 없는지(가드 — 단언). 고정 힌트를 후보 인덱스로 <b>바꾼</b> 변형의 이득(D-087 의 수치 재확인)은
+     *       {@link #seedLoadIsDeterministic} 의 결정성 확인용 DB 에서 잰다(앱 코드는 그대로라 후보 인덱스를 쓰려면 힌트를 바꿔야 한다).</li>
      * </ul>
      * 판정 아님(기록) — 접근 프로젝트 수 축 뒤라 W01 에 빈 프로젝트 1만 개가 더해진 상태다: 쓰기 경로의 접근 판정은 프로젝트 하나씩이라 무관하고,
      * M 의 대시보드 읽기는 구경꾼 비용(+수 ms)이 세 단계에 똑같이 든다.
      */
     @Test
     @Order(12)
-    void recordsTheV10CoveringIndexWriteCostAndReadEffect() {
-        CoveringIndexCandidate v10 = new CoveringIndexCandidate(database.name);
-        assertThat(v10.exists()).as("측정 DB 에 V10 후보가 아직 없다 (V1~V9 그대로)").isFalse();
-        List<String> secondary = v10.secondaryIndexes();
-        V10Targets targets = v10Targets();
-        report.seed(String.format(Locale.ROOT, "V10 후보 측정(P8-T09 1단계): tasks 보조 인덱스 %d개(V1~V9) → 후보를 더하면 %d개 · 쓰기 대상 P101 —"
+    void recordsTheCoveringIndexCandidateWriteCostAndReadEffect() {
+        CoveringIndexCandidate candidate = new CoveringIndexCandidate(database.name);
+        assertThat(candidate.exists()).as("측정 DB 에 덮는 인덱스 후보가 아직 없다 (마이그레이션 그대로)").isFalse();
+        List<String> secondary = candidate.secondaryIndexes();
+        CandidateTargets targets = candidateTargets();
+        report.seed(String.format(Locale.ROOT, "덮는 인덱스 후보 측정(P8-T09 1단계): tasks 보조 인덱스 %d개(마이그레이션 그대로) → 후보를 더하면 %d개 · 쓰기 대상 P101 —"
                         + " 수정(마감일 있음) %d · 상태 변경(진행 전·중) %d · 보관 연쇄 부모 %d (하위 활성 합 %d, 부모당 최대 %d) · 생성은 P103",
                 secondary.size(), secondary.size() + 1, targets.updates().size(), targets.statuses().size(),
                 targets.parents().size(), targets.parents().values().stream().mapToInt(Integer::intValue).sum(),
                 targets.parents().values().stream().mapToInt(Integer::intValue).max().orElse(0)));
-        List<ReadOp> reads = v10Reads();
-        List<String> phases = List.of("A 인덱스 없음", "B V10 있음", "A′ 인덱스 없음 (다시)");
+        List<ReadOp> reads = candidateReads();
+        List<String> phases = List.of("A 인덱스 없음", "B 후보 있음", "A′ 인덱스 없음 (다시)");
         Map<String, Map<String, Sample>> samples = new LinkedHashMap<>();
         Map<String, Map<String, String>> verbs = new LinkedHashMap<>();
         Map<String, Map<String, CoveringIndexCandidate.Bulk>> bulks = new LinkedHashMap<>();
         Map<String, Map<String, List<String>>> readPlans = new LinkedHashMap<>();
         Map<String, String> fingerprints = new LinkedHashMap<>();
-        List<String> v10Picks = new ArrayList<>();
+        List<String> candidatePicks = new ArrayList<>();
         Duration created = Duration.ZERO;
         Duration dropped = Duration.ZERO;
         Map<String, Long> pages = Map.of();
-        standardTable("기록 — V10 후보 " + CoveringIndexCandidate.NAME + " 의 쓰기·읽기 HTTP (측정 DB 에서만 — 단계 A 없음 → B 있음 → A′ 없음,"
-                + " 같은 대상·같은 순서, 쓰기 워밍업 " + WARMUP + " + 순차 " + RUNS + " · 읽기 워밍업 " + V10_READ_WARMUP + " + 순차 "
-                + V10_READ_RUNS + ")");
+        standardTable("기록 — 덮는 인덱스 후보 " + CoveringIndexCandidate.NAME + " 의 쓰기·읽기 HTTP (측정 DB 에서만 — 단계 A 없음 → B 있음 → A′ 없음,"
+                + " 같은 대상·같은 순서, 쓰기 워밍업 " + WARMUP + " + 순차 " + RUNS + " · 읽기 워밍업 " + CANDIDATE_READ_WARMUP + " + 순차 "
+                + CANDIDATE_READ_RUNS + ")");
         SoftAssertions soft = new SoftAssertions();
         List<Runnable> reverts = new ArrayList<>();
         List<String> revertFailures = new ArrayList<>();
         try {
             for (String phase : phases) {
                 if (phase.startsWith("A ")) {
-                    v10.analyze();
+                    candidate.analyze();
                 } else if (phase.startsWith("B ")) {
-                    created = v10.create();
-                    pages = v10.indexPages();
-                    assertThat(v10.exists()).as("B — 후보가 있다").isTrue();
+                    created = candidate.create();
+                    pages = candidate.indexPages();
+                    assertThat(candidate.exists()).as("B — 후보가 있다").isTrue();
                 } else {
-                    dropped = v10.drop();
-                    assertThat(v10.exists()).as("A′ — 후보를 지웠다").isFalse();
+                    dropped = candidate.drop();
+                    assertThat(candidate.exists()).as("A′ — 후보를 지웠다").isFalse();
                 }
                 boolean present = phase.startsWith("B ");
                 for (ReadOp read : reads) {
-                    Sample sample = measure(read.operation(), V10_READ_WARMUP, V10_READ_RUNS, 200,
+                    Sample sample = measure(read.operation(), CANDIDATE_READ_WARMUP, CANDIDATE_READ_RUNS, 200,
                             i -> read.browser().get(read.path()));
                     String fingerprint = read.fingerprint().apply(sample.last());
                     String first = fingerprints.putIfAbsent(read.operation(), fingerprint);
@@ -1252,20 +1252,20 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                         }
                         boolean picked = plan.rows().stream().anyMatch(row -> CoveringIndexCandidate.NAME.equals(row.key()));
                         access.add("#" + (s + 1) + " " + plan.taskAccess() + (plan.filesort() ? " · filesort" : "")
-                                + (picked ? " · **V10**" : ""));
+                                + (picked ? " · **후보**" : ""));
                         if (present) {
                             if (picked) {
-                                v10Picks.add(read.operation() + " #" + (s + 1) + " " + plan.taskAccess());
+                                candidatePicks.add(read.operation() + " #" + (s + 1) + " " + plan.taskAccess());
                             }
                             soft.assertThat(plan.fullTaskScans()).as(phase + " " + read.operation() + " #" + (s + 1)
                                     + " — tasks 전체 훑기 없음").isEmpty();
                             soft.assertThat(plan.forcedTaskIndexMismatches()).as(phase + " " + read.operation() + " #" + (s + 1)
-                                    + " — 고정한 인덱스를 V10 이 있어도 쓴다").isEmpty();
+                                    + " — 고정한 인덱스를 후보 인덱스가 있어도 쓴다").isEmpty();
                         }
                     }
                     readPlans.computeIfAbsent(read.operation(), key -> new LinkedHashMap<>()).put(phase, access);
                 }
-                List<WriteOp> writes = v10Writes(targets, phase);
+                List<WriteOp> writes = candidateWrites(targets, phase);
                 reverts.clear();
                 writes.forEach(write -> reverts.add(write.revert()));
                 for (WriteOp write : writes) {
@@ -1286,37 +1286,37 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                     record(phase, sample, "기록", check + "; 요청 하나의 문장: " + summary);
                     samples.computeIfAbsent(write.operation(), key -> new LinkedHashMap<>()).put(phase, sample);
                 }
-                for (Map.Entry<String, String> bulk : v10BulkStatements(v10, targets).entrySet()) {
+                for (Map.Entry<String, String> bulk : candidateBulkStatements(candidate, targets).entrySet()) {
                     Object[] params = bulk.getKey().startsWith("상태") ? new Object[] {targets.inProgress(), targets.notStarted(),
                             targets.inProgress(), p101} : bulk.getKey().startsWith("보관") ? new Object[] {
                             JdbcValues.utc(RepresentativeSeedDatabase.SEED_NOW), p101} : new Object[] {p101};
                     LoadAverage.awaitQuiet();
                     bulks.computeIfAbsent(bulk.getKey(), key -> new LinkedHashMap<>()).put(phase,
-                            v10.bulk(bulk.getValue(), V10_BULK_REPEATS, params));
+                            candidate.bulk(bulk.getValue(), CANDIDATE_BULK_REPEATS, params));
                 }
             }
         } finally {
             try {
                 revertBestEffort(reverts, revertFailures);
             } finally {
-                if (v10.exists()) {
-                    v10.drop();
+                if (candidate.exists()) {
+                    candidate.drop();
                 }
             }
         }
         assertThat(revertFailures).as("끝 — finally 의 쓰기 되돌리기 (성공 경로에서는 바꿀 것이 없다) 실패 없음").isEmpty();
-        assertThat(v10.exists()).as("끝 — 측정 DB 의 tasks 인덱스는 V1~V9 그대로").isFalse();
-        assertThat(v10.secondaryIndexes()).as("끝 — 보조 인덱스 목록이 처음과 같다").isEqualTo(secondary);
-        v10Summary(samples, verbs, bulks, readPlans, v10Picks, phases, created, dropped, pages, v10.pageSize());
+        assertThat(candidate.exists()).as("끝 — 측정 DB 의 tasks 인덱스는 마이그레이션 그대로").isFalse();
+        assertThat(candidate.secondaryIndexes()).as("끝 — 보조 인덱스 목록이 처음과 같다").isEqualTo(secondary);
+        candidateSummary(samples, verbs, bulks, readPlans, candidatePicks, phases, created, dropped, pages, candidate.pageSize());
         soft.assertAll();
     }
 
     /** 쓰기 대상(P101 — 같은 목록을 세 단계가 같은 순서로 쓴다)과 상태 ID. */
-    private record V10Targets(List<UUID> updates, List<UUID> statuses, Map<UUID, Integer> parents, UUID notStarted,
+    private record CandidateTargets(List<UUID> updates, List<UUID> statuses, Map<UUID, Integer> parents, UUID notStarted,
             UUID inProgress) {
     }
 
-    private V10Targets v10Targets() {
+    private CandidateTargets candidateTargets() {
         int needed = WARMUP + RUNS + 1;
         List<UUID> updates = jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
                 + " AND due_date IS NOT NULL ORDER BY id LIMIT ?", UUID.class, p101, needed);
@@ -1338,7 +1338,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 + " AND archived_at IS NULL ORDER BY position, id LIMIT 1", p101);
         UUID inProgress = uuid("SELECT id FROM workflow_statuses WHERE project_id = ? AND category = 'IN_PROGRESS'"
                 + " AND archived_at IS NULL ORDER BY position, id LIMIT 1", p101);
-        return new V10Targets(updates, statuses, parents, notStarted, inProgress);
+        return new CandidateTargets(updates, statuses, parents, notStarted, inProgress);
     }
 
     /** 읽기 요청 하나 — 응답의 지문(단계마다 같아야 한다 — 버전·수정 시각처럼 되돌린 쓰기가 남기는 값은 넣지 않는다). */
@@ -1347,11 +1347,11 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     }
 
     /**
-     * V10 이 있을 때 계획이 바뀔 수 있는 고정하지 않은 {@code tasks} 문장이 든 요청(listTasks 필터의 항목·내 업무 둘·보드 열 항목) + 대조:
+     * 후보 인덱스가 있을 때 계획이 바뀔 수 있는 고정하지 않은 {@code tasks} 문장이 든 요청(listTasks 필터의 항목·내 업무 둘·보드 열 항목) + 대조:
      * 지연 목록(두 문장 고정)과 프로젝트 대시보드(P8-FIX-B13 부터 (상태, 담당자) 집계 — 그 요청의 {@code tasks} 문장 — 를 고정). 표지의
      * 괄호가 P8-FIX-B13 뒤의 고정 상태다(리뷰 B13 R5 — listTasks 필터의 개수와 보드 열 개수·상태 사용 수도 그때부터 고정).
      */
-    private List<ReadOp> v10Reads() {
+    private List<ReadOp> candidateReads() {
         java.util.function.Function<HttpBrowser.Response, String> page = response -> "totalElements "
                 + response.json().read("$.totalElements") + " · ids " + response.json().read("$.items[*].id");
         return List.of(
@@ -1378,7 +1378,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
     /**
      * 마지막으로 시작한 단계의 쓰기 되돌리기를 모두 한 번 더(1단계 리뷰 R2) — 되돌리기는 조건부라(단계 시작에 읽은 원래 값과 다를 때만
-     * PATCH, 아직 활성인 "V10 측정" Task 만 보관, 보관된 부모만 복원) 성공 경로에서는 읽기만 하고, 단계 중간에 실패한 실행에서는 그 단계의
+     * PATCH, 아직 활성인 "후보 측정" Task 만 보관, 보관된 부모만 복원) 성공 경로에서는 읽기만 하고, 단계 중간에 실패한 실행에서는 그 단계의
      * 쓰기를 되돌린다. 실패는 <b>되돌리기 묶음마다</b> 잡는다(2단계 리뷰 R2): 묶음 하나(마감일·상태·부모 복원·만든 Task 보관 — 각각 대상
      * 전부를 차례로 고치는 반복)가 실패해도 다음 묶음을 하지만, 묶음 안에서는 첫 실패에서 멈춰 그 묶음의 나머지 대상은 되돌리지 않은 채 남을 수
      * 있다. 앱이 죽지 않고 멈춰 있으면 묶음마다 {@link HttpBrowser} 의 제한 시간까지 기다린 뒤 원래 실패가 나온다. 원래 실패를 가리지 않는다(실패는
@@ -1392,15 +1392,15 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 failures.add(e.getClass().getSimpleName() + ": " + QueryPlans.abbreviate(String.valueOf(e.getMessage()), 200));
             }
         }
-        failures.forEach(failure -> report.note("V10 기록 — finally 의 쓰기 되돌리기 실패 (측정 DB 가 바뀐 채 남을 수 있다): " + failure));
+        failures.forEach(failure -> report.note("덮는 인덱스 후보 기록 — finally 의 쓰기 되돌리기 실패 (측정 DB 가 바뀐 채 남을 수 있다): " + failure));
     }
 
-    private List<WriteOp> v10Writes(V10Targets targets, String phase) {
+    private List<WriteOp> candidateWrites(CandidateTargets targets, String phase) {
         String tag = phase.substring(0, phase.indexOf(' '));
         String p103Tasks = TaskApi.tasksPath(p103.toString());
         LocalDate due = RepresentativeSeedDatabase.SEED_TODAY.plusDays(60);
         Runnable archiveCreated = () -> jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
-                + " AND title LIKE 'V10 측정 %'", UUID.class, p103).forEach(id -> m.postJson(TaskApi.taskPath(id.toString())
+                + " AND title LIKE '후보 측정 %'", UUID.class, p103).forEach(id -> m.postJson(TaskApi.taskPath(id.toString())
                 + "/archive", "{\"version\":" + taskVersion(id) + "}").expect(200));
         List<UUID> updates = targets.updates();
         Map<UUID, LocalDate> originalDue = new HashMap<>();
@@ -1431,8 +1431,8 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             return m.postJson(TaskApi.taskPath(parent.toString()) + "/archive", "{\"version\":" + taskVersion(parent) + "}");
         };
         return List.of(
-                new WriteOp("createTask (P103 — 제목 + 마감일)", 201, i -> m.postJson(p103Tasks, "{\"title\":\"V10 측정 " + tag + " "
-                        + i + "\",\"dueDate\":\"" + due + "\"}"), () -> () -> m.postJson(p103Tasks, "{\"title\":\"V10 측정 " + tag
+                new WriteOp("createTask (P103 — 제목 + 마감일)", 201, i -> m.postJson(p103Tasks, "{\"title\":\"후보 측정 " + tag + " "
+                        + i + "\",\"dueDate\":\"" + due + "\"}"), () -> () -> m.postJson(p103Tasks, "{\"title\":\"후보 측정 " + tag
                         + " 문장\",\"dueDate\":\"" + due + "\"}").expect(201), archiveCreated,
                         response -> "만든 Task 의 마감일 = " + response.json().read("$.dueDate") + " (잰 뒤 보관 — 읽기 범위 밖)"),
                 new WriteOp("updateTask dueDate +1일 (P101)", 200, i -> {
@@ -1462,12 +1462,12 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 }));
     }
 
-    private HttpBrowser.Response statusFlip(UUID task, V10Targets targets) {
+    private HttpBrowser.Response statusFlip(UUID task, CandidateTargets targets) {
         return m.patchJson(TaskApi.statusPath(task.toString()), statusFlipBody(task, targets));
     }
 
     /** 진행 전 ↔ 진행 중 — 지금 상태의 반대 끝나지 않은 상태로(최신 version 과 함께). */
-    private String statusFlipBody(UUID task, V10Targets targets) {
+    private String statusFlipBody(UUID task, CandidateTargets targets) {
         UUID current = uuid("SELECT status_id FROM tasks WHERE id = ?", task);
         UUID next = current.equals(targets.notStarted()) ? targets.inProgress() : current.equals(targets.inProgress())
                 ? targets.notStarted() : null;
@@ -1489,9 +1489,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     }
 
     /** 서버 쪽 몫 — P101 의 활성 행 전부를 바꾸는 묶음 문장(트랜잭션 안에서 실행 후 되돌림). 자리는 호출자가 이름으로 고른다. */
-    private Map<String, String> v10BulkStatements(CoveringIndexCandidate v10, V10Targets targets) {
+    private Map<String, String> candidateBulkStatements(CoveringIndexCandidate candidate, CandidateTargets targets) {
         Map<String, String> statements = new LinkedHashMap<>();
-        statements.put("생성 — 활성 행 복사 INSERT (새 UUIDv7 — 보조 인덱스마다 한 항목)", v10.copyActiveTasksSql());
+        statements.put("생성 — 활성 행 복사 INSERT (새 UUIDv7 — 보조 인덱스마다 한 항목)", candidate.copyActiveTasksSql());
         statements.put("수정 — due_date +1일 (인덱스 열)", "UPDATE tasks SET due_date = due_date + INTERVAL 1 DAY"
                 + " WHERE project_id = ? AND archived_at IS NULL AND due_date IS NOT NULL");
         // 대입은 왼쪽부터 — 둘째 식은 바뀐 status_id 를 본다(MariaDB 기본, SIMULTANEOUS_ASSIGNMENT 꺼짐). 복합 FK (project_id, status_id,
@@ -1504,14 +1504,14 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         return statements;
     }
 
-    private void v10Summary(Map<String, Map<String, Sample>> samples, Map<String, Map<String, String>> verbs,
+    private void candidateSummary(Map<String, Map<String, Sample>> samples, Map<String, Map<String, String>> verbs,
             Map<String, Map<String, CoveringIndexCandidate.Bulk>> bulks, Map<String, Map<String, List<String>>> readPlans,
-            List<String> v10Picks, List<String> phases, Duration created, Duration dropped, Map<String, Long> pages,
+            List<String> candidatePicks, List<String> phases, Duration created, Duration dropped, Map<String, Long> pages,
             long pageSize) {
         String a = phases.get(0);
         String b = phases.get(1);
         String a2 = phases.get(2);
-        report.table("기록 — V10 후보 요약: HTTP p50 · p95 (ms) — A 없음 / B 있음 / A′ 없음, 추정 = B − (A + A′)/2 (A·A′ 의 차이 = 잡음)",
+        report.table("기록 — 덮는 인덱스 후보 요약: HTTP p50 · p95 (ms) — A 없음 / B 있음 / A′ 없음, 추정 = B − (A + A′)/2 (A·A′ 의 차이 = 잡음)",
                 "오퍼레이션", "요청 하나의 문장", "p50 A / B / A′", "p50 추정", "p95 A / B / A′", "p95 추정", "|A − A′| p95");
         samples.forEach((operation, byPhase) -> {
             Latency la = byPhase.get(a).latency();
@@ -1521,12 +1521,12 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             report.row(operation, statementText, triple(la.p50(), lb.p50(), la2.p50()), signed(lb.p50() - (la.p50() + la2.p50()) / 2),
                     triple(la.p95(), lb.p95(), la2.p95()), signed(lb.p95() - (la.p95() + la2.p95()) / 2),
                     PerformanceReport.ms(Math.abs(la.p95() - la2.p95())));
-            planSummary.add(String.format(Locale.ROOT, "V10 후보 — %s: p50 %.2f / %.2f / %.2f · p95 %.2f / %.2f / %.2f ms (A / B / A′)"
+            planSummary.add(String.format(Locale.ROOT, "덮는 인덱스 후보 — %s: p50 %.2f / %.2f / %.2f · p95 %.2f / %.2f / %.2f ms (A / B / A′)"
                             + " → p95 추정 %+.2f ms (|A − A′| %.2f)", operation, la.p50(), lb.p50(), la2.p50(), la.p95(), lb.p95(),
                     la2.p95(), lb.p95() - (la.p95() + la2.p95()) / 2, Math.abs(la.p95() - la2.p95())));
         });
-        report.table("기록 — V10 후보 쓰기의 서버 쪽 몫: P101 활성 행 전부를 바꾸는 묶음 문장 (JDBC 직접, 트랜잭션 안에서 실행 후 ROLLBACK — "
-                        + V10_BULK_REPEATS + "회의 중앙값 (최소))", "문장", "행", "A 없음 ms", "B 있음 ms", "A′ 없음 ms", "추정 ms",
+        report.table("기록 — 덮는 인덱스 후보 쓰기의 서버 쪽 몫: P101 활성 행 전부를 바꾸는 묶음 문장 (JDBC 직접, 트랜잭션 안에서 실행 후 ROLLBACK — "
+                        + CANDIDATE_BULK_REPEATS + "회의 중앙값 (최소))", "문장", "행", "A 없음 ms", "B 있음 ms", "A′ 없음 ms", "추정 ms",
                 "행당 µs A / B / A′", "행당 µs 추정");
         bulks.forEach((label, byPhase) -> {
             CoveringIndexCandidate.Bulk ba = byPhase.get(a);
@@ -1536,25 +1536,25 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                     signed(bb.median() - (ba.median() + ba2.median()) / 2), String.format(Locale.ROOT, "%.1f / %.1f / %.1f",
                             ba.microsPerRow(), bb.microsPerRow(), ba2.microsPerRow()), String.format(Locale.ROOT, "%+.1f",
                             bb.microsPerRow() - (ba.microsPerRow() + ba2.microsPerRow()) / 2));
-            planSummary.add(String.format(Locale.ROOT, "V10 후보 묶음 — %s (%,d행): 중앙값 %.1f / %.1f / %.1f ms (A / B / A′) — 행당 %+.1f µs",
+            planSummary.add(String.format(Locale.ROOT, "덮는 인덱스 후보 묶음 — %s (%,d행): 중앙값 %.1f / %.1f / %.1f ms (A / B / A′) — 행당 %+.1f µs",
                     label, ba.rows(), ba.median(), bb.median(), ba2.median(), bb.microsPerRow() - (ba.microsPerRow()
                             + ba2.microsPerRow()) / 2));
         });
-        long v10Pages = pages.getOrDefault(CoveringIndexCandidate.NAME, 0L);
+        long candidatePages = pages.getOrDefault(CoveringIndexCandidate.NAME, 0L);
         long otherPages = pages.entrySet().stream().filter(entry -> !entry.getKey().equals(CoveringIndexCandidate.NAME)
                 && !entry.getKey().equals("PRIMARY")).mapToLong(Map.Entry::getValue).sum();
-        report.seed(String.format(Locale.ROOT, "V10 후보 DDL(측정 DB — tasks %,d행): CREATE INDEX %.0f ms · DROP INDEX %.0f ms · 크기 %,d 페이지"
+        report.seed(String.format(Locale.ROOT, "덮는 인덱스 후보 DDL(측정 DB — tasks %,d행): CREATE INDEX %.0f ms · DROP INDEX %.0f ms · 크기 %,d 페이지"
                         + " (%.2f MiB — 페이지 %d B) · 다른 보조 인덱스 합 %,d 페이지 (%.2f MiB) · PRIMARY %,d 페이지",
-                count("SELECT COUNT(*) FROM tasks"), created.toNanos() / 1e6, dropped.toNanos() / 1e6, v10Pages,
-                v10Pages * pageSize / 1048576.0, pageSize, otherPages, otherPages * pageSize / 1048576.0,
+                count("SELECT COUNT(*) FROM tasks"), created.toNanos() / 1e6, dropped.toNanos() / 1e6, candidatePages,
+                candidatePages * pageSize / 1048576.0, pageSize, otherPages, otherPages * pageSize / 1048576.0,
                 pages.getOrDefault("PRIMARY", 0L)));
-        report.table("기록 — V10 후보가 있을 때 요청의 계획 (고정 상태는 요청 표지의 괄호 — 요청이 보낸 SELECT 의 tasks 접근, ANALYZE,"
+        report.table("기록 — 덮는 인덱스 후보가 있을 때 요청의 계획 (고정 상태는 요청 표지의 괄호 — 요청이 보낸 SELECT 의 tasks 접근, ANALYZE,"
                 + " 단계마다)", "요청",
-                "A 없음", "B V10 있음", "A′ 없음");
+                "A 없음", "B 후보 있음", "A′ 없음");
         readPlans.forEach((operation, byPhase) -> report.row(operation, String.join("<br>", byPhase.get(a)),
                 String.join("<br>", byPhase.get(b)), String.join("<br>", byPhase.get(a2))));
-        planSummary.add("V10 후보가 있을 때 V10 을 고른 문장 " + v10Picks.size() + "개" + (v10Picks.isEmpty()
-                ? " — 고정하지 않은 문장도 계획이 그대로다" : ": " + String.join("; ", v10Picks)));
+        planSummary.add("덮는 인덱스 후보가 있을 때 후보 인덱스를 고른 문장 " + candidatePicks.size() + "개" + (candidatePicks.isEmpty()
+                ? " — 고정하지 않은 문장도 계획이 그대로다" : ": " + String.join("; ", candidatePicks)));
     }
 
     private static String triple(double first, double second, double third) {

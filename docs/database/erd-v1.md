@@ -3,7 +3,7 @@
 > 작성 database-engineer · P0-T04(설계) → P1-T02(마이그레이션 구현) → **P0-T08-DB(Phase 0 데이터·계약 검토 P0-T07-A 반영)** · 상태 **확정**(D-041·D-042·D-044·D-046·D-048·D-049 반영, 2026-10-25)
 >
 > - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 테이블·컬럼·제약·인덱스의 정확한 정의는 `schema-specification.md`(이하 **명세**)가 정본이고, 이 문서는 **관계·DB 가 강제하는 불변식·앱이 강제하는 상한·삭제/보관 정책**을 한눈에 보이게 한다.
-> - 관계와 불변식은 실제 마이그레이션 `apps/api/src/main/resources/db/migration/V1~V9` 가 만든다(아직 첫 커밋 전 — P0-T08-DB 가 V5·V8 을 직접 고쳤다, D-048). 설계 단계에 DDL 초안을 **MariaDB 12.3.3**·폴백 11.8.9 에서 사례 169건으로 확인했고(명세 부록 A — 표의 `N..`/`R..`/`A..`), 구현 단계에서는 **불변식 INV-01~INV-43 각각을 자동 테스트**(`apps/api/src/test/java/com/taskflow/migration/**`, 테스트 `@DisplayName` 에 같은 INV 번호 — `InvariantCoverageTest` 가 빠짐없음을 강제)로 고정했다(명세 §6).
+> - 관계와 불변식은 실제 마이그레이션 `apps/api/src/main/resources/db/migration/V1~V10` 이 만든다(V1~V9 는 첫 커밋 전에 P0-T08-DB 가 V5·V8 을 직접 고쳤다 — D-048. V10 = 위키, 카드 W3 — ADR-013 §3.2). 설계 단계에 DDL 초안을 **MariaDB 12.3.3**·폴백 11.8.9 에서 사례 169건으로 확인했고(명세 부록 A — 표의 `N..`/`R..`/`A..`), 구현 단계에서는 **불변식 INV-01~INV-48 각각을 자동 테스트**(`apps/api/src/test/java/com/taskflow/migration/**`, 테스트 `@DisplayName` 에 같은 INV 번호 — `InvariantCoverageTest` 가 빠짐없음을 강제)로 고정했다(명세 §6).
 > - `contracts/openapi.yaml`(계약 정본)과 컬럼 이름을 대조해 스키마를 계약에 맞췄다(명세 §8.1: 멤버십 `joined_at`, 첨부 `file_name`·`uploaded_by`, 활동 `type`·`field`·`custom_field_id`, 의존성 `type`, Task 설명 20,000자, 색 형식). P0-T08-DB 에서 현재 계약(스키마 138개)으로 다시 대조했고, 남았던 계약 쪽 후속(C-01·C-03·C-04·C-08)은 모두 반영됐다(명세 §8.2). 코드 CHECK 목록과 계약 enum 의 일치는 `ContractEnumAlignmentTest` 가 강제한다.
 > - P0-T04 의 제안 P-01~P-10 은 D-041 로 모두 수락됐다(명세 §7.2). MVP 에서 쓰지 않는 테이블·컬럼(`project_views`, `teams.archived_at`, `workspaces.archived_at`, 서버만 채우는 `tasks.position`)은 명세 §1.12.
 
@@ -28,10 +28,11 @@
 | `customfield` | `custom_field_definitions`, `custom_field_options`, `task_field_text_values`, `task_field_number_values`, `task_field_date_values`, `task_field_datetime_values`, `task_field_boolean_values`, `task_field_option_values`, `task_field_multi_option_values`, `task_field_user_values` | 10 |
 | `milestone` | `milestones`, `milestone_tasks` | 2 |
 | `collaboration` | `task_comments` | 1 |
-| `attachment` | `attachments` | 1 |
+| `attachment` | `attachments`, `wiki_files` (V10 — 쓰기 소유, 위키 페이지는 콜백으로 — D-125) | 2 |
 | `notification` | `notifications` | 1 |
+| `wiki` | `wiki_pages` (V10 — D-123) | 1 |
 | `dashboard` | (없음 — 읽기 전용 집계) | 0 |
-| **합계** | | **34** |
+| **합계** | | **36** |
 
 값 테이블 8종을 `customfield` 가 소유하는 이유: 타입 검증·옵션 검증·보관 규칙이 모두 필드 정의 쪽 규칙이다. `task` 모듈은 `customfield` 의 application API 로 값을 읽고 쓴다(D-029 · **D-046 확정**).
 
@@ -414,9 +415,49 @@ erDiagram
     }
 ```
 
+### 2.6 위키 (`wiki`, `attachment`) — V10, 카드 W3
+
+```mermaid
+erDiagram
+    workspaces ||--o{ wiki_pages : "workspace_id"
+    wiki_pages |o--o{ wiki_pages : "부모 (workspace_id, parent_id)"
+    wiki_pages |o--o{ wiki_pages : "휴지통 묶음 뿌리 (workspace_id, trash_root_id)"
+    users ||--o{ wiki_pages : "created_by, updated_by, deleted_by"
+    wiki_pages ||--o{ wiki_files : "(workspace_id, page_id)"
+    users ||--o{ wiki_files : "uploaded_by, deleted_by"
+
+    wiki_pages {
+        uuid id PK
+        uuid workspace_id FK
+        uuid parent_id FK "같은 워크스페이스, NULL = 루트"
+        int position "형제 안 0..n-1"
+        varchar title "1~200자"
+        mediumtext content "정규형 JSON, 1 MiB 이하, 기본값 없음"
+        smallint content_schema "1 이상"
+        uuid created_by FK
+        uuid updated_by FK
+        datetime deleted_at "휴지통 — 세 컬럼 함께"
+        uuid deleted_by FK
+        uuid trash_root_id FK "묶음 뿌리, 뿌리는 자기 id"
+    }
+    wiki_files {
+        uuid id PK
+        uuid workspace_id FK "페이지의 사본"
+        uuid page_id FK
+        uuid uploaded_by FK
+        varchar file_name
+        varchar storage_key UK
+        varchar content_type
+        bigint size_bytes "1 이상"
+        binary sha256
+        datetime deleted_at "소프트 삭제"
+        uuid deleted_by FK
+    }
+```
+
 ## 3. 관계 목록
 
-FK 70개를 관계 단위로 정리했다. **ON DELETE / ON UPDATE 는 68개가 RESTRICT / RESTRICT**, 예외는 표에 적은 CASCADE 2개뿐이다(명세 §1.8). "사본"은 복합 FK 를 위해 자식이 들고 있는 부모 쪽 값이다(바뀔 수 없음).
+FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / ON UPDATE 는 77개가 RESTRICT / RESTRICT**, 예외는 표에 적은 CASCADE 2개뿐이다(명세 §1.8). "사본"은 복합 FK 를 위해 자식이 들고 있는 부모 쪽 값이다(바뀔 수 없음).
 
 | # | 부모 (1) | 자식 (N) | 자식 FK 컬럼 → 부모 컬럼 | 카디널리티 | ON DELETE | 소유 모듈 | 의미·삭제 시 |
 |---|---|---|---|---|---|---|---|
@@ -472,6 +513,12 @@ FK 70개를 관계 단위로 정리했다. **ON DELETE / ON UPDATE 는 68개가 
 | 68 | projects | notifications | `project_id` → `id` | 0..1 : 0..N | RESTRICT | notification | |
 | 69 | tasks | notifications | `(project_id, task_id)` → `(project_id, id)` | 0..1 : 0..N | RESTRICT | notification | Task ∈ 그 프로젝트 |
 | 70 | task_comments | notifications | `(task_id, comment_id)` → `(task_id, id)` | 0..1 : 0..N | RESTRICT | notification | 댓글 ∈ 그 Task |
+| 71 | workspaces | wiki_pages | `workspace_id` → `id` | 1 : 0..2000 | RESTRICT | wiki | 2,000 상한(살아 있는 + 휴지통 — 앱) |
+| 72 | wiki_pages | wiki_pages | `(workspace_id, parent_id)` → `(workspace_id, id)` | 0..1 : 0..N | RESTRICT | wiki | 부모 = 같은 워크스페이스, 영구 삭제는 잎부터 |
+| 73 | wiki_pages | wiki_pages | `(workspace_id, trash_root_id)` → `(workspace_id, id)` | 0..1 : 0..N | RESTRICT | wiki | 휴지통 묶음 뿌리(뿌리는 자기 자신 — 지우기 전에 비운다) |
+| 74–76 | users | wiki_pages | `created_by`, `updated_by`, `deleted_by` → `id` | 1 : 0..N | RESTRICT | wiki | |
+| 77 | wiki_pages | wiki_files | `(workspace_id, page_id)` → `(workspace_id, id)` | 1 : 0..N | RESTRICT | attachment | 파일의 페이지 = 같은 워크스페이스 |
+| 78–79 | users | wiki_files | `uploaded_by`, `deleted_by` → `id` | 1 : 0..N | RESTRICT | attachment | |
 
 `audit_logs` 에는 **FK 가 없다**(의도 — 감사 기록은 참조 대상보다 오래 살아야 하고, 실패한 로그인처럼 대상이 없을 수도 있다. 명세 §2 audit_logs).
 
@@ -524,6 +571,11 @@ FK 70개를 관계 단위로 정리했다. **ON DELETE / ON UPDATE 는 68개가 
 | INV-41 | 활동 `field` 는 `type = 'UPDATED'` 일 때만 있고, `UPDATED` 면 반드시 있다 | `ck_task_activities__field_matches_type` — `(type = 'UPDATED') = (field IS NOT NULL)`(양방향 — 명세 §7.4 X-05) | **D-048 A-21** · 계약 `TaskActivity.field` | E16 · P0-T08-DB 테스트 (4025) |
 | INV-42 | 삭제되지 않은 댓글의 본문은 1~10,000자, **삭제된 댓글의 본문은 NULL**(삭제하면 본문을 지운다) | `body` NULL 허용 + `ck_task_comments__body_matches_deleted`(`body IS NOT NULL` 명시 — CHECK 는 UNKNOWN 을 통과시키므로, 명세 §1.14·§7.4 X-04) | D-024 · **D-046** · **D-048 A-01** | E16 · P0-T08-DB 테스트 (4025) |
 | INV-43 | 첨부 크기는 1바이트 이상(빈 파일 없음) | `ck_attachments__size_positive` | **D-048 A-20** · 계약 `Attachment.sizeBytes` minimum 1 | E16(N97b 의 −1 도) · P0-T08-DB 테스트 (4025) |
+| INV-44 | 위키 페이지의 부모는 **같은 워크스페이스**의 페이지, 자기 자신은 부모가 될 수 없다(더 긴 순환·깊이 10 은 앱 — §5) | `fk_wiki_pages__wiki_pages__parent` + `ck_wiki_pages__not_own_parent` | D-019 · D-123 | 카드 W3 테스트 (1452, 1451, 4025) |
+| INV-45 | 휴지통 세 컬럼 `deleted_at`·`deleted_by`·`trash_root_id` 는 함께 NULL 이거나 함께 값, 묶음 뿌리는 같은 워크스페이스의 페이지 | `ck_wiki_pages__deleted_triple` + `fk_wiki_pages__wiki_pages__trash_root` | D-123 · ADR-013 §3.3 | 카드 W3 테스트 (4025, 1452) |
+| INV-46 | 위키 본문은 유효한 JSON 이고 **1,048,576 바이트 이하**(문자 수가 아니다), DB 기본값 없음 · 노드 깊이 32(JSON 66단계) 문서는 상한 크기에서도 받는다(JSON 검사가 문서 한도보다 먼저 막지 않는다 — MariaDB 12.3.3 실측) · 제목 공백만 금지 · `position ≥ 0` · `content_schema ≥ 1` | `ck_wiki_pages__content_json`·`__content_size`·`__title_not_blank`·`__position_not_negative`·`__content_schema_positive` + `content` NOT NULL 기본값 없음 | D-124 · FR-355 | 카드 W3 테스트 (4025, 1048, 1364, 1406) |
+| INV-47 | 위키 파일의 페이지는 같은 워크스페이스, 저장 키 유일·형식, MIME 형식, 크기 1 이상, 삭제 짝(V8 첨부와 같은 규칙) | `fk_wiki_files__wiki_pages` + UNIQUE + CHECK 5 | D-125 · ADR-013 §3.8 | 카드 W3 테스트 (1452, 1451, 1062, 4025) |
+| INV-48 | 자식·묶음 구성원·파일이 가리키는 위키 페이지는 지울 수 없다 — 영구 삭제는 파일 → 잎부터 → 부모가 지워지는 다른 묶음은 루트로 → 뿌리는 휴지통 표시를 비운 뒤(뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다 — 실측) | RESTRICT 자기 FK 2 + `fk_wiki_files__wiki_pages` | ADR-013 §3.3 | 카드 W3 테스트 (1451) |
 
 ## 5. 애플리케이션이 강제하는 불변식 (DB 미강제) — 그리고 이유
 
@@ -531,6 +583,7 @@ FK 70개를 관계 단위로 정리했다. **ON DELETE / ON UPDATE 는 68개가 
 |---|---|---|
 | PERSONAL 워크스페이스·기본 상태 '**정확히** 1개'의 최소 쪽, 활성 상태 최소 1개, TEAM OWNER 최소 1명, 명시적 MANAGER 최소 1명 | 개수 하한은 제약으로 표현 불가 | 앱 — 부모 행 `FOR UPDATE` 후 검사 |
 | 의존성 순환 금지 | 그래프 성질 | 앱 — 프로젝트 행 잠금 후 탐색(D-022) |
+| 위키 트리: 자손 아래로 옮기기 금지(순환), 깊이 ≤ 10(루트 = 1, 하위 트리 포함), 워크스페이스당 페이지 ≤ 2,000(휴지통 포함), 형제 `position` 0..n−1 | 그래프·행 사이 성질(자기 참조 CHECK 는 길이 1 순환만 — INV-44) | 앱 — 워크스페이스 행 → 페이지 행 잠금 후 `WikiTreeRules`(D-123, ADR-013 §3.3) |
 | 담당자는 VIEWER 불가, 역할이 VIEWER 로 바뀌면 그 사람의 담당 배정 해제(D-044, 활동 `cause = ROLE_CHANGED`) | FK 는 역할 값을 볼 수 없다(역할 사본을 두면 역할 변경마다 Task 갱신 필요) | 앱 — 422 `ASSIGNEE_NOT_ALLOWED` |
 | 보관되지 않은 Task 는 보관되지 않은 상태를 가리킨다 — 상태 보관 시 비보관 Task 만 대체 상태로, 보관된 Task 는 복원 때 기본 상태로(활동 `cause = STATUS_ARCHIVED`) | FK 는 보관 여부를 모른다(`archived_at` 을 키에 넣으면 보관이 키 변경이 된다) | 앱 — D-046, 보관과 지정의 경쟁은 상태 행 `FOR UPDATE`/`FOR SHARE` 재검사(D-048 A-07) |
 | 대댓글의 부모는 최상위 | D-024 결정(댓글은 생성 후 부모가 바뀌지 않아 생성 시 검사로 충분) | 앱 + 테스트 |
@@ -596,6 +649,8 @@ FK 70개를 관계 단위로 정리했다. **ON DELETE / ON UPDATE 는 68개가 
 | task_comments | 없음 | `deleted_at`·`deleted_by` + **본문 NULL**(D-046) | 행은 남아 대댓글 구조 유지, 지운 본문은 DB 에도 남지 않음(CHECK — INV-42) |
 | attachments | 없음 | `deleted_at`·`deleted_by` | 물리 파일 정리 P2 |
 | notifications | 없음(MVP) | — | 보존 정리 P2 |
+| wiki_pages | 영구 삭제(ADMIN 이상 — 휴지통 묶음 단위, 잎부터, INV-48) | 휴지통 `deleted_at`·`deleted_by`·`trash_root_id`(묶음 — 복원 가능) | 자동 영구 삭제 없음(ADR-013 §7) |
+| wiki_files | 묶음 영구 삭제 때 파일 행부터(커밋 뒤 파일 — D-078) | `deleted_at`·`deleted_by` | 고아 정리는 W7 이 `wiki_files` 까지 넓힌다 |
 | audit_logs | 없음 | — | 추가 전용 |
 | password_reset_tokens | 만료 정리 | `used_at`(1회용) | users 삭제 시 CASCADE |
 | SPRING_SESSION(+ATTRIBUTES) | 만료·로그아웃·무효화 | — | 속성은 CASCADE |

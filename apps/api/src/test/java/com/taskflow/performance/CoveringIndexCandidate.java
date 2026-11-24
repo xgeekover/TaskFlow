@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * V10 후보 — {@code tasks} 의 덮는 인덱스 {@value #NAME} {@value #COLUMNS}(D-087 보류 → P8-T09 1단계의 결정 자료). <b>측정 DB 에서만</b>
+ * 덮는 인덱스 후보 — {@code tasks} 의 덮는 인덱스(예전 기록·문서의 "V10 후보" — 위키 마이그레이션 V10 과 무관하다, 카드 W3 에서 이름만 바꿈) {@value #NAME} {@value #COLUMNS}(D-087 보류 → P8-T09 1단계의 결정 자료). <b>측정 DB 에서만</b>
  * 만들고 지운다 — 마이그레이션이 아니다(3단계 마이그레이션은 Queen 승인 뒤). 개발 DB({@code taskflow})·E2E DB 는 건드리지 않는다
  * (생성자가 이름을 확인한다).
  *
@@ -30,7 +30,7 @@ final class CoveringIndexCandidate {
 
     CoveringIndexCandidate(String database) {
         if (!database.startsWith(RepresentativeSeedDatabase.MEASUREMENT)) {
-            throw new IllegalArgumentException("V10 후보 인덱스는 측정 DB 에서만 만든다: " + database);
+            throw new IllegalArgumentException("덮는 인덱스 후보는 측정 DB 에서만 만든다: " + database);
         }
         this.database = database;
     }

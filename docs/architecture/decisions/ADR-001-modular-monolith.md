@@ -9,7 +9,7 @@
 
 ## 1. 상태
 
-**Accepted** — 단일 배포 단위 + 13개 패키지 모듈(D-029). `shared` 는 **같은 계층에서** 어느 모듈이든 쓸 수 있고, `shared` 는 다른 어떤 모듈에도 의존하지 않는다(D-038 D-029a).
+**Accepted** — 단일 배포 단위 + 14개 패키지 모듈(D-029 · 위키 `wiki` 는 D-123 — 카드 W3). `shared` 는 **같은 계층에서** 어느 모듈이든 쓸 수 있고, `shared` 는 다른 어떤 모듈에도 의존하지 않는다(D-038 D-029a).
 **Accepted(구현 채택)** — 모듈 의존 허용 목록과 상향 조회 SPI 규칙(§3.3): Queen 이 P1-T06 에 배정한 ArchUnit 이식으로 `ArchitectureRulesTest` 의 AR-07·AR-15 가 되어 빌드가 강제한다(실제 코드가 정본 — D-047). 결정 로그에 별도 D-번호는 없다(Queen 등록 대상).
 **Accepted** — 데이터 소유(§3.4) 중 결정된 것: 사용자 정의 필드 값 테이블 8종은 `customfield` 소유이고 쓰기는 그 application API 로만(D-046), `audit_logs` 는 `shared` 소유·FK 없음(D-041 P-09).
 **Proposed** — 테이블 쓰기 소유권의 일반 규칙과 그 정적 검사(§3.4, overview §3.4 W1).
@@ -35,9 +35,9 @@
 | DB 스키마 | 1 | MariaDB 하나, 스키마는 Flyway 단독 소유(ADR-003) |
 | 프런트 | 1 | 정적 번들 `apps/web`, 운영에서 API 와 같은 오리진(overview §2.3) |
 
-### 3.2 모듈 = 최상위 패키지 13개 (D-029)
+### 3.2 모듈 = 최상위 패키지 14개 (D-029 · `wiki` 는 D-123)
 
-`com.taskflow.{shared, identity, workspace, team, project, workflow, customfield, task, milestone, collaboration, attachment, notification, dashboard}`.
+`com.taskflow.{shared, identity, workspace, team, project, workflow, customfield, task, milestone, collaboration, attachment, notification, dashboard, wiki}`.
 각 모듈의 책임·소유 테이블·공개 API 는 overview §3.1 이 정본이다. 모듈 안 계층은 ADR-002.
 
 ### 3.3 모듈 간 통신과 의존 방향 [구현 채택: 허용 목록 = AR-07]
@@ -46,7 +46,7 @@
 - **상향(하위의 사건에 상위가 반응)**: 하위 모듈이 발행한 이벤트를 상위 모듈이 **같은 트랜잭션의 동기 리스너**로 받는다(overview §4, 규칙 E1~E7).
 - **상향 조회(하위의 응답이 상위 데이터를 필요로 함 — 계약의 4곳)**: 하위 모듈이 정의한 읽기 전용 조회 SPI 를 상위 모듈이 구현한다(overview §3.3·§4.2 E8, ArchUnit AR-15). 컴파일 의존은 상위 → 하위 그대로다.
 - 네트워크 호출·메시지 브로커·모듈별 DB 는 없다.
-- 직접 의존 허용 목록 — 비순환(레벨 L0~L9, overview §3.2):
+- 직접 의존 허용 목록 — 비순환(레벨 L0~L9, overview §3.2 — `wiki` 는 L8):
 
 | 모듈 | 직접 의존 허용 |
 |---|---|
@@ -63,8 +63,9 @@
 | collaboration | attachment, task, project, identity, shared |
 | notification | collaboration, task, project, identity, shared |
 | dashboard | milestone, task, workflow, project, workspace, identity, shared |
+| wiki | attachment, workspace, identity, shared |
 
-이 표는 `ArchitectureRulesTest` 의 AR-07(`ALLOWED`)이 글자 그대로 강제한다(ADR-002 §3.3, P1-T06 이식). P0-T08-ADR 검증 스크립트로 이 표·overview §3.1·§3.2·ADR-002 코드 블록·테스트 코드의 간선 42개가 서로 같음을 확인했다. 순환이 아닌 새 화살표라도 이 표·AR-07·overview 를 함께 바꾸고 승인을 받는다.
+이 표는 `ArchitectureRulesTest` 의 AR-07(`ALLOWED`)이 글자 그대로 강제한다(ADR-002 §3.3, P1-T06 이식). P0-T08-ADR 검증 스크립트로 이 표·overview §3.1·§3.2·ADR-002 코드 블록·테스트 코드의 간선 42개가 서로 같음을 확인했다. 위키 카드 W3(2026-11-24, D-123 — ADR-013 §3.1)가 `wiki` 줄(간선 4)을 이 표·AR-07·ADR-002·overview §3.1·§3.2 에 함께 넣어 **간선 46개**다(같은 대조로 다시 셌다). 순환이 아닌 새 화살표라도 이 표·AR-07·overview 를 함께 바꾸고 승인을 받는다.
 
 - `shared` 행이 비어 있는 것은 의도다 — `fromModule("shared")` 항목이 없어 `shared` 는 어떤 모듈에도 의존할 수 없다(D-038 D-029a). 반대로 모든 모듈은 `shared` 를 쓸 수 있되 **같은 계층 방향 안에서**다(예: `task.infrastructure → shared.infrastructure` 는 허용, `task.domain → shared.infrastructure` 는 AR-03 이 막는다).
 
@@ -120,8 +121,8 @@
 ## 8. 구현 시 확인할 항목
 
 - [ ] `apps/api` 가 Gradle 단일 프로젝트이고 실행 가능한 앱이 하나다(P1 골격 — 메인 클래스 `com.taskflow.TaskflowApplication`).
-- [ ] 메인 클래스(`@SpringBootApplication`)가 `com.taskflow` 루트에 하나 있고, 그 밖의 모든 클래스가 13개 모듈 패키지 안에 있다(AR-01 통과).
-- [x] ArchUnit AR-07 의 허용 목록이 §3.3 표와 같다 — P0-T08-ADR 스크립트로 `ArchitectureRulesTest` 의 `ALLOWED` 와 이 표·overview §3.1·§3.2·ADR-002 코드 블록의 간선 42개 일치 확인(문서 ↔ 코드 대조).
+- [ ] 메인 클래스(`@SpringBootApplication`)가 `com.taskflow` 루트에 하나 있고, 그 밖의 모든 클래스가 14개 모듈 패키지 안에 있다(AR-01 통과 — `wiki` 는 카드 W3 부터).
+- [x] ArchUnit AR-07 의 허용 목록이 §3.3 표와 같다 — P0-T08-ADR 스크립트로 `ArchitectureRulesTest` 의 `ALLOWED` 와 이 표·overview §3.1·§3.2·ADR-002 코드 블록의 간선 42개 일치 확인(문서 ↔ 코드 대조). 카드 W3 에서 `wiki` 4개를 더해 46개로 다시 대조했다.
 - [ ] AR-07·AR-08(순환 금지)이 `./gradlew test` 에서 실행·통과한다(Phase 1 게이트 P1-T05 의 Gradle 보고서로 확인).
 - [ ] 다른 모듈의 테이블에 쓰는 SQL 이 없다(리뷰, 선택적으로 SQL 문자열 검사 테스트 — overview §3.4 W1).
 - [ ] 가입·구성원 제거 통합 테스트가 여러 모듈의 행을 한 트랜잭션으로 만들고/지우며, 중간 단계 예외 시 아무것도 남지 않음을 확인한다.
