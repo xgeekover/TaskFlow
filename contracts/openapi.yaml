@@ -51,6 +51,7 @@ info:
     - `x-taskflow-status`: `planned`(아직 구현되지 않음) | `implemented`(백엔드에 실제 매핑됨). 백엔드 계약 테스트가
       "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 모든 오퍼레이션이 `planned` 이다.
     - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 개발 단계(1~8, `docs/development/implementation-plan.md`).
+      **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키(tag `wiki`, D-127)뿐이고 구현 카드(구현 계획 §5H)가 오퍼레이션마다 `implemented` 로 바꾼다.
       일부 파라미터·필드가 더 늦은 단계에 완성되면 오퍼레이션 설명에 적는다.
 servers:
   - url: /api/v1
@@ -80,6 +81,10 @@ tags:
     description: 인앱 알림과 읽음 처리 (모듈 `notification`, D-026)
   - name: dashboard
     description: 통합 대시보드·내 업무·지연 업무·프로젝트 대시보드 (모듈 `dashboard`)
+  - name: wiki
+    description: |
+      위키 — 워크스페이스마다 하나인 페이지 트리·본문(검증한 TipTap JSON)·휴지통·위키 파일 (모듈 `wiki`, 파일 규칙은 `attachment` 를 거친다 —
+      D-123~D-127, ADR-013). v1.0 뒤 기능이라 `x-taskflow-phase: 9`.
 paths:
   # ───────────────────────────── identity ─────────────────────────────
   /auth/csrf:
@@ -3693,6 +3698,639 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  # ───────────────────────────── wiki (Phase 9 — v1.0 뒤, D-123~D-127, ADR-013) ─────────────────────────────
+  # 권한(FR-364 — D-123 역할 표): 구성원(MEMBER·ADMIN·OWNER)은 읽기·생성·이름·이동·본문 편집·업로드, 휴지통 보내기는 만든 사람 또는
+  # ADMIN/OWNER, 복원은 그 묶음을 보낸 사람 또는 ADMIN/OWNER, 영구 삭제는 ADMIN/OWNER, 파일 삭제는 올린 사람 또는 ADMIN/OWNER.
+  # 비구성원은 모든 위키 엔드포인트에서 404(무작위 ID 와 같은 본문), 역할이 모자란 구성원은 403 ACCESS_DENIED. 검사 순서는 README §2.2.
+  /workspaces/{workspaceId}/wiki/pages:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+    get:
+      tags: [wiki]
+      operationId: listWikiPages
+      summary: 위키 페이지 트리 (평평한 목록)
+      description: |
+        워크스페이스 위키의 **살아 있는**(휴지통에 없는) 페이지 전부를 본문 없이 평평하게 돌려준다 — 페이지 없이 `{items}`(FR-350).
+        클라이언트가 `parentId` 로 트리를 만든다. 정렬(고정): 부모(`parentId` — 루트 먼저) → `position` 오름차순 → `id`.
+        워크스페이스당 살아 있는 + 휴지통 페이지는 최대 2,000개(FR-355 — 생성에서 강제)라 최대 2,000건이고, 서버는 SQL 한 문장으로 읽는다
+        (N+1 없음 — NFR-227). 위키는 TEAM·PERSONAL 모든 워크스페이스에 하나씩 있고 만드는 단계가 없다(FR-349).
+        권한: 워크스페이스 구성원(MEMBER 이상 — FR-364). 비구성원·없는 워크스페이스는 404(무작위 ID 와 같은 본문 — D-010).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 살아 있는 페이지 전부(본문 없음)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPageList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      tags: [wiki]
+      operationId: createWikiPage
+      summary: 위키 페이지 만들기
+      description: |
+        페이지를 루트(`parentId` 생략·null) 또는 그 페이지의 자식으로 만든다(FR-351). `afterPageId` 를 주면 그 형제 바로 뒤, 생략·null 이면
+        형제의 맨 뒤에 넣고 형제의 `position` 을 0..n−1 로 다시 매긴다(D-123 — 형제의 `version` 은 그대로, README §17.4-4). 새 페이지는 빈 문서로 시작한다.
+        - 권한: 워크스페이스 구성원(MEMBER 이상 — FR-364).
+        - 제목: 앞뒤 공백을 걷은 뒤 1~200자(코드 포인트). 비었거나 제어 문자가 있으면 400 `VALIDATION_FAILED`(FR-350).
+        - 구조 변경이라 워크스페이스마다 직렬화된다(`WorkspaceAccessService.lockForUpdate` → 페이지 행 `FOR UPDATE` → 다시 판정 — ADR-013 §3.3).
+        - `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아니면(없음·다른 워크스페이스·휴지통) 404.
+        - `afterPageId` 가 그 부모의 살아 있는 자식이 아니면 409 `VERSION_CONFLICT` — 화면은 트리를 다시 받는다(`moveWikiPage` 와 같다).
+        - 한도(FR-355): 워크스페이스의 살아 있는 + 휴지통 페이지 2,000개, 결과 깊이 10(루트 = 1) — 넘으면 422 `LIMIT_EXCEEDED`.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWikiPageRequest'
+      responses:
+        '201':
+          description: 만든 페이지(빈 문서)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 워크스페이스에 접근할 수 없음(비구성원 포함), 또는 `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아님'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT` — `afterPageId` 가 대상 부모의 살아 있는 자식이 아님(트리를 다시 받는다)'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`LIMIT_EXCEEDED` — 워크스페이스의 페이지 2,000개(휴지통 포함) 또는 결과 깊이 10 초과(FR-355)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/pages/{pageId}:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    get:
+      tags: [wiki]
+      operationId: getWikiPage
+      summary: 위키 페이지 (본문 포함)
+      description: |
+        페이지 하나를 저장된 정규형 본문(`doc`)과 함께 돌려준다(FR-356). 권한: 그 워크스페이스의 구성원(MEMBER 이상 — FR-364).
+        휴지통의 페이지·비구성원·없는 페이지는 모두 404(무작위 ID 와 같은 본문 — D-010, D-123).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 페이지와 본문
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    patch:
+      tags: [wiki]
+      operationId: updateWikiPage
+      summary: 위키 페이지 이름 바꾸기
+      description: |
+        제목을 바꾼다(FR-352) — `version` 필수, 낡으면 409 `VERSION_CONFLICT`(+ `currentVersion`)이고 아무것도 바꾸지 않는다(D-009).
+        `UPDATE … WHERE id = ? AND version = ?` 로 쓴다(구조 변경이 아니라 워크스페이스를 잠그지 않는다 — ADR-013 §3.3).
+        제목 규칙은 `createWikiPage` 와 같다. 권한: 구성원(MEMBER 이상 — FR-364). 휴지통의 페이지는 404.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWikiPageRequest'
+      responses:
+        '200':
+          description: 이름을 바꾼 페이지(본문 없음)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPageSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT`'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/pages/{pageId}/content:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    put:
+      tags: [wiki]
+      operationId: replaceWikiPageContent
+      summary: 위키 페이지 본문 저장
+      description: |
+        본문 전체를 바꾼다(명시적 저장 — FR-358). 본문 `{version, doc}` — `version` 필수, `doc` 은 `WikiDocument`(허용 목록 — ADR-013 §3.5).
+        서버는 검증한 문서를 정규형으로 다시 써서 저장한다(D-124). 권한: 구성원(MEMBER 이상 — FR-364).
+        - **이 오퍼레이션만 전역 JSON 입력 상한(문서 2 MiB·문자열 64 Ki·깊이 32·토큰 20,000 — D-099)을 쓰지 않는다** — 원본 요청 본문 전체를
+          상한 있는 스트림으로 읽고(최대 1 MiB + 1 바이트) 위키 전용 스트리밍 파서로 토큰마다 검증한다(트리를 만들지 않는다 — ADR-013 §3.6).
+        - 판정 순서(ADR-013 §3.6 — CSRF 403·인증 401 은 필터가 먼저): ① Content-Type 이 `application/json` 이 아니면 415
+          `UNSUPPORTED_MEDIA_TYPE` ② 요청 본문 전체가 1 MiB(1,048,576 바이트)를 넘으면 413 `PAYLOAD_TOO_LARGE`(그 이상 읽지 않는다)
+          ③ 해석할 수 없는 JSON 은 400 `MALFORMED_REQUEST`, 스키마·허용 목록·링크/이미지 규칙·문서 한도(FR-355) 위반은 400 `VALIDATION_FAILED`
+          (필드 경로 `doc…`, 중복 키 포함), 정규형 `doc` 이 1,048,576 UTF-8 바이트를 넘으면 413 ④ 페이지 접근(비구성원·휴지통·없음 → 404)
+          ⑤ 저장된 `version` 과 다르면 409 `VERSION_CONFLICT` ⑥ 새로 넣은 파일 참조가 같은 워크스페이스의 위키 파일이 아니면 422
+          `WIKI_FILE_REFERENCE_INVALID` ⑦ `version` 조건 UPDATE — 그사이 다른 저장이 끼면 409.
+          **낡은 `version` 과 무효 참조가 함께 있으면 409 가 먼저**다(README §2.2 는 409·422 사이 순서를 정하지 않는다 — ADR-013 §3.6).
+          요청 형식 단계 안의 실제 순서(경로 ID 404 와 본문 판정)는 카드 W6 의 테스트가 고정한다.
+        - 파일 참조(ADR-013 §3.7): 링크 `href` 의 `/api/v1/wiki/files/{id}/download`·`…/preview` 와 이미지 `src` 의 `…/preview` 에서 ID 를 모은다.
+          저장된 본문에 **없던** ID 만 판정한다(파일 상태 무관) — 이미 있던 참조는 그 파일이 지워진 뒤에도 그대로 저장된다.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceWikiPageContentRequest'
+      responses:
+        '200':
+          description: 저장된 페이지(본문 없음 — 새 `version`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPageSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`VALIDATION_FAILED`(필드 경로 `doc…` — 허용 목록·링크/이미지 규칙·문서 한도 위반·중복 키, `version` 누락) · `MALFORMED_REQUEST`(JSON 으로 해석할 수 없음)'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 페이지가 없거나·휴지통에 있거나·읽을 권한이 없음(화면은 초안을 복사할 수 있게 안내 — FR-358)'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT` — 무효 파일 참조(422)보다 먼저'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+          description: '`PAYLOAD_TOO_LARGE` — 요청 본문 전체 1 MiB(1,048,576 바이트) 초과, 또는 정규형 `doc` 1,048,576 UTF-8 바이트 초과(D-124)'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+          description: '`UNSUPPORTED_MEDIA_TYPE` — `application/json` 이 아님'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`WIKI_FILE_REFERENCE_INVALID` — 새로 넣은 파일 참조가 같은 워크스페이스의 위키 파일이 아님(D-124·D-127)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/pages/{pageId}/move:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    post:
+      tags: [wiki]
+      operationId: moveWikiPage
+      summary: 위키 페이지 옮기기 (부모·순서)
+      description: |
+        페이지(와 그 하위 트리)를 `parentId`(null = 루트) 아래 `afterPageId` 바로 뒤로 옮기고 원래·대상 형제의 `position` 을 다시 매긴다
+        (FR-353). 두 필드 모두 필수이고 null 일 수 있다 — `afterPageId` = null 은 **맨 앞**이다(`createWikiPage` 의 생략 = 맨 뒤와 다르다 —
+        맨 앞으로 옮기는 길이 이것뿐이다). 이동은 페이지의 `version` 을 바꾸지 않는다. 권한: 구성원(MEMBER 이상 — FR-364).
+        구조 변경이라 워크스페이스마다 직렬화된다(`lockForUpdate` → 페이지 행 `FOR UPDATE` → 다시 판정) — 동시 이동이 순환을 만들 수 없다(AC-358).
+        - 자기 아래나 자손 아래로 → 422 `WIKI_MOVE_INVALID`(자기 자신을 부모로 지정하는 것도 — README §17.3 E-3 과 같은 이유, D-127).
+        - 결과 깊이(하위 트리 포함)가 10 을 넘으면(루트 = 1) → 422 `LIMIT_EXCEEDED`.
+        - `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아니면 → 404.
+        - `afterPageId` 가 대상 부모의 살아 있는 자식이 아니면 → 409 `VERSION_CONFLICT`(화면은 트리를 다시 받는다).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveWikiPageRequest'
+      responses:
+        '200':
+          description: 옮긴 페이지(새 `parentId`·`position`, 본문 없음)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPageSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 페이지 또는 `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아님(비구성원 포함)'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT` — `afterPageId` 가 대상 부모의 살아 있는 자식이 아님'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`WIKI_MOVE_INVALID`(자기 또는 자손 아래로) · `LIMIT_EXCEEDED`(결과 깊이 10 초과)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/pages/{pageId}/trash:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    post:
+      tags: [wiki]
+      operationId: trashWikiPage
+      summary: 위키 페이지를 휴지통으로 (하위 트리 전체)
+      description: |
+        페이지와 그 살아 있는 자손 전부를 한 묶음으로 휴지통에 보낸다(`deleted_at`·`deleted_by`·`trash_root_id` — FR-354). `version` 필수
+        (`archiveTask` 처럼 `VersionRequest` — 뿌리 페이지의 `version`, 낡으면 409). 휴지통의 페이지와 그 파일은 보이지 않는다(GET 404,
+        트리에서 빠짐). 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_TRASHED`(제목·본문 없이 — FR-365).
+        - 권한(FR-364): 그 페이지를 만든 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`. 복원할 수 있으므로 하위 트리 전체에 미친다.
+        - 이미 휴지통에 있는 페이지는 404(휴지통 항목은 `/wiki/trash/{pageId}` 의 따로 된 리소스다).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionRequest'
+      responses:
+        '200':
+          description: 휴지통 항목(묶음의 뿌리)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiTrashEntry'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`ACCESS_DENIED`(만든 사람도 ADMIN/OWNER 도 아님) · `CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT`'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /workspaces/{workspaceId}/wiki/trash:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+    get:
+      tags: [wiki]
+      operationId: listWikiTrash
+      summary: 위키 휴지통 목록
+      description: |
+        휴지통 묶음의 **뿌리**만 돌려준다(제목·`deletedAt`·`deletedBy`·`pageCount` — FR-354). 페이지 없이 `{items}` — 워크스페이스당 페이지는
+        휴지통을 포함해 최대 2,000개라 최대 2,000건이다. 정렬(고정): `deletedAt` 내림차순 → `id` 내림차순(최근 것 먼저).
+        권한: 구성원(MEMBER 이상 — FR-364). 비구성원은 404.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 휴지통 묶음의 뿌리 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiTrashList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/trash/{pageId}/restore:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    post:
+      tags: [wiki]
+      operationId: restoreWikiPage
+      summary: 휴지통 묶음 복원
+      description: |
+        휴지통 묶음(경로의 `pageId` = 묶음의 뿌리)을 되돌린다(FR-354). 원래 부모가 살아 있고 결과 깊이가 10 이하면 그 아래(맨 뒤)로, 아니면
+        루트의 맨 뒤로. 본문 없음. 구조 변경이라 워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_RESTORED`(FR-365).
+        - 권한(FR-364): 그 묶음을 휴지통에 보낸 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`.
+        - 휴지통 항목이 아닌 ID(살아 있는 페이지·묶음의 뿌리가 아닌 페이지·없음)는 404 — 휴지통은 따로 된 리소스라 코드를 더 만들지 않는다(D-127).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        '200':
+          description: 복원한 묶음의 뿌리 페이지(새 `parentId`·`position`, 본문 없음)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiPageSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`ACCESS_DENIED`(보낸 사람도 ADMIN/OWNER 도 아님) · `CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/trash/{pageId}:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    delete:
+      tags: [wiki]
+      operationId: purgeWikiPage
+      summary: 휴지통 묶음 영구 삭제
+      description: |
+        휴지통 묶음을 되돌릴 수 없게 지운다(FR-354): 묶음의 페이지를 **잎부터** 물리 삭제하고(RESTRICT 자기 FK), 그 위키 파일 행을 지운 뒤
+        **커밋 뒤** 파일을 지운다(D-078). 부모가 이 묶음 안에 있던 다른 휴지통 묶음은 루트(`parentId` = null)로 옮긴다. 구조 변경이라
+        워크스페이스마다 직렬화된다. 감사 로그 `WIKI_PAGE_PURGED`(FR-365).
+        - 권한(FR-364): ADMIN/OWNER 만 — MEMBER 는 403 `ACCESS_DENIED`.
+        - 휴지통 항목이 아닌 ID(살아 있는 페이지 포함)는 404. 본문 안의 이 페이지 링크·파일 참조는 죽은 링크(404)가 된다.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 영구 삭제됨
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`ACCESS_DENIED`(ADMIN/OWNER 아님) · `CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/pages/{pageId}/files:
+    parameters:
+      - $ref: '#/components/parameters/WikiPageIdPath'
+    get:
+      tags: [wiki]
+      operationId: listWikiPageFiles
+      summary: 위키 페이지 파일 목록
+      description: |
+        페이지의 삭제되지 않은 위키 파일 전부(FR-362). 페이지 없이 `{items}` — 페이지당 살아 있는 파일은 최대 100개(FR-355 — 업로드에서 강제)라
+        최대 100건이다. 정렬(고정): `createdAt` 내림차순 → `id` 내림차순(최신순 — `listTaskAttachments` 와 같다).
+        권한: 구성원(MEMBER 이상 — FR-364). 휴지통의 페이지·비구성원은 404.
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 위키 파일 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiFileList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      tags: [wiki]
+      operationId: uploadWikiPageFile
+      summary: 위키 페이지에 파일 올리기
+      description: |
+        권한: 구성원(MEMBER 이상 — FR-364). `multipart/form-data` 의 `file` 파트 1개. **파일 규칙은 `uploadTaskAttachment` 와 같고 attachment 가
+        맡는다**(D-125, FR-363): CSRF 는 `X-XSRF-TOKEN` 헤더로만(`_csrf` 필드 무시 — D-012a), 파일 최대 20MB(정확히 20MB 허용, 초과 413),
+        빈 파일 400 `VALIDATION_FAILED`(`file`, `REQUIRED`), 파일명 정규화(NFC·경로 구분자·Cc·Cf 제거·앞뒤 공백 제거, 비면 400, 255자를 넘으면
+        확장자를 보존해 자름 — D-048 A-20·D-050), 형식 이중 검사(바이트 판별 허용 목록 + 확장자 거부 목록 + 확장자·형식 일치 — 어기면 415
+        `FILE_TYPE_NOT_ALLOWED`, D-050), 저장 키는 파일명과 무관한 서버 생성 UUID 경로(D-025). 요청이 multipart 가 아니면 415 `UNSUPPORTED_MEDIA_TYPE`.
+        - 개수 상한(FR-355): 페이지의 살아 있는 파일 100개 → 넘으면 422 `LIMIT_EXCEEDED`.
+        - 휴지통의 페이지·비구성원·없는 페이지는 404. 트랜잭션 안에서 페이지 행을 잠그고 살아 있는지 다시 확인한다(ADR-013 §3.8).
+        - multipart 본문 크기·구조 오류(413·400)는 경로 ID 404 보다 먼저다(README §2.2 의 업로드 경로 예외 — D-052).
+        - 올린 뒤 본문에 넣을 URL: 링크 `/api/v1/wiki/files/{id}/download`, 미리보기 가능한 이미지는 `/api/v1/wiki/files/{id}/preview`(FR-361).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AttachmentUploadForm'
+      responses:
+        '201':
+          description: 저장된 위키 파일 메타데이터
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WikiFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`VALIDATION_FAILED`(`file` 파트 없음·빈 파일 — `REQUIRED`, 정규화 후 빈 파일명 — `INVALID_VALUE`) · `MALFORMED_REQUEST`(multipart 구조 오류)'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+          description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`LIMIT_EXCEEDED` — 페이지의 살아 있는 파일 100개(FR-355)'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+          description: '`RATE_LIMITED` — `attachment-upload:user`(기본 10회/1분)를 `uploadTaskAttachment`·`uploadCommentAttachment` 와 한 한도로 함께 쓴다(D-125). 세는 시점과 이른 429 는 `uploadTaskAttachment` 와 같다(README §1.3·§2.2)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/files/{fileId}/download:
+    parameters:
+      - $ref: '#/components/parameters/WikiFileIdPath'
+    get:
+      tags: [wiki]
+      operationId: downloadWikiFile
+      summary: 위키 파일 내려받기
+      description: |
+        원본 파일을 `attachment` 로 내려준다. 요청마다 권한을 본다 — 그 워크스페이스의 구성원이고 파일의 페이지가 살아 있어야 한다
+        (비구성원·휴지통 페이지의 파일·지운 파일 → 404, FR-363). 이 검사가 위키 파일의 접근 경계다(본문의 파일 참조 판정은 무결성 규칙 —
+        ADR-013 §3.7). 응답 헤더는 `downloadAttachment` 와 같다(ADR-008).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 파일 바이트. `Content-Type` 은 업로드 때 바이트로 판별해 저장한 형식(`WikiFile.contentType`)이다.
+          headers:
+            Content-Disposition:
+              description: "`attachment; filename*=UTF-8''<퍼센트 인코딩된 원래 파일명>` (RFC 6266/5987)"
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: 항상 `nosniff`
+              schema:
+                type: string
+                const: nosniff
+            Content-Security-Policy:
+              description: "`sandbox; default-src 'none'`"
+              schema:
+                type: string
+            Cache-Control:
+              description: '`private, no-store`'
+              schema:
+                type: string
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/files/{fileId}/preview:
+    parameters:
+      - $ref: '#/components/parameters/WikiFileIdPath'
+    get:
+      tags: [wiki]
+      operationId: previewWikiFile
+      summary: 위키 파일 미리보기 (래스터 이미지만)
+      description: |
+        `previewable=true` 인 위키 파일(PNG·JPEG·GIF·WebP)만 인라인으로 돌려준다 — 그 외 형식은 422 `PREVIEW_NOT_SUPPORTED`. 본문의 이미지
+        `src`(`/api/v1/wiki/files/{id}/preview`)가 이 경로다. 권한은 `downloadWikiFile` 과 같다(요청마다, 아니면 404). 응답 헤더는
+        `previewAttachment` 와 같다(ADR-008).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 이미지 바이트. `Content-Type` 은 서버가 바이트로 판별한 이미지 형식이다.
+          headers:
+            Content-Disposition:
+              description: "`inline; filename*=UTF-8''<퍼센트 인코딩된 원래 파일명>`"
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: 항상 `nosniff`
+              schema:
+                type: string
+                const: nosniff
+            Content-Security-Policy:
+              description: "`sandbox; default-src 'none'`"
+              schema:
+                type: string
+            Cache-Control:
+              description: '`private, no-store`'
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 파일이 없거나·지워졌거나·페이지가 휴지통에 있거나·읽을 권한이 없음'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`PREVIEW_NOT_SUPPORTED` — 래스터 이미지가 아닌 파일'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /wiki/files/{fileId}:
+    parameters:
+      - $ref: '#/components/parameters/WikiFileIdPath'
+    delete:
+      tags: [wiki]
+      operationId: deleteWikiFile
+      summary: 위키 파일 삭제 (소프트 삭제)
+      description: |
+        메타데이터를 소프트 삭제하고 **커밋 뒤** 파일을 지운다(D-078 방식 — D-125). 감사 로그 `WIKI_FILE_DELETED`(FR-365).
+        본문의 링크·이미지는 그대로 남아 죽은 링크(404)가 된다 — 화면은 확인 문구로 알린다(FR-362).
+        - 권한(FR-364): 올린 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`.
+        - 이미 지운 파일·휴지통 페이지의 파일·비구성원은 404(`deleteAttachment` 와 같다).
+      x-taskflow-status: planned
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 삭제됨
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`ACCESS_DENIED`(올린 사람도 ADMIN/OWNER 도 아님) · `CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
 components:
   securitySchemes:
     sessionCookie:
@@ -3827,6 +4465,22 @@ components:
       in: path
       required: true
       description: 알림 ID
+      schema:
+        type: string
+        format: uuid
+    WikiPageIdPath:
+      name: pageId
+      in: path
+      required: true
+      description: 위키 페이지 ID(휴지통 경로에서는 휴지통 묶음의 뿌리 페이지 ID)
+      schema:
+        type: string
+        format: uuid
+    WikiFileIdPath:
+      name: fileId
+      in: path
+      required: true
+      description: 위키 파일 ID
       schema:
         type: string
         format: uuid
@@ -4221,7 +4875,7 @@ components:
                 traceId: 0af7651916cd43dd8448eb211c80319c
                 currentVersion: 4
     PayloadTooLarge:
-      description: 413 — `PAYLOAD_TOO_LARGE`(파일 최대 20MB 또는 multipart 요청 상한 초과 — D-025).
+      description: 413 — `PAYLOAD_TOO_LARGE`(파일 최대 20MB 또는 multipart 요청 상한 초과 — D-025, 위키 본문 저장 요청 1 MiB — D-124).
       content:
         application/problem+json:
           schema:
@@ -4388,7 +5042,7 @@ components:
         | `CSRF_INVALID` | 403 | `X-XSRF-TOKEN` 헤더가 없거나 쿠키 토큰과 다름. `_csrf` 파라미터는 읽지 않는다(D-012a) → `GET /auth/csrf` 재발급 후 1회 재시도 | GET·HEAD·OPTIONS 외 모든 오퍼레이션 |
         | `RESOURCE_NOT_FOUND` | 404 | 없거나 읽을 권한이 없음(존재를 숨김 — D-010). UUID 형식이 아닌 경로 ID 포함 | 경로 ID·범위 ID 를 받는 오퍼레이션 |
         | `METHOD_NOT_ALLOWED` | 405 | 경로는 있으나 메서드를 지원하지 않음(`Allow` 헤더) | 모든 경로(`default`) |
-        | `VERSION_CONFLICT` | 409 | `version` 불일치 — 다른 요청이 먼저 바꿈. `currentVersion` 포함(D-009). 동시 갱신 경쟁도 DB 오류 대신 이것(D-042) | `version` 을 받는 오퍼레이션 |
+        | `VERSION_CONFLICT` | 409 | `version` 불일치 — 다른 요청이 먼저 바꿈. `currentVersion` 포함(D-009). 동시 갱신 경쟁도 DB 오류 대신 이것(D-042). 위키 생성·이동의 `afterPageId` 가 대상 부모의 살아 있는 자식이 아닐 때도 이것(화면이 트리를 다시 받는다 — D-123) | `version` 을 받는 오퍼레이션, 위키 페이지 생성·이동 |
         | `EMAIL_ALREADY_REGISTERED` | 409 | 가입하려는 이메일이 이미 가입됨(D-012) | `register` |
         | `MEMBER_ALREADY_EXISTS` | 409 | 이미 그 워크스페이스·프로젝트·팀의 구성원임 | `addWorkspaceMember`, `addProjectMember`, `addTeamMember` |
         | `DEPENDENCY_ALREADY_EXISTS` | 409 | 같은 선행 → 후행 의존성이 이미 있음(D-022) | `addTaskDependency` |
@@ -4400,16 +5054,16 @@ components:
         | `STATUS_ARCHIVED` | 409 | 보관된 상태 자체를 수정하려 함(보관된 상태를 **지정**하는 것은 `INVALID_STATUS`) | `updateWorkflowStatus` |
         | `MILESTONE_ARCHIVED` | 409 | 보관된 마일스톤을 수정하거나 Task 를 연결하려 함 | `updateMilestone`, `linkMilestoneTasks` |
         | `COMMENT_DELETED` | 409 | 삭제된 댓글을 수정하거나, 거기에 답글·첨부를 달려 함(D-024) | `updateComment`, `createComment`, `uploadCommentAttachment` |
-        | `PAYLOAD_TOO_LARGE` | 413 | 파일(기본 20MB) 또는 multipart 요청 상한 초과(D-025) | 첨부 업로드 |
+        | `PAYLOAD_TOO_LARGE` | 413 | 파일(기본 20MB) 또는 multipart 요청 상한 초과(D-025), 위키 본문 저장 요청 1 MiB·정규형 문서 1,048,576 바이트 초과(D-124) | 첨부 업로드(Task·댓글·위키 파일), 위키 본문 저장 |
         | `UNSUPPORTED_MEDIA_TYPE` | 415 | 요청 Content-Type 이 이 오퍼레이션이 받는 형식이 아님 | 본문을 받는 모든 오퍼레이션 |
-        | `FILE_TYPE_NOT_ALLOWED` | 415 | 첨부 형식 불가 — 바이트로 판별한 형식이 허용 목록에 없음, 또는 (정규화한 파일명의) 확장자가 거부 목록에 있거나 판별 형식과 맞지 않음(D-025·D-050) | 첨부 업로드 |
+        | `FILE_TYPE_NOT_ALLOWED` | 415 | 첨부 형식 불가 — 바이트로 판별한 형식이 허용 목록에 없음, 또는 (정규화한 파일명의) 확장자가 거부 목록에 있거나 판별 형식과 맞지 않음(D-025·D-050) | 첨부 업로드(Task·댓글·위키 파일) |
         | `USER_NOT_REGISTERED` | 422 | 구성원으로 추가하려는 이메일의 가입 사용자가 없음 | `addWorkspaceMember` |
         | `NOT_WORKSPACE_MEMBER` | 422 | 대상 사용자가 그 워크스페이스의 구성원이 아님(D-019) | `addProjectMember`, `addTeamMember` |
         | `LAST_OWNER_REQUIRED` | 422 | 워크스페이스의 마지막 OWNER 를 강등·제거할 수 없음(D-013) | `updateWorkspaceMember`, `removeWorkspaceMember` |
         | `PROJECT_OWNER_NOT_MANAGER` | 422 | 프로젝트 소유자는 항상 명시적 MANAGER 다(D-019b) — MANAGER 가 아닌 사람에게 소유권을 넘기거나, 현재 소유자를 강등·제거하려 함(먼저 소유권 이전). 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 보장한다 | `updateProject`, `updateProjectMember`, `removeProjectMember`, `removeWorkspaceMember` |
         | `PERSONAL_WORKSPACE_RESTRICTED` | 422 | PERSONAL 워크스페이스(와 그 프로젝트)에서 허용되지 않는 동작 — 구성원 추가·역할 변경·제거, 팀 생성(D-013) | 워크스페이스·프로젝트 구성원, `createTeam`, `addProjectMembersFromTeam` |
         | `TEAM_NOT_IN_WORKSPACE` | 422 | 팀이 없거나 프로젝트의 워크스페이스에 속하지 않음 | `createProject`, `updateProject`, `addProjectMembersFromTeam` |
-        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개. 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption` |
+        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
         | `INVALID_STATUS` | 422 | 지정한 상태가 이 프로젝트의 **활성** 상태가 아님(없음·다른 프로젝트·보관됨 — D-015·D-019) | Task 생성·수정·상태 변경, `archiveWorkflowStatus`(대체 상태), `replaceWorkflowTransitions` |
         | `INVALID_DEFAULT_STATUS` | 422 | 기본 상태 규칙 위반 — 저장된 DONE/CANCELLED 상태를 기본으로 지정, 기본 상태 보관(D-015). 생성 요청 안의 `isDefault=true` + DONE/CANCELLED 조합은 `VALIDATION_FAILED`(D-048 A-16 ①) | `updateWorkflowStatus`, `archiveWorkflowStatus` |
         | `STATUS_REPLACEMENT_REQUIRED` | 422 | 보관되지 않은 Task 가 남은 상태를 대체 상태 없이 보관하려 함(D-015) | `archiveWorkflowStatus` |
@@ -4428,7 +5082,9 @@ components:
         | `CUSTOM_FIELD_REQUIRED` | 422 | 제출 후 상태에 활성 필수 필드 값이 없음 — `fieldErrors` 에 빠진 필드(D-021) | `createTask`, 필드 값을 제출한 `updateTask` |
         | `CUSTOM_FIELD_VALUE_INVALID` | 422 | 값이 프로젝트 상태 기준으로 유효하지 않음 — USER 값이 프로젝트 구성원이 아님(길이·개수·범위처럼 스키마로 표현되는 위반은 `VALIDATION_FAILED`) | Task 생성·수정 |
         | `INVALID_PARENT_COMMENT` | 422 | 답글의 부모가 같은 Task 의 최상위 댓글이 아님(없음·다른 Task·답글 — D-024) | `createComment` |
-        | `PREVIEW_NOT_SUPPORTED` | 422 | 래스터 이미지(PNG·JPEG·GIF·WebP)가 아닌 첨부의 미리보기(D-025) | `previewAttachment` |
+        | `PREVIEW_NOT_SUPPORTED` | 422 | 래스터 이미지(PNG·JPEG·GIF·WebP)가 아닌 첨부·위키 파일의 미리보기(D-025·D-125) | `previewAttachment`, `previewWikiFile` |
+        | `WIKI_MOVE_INVALID` | 422 | 위키 페이지를 자기 자신 아래나 자기 자손 아래로 옮기려 함 — 트리가 순환한다(D-127). 자기 자신을 부모로 지정하는 것도 이것(README §17.3 E-3 과 같은 이유) | `moveWikiPage` |
+        | `WIKI_FILE_REFERENCE_INVALID` | 422 | 본문에 새로 넣은 파일 참조(`/api/v1/wiki/files/{id}/download`·`…/preview`)가 같은 워크스페이스의 위키 파일이 아님 — 저장된 본문에 이미 있던 참조는 판정하지 않는다(D-124·D-127). 낡은 `version` 의 409 가 먼저(ADR-013 §3.6) | `replaceWikiPageContent` |
         | `RATE_LIMITED` | 429 | 요청 횟수 제한 초과. `Retry-After` 헤더. 키·기본 한도는 D-031·D-047(`member-add:actor` 는 D-013a) | `login`, `register`, `requestPasswordReset`, `changePassword`, `addWorkspaceMember` |
         | `INTERNAL_ERROR` | 500 | 예상하지 못한 서버 오류. 내부 정보 없이 `traceId` 만 의미 있음(D-010) | 모든 오퍼레이션(`default`) |
       enum:
@@ -4484,6 +5140,8 @@ components:
         - CUSTOM_FIELD_VALUE_INVALID
         - INVALID_PARENT_COMMENT
         - PREVIEW_NOT_SUPPORTED
+        - WIKI_MOVE_INVALID
+        - WIKI_FILE_REFERENCE_INVALID
         - RATE_LIMITED
         - INTERNAL_ERROR
     PageMeta:
@@ -7034,3 +7692,290 @@ components:
           description: Task 가 1건 이상인 담당자마다 한 항목(표시 이름 → 사용자 `id` 순) + 담당자 없음(있으면 마지막).
           items:
             $ref: '#/components/schemas/AssigneeTaskCounts'
+    # ───────────────────────────── wiki (Phase 9 — D-123~D-127, ADR-013) ─────────────────────────────
+    WikiPageTitle:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: '\S'
+      description: |
+        위키 페이지 제목 — 앞뒤 공백을 걷은 뒤 1~200자(유니코드 코드 포인트). 비었거나(공백뿐 포함) 제어 문자(Cc)가 있으면 400
+        `VALIDATION_FAILED`(FR-350).
+    WikiPageSummary:
+      type: object
+      description: 위키 트리의 페이지 한 항목 — 본문 없음(FR-350). `listWikiPages` 의 항목이고, 이름 바꾸기·이동·본문 저장·복원의 응답이다.
+      required: [id, parentId, position, title, updatedAt, updatedBy, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          type: [string, 'null']
+          format: uuid
+          description: 부모 페이지 ID, 루트면 null.
+        position:
+          type: integer
+          format: int32
+          minimum: 0
+          description: 형제 안의 빽빽한 순서 0..n−1 — 생성·이동 때 서버가 다시 매긴다(D-123 — 형제의 `version` 은 그대로, README §17.4-4).
+        title:
+          $ref: '#/components/schemas/WikiPageTitle'
+        updatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/UserSummary'
+        version:
+          $ref: '#/components/schemas/Version'
+    WikiPage:
+      type: object
+      description: 위키 페이지와 저장된 정규형 본문(FR-356). `getWikiPage`·`createWikiPage` 의 응답이다.
+      required: [id, workspaceId, parentId, position, title, doc, createdAt, createdBy, updatedAt, updatedBy, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspaceId:
+          type: string
+          format: uuid
+        parentId:
+          type: [string, 'null']
+          format: uuid
+          description: 부모 페이지 ID, 루트면 null.
+        position:
+          type: integer
+          format: int32
+          minimum: 0
+          description: 형제 안의 빽빽한 순서 0..n−1(`WikiPageSummary.position`).
+        title:
+          $ref: '#/components/schemas/WikiPageTitle'
+        doc:
+          $ref: '#/components/schemas/WikiDocument'
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/UserSummary'
+        updatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/UserSummary'
+        version:
+          $ref: '#/components/schemas/Version'
+    WikiPageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 2000
+          description: 살아 있는 페이지 전부 — 부모(루트 먼저) → `position` → `id` 순(`listWikiPages`).
+          items:
+            $ref: '#/components/schemas/WikiPageSummary'
+    WikiDocument:
+      type: object
+      description: |
+        위키 본문 — ProseMirror/TipTap 문서 JSON 의 뿌리 노드(`type` = `doc` — D-124). 서버는 받은 문서를 **허용 목록**으로 검증하고 정규형으로
+        다시 써서 저장한다. 어기면 저장하지 않고 400 `VALIDATION_FAILED`(필드 경로 `doc…`, 예 `doc.content[3].attrs.level`)이다 — 서버는 범위 밖
+        값을 고쳐 받지 않는다(실패하면 닫힘). 응답의 문서는 저장된 정규형 그대로다.
+
+        **허용 목록은 ADR-013 §3.5 의 표가 정본이고 PROVISIONAL 이다** — 카드 W10 이 TipTap 을 고정하고 직렬화 시험으로 맞춘 뒤 확정한다(그때 이
+        설명도 함께 고친다). 아래는 그 표와 D-124 의 요약이고, 다르면 ADR-013 §3.5·§3.7 이 우선한다. 노드마다 허용 부모·내용·속성(형식·범위·null)은
+        그 표에만 있다.
+        - 노드 `type`: `doc`·`paragraph`·`heading`·`blockquote`·`bulletList`·`orderedList`·`listItem`·`codeBlock`·`horizontalRule`·`table`·
+          `tableRow`·`tableCell`·`tableHeader`·`image`·`hardBreak`·`text`.
+        - 마크 `type`(`text` 에만, 한 `text` 에 같은 마크는 한 번): `bold`·`italic`·`underline`·`strike`·`code`·`link`.
+        - 노드 객체의 키는 `type`·`attrs`·`content`·`marks`(`text` 만)·`text`(`text` 만), 마크 객체의 키는 `type`·`attrs` 뿐이다. 알 수 없는
+          노드·마크·속성·키, 빈 `text`, 표 안의 표, 중복 키는 거부한다.
+        - 링크 `href`: `http:`·`https:`·`mailto:` 와 `/` 하나로 시작하는 같은 오리진 상대 경로만(`javascript:`·`data:`·`vbscript:`·`file:`·
+          `//` 로 시작·제어 문자·공백·백슬래시·점 조각은 거부). 이미지 `src`: 정확히 `/api/v1/wiki/files/{소문자 UUID}/preview`. `/api/v1/wiki/files/`
+          로 시작하는 값은 정확히 `…/{소문자 UUID}/download` 또는 `…/preview` 여야 하고, 그 경로를 담은 절대 URL 은 호스트와 관계없이 거부한다
+          (ADR-013 §3.7).
+        - 한도(FR-355): 노드 깊이 ≤ 32(`doc` = 1 부터 `text` 까지) · 문서당 노드 ≤ 100,000 · 표 하나 ≤ 500 행·50 열·10,000 셀 ·
+          `href`·`src` ≤ 2,048 자 · 저장되는 정규형 `doc` ≤ 1,048,576 UTF-8 바이트(넘으면 413).
+        - 새로 넣은 파일 참조는 같은 워크스페이스의 위키 파일이어야 한다 — 아니면 422 `WIKI_FILE_REFERENCE_INVALID`(`replaceWikiPageContent`).
+
+        문서 안의 노드·마크 객체는 "응답 필드는 항상 존재한다"(D-028)의 예외다 — 저장된 정규형 그대로라 그 노드에 없는 키는 응답에도 없다.
+      additionalProperties: false
+      required: [type, content]
+      properties:
+        type:
+          type: string
+          const: doc
+        content:
+          type: array
+          minItems: 1
+          description: 블록 노드 1개 이상.
+          items:
+            $ref: '#/components/schemas/WikiNode'
+    WikiNode:
+      type: object
+      description: |
+        `WikiDocument` 안의 노드 하나(재귀). 유형마다 쓸 수 있는 키·속성·자식은 ADR-013 §3.5 의 표(PROVISIONAL)이고 서버가 검증한다 — 이
+        스키마는 모양만 적는다.
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          description: 노드 유형 — 허용 목록은 `WikiDocument` 설명과 ADR-013 §3.5.
+        attrs:
+          type: object
+          additionalProperties: true
+          description: 유형별 속성 — 키·형식·범위·null 은 ADR-013 §3.5 의 표(예 `heading` 의 `level`, `tableCell` 의 `colspan`·`rowspan`, `image` 의 `src`·`alt`·`title`).
+        content:
+          type: array
+          description: 자식 노드 — 허용 자식은 유형마다 ADR-013 §3.5.
+          items:
+            $ref: '#/components/schemas/WikiNode'
+        marks:
+          type: array
+          description: '`text` 노드에만.'
+          items:
+            $ref: '#/components/schemas/WikiMark'
+        text:
+          type: string
+          minLength: 1
+          description: '`text` 노드에만 — 1자 이상.'
+    WikiMark:
+      type: object
+      description: '`text` 노드의 마크 하나 — 유형과 속성은 ADR-013 §3.5 의 마크 표(PROVISIONAL, 예 `link` 의 `href`·`target`·`rel`·`class`).'
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          description: 마크 유형 — 허용 목록은 `WikiDocument` 설명과 ADR-013 §3.5.
+        attrs:
+          type: object
+          additionalProperties: true
+          description: 유형별 속성 — ADR-013 §3.5.
+    CreateWikiPageRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          $ref: '#/components/schemas/WikiPageTitle'
+        parentId:
+          type: [string, 'null']
+          format: uuid
+          description: 부모 페이지 ID. 생략·null 이면 루트 페이지.
+        afterPageId:
+          type: [string, 'null']
+          format: uuid
+          description: 이 형제 바로 뒤에 넣는다. 생략·null 이면 형제의 맨 뒤.
+    UpdateWikiPageRequest:
+      type: object
+      additionalProperties: false
+      required: [version, title]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        title:
+          $ref: '#/components/schemas/WikiPageTitle'
+    ReplaceWikiPageContentRequest:
+      type: object
+      description: |
+        본문 저장 요청 — 이 본문 **전체**(감싼 객체 포함)가 1 MiB(1,048,576 바이트) 이하여야 한다(넘으면 413 — D-124). 전역 JSON 입력 상한
+        대신 위키 전용 스트리밍 파서로 읽는다(`replaceWikiPageContent`).
+      additionalProperties: false
+      required: [version, doc]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        doc:
+          $ref: '#/components/schemas/WikiDocument'
+    MoveWikiPageRequest:
+      type: object
+      additionalProperties: false
+      required: [parentId, afterPageId]
+      properties:
+        parentId:
+          type: [string, 'null']
+          format: uuid
+          description: 새 부모 페이지 ID, null 이면 루트로.
+        afterPageId:
+          type: [string, 'null']
+          format: uuid
+          description: 새 부모 아래에서 이 형제 바로 뒤로, null 이면 맨 앞으로.
+    WikiTrashEntry:
+      type: object
+      description: 휴지통 묶음의 뿌리(FR-354). `id` 가 `restoreWikiPage`·`purgeWikiPage` 경로의 `pageId` 다.
+      required: [id, title, deletedAt, deletedBy, pageCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 묶음의 뿌리 페이지 ID.
+        title:
+          $ref: '#/components/schemas/WikiPageTitle'
+        deletedAt:
+          type: string
+          format: date-time
+        deletedBy:
+          $ref: '#/components/schemas/UserSummary'
+        pageCount:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2000
+          description: 묶음의 페이지 수(뿌리 포함).
+    WikiTrashList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 2000
+          description: 휴지통 묶음의 뿌리 — `deletedAt` 내림차순 → `id` 내림차순(`listWikiTrash`).
+          items:
+            $ref: '#/components/schemas/WikiTrashEntry'
+    WikiFile:
+      type: object
+      description: |
+        위키 파일 메타데이터(D-125 — attachment 가 소유하는 `wiki_files`). 바이너리는 `/wiki/files/{fileId}/download`·`…/preview` 로만 받는다(저장
+        경로는 노출하지 않는다). `fileName`·`contentType`·`sizeBytes`·`previewable` 의 규칙은 `Attachment` 와 같다.
+      required: [id, pageId, fileName, contentType, sizeBytes, previewable, uploadedBy, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pageId:
+          type: string
+          format: uuid
+        fileName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 업로드 때의 파일명을 정규화한 값(`Attachment.fileName` 과 같은 규칙 — D-048 A-20·D-050). 저장 경로·저장 키에는 쓰지 않는다.
+        contentType:
+          type: string
+          maxLength: 127
+          description: 서버가 **바이트로 판별한** MIME 형식(`Attachment.contentType` 과 같은 허용 목록 — D-025·D-050).
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 바이트 수 — 빈 파일은 올릴 수 없으므로 항상 1 이상.
+        previewable:
+          type: boolean
+          description: 래스터 이미지(PNG·JPEG·GIF·WebP)면 true — `…/preview` 를 쓸 수 있고 본문 이미지 `src` 로 넣을 수 있다.
+        uploadedBy:
+          $ref: '#/components/schemas/UserSummary'
+        createdAt:
+          type: string
+          format: date-time
+    WikiFileList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          description: 페이지의 삭제되지 않은 위키 파일 — `createdAt` 내림차순 → `id` 내림차순(`listWikiPageFiles`).
+          items:
+            $ref: '#/components/schemas/WikiFile'

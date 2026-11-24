@@ -52,6 +52,8 @@
     "CUSTOM_FIELD_VALUE_INVALID": "The field value is invalid.",
     "INVALID_PARENT_COMMENT": "You can't reply to this comment.",
     "PREVIEW_NOT_SUPPORTED": "This file can't be previewed. Download it instead.",
+    "WIKI_MOVE_INVALID": "A page can't be moved under itself or one of its subpages.",
+    "WIKI_FILE_REFERENCE_INVALID": "A link or image points to a file that isn't a wiki file of this workspace. Upload the file to this page and insert it again.",
     "RATE_LIMITED": "Too many requests. Please try again later.",
     "INTERNAL_ERROR": "Something unexpected went wrong on the server. Please try again later."
   },

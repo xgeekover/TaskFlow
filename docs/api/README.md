@@ -7,23 +7,24 @@
 > 작성: P0-T05(solution-architect, API) · 갱신: P0-T08-API(Phase 0 일관성 검토 P0-T07 반영) · 계약 버전 `0.1.0-draft` ·
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
 > D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
-> 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9)
+> 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9) · 갱신: 카드 W2(2026-11-24 — 위키 15 오퍼레이션·오류 코드 둘, D-123~D-127·ADR-013 —
+> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19)
 
 ## 0. 한눈에
 
 | 항목 | 값 |
 |---|---|
 | 기본 경로 | `servers: [{url: /api/v1}]` — 프런트는 같은 오리진의 **상대 경로**만(D-012) |
-| 오퍼레이션 | **89개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) |
-| 태그 | 모듈 12개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` |
-| 오류 코드 | `components.schemas.ErrorCode` enum **54개**(정본) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
+| 오퍼레이션 | **104개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) + v1.0 뒤 위키 **15개**(Phase 9 — §17.5, D-127) |
+| 태그 | 모듈 13개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` `wiki`(Phase 9 — D-123) |
+| 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | 모든 오퍼레이션 `x-taskflow-status: planned` |
+| 구현 상태 | Phase 2~7 의 89개는 `x-taskflow-status: implemented`, 위키 15개(Phase 9)는 `planned` — 구현한 카드가 자기 오퍼레이션만 바꾼다(구현 계획 §5H, D-127) |
 
-| Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 합계 |
-|---|---|---|---|---|---|---|---|
-| 오퍼레이션 수 | 16 | 26 | 13 | 14 | 16 | 4 | 89 |
+| Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키) | 합계 |
+|---|---|---|---|---|---|---|---|---|
+| 오퍼레이션 수 | 16 | 26 | 13 | 14 | 16 | 4 | 15 | 104 |
 
 ## 1. 인증·세션·CSRF
 
@@ -66,7 +67,7 @@
 | `changePassword` | `password-change:account`(D-044) | 5회/15분 |
 | `addWorkspaceMember` | `member-add:actor` — 요청한 OWNER·ADMIN 기준(D-013a 의 "레이트 리밋으로 완화", D-047 로 확정) | 30회/10분 |
 | `createComment`(답글 포함) | `comment-create:user` — 요청한 사용자 기준(D-093) | 20회/1분 |
-| `uploadTaskAttachment`·`uploadCommentAttachment` | `attachment-upload:user` — 요청한 사용자 기준, **두 오퍼레이션이 한 한도를 함께 쓴다**(D-093) | 10회/1분 |
+| `uploadTaskAttachment`·`uploadCommentAttachment`·`uploadWikiPageFile`(Phase 9 — 계획) | `attachment-upload:user` — 요청한 사용자 기준, **이 오퍼레이션들이 한 한도를 함께 쓴다**(D-093, 위키 업로드는 D-125 — 새 키 없음) | 10회/1분 |
 | `createTask`(하위 Task·빠른 추가 포함 — Task 를 만드는 모든 요청) | `task-create:user` — 요청한 사용자 기준(D-093) | 60회/1분 |
 | `createProject` | `project-create:user` — 요청한 사용자 기준(D-093) | 20회/1시간 |
 
@@ -96,7 +97,7 @@
 | `traceId` | string | 서버가 요청마다 만든 추적 ID(D-033) |
 | `currentVersion` | int\|null | `VERSION_CONFLICT` 일 때 서버의 현재 `version`, 그 밖에는 null(D-009) |
 
-- **오류 코드 목록의 정본**: `contracts/openapi.yaml` → `components.schemas.ErrorCode` 의 `enum`(54개). 같은 스키마의 `description` 표에
+- **오류 코드 목록의 정본**: `contracts/openapi.yaml` → `components.schemas.ErrorCode` 의 `enum`(56개 — 위키 둘 포함, D-127). 같은 스키마의 `description` 표에
   코드별 HTTP 상태·의미·주요 발생 오퍼레이션이 있다. 이 문서는 목록을 복제하지 않는다(드리프트 방지) — §16 은 이름 대응만 다룬다.
 - **`FieldErrorCode`**(`fieldErrors[].code`): `REQUIRED` `INVALID_FORMAT` `TOO_SHORT` `TOO_LONG` `OUT_OF_RANGE` `INVALID_VALUE` `DUPLICATE` `UNKNOWN_FIELD`.
   백엔드는 Bean Validation 제약 이름(`NotBlank`, `Size` …)을 이 값으로 매핑해 내보낸다(백엔드 `FieldErrorCodes` — P1-T06 에서 구현, 소스 기준).
@@ -136,7 +137,8 @@
   → 상태 충돌(409)·도메인 규칙(422). 요청 형식 단계의 순서는 Spring 이 핸들러 파라미터를 선언 순서대로 해석하는 실제 동작이다
   (D-049, P1-T06 실측) — 그래서 **경로 ID 형식 오류(404)가 본문 오류(400)보다 먼저** 나온다. 보관 상태는 바깥부터:
   `PROJECT_ARCHIVED` → `TASK_ARCHIVED`.
-  - **예외 — 업로드 두 경로의 multipart 본문 크기 초과·구조 오류(D-052, P6-T01 실측)**: `POST /tasks/{taskId}/attachments`·`POST /comments/{commentId}/attachments`
+  - **예외 — 업로드 경로의 multipart 본문 크기 초과·구조 오류(D-052, P6-T01 실측)**: `POST /tasks/{taskId}/attachments`·`POST /comments/{commentId}/attachments`·
+    `POST /wiki/pages/{pageId}/files`(위키 — Phase 9 계획, D-125: 카드 W7 이 `MultipartGateFilter` 업로드 경로에 더하고 이 순서를 테스트로 고정한다)
     (경로 ID 자리는 비어 있지 않은 경로 조각 하나면 맞는다 — UUID 인지는 보지 않는다)는 서블릿이 핸들러를 고르기 전에 multipart 본문을 해석하므로 413
     `PAYLOAD_TOO_LARGE`·400 `MALFORMED_REQUEST`(깨진 multipart)가 경로 ID 형식 오류의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다도 먼저). 그 밖의 첨부
     본문 판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
@@ -145,7 +147,7 @@
     415 `UNSUPPORTED_MEDIA_TYPE` 이다 — 해석할 수 없는 쿼리의 400(D-086)과 보안 체인(방화벽이 거부한 URL·머리 값의 400 `MALFORMED_REQUEST`·CSRF 403·인증 401) 뒤, 없는 경로·경로 ID 404 를 포함한 다른
     모든 판정보다 앞이다(고치기 전에는 없는 경로의 큰 multipart 도 413 이었다). 오류 응답을 만드는 서버 안의 디스패치는 multipart 를 해석하지 않는다.
   - **예외 — 한도가 이미 찬 쓰기의 이른 429(D-093, P8-T02 — §1.3)**: `createProject`·`createTask`·`createComment`·`uploadTaskAttachment`·
-    `uploadCommentAttachment` 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
+    `uploadCommentAttachment`(그리고 같은 키를 쓰는 위키 `uploadWikiPageFile` — Phase 9 계획, D-125) 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
     본문 413·400) 바로 뒤에 429 `RATE_LIMITED` 로 답한다 — 리소스 접근 404·역할 403·상태 409·도메인 422 보다 **먼저**다(업로드는 `file` 파트 400
     뒤, 첨부 본문 판정 — 크기 413·빈 파일·파일명 400·형식 415 — 보다도 먼저). 이 판정은 세지 않는다. 창이 차지 않았으면 한도는 판정 순서의
     마지막에 센다(§1.3).
@@ -158,6 +160,9 @@
     슬래시(`%2F`)·역슬래시(`%5C`)·NUL(`%00`)·잘못된 UTF-8·루트 위 `..` 는 앱 전에 컨테이너가 거부하고 400 `MALFORMED_REQUEST` problem 으로 답한다(방화벽이 거부한
     URL 과 같은 본문·헤더, 쿠키 없음, 세션을 읽지 않음 — P8-T07, D-095). 예외: 경로의 퍼센트 이스케이프 문법 오류(`%`·`%ZZ`)·요청 줄 문법 오류(리터럴 `\`·`{`·비
     ASCII 바이트)·8 KB 를 넘는 요청 줄은 컨테이너의 400 이다(problem 형식이 아니다).
+  - **409 와 422 사이**: 위 일반 순서는 상태 충돌(409)과 도메인 규칙(422) 사이 순서를 정하지 않는다. 위키 `replaceWikiPageContent` 는 낡은 `version` 의
+    409 `VERSION_CONFLICT` 가 무효 파일 참조의 422 `WIKI_FILE_REFERENCE_INVALID` 보다 **먼저**다(ADR-013 §3.6 — Phase 9 계획, 카드 W6 이 테스트로 고정).
+    이 오퍼레이션은 전역 JSON 변환기 대신 상한 있는 스트리밍 판독(1 MiB)을 쓰지만 판정은 요청 형식(415 → 413 → 400) → 리소스 접근(404) → 409 → 422 다.
 
 ## 3. 404 / 403 정책 (D-010·D-013)
 - 다른 워크스페이스·비구성원 프로젝트와 그 하위 리소스는 존재를 숨기고 **404**. 읽을 수 있지만 그 동작의 역할이 없으면 **403**.
@@ -259,6 +264,9 @@
 | 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
 | 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
 | 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
+| 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — Phase 9 계획 |
+| 위키 페이지 깊이 | 10(루트 = 1) | 결과 트리에서 가장 깊은 페이지의 깊이(옮기는 하위 트리 포함) | `createWikiPage`, `moveWikiPage`(복원은 거부하지 않고 원래 부모 대신 루트로 — FR-354) | (트리 모양) | D-123(FR-355) — Phase 9 계획 |
+| 페이지당 위키 파일 | 100 | 그 페이지의 삭제되지 않은 위키 파일 | `uploadWikiPageFile` | `listWikiPageFiles` | D-123(FR-355) — Phase 9 계획 |
 | 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
 - 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
@@ -408,10 +416,11 @@
   "변경됨"만 남긴다(D-044).
 
 ## 12. 확장 필드
-- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 전부) | `implemented`(백엔드에 실제 매핑됨). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
+- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 위키 15개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
   ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
   같은 변경에서 `implemented` 로 바꾼다.
-- `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
+- `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키 15개(tag `wiki`,
+  D-127 — 구현 계획 §5H 의 카드가 차례로 구현한다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
   (예: `listTasks` 의 필터·정렬은 Phase 5, Task 의 `customFieldValues` 는 Phase 4).
 
 ## 13. 계약 검증 방법
@@ -446,7 +455,8 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 5. 구현이 끝난 오퍼레이션만 `x-taskflow-status: implemented` 로 바꾼다(미구현을 완성으로 보고하지 않는다).
 
 ## 15. 원본 §9 대비 변경 목록 (Queen 승인 대상)
-경로는 원본 그대로 두었다(기본 경로 `/api/v1` 은 `servers`). 아래는 **추가**와 원본 오퍼레이션의 **변경·구체화**다.
+경로는 원본 그대로 두었다(기본 경로 `/api/v1` 은 `servers`). 아래는 **추가**와 원본 오퍼레이션의 **변경·구체화**다. v1.0 뒤 위키 15개(Phase 9)는 원본 §9 와
+관계없는 새 기능이라 이 목록에 넣지 않고 §17.5 에 둔다.
 
 ### 15.1 추가한 오퍼레이션 (41)
 
@@ -591,6 +601,20 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 | 새 코드 | `TASK_ALREADY_IN_MILESTONE`, `LAST_ACTIVE_STATUS`, `PREVIEW_NOT_SUPPORTED`(+ 위 이름 변경분) |
 | 사용처 변경 | 부모 Task 가 다른 프로젝트·없음 → `INVALID_PARENT_TASK`(초안은 `TASK_NOT_IN_PROJECT`) |
 
+### 16.3 v1.0 뒤에 더한 코드 (Phase 9 — 위키, D-127)
+
+카드 W2 가 계약 `ErrorCode`·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑(`apps/web/src/api/error-messages.ts`)에 한 변경으로 더했다(D-028).
+다른 문서(ADR-013·요구사항 FR-353·FR-364·D-124)도 같은 이름을 쓰므로 바꿔 쓸 이름은 없다.
+
+| 코드 | HTTP | 원칙(§17.1) | 쓰는 오퍼레이션 | 결정 |
+|---|---|---|---|---|
+| `WIKI_MOVE_INVALID` | 422 | ② 트리 상태와 비교(자손 아래로). 자기 자신을 부모로 지정하는 것도 같은 코드 — §17.3 E-3 과 같은 이유 | `moveWikiPage` | D-127 |
+| `WIKI_FILE_REFERENCE_INVALID` | 422 | ② 저장된 본문·위키 파일 행과 비교(새로 넣은 참조만) | `replaceWikiPageContent` | D-124·D-127 |
+
+위키의 나머지 오류는 있는 코드를 쓴다(D-127): 404 `RESOURCE_NOT_FOUND`·403 `ACCESS_DENIED`·409 `VERSION_CONFLICT`·422 `LIMIT_EXCEEDED`·
+413 `PAYLOAD_TOO_LARGE`·415 `UNSUPPORTED_MEDIA_TYPE`/`FILE_TYPE_NOT_ALLOWED`·422 `PREVIEW_NOT_SUPPORTED`. 휴지통은 따로 된 리소스(`/wiki/trash/{pageId}`)라
+"휴지통에 없는 페이지" 코드를 만들지 않는다 — 그런 ID 는 404 다.
+
 ## 17. 오류 코드 경계 원칙과 계약 규칙
 
 ### 17.1 오류 코드 경계 원칙 (D-048 A-16, 적용 기준은 D-049 로 승인)
@@ -642,6 +666,9 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 | E-3 | 요청만으로 판정되지만 422 인 도메인 규칙 — 두 날짜를 모두 보낸 `startDate > dueDate`(`createProject`·`createTask`·`changeTaskSchedule`, 두 날짜를 다 보낸 수정 — `INVALID_SCHEDULE`, D-022), 자기 자신을 선행으로(`addTaskDependency` — `DEPENDENCY_CYCLE`, AC-106), 자기 자신을 부모로(`updateTask` — `INVALID_PARENT_TASK`, FR-047) | 400(①) | 422 | 같은 규칙의 다른 경우(수정에서 저장된 값과 합쳐 판정, 길이 2 이상 순환, 하위 Task 를 부모로)와 코드를 통일한다. (같은 "자기 자신 지정"이라도 `archiveWorkflowStatus` 의 대체 상태·`replaceWorkflowTransitions` 의 `from = to` 는 도메인 규칙이 아니라 400 이다.) |
 
 (예외 번호 E-2·E-3 은 D-049·계약 설명에서 쓰는 이름 그대로 둔다.)
+
+위키 `moveWikiPage` 에서 자기 자신을 부모로 지정하는 것(`parentId` = 경로의 `pageId` — 요청만으로 판정된다)도 E-3 과 같은 이유로 422 `WIKI_MOVE_INVALID` 다 —
+같은 규칙의 다른 경우(자손 아래로)와 한 코드(D-127, Phase 9 계획).
 
 ### 17.4 결정 로그 밖에서 정한 계약 규칙
 D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유자 불변식, 워크스페이스 보관 범위 밖, 상태 카테고리 불변, 활성 필드 50,
@@ -701,6 +728,45 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
     않으면 압축 제외 장치부터 만든다.** ③ `listComments` 한 응답의 대댓글 본문 합은 1 MiB(서버 설정)를 넘지 않는다(§4.1)
     — 최상위 댓글 본문은 개수 상한(`size` ≤ 100)만 받는다.
 
+### 17.5 위키 계약 규칙 (Phase 9 — D-123~D-127, ADR-013)
+tag `wiki` 의 15 오퍼레이션은 모두 `x-taskflow-status: planned`·`x-taskflow-phase: 9` 로 들어왔다(카드 W2). 구현한 카드(W4 — 트리 5 · W5 — 휴지통 3 ·
+W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이션만 `implemented` 로 바꾼다. 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
+
+**권한**(FR-364 — D-123 역할 표, 워크스페이스 역할 D-013):
+
+| 동작 | 오퍼레이션 | MEMBER | ADMIN·OWNER |
+|---|---|---|---|
+| 읽기 — 트리·페이지·파일·휴지통 목록, 내려받기·미리보기 | `listWikiPages`·`getWikiPage`·`listWikiTrash`·`listWikiPageFiles`·`downloadWikiFile`·`previewWikiFile` | ✓ | ✓ |
+| 생성·이름 바꾸기·이동·본문 편집·업로드 | `createWikiPage`·`updateWikiPage`·`moveWikiPage`·`replaceWikiPageContent`·`uploadWikiPageFile` | ✓ | ✓ |
+| 휴지통 보내기(하위 트리 전체) | `trashWikiPage` | 그 페이지를 만든 사람만 | ✓ |
+| 복원 | `restoreWikiPage` | 그 묶음을 보낸 사람만 | ✓ |
+| 영구 삭제 | `purgeWikiPage` | ✗ 403 | ✓ |
+| 파일 삭제 | `deleteWikiFile` | 올린 사람만 | ✓ |
+
+비구성원은 **모든** 위키 엔드포인트에서 404 `RESOURCE_NOT_FOUND`(무작위 ID 와 같은 본문 — D-010), 역할이 모자란 구성원은 403 `ACCESS_DENIED`.
+휴지통의 페이지와 그 파일, 지운 파일은 GET·쓰기 모두 404 다. 위키 파일의 접근 경계는 내려받기·미리보기 때 요청마다 하는 이 검사다(ADR-013 §3.7·§3.8).
+
+**한도**(FR-355): 워크스페이스당 페이지 2,000(휴지통 포함)·깊이 10·페이지당 위키 파일 100 — 넘으면 422 `LIMIT_EXCEEDED`(§4.1) · 파일 20MB(413) ·
+본문 저장 요청 전체 1 MiB 와 정규형 문서 1,048,576 UTF-8 바이트(413) · 노드 깊이 32·문서당 노드 100,000·표 하나 500 행·50 열·10,000 셀·
+`href`·`src` 2,048 자(400 `VALIDATION_FAILED`). 문서 허용 목록은 ADR-013 §3.5(**PROVISIONAL** — 카드 W10 이 확정)이고 계약의 `WikiDocument` 설명이 그것을 가리킨다.
+
+**판정 순서**: §2.2 그대로. 더한 것 — 위키 업로드 경로의 multipart 크기·구조 오류가 경로 404 보다 먼저(§2.2 의 업로드 경로 예외 — W7 이 테스트로
+고정), `replaceWikiPageContent` 는 409 가 422 보다 먼저(§2.2, ADR-013 §3.6 — W6 이 테스트로 고정), 위키 업로드는 첨부와 같은 레이트 리밋 키(§1.3).
+
+**결정 로그 밖에서 정한 계약 규칙(카드 W2 — Queen 확인 대상)**:
+1. 응답 모양 — `createWikiPage`·`getWikiPage` 는 본문이 든 `WikiPage`, `updateWikiPage`·`moveWikiPage`·`replaceWikiPageContent`·`restoreWikiPage` 는
+   본문 없는 `WikiPageSummary`(본문 저장 응답에 1 MiB 문서를 되돌려 보내지 않는다), `trashWikiPage` 는 `WikiTrashEntry`, `purgeWikiPage`·`deleteWikiFile` 은 204.
+2. `MoveWikiPageRequest` 는 `parentId`·`afterPageId` 둘 다 필수(null 가능)이고 `afterPageId` = null 은 **맨 앞**이다. `createWikiPage` 는 둘 다 생략할 수 있고
+   `afterPageId` 생략·null 은 **맨 뒤**다(FR-351 의 기본값) — 이동에서 맨 앞으로 옮기는 길이 null 뿐이라 두 오퍼레이션의 뜻이 다르다.
+3. 정렬(고정, 마지막 키 `id` — §17.4-13): `listWikiPages` 부모(루트 먼저) → `position` → `id`, `listWikiTrash` `deletedAt` 내림차순 → `id` 내림차순,
+   `listWikiPageFiles` `createdAt` 내림차순 → `id` 내림차순(`listTaskAttachments` 와 같다).
+4. 휴지통 항목은 묶음의 뿌리다 — `restoreWikiPage`·`purgeWikiPage` 에 살아 있는 페이지나 묶음 안의 뿌리가 아닌 페이지 ID 를 주면 404.
+5. `createWikiPage` 의 `parentId`·`afterPageId` 판정은 `moveWikiPage` 와 같다(부모가 같은 워크스페이스의 살아 있는 페이지가 아니면 404, `afterPageId` 가
+   그 부모의 살아 있는 자식이 아니면 409 `VERSION_CONFLICT`). 이 409 의 `currentVersion` 값은 구현 카드(W4)가 정한다.
+6. `WikiDocument` 안의 노드·마크 객체는 "응답 필드는 항상 존재"(D-028)의 예외다 — 저장된 정규형 그대로라 없는 키는 응답에도 없다. 노드 모양은 재귀
+   스키마 `WikiNode`·`WikiMark`(계약이 더한 이름)로 적고, 유형별 키·속성은 서버가 허용 목록으로 판정한다.
+7. 제목은 공용 스키마 `WikiPageTitle`(1~200자, 공백뿐 거부 — 앞뒤 공백 제거·제어 문자 거부는 서버 규칙, FR-350)을 요청·응답이 함께 쓴다.
+
 ## 18. DB 설계(`docs/database/schema-specification.md` §8.3)와의 정합
 - 이름은 명세의 대응표와 일치한다(`joinedAt`←`joined_at`, `fileName`←`file_name`, `uploadedBy`←`uploaded_by`, `TaskActivity.type/field/customFieldId`,
   `TaskDependency.type`, `personalWorkspaceId`←`workspaces.personal_owner_id`, `projects.status` 5종 CHECK = D-040).
@@ -713,12 +779,15 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
   `USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`).
 
 ## 19. 미해결·후속
-- 백엔드 `ErrorCode` enum 54개의 이름·HTTP 상태는 이 계약의 표와 같다(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함 — 2026-10-25 소스 대조,
+- 백엔드 `ErrorCode` enum 56개(위키 둘 포함 — 카드 W2, `ContractDriftTest` 녹색)의 이름·HTTP 상태는 이 계약의 표와 같다(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함 — 2026-10-25 소스 대조,
   백엔드 테스트 실행 결과는 백엔드 작업 보고를 따른다). `ApiProblem` 의 `currentVersion` 항상 출력과 `FieldErrorCode` 매핑(`FieldErrorCodes`)도
   P1-T06 에서 들어갔다(소스 기준).
 - D-050 의 첨부 검사(서식 문자 제거·형식 이중 검사)와 필드 오류 경로 규칙은 첨부(Phase 6)·사용자 정의 필드(Phase 4) 구현에서 테스트로 고정한다 —
   RTLO 파일명·`.jar`·`.apk`·확장자 없음·대문자 확장자·다른 프로젝트 필드 ID 의 경로(`fieldKey` 비노출)가 부정 테스트 후보다. Phase 6 보안 검토 항목.
 - ~~깨진 multipart 는 백엔드에서 현재 500 이다~~ — Phase 6(P6-T01 — D-076)에서 계약대로 400 `MALFORMED_REQUEST` 로 맞췄다. 쿼리 문자열 해석 실패도 Phase 7 에서 400 `MALFORMED_REQUEST`(D-086).
 - ✅ `info-license` 경고 — MIT 로 정해 `info.license` 추가(D-120 — Redocly 경고 0).
+- **위키(Phase 9) — 열린 항목**: 위키 파일이 워크스페이스 첨부 용량(2 GiB — D-092, §4.1)에 들어가는지는 아직 정하지 않았다 — 계약의 `uploadWikiPageFile`
+  은 페이지당 100개 상한만 적는다. 위키 파일을 처음 저장하는 카드 W7 이 Queen 확인을 받아 정하고 계약·§4.1 을 함께 고친다. §17.5 의 "결정 로그 밖
+  계약 규칙" 일곱 가지도 Queen 확인 대상이다.
 - 범위 밖으로 남긴 것: 워크스페이스 보관(P2), 팀 삭제·보관(P2), 저장된 뷰(P1/P2), 칸반 수동 순서(P1), 옵션·상태 복원, 사용자 정의 필드로 필터·정렬,
   이메일 변경, 프로젝트·Task 삭제(보관·복원만 제공), 보관분 목록의 페이지네이션(위험 수용 — §4.1, 필요하면 P2).

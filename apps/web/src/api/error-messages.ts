@@ -9,7 +9,7 @@ export type ErrorCodeMessage = `apiErrors:code.${keyof ApiErrorCatalog['code']}`
 export type FieldErrorMessage = `apiErrors:field.${keyof ApiErrorCatalog['field']}`;
 
 /**
- * Every contract `ErrorCode` (54, decision-log D-010/D-028) → its user message. The type is an exhaustive
+ * Every contract `ErrorCode` (56, decision-log D-010/D-028) → its user message. The type is an exhaustive
  * `Record`: when the contract gains a code, `npm run gen:api` regenerates the union and tsc fails right here until a
  * message (in both languages — tests/i18n/keys.test.ts) is added. Messages never come from the problem `title`/`detail`.
  */
@@ -66,6 +66,8 @@ export const ERROR_CODE_MESSAGES: Record<ErrorCode, ErrorCodeMessage> = {
   CUSTOM_FIELD_VALUE_INVALID: 'apiErrors:code.CUSTOM_FIELD_VALUE_INVALID',
   INVALID_PARENT_COMMENT: 'apiErrors:code.INVALID_PARENT_COMMENT',
   PREVIEW_NOT_SUPPORTED: 'apiErrors:code.PREVIEW_NOT_SUPPORTED',
+  WIKI_MOVE_INVALID: 'apiErrors:code.WIKI_MOVE_INVALID',
+  WIKI_FILE_REFERENCE_INVALID: 'apiErrors:code.WIKI_FILE_REFERENCE_INVALID',
   RATE_LIMITED: 'apiErrors:code.RATE_LIMITED',
   INTERNAL_ERROR: 'apiErrors:code.INTERNAL_ERROR',
 };

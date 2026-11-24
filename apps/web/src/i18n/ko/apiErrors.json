@@ -52,6 +52,8 @@
     "CUSTOM_FIELD_VALUE_INVALID": "필드 값이 올바르지 않습니다.",
     "INVALID_PARENT_COMMENT": "답글을 달 수 없는 댓글입니다.",
     "PREVIEW_NOT_SUPPORTED": "이 파일은 미리 볼 수 없습니다. 내려받아 확인하세요.",
+    "WIKI_MOVE_INVALID": "페이지를 자기 자신이나 그 하위 페이지 아래로 옮길 수 없습니다.",
+    "WIKI_FILE_REFERENCE_INVALID": "이 워크스페이스의 위키 파일이 아닌 파일을 가리키는 링크나 이미지가 있습니다. 파일을 이 페이지에 올린 뒤 다시 넣으세요.",
     "RATE_LIMITED": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "INTERNAL_ERROR": "서버에서 예상하지 못한 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
   },

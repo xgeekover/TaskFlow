@@ -31,8 +31,8 @@ describe('error code → message mapping (D-028, NFR-063, I-4)', () => {
     expect(Object.keys(incomplete)).toHaveLength(1);
   });
 
-  it('covers the 54 error codes and 8 field codes of the contract', () => {
-    expect(Object.keys(ERROR_CODE_MESSAGES)).toHaveLength(54);
+  it('covers the 56 error codes and 8 field codes of the contract', () => {
+    expect(Object.keys(ERROR_CODE_MESSAGES)).toHaveLength(56);
     expect(Object.keys(FIELD_ERROR_MESSAGES)).toHaveLength(8);
   });
 
@@ -75,6 +75,16 @@ describe('describeError', () => {
   it('treats a response without a problem body as unknown, and a failed fetch as a network error', () => {
     expect(describeError(new ApiError({ status: 502 }))).toMatchObject({ message: 'apiErrors:unknown' });
     expect(describeError(new TypeError('Failed to fetch'))).toMatchObject({ message: 'apiErrors:network' });
+  });
+
+  it('maps the two wiki codes (D-127) to their own messages as user-fixable domain errors', () => {
+    for (const code of ['WIKI_MOVE_INVALID', 'WIKI_FILE_REFERENCE_INVALID'] as const) {
+      const described = describeError(new ApiError({ status: 422, code, traceId: 'trace-wiki' }));
+      expect(described).toEqual({ message: `apiErrors:code.${code}`, retryAt: null, traceId: null, code });
+      const ko: unknown = i18n.getResource('ko', 'apiErrors', `code.${code}`);
+      const en: unknown = i18n.getResource('en', 'apiErrors', `code.${code}`);
+      expect(typeof ko === 'string' && typeof en === 'string' && ko !== en).toBe(true);
+    }
   });
 
   it('shows the trace ID for unexpected server errors only', () => {

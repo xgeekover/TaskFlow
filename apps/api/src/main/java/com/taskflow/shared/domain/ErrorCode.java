@@ -3,7 +3,7 @@ package com.taskflow.shared.domain;
 import java.util.Locale;
 
 /**
- * API 오류 코드 목록 (D-010). 정본은 {@code contracts/openapi.yaml} 의 {@code ErrorCode} enum(54개)이며, 이름·순서·HTTP
+ * API 오류 코드 목록 (D-010). 정본은 {@code contracts/openapi.yaml} 의 {@code ErrorCode} enum(56개 — 위키 둘 D-127 포함)이며, 이름·순서·HTTP
  * 상태는 그 스키마 설명 표와 같다. 같은지는 계약 드리프트 테스트가 검사한다 (D-028 ④ — 이름 집합과 코드별 HTTP 상태).
  * 코드를 더하거나 바꾸려면 Queen 승인 → 계약 → 이 enum → 프런트 매핑 순서로 함께 바꾼다.
  *
@@ -79,6 +79,10 @@ public enum ErrorCode {
     INVALID_PARENT_COMMENT(422, "Invalid parent comment",
             "The parent comment must be a top-level comment of the same task."),
     PREVIEW_NOT_SUPPORTED(422, "Preview not supported", "Preview is only available for raster images."),
+    WIKI_MOVE_INVALID(422, "Invalid wiki page move",
+            "A wiki page cannot be moved under itself or one of its descendants."),
+    WIKI_FILE_REFERENCE_INVALID(422, "Invalid wiki file reference",
+            "The content references a file that is not a wiki file of this workspace."),
     // 429 / 500
     RATE_LIMITED(429, "Too many requests", "Too many requests. Try again later."),
     INTERNAL_ERROR(500, "Internal error", "An unexpected error occurred.");
