@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 상태 | v2 (P0-T08-ADR) — Phase 1 골격 코드가 있다: 보안 체인·CSRF(`identity.infrastructure.security`), 오류 처리·traceId(`shared.presentation`), 시간·ID·JDBC 헬퍼, ArchUnit AR-01~AR-15(`ArchitectureRulesTest`), 격리 수준 고정, 마이그레이션 V1~V9. 업무 모듈의 application 코드는 Phase 2 부터. 구현과 달라지면 이 문서를 고치고, 결정이 바뀌면 결정 로그부터 고친다 |
-| 작성 | solution-architect · 2026-10-25 (P0-T03 초안 → P0-T08-ADR: P0-T07 검토·D-038~D-051·P1-T06 실측 반영) → 2026-10-31 P4-T06: §3.1 공개 API·§3.3 조회 SPI·§4.3 `WorkflowStatusArchiving` 을 Phase 4 구현(D-061·D-062)의 실제 이름에 맞춤 |
+| 작성 | solution-architect · 2026-10-25 (P0-T03 초안 → P0-T08-ADR: P0-T07 검토·D-038~D-051·P1-T06 실측 반영) → 2026-10-31 P4-T06: §3.1 공개 API·§3.3 조회 SPI·§4.3 `WorkflowStatusArchiving` 을 Phase 4 구현(D-061·D-062)의 실제 이름에 맞춤 → 2026-11-24 위키 카드 W1: §3.1 `wiki` 행·attachment 의 위키 파일, §3.2 계획 간선, §3.3 위키 경로, §7.3 L3a, §15 V10/V11 — 결정은 D-123~D-127·ADR-013, 코드는 아직 없다(**[계획 — 카드 Wn]** 표시 — 표기 줄) |
 | 정본 순서 | `docs/development/decision-log.md`(D-xxx) → ADR(`decisions/ADR-*.md`) → 이 문서. 서로 어긋나면 앞쪽이 이긴다. 오류 코드·HTTP 상태·권한은 계약(`contracts/openapi.yaml` + `docs/api/README.md`), 테이블·컬럼은 `docs/database/schema-specification.md`, 구현된 규칙은 실제 코드가 정본 |
-| 표기 | **[D-0xx]** 결정 로그에 있는 결정 · **[구현 채택]** Queen 이 배정한 구현(P1-T06 등)으로 실제 코드에 들어가 빌드가 강제하지만 결정 로그에 D-번호는 없는 것(등록 대상) · **[구현]** 실제 코드에 있는 것(파일 명시) · **[Proposed]** 이 문서·ADR 이 새로 제안한 것(Queen 승인 전) · **[실측]** 직접 실행해 확인한 사실 |
+| 표기 | **[D-0xx]** 결정 로그에 있는 결정 · **[구현 채택]** Queen 이 배정한 구현(P1-T06 등)으로 실제 코드에 들어가 빌드가 강제하지만 결정 로그에 D-번호는 없는 것(등록 대상) · **[구현]** 실제 코드에 있는 것(파일 명시) · **[Proposed]** 이 문서·ADR 이 새로 제안한 것(Queen 승인 전) · **[실측]** 직접 실행해 확인한 사실 · **[계획 — 카드 Wn]** 결정(위키 D-123~D-127)은 있지만 아직 코드가 없는 항목 — 그 카드(구현 계획 §5H)가 구현하는 변경에서 표시를 지운다. 이 표시가 붙은 의존 칸·간선은 §3.2 의 간선 대조에 들지 않는다 |
 
 이 문서는 "어떻게 나누고, 무엇이 무엇을 부를 수 있으며, 요청 하나가 어떤 순서로 처리되는가"를 정한다.
 결정 하나하나의 근거·대안은 ADR 에 있고, 여기서는 그 결정들이 맞물리는 방식을 보여 준다.
@@ -131,10 +131,11 @@ flowchart LR
 | `customfield` | 사용자 정의 필드 정의·옵션, **타입별 값 저장과 검증** | `custom_field_definitions`, `custom_field_options`, `task_field_*_values` 8종 | `CustomFieldDefinitionService`, `CustomFieldValueService.apply / clearUserValues`, `CustomFieldValueQuery.valuesFor(taskIds)` · 조회 SPI `CustomFieldUserLookup`(task 가 구현 — D-062) | project, shared |
 | `task` | Task 정식 모델: 생성·수정·상태·일정·담당자/참여자·하위 Task·보관·의존성·활동 이력, 리스트·보드·타임라인 조회 | `tasks`, `task_participants`, `task_dependencies`, `task_activities` | `TaskService`, `TaskQueryService.list / board / timeline / get`, `TaskDashboardQueries.overview / myTasks / overdue / project`(dashboard 용 — 판정식 `TaskCounting` 한 곳, D-081·D-083), `TaskAccessService.requireRead / requireWrite → TaskRef`, `TaskDependencyService`, `TaskActivityRecorder` · 이벤트 `TaskAssigneeChanged` · 구독 `ProjectMemberRemoving`, `ProjectMemberRoleChanged`, `WorkflowStatusArchiving`(`TaskStatusArchivingHandler`) · 조회 SPI `TaskMilestoneLookup`(milestone 이 구현) · 구현 `ProjectTaskStatistics`, `StatusUsageLookup`, `CustomFieldUserLookup` | workflow, customfield, project, identity, shared |
 | `milestone` | 마일스톤과 Task 연결 | `milestones`, `milestone_tasks` | `MilestoneService`, `MilestoneTaskService.link / unlink`, `MilestoneQueryService` · 구현 `TaskMilestoneLookup` | task, project, shared |
-| `attachment` | 첨부 메타데이터, `FileStorage` 포트, 바이트 형식 판별, 미리보기·다운로드 | `attachments` (+ 파일 저장소) | `AttachmentService.uploadToTask / storeForComment / delete / softDeleteByComment`, `AttachmentQueryService.listByTask / listByComments`, `AttachmentContentService.openPreview / openDownload` | task, project, shared |
+| `attachment` | 첨부 메타데이터, `FileStorage` 포트, 바이트 형식 판별, 미리보기·다운로드 · **[계획 — 카드 W7]** 위키 파일(위키 페이지를 모른다 — 콜백으로 받는다, D-125) | `attachments` (+ 파일 저장소) · **[계획 — 카드 W7]** `wiki_files` | `AttachmentService.uploadToTask / storeForComment / delete / softDeleteByComment`, `AttachmentQueryService.listByTask / listByComments`, `AttachmentContentService.openPreview / openDownload` · **[계획 — 카드 W7]** 읽기 전용 `WikiFileQueryService`(W6 이 먼저 들인다), `WikiFileService`, 콜백 인터페이스 `WikiPageFileTarget`(wiki 가 구현) | task, project, shared (위키 파일로 늘지 않는다) |
 | `collaboration` | 댓글과 한 단계 대댓글, 댓글 첨부 조정 | `task_comments` | `CommentService.create / edit / delete`, `CommentQueryService.listByTask` · 이벤트 `CommentCreated` | attachment, task, project, identity, shared |
 | `notification` | 알림 생성(이벤트·스케줄)·조회·읽음 처리 | `notifications` | `NotificationQueryService.list / unreadCount`, `NotificationService.markRead / markAllRead`, `DueReminderService.run` · 구독 `TaskAssigneeChanged`, `CommentCreated` | collaboration, task, project, identity, shared |
 | `dashboard` | 읽기 전용 집계: 개요·내 업무·지연·프로젝트 대시보드 — **범위와 조합만**(SQL 없음 — 범위는 project `ProjectScopeQueries`·`ProjectAccessService`·workspace `WorkspaceAccessService`, 판정식·투영은 task `TaskDashboardQueries`, 상태 목록은 workflow — D-081·D-083) | 없음 — 읽기만 | `DashboardQueryService.overview / myTasks / overdue / project` | milestone, task, workflow, project, workspace, identity, shared |
+| `wiki` **[계획 — 카드 W3]** | 워크스페이스마다 하나인 위키: 페이지 트리(빽빽한 형제 순서·깊이 10·페이지 2,000, 구조 변경은 워크스페이스 행 잠금), 제목·본문(검증한 TipTap JSON — 허용 목록·상한 스트리밍 판독, D-124), 휴지통·복원·영구 삭제, 위키 파일 엔드포인트(권한을 본 뒤 attachment 에 위임 — D-125). 권한은 workspace `WorkspaceAccessService`. 설계 ADR-013 | `wiki_pages` | 없음 — 다른 모듈이 쓰지 않는다(최상위). 구현 `WikiPageFileTarget`(attachment 가 정의) | **[계획 — 카드 W3]** attachment, workspace, identity, shared — AR-07 에 아직 없어 §3.2 의 간선 42개 대조에서 뺀다 |
 
 ### 3.2 의존 그래프 — 비순환 **[구현 채택: 허용 목록 = AR-07]**
 
@@ -190,7 +191,9 @@ flowchart TB
 | L8 | collaboration · dashboard | collaboration: attachment(7), task(6), project(4), identity(1) / dashboard: milestone(7), task(6), workflow(5), project(4), workspace(2), identity(1) |
 | L9 | notification | collaboration(8), task(6), project(4), identity(1) |
 
-허용 목록은 `ArchitectureRulesTest` 의 AR-07 이 그대로 강제한다(ADR-002 §3.3 — P1-T06 이식, 위반하면 빌드 실패). P0-T08-ADR 검증 스크립트로 §3.1 표·위 그래프·레벨 표·ADR-001 §3.3·ADR-002 코드 블록·테스트 코드의 간선 42개가 같음을 확인했다. `shared` 는 어떤 모듈에도 의존하지 않고, 다른 모듈은 **같은 계층에서** `shared` 를 쓴다(D-038 D-029a). 새 화살표가 필요하면 이 표·AR-07·ADR-001·ADR-002 를 **함께** 바꾸고 Queen 승인을 받는다 — 순환이 아니어도 마찬가지다(의도하지 않은 결합을 리뷰 대상으로 끌어올리기 위해).
+허용 목록은 `ArchitectureRulesTest` 의 AR-07 이 그대로 강제한다(ADR-002 §3.3 — P1-T06 이식, 위반하면 빌드 실패). P0-T08-ADR 검증 스크립트로 §3.1 표·위 그래프·레벨 표·ADR-001 §3.3·ADR-002 코드 블록·테스트 코드의 간선 42개가 같음을 확인했다(2026-11-24 에 §3.1 에 더한 `wiki` 행은 **[계획 — 카드 W3]** 이라 이 대조에 들지 않는다 — W3 가 AR-07 에 넣으며 다시 센다). `shared` 는 어떤 모듈에도 의존하지 않고, 다른 모듈은 **같은 계층에서** `shared` 를 쓴다(D-038 D-029a). 새 화살표가 필요하면 이 표·AR-07·ADR-001·ADR-002 를 **함께** 바꾸고 Queen 승인을 받는다 — 순환이 아니어도 마찬가지다(의도하지 않은 결합을 리뷰 대상으로 끌어올리기 위해).
+
+**계획된 간선 [계획 — 카드 W3]**(D-123 — W3 가 AR-07·ADR-001 §3.3·ADR-002 와 함께 들이고 이 표시를 지운다): `wiki → attachment` · `wiki → workspace` · `wiki → identity`(+ `shared`). 레벨은 **L8**(attachment 7, workspace 2, identity 1)이고 wiki 에 의존하는 모듈은 없다 — 순환이 생기지 않는다. attachment 는 위키 파일을 맡아도 새 간선을 얻지 않는다(콜백 `WikiPageFileTarget` — §3.3, D-125). 위 그림·레벨 표·간선 수는 지금 AR-07 과 같은 상태라 W3 전에는 wiki 를 넣지 않는다.
 
 ### 3.3 엔드포인트 → 모듈 배정 (헷갈리는 것만)
 
@@ -205,6 +208,7 @@ flowchart TB
 | 상태 관리(경로는 계약 담당이 정함) | workflow | |
 | `/dashboard/**` | dashboard | |
 | `/notifications/**` | notification | |
+| `/workspaces/{id}/wiki/**`, `/wiki/pages/**`, `/wiki/trash/**`, `/wiki/files/**`(D-127) **[계획 — 카드 W7]** | **wiki** — 파일 엔드포인트도 wiki 컨트롤러가 권한(워크스페이스 구성원·역할·살아 있는 페이지)을 본 뒤 attachment `WikiFileService` 에 위임 | 페이지가 살아 있는지·누가 지울 수 있는지는 wiki 만 안다. attachment 가 그것을 알려면 attachment → wiki 의존이 생겨 wiki → attachment 와 순환한다 — 댓글 첨부(위 `POST /comments/{id}/attachments` 행)와 같은 구조 |
 
 **상향 데이터가 필요한 응답 [구현 채택 — 규칙 AR-15 는 P1-T06 이식, SPI 구현은 Phase 2~5]**: 계약(`contracts/openapi.yaml`)은 하위 모듈의 응답에 상위 모듈의 데이터를 **필수 필드로** 요구하는 곳이 4개 있다. 하위 모듈이 상위 모듈을 import 하면 순환이고, 상위 테이블을 SQL 로 조인하면 ArchUnit 이 못 잡는 숨은 역의존이다 → **조회 SPI**(§4.2 E8)로 받는다. 같은 방식으로 받는 곳이 하나 더 있다(표의 마지막 행 — D-062): customfield 는 사용자 표시 이름을 가진 identity 에 의존할 수 없어(AR-07 허용 목록: customfield → project·shared 만) USER 값의 이름을 SPI 로 받고, customfield 와 identity 를 모두 쓸 수 있는 task 가 구현한다.
 
@@ -496,6 +500,7 @@ sequenceDiagram
 | L2 집합 불변식은 부모 행 잠금 | "OWNER 최소 1명"(workspaces 행 — `LAST_OWNER_REQUIRED`), "소유자는 명시적 MANAGER — 따라서 명시적 MANAGER 최소 1명"·"기본 상태 정확히 1개·활성 상태 최소 1개"·"의존성 순환 금지"(projects 행 — `PROJECT_OWNER_NOT_MANAGER`·`INVALID_DEFAULT_STATUS`·`LAST_ACTIVE_STATUS`·`DEPENDENCY_CYCLE`), "하위 Task 생성·부모 보관"(부모 tasks 행 — `PARENT_ARCHIVED`), 개수 상한(세는 집합의 부모 행 — `LIMIT_EXCEEDED`, ADR-011 §3.4 세부 표) — 부모 행 `SELECT … FOR UPDATE` 후 검사하고 쓴다. 두 트랜잭션이 각각 "아직 2명 남았다"를 보고 동시에 강등하면 0명이 된다(write skew). 소유권을 B 에게 넘기는 동안 다른 MANAGER 가 B 를 강등하면 소유자가 MANAGER 가 아니게 된다 — 서로 다른 행을 바꾸므로 낙관적 잠금이 못 잡는다 | D-013, D-015, D-019b, D-022, D-042, D-048 A-23 |
 | L2a 상태 보관 ↔ 상태 지정 | 상태 보관은 projects 행 → 그 상태 행 `FOR UPDATE`, 상태를 지정하는 쓰기(Task 생성·상태 변경·복원)는 Task 행을 쓰기 **전에** 그 상태 행을 공유 잠금(`LOCK IN SHARE MODE`)으로 읽어 `archived_at IS NULL` 을 재검사 — 보관과 지정이 동시에 커밋되어 보관되지 않은 Task 가 보관된 상태를 가리키는 일을 막는다(지정 쪽 422 `INVALID_STATUS`). Phase 4 동시성 테스트 | D-048 A-07 |
 | L3 잠금 순서 | workspaces → users → projects → 프로젝트 안의 설정 행(workflow_statuses·custom_field_definitions·milestones) → tasks → task_comments, 같은 종류는 id 오름차순. 이벤트 연쇄도 이 순서를 따른다(§4.4) — 교착 예방. 상태 지정 쓰기가 "상태 행 → Task 행" 순서인 것도 이 규칙이다(ADR-011 §3.4) | D-042(잠금 순서는 ADR-011) |
+| L3a 위키 **[계획 — 카드 W5]**(W4 가 생성·이동, W5 가 휴지통·복원·영구 삭제를 넣는다) | 트리 구조 변경(생성·이동·휴지통·복원·영구 삭제)은 workspaces 행(`WorkspaceAccessService.lockForUpdate`) → wiki_pages 행(같은 종류는 id 오름차순 — L3) → 다시 판정. 이 잠금이 순환 금지·깊이 10·페이지 2,000·빽빽한 순서를 워크스페이스 단위로 직렬화한다(L2 와 같은 생각). 위키 파일 업로드는 페이지 행 하나만 `FOR UPDATE`(`WikiPageFileTarget.lockForUpload` — 페이지당 파일 100 의 경쟁). 제목·본문 편집은 L1 | D-123, D-125, ADR-013 §3.3 |
 | L4 DB 제약은 최후 방어선 | 제약 위반은 **소유 모듈의 infrastructure 어댑터**가 제약 이름(D-008)으로 도메인 예외로 번역한다(예: `uq_users__email` → 409 `EMAIL_ALREADY_REGISTERED`). 번역되지 않은 위반은 500 `INTERNAL_ERROR`, 제약 이름은 로그에만 **[Proposed]**. (동시 수정 경쟁이 DB 오류 1020 으로 올라오는 경우만은 공용 번역기가 409 로 바꾼다 — §11) | D-019, D-010 |
 
 ---
@@ -686,5 +691,6 @@ P0-T03 초안이 Proposed 로 올린 12건의 현재 상태(P0-T08-ADR 시점). 
 | 세션 쿠키 심기(같은 사이트에서 `TASKFLOW_SESSION` 을 심어 계정 혼동) 방어 | Phase 8 보안 강화(D-012a) — ADR-005 §6 |
 | 워크스페이스 구성원 제거가 매우 큰 워크스페이스에서 한 트랜잭션으로 감당되는지 | Phase 7 대표 규모 측정 후 판단 |
 | multipart 의 크기 초과(413)가 컨테이너 해석 단계에서 나 경로 형식 오류(404)보다 먼저일 수 있다 — 계약 README §2.2 의 "경로 → 쿼리 → 본문"과 첨부 업로드에서만 어긋날 가능성 | Phase 6 테스트로 실제 순서 고정 후 계약 담당에 알림(ADR-008 §3.3) |
+| **[계획 — 카드 W14]** 위키 마이그레이션 V10 은 커밋되면 고칠 수 없고, 모든 DB(main·내부망 배포)에 WBS 의 V11 보다 먼저 적용돼야 한다(Flyway 는 기본 설정에서 이미 적용된 것보다 낮은 대기 번호를 거부) | Queen — 합치는 순서 또는 커밋 전 번호 변경(D-123, ADR-013 §3.2). 카드 W3 는 순서 확인 전에 V10 을 커밋하지 않는다 |
 
 해소된 것(P0-T03 판의 미해결): i18n 결정 로그 공백 → D-043, 팀 삭제·보관 → MVP 에서 하지 않음(D-044, P2), VIEWER 의 자기 댓글 첨부 → 허용(D-044), 상향 조회 SPI → AR-15 이식으로 구현 채택(P1-T06).

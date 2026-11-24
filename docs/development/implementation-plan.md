@@ -16,6 +16,7 @@
 | 6 | 협업: 댓글·첨부(P0), 활동 이력·알림(P1) | 파일 권한, 업로드 검증, 연결 무결성, 알림 중복 방지 | P0/P1 |
 | 7 | 통합 대시보드 | 권한 데이터만 집계, 완료/취소 구분, 집계 정확성, 대표 규모 성능 | P0(기본)/P1(지연) |
 | 8 | 안정화·배포 준비 | 전체 빌드·필수 테스트, 중요 보안 결함 없음, 신규 설치·마이그레이션, 문서·한계 명시 | — |
+| 9 | v1.0 뒤 기능(계약 `x-taskflow-phase: 9`) — 첫 기능 위키(§5H, D-123~D-127). WBS(별도 umbrella)는 위키 뒤 | 카드마다 팩토리 게이트, 마지막 카드 W14 에서 전체 게이트(AC-376) | — |
 
 **겹쳐 실행 규칙**: Phase 0 설계 산출물에 의존하지 않는 Phase 1 골격 작업(P1-T01, P1-T03, P1-T04)은 Phase 0 문서 작업과 **병렬로 시작**한다(교차 결정은 이미 `decision-log.md` 에 고정). 단 Phase 1 은 Phase 0 이 통과되기 전에는 완료로 표시하지 않는다.
 
@@ -1244,6 +1245,82 @@ P8-D01 의 판단 자료(성능·아키텍처·운영·제품 영향)는 D-092 �
 - **CI**: 워크플로 명령을 같은 순서로 로컬 실행 + actionlint, 원격 실행은 "미실행".
 - **추적성·커버리지**: TS-01~15·E2E-00~13 ↔ AC, 오류 코드 전부 관측(P-21), 불안정 테스트 0, 보안 테스트 가드 기록.
 - 판정 수치는 Queen 이 직접 잰 값만 쓴다. 다른 작업자가 없는 시간에 돈다(D-085 E2E-05 시간 위험).
+
+## 5H. Phase 9 작업 카드 — 위키 (v1.0 뒤 첫 기능) — 2026-11-24 상세화
+
+결정 D-123~D-127, 설계 ADR-013, 요구 FR-349~366·NFR-224~233·AC-352~377(`requirements-v1.md` §5.19·§6.13, `acceptance-criteria.md` F19 — 위키 umbrella 의 FR-W·NFR-W·AC-W 와의 대응은 ADR-013 §9). 팩토리 umbrella `T-20261124-085218-793a`(요구사항·계획 산출물은 저장소 밖 `JF/runtime/reports/T-20261124-085218-793a/artifacts/`). 계약 tag `wiki` 15 오퍼레이션, 모두 `x-taskflow-phase: 9` → 계약 누적 89 → 104(D-127). 마이그레이션 **V10 = 위키**. **WBS(별도 umbrella `T-20261124-085218-6bcc`)는 위키 뒤이고 V11** 을 쓴다.
+
+### 5H.1 공통 규칙
+
+- **카드마다 sibling 팩토리 task 하나, 차례로.** 각 카드는 앞 카드의 결과 브랜치에서 시작한다 — 계약·V10·모듈 골격이 뒤 카드에 있도록. 카드마다 developer 한 명(standard 트랙). 기본은 차례로 — W8 만 이웃 카드(W6·W7 — `apps/api`)와 파일이 겹치지 않아(`apps/web`) Queen 이 고르면 따로 된 worktree 에서 겹쳐 돌 수 있다(작업자 수 최소·Gradle·테스트 스위트 한도 때문에 기본값은 아님).
+- **크기**: W4·W7·W10 은 L — 작업 세션이 길어지면 다시 나눈다.
+- **계약 우선**(CLAUDE.md §7): W2 가 15개를 `planned` 로 넣고, 구현한 카드가 **자기 오퍼레이션만** `implemented` 로 바꾼다. 계약 드리프트 테스트(D-028)는 카드마다 녹색.
+- **V10**: 커밋되면 고칠 수 없다 — W3 가 모든 위키 컬럼·제약을 한 번에. W3 는 Queen 이 V10/V11 순서를 확인하기 전에 V10 을 커밋하지 않는다. V10 은 모든 DB(main·내부망 배포)에 V11 보다 먼저.
+- **보안**: 보안 규칙마다 부정 테스트, 새 보안 테스트는 가드를 일부러 부숴 빨강을 확인하고 기록(CLAUDE.md §5). 백엔드 테스트는 `csrf()` 대신 `SpaCsrf`(CLAUDE.md §4).
+- **의존성**: TipTap·Markdown 패키지는 W10·W13 에서 `npm view` 로 확인한 뒤 정확한 버전으로(D-126) — 확인 전에는 어느 문서에도 버전을 적지 않는다.
+- **범위 밖**은 D-123 — 카드가 넓히지 않는다.
+- **계획 표시**: `architecture-overview.md` 의 위키 항목에는 "[계획 — 카드 Wn]" 표시가 붙어 있다(overview 표기 줄). 적힌 카드가 그것을 구현하는 변경에서 지운다 — W3: §3.1 `wiki` 행·§3.2 계획 간선(그때 간선 42개 대조에 넣고 다시 센다) · W5: §7.3 L3a · W7: §3.3 위키 경로 행·§3.1 attachment 행 · W14: 머리 갱신 줄·§15 V10/V11 행과 남은 것 전부.
+- **허용 목록 표**(ADR-013 §3.5)는 PROVISIONAL — W6 은 그 표대로 만들고, W10 의 직렬화 검사가 맞춘 뒤 확정한다.
+
+### 5H.2 카드 요약
+
+| ID | 목표 | 선행 | 크기 | AC | 주요 파일(계획 — 정확한 이름은 작업자가 보고) |
+|---|---|---|---|---|---|
+| W1 | 결정·요구사항 문서(D-123~D-127, ADR-013, FR/NFR/AC, 이 절) — 코드 없음 | — | M | AC-352 | `decision-log.md`, ADR-013(새), `requirements-v1.md`, `acceptance-criteria.md`, 이 문서, `architecture-overview.md` |
+| W2 | 계약: 위키 15 오퍼레이션·스키마·오류 코드 둘(`planned`) | W1 | M | AC-353 | `contracts/openapi.yaml`, `docs/api/README.md`(§2.2 multipart 예외·§12·§16·§17), `shared/domain/ErrorCode.java`, `apiErrors` ko/en, 오류 코드 소진 매핑 |
+| W3 | V10 + wiki 모듈 골격 + ArchUnit 허용 목록 | W2 | M | AC-354·355 | `V10__create_wiki_tables.sql`, `migration/WikiSchemaMigrationTest`, `wiki/domain/**`, `ArchitectureRulesTest`, ADR-001·ADR-002, `architecture-overview.md` §3.1·§3.2, 스키마 명세·ERD, `migration/MigrationHistoryTest`·`migration/SchemaSnapshotTest`, `performance/RepresentativeSeedDatabase`·`RepresentativeScalePerformanceTest`(주석), `database/seed/representative-seed-check.sql`, CLAUDE.md §2 |
+| W4 | 백엔드 트리: 목록·생성·조회·이름·이동 | W3 | L | AC-356~359 | `wiki/application`·`infrastructure/persistence`·`presentation/rest`, 계약 상태 5 |
+| W5 | 백엔드 휴지통·복원·영구 삭제 + 감사 | W4 | M | AC-360·361 | wiki 계층들, `AuditEventType`, 계약 상태 3, `architecture-overview.md` §7.3 |
+| W6 | 백엔드 본문 저장: 상한 스트리밍 판독 + 허용 목록 + 링크·파일 참조 규칙 | W4 | M | AC-362~364 | `wiki/domain`·`application`·`presentation/rest`, `attachment/application/WikiFileQueryService` + attachment port·`infrastructure/persistence` 의 최소 `wiki_files` 읽기 어댑터, 계약 상태 1 |
+| W7 | 백엔드 위키 파일: 업로드·목록·내려받기·미리보기·삭제·영구 삭제 정리 | W5, W6 | L | AC-365~367 | attachment `WikiFileService`·`WikiPageFileTarget`·port·persistence(W6 의 읽기 어댑터를 `JdbcWikiFileRepository` 로), wiki 계층들, `MultipartGateFilter`, `AuditEventType`, ADR-008, `architecture-overview.md` §3.1·§3.3, 계약 상태 5 |
+| W8 | 프런트: 내비 항목·경로·API 훅·트리 보기·생성/이름·휴지통 화면 | W5 | M | AC-368 | `MainNavigation.tsx`, `routes.tsx`, `features/wiki/api.ts`·`tree/`, `pages/wiki/`, i18n `wiki`·`nav`, `resources.ts` |
+| W9 | 프런트 트리 이동: 포인터 끌기·키보드 단축키·이동 대화상자 | W8 | M | AC-369 | `features/wiki/tree/`, i18n `wiki` |
+| W10 | 프런트 편집기 핵심(TipTap): 보기·편집·도구 모음·표·링크·저장/409 | W6, W8 | L | AC-370·371 | `package.json`·lock, `features/wiki/editor/`, `features/wiki/url-policy.ts`, `pages/wiki/`, 스키마 직렬화 공유 픽스처 + 백엔드 검증 테스트, ADR-013 §3.5, D-002 |
+| W11 | 프런트 Excel/TSV 표 붙여넣기 | W10 | M | AC-372 | `features/wiki/editor/paste/` |
+| W12 | 프런트 파일: 끌어 놓기·붙여넣기·단추 업로드, 커서 위치 링크·인라인 이미지, 페이지 파일 패널 | W7, W10 | M | AC-373 | `features/wiki/files/`·`editor/` |
+| W13 | 프런트 Markdown 원문 보기·편집 전환(변환기 승인 — D-126) | W10 | M | AC-374 | `package.json`·lock, `features/wiki/editor/markdown/` |
+| W14 | E2E(ko/en)·접근성·보안 검토·문서 마무리 | W9, W11, W12, W13 | M | AC-375~377 | `e2e/e2e-15-wiki.spec.ts`, `e2e/support/*`, `current-status.md`, CLAUDE.md, README, `testing-strategy.md`, `security-review.md`, `docs/api/README.md`, `architecture-overview.md` |
+
+### 5H.3 카드 상세
+
+경로는 저장소 상대, `JF/` 는 §5G 의 팩토리 루트 약어.
+
+- **W1 — 문서**: 결정 다섯(D-123 범위·모델 · D-124 본문 형식·보안 · D-125 위키 파일 · D-126 프런트 의존성 · D-127 계약), ADR-013(ADR-008 형식 + §9 대응표), FR/NFR/AC 항목, 이 절, `architecture-overview.md` 의 wiki 모듈. 코드·계약·마이그레이션·CLAUDE.md 는 바꾸지 않는다. 확인: `grep -c 'D-12[3-7] ·' docs/development/decision-log.md` = 5.
+- **W2 — 계약**: tag `wiki` 와 15 오퍼레이션(경로는 D-127 표 — `replaceWikiPageContent` 는 application/json·1 MiB·413, `trashWikiPage` 는 `VersionRequest`, 파일 업로드는 `uploadTaskAttachment` 규칙의 multipart). 스키마 `WikiPageSummary`·`WikiPage`·`WikiDocument`(재귀 — 설명에 허용 목록)·`CreateWikiPageRequest`·`UpdateWikiPageRequest`·`ReplaceWikiPageContentRequest`·`MoveWikiPageRequest`·`WikiTrashEntry`·`WikiFile`. 모두 `planned`·phase 9, 오류 응답은 README §2.2 검사 순서, 권한은 FR-364. `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 를 계약·백엔드 `ErrorCode`(D-028 enum 일치)·웹 `apiErrors` ko/en·소진 매핑(grep 으로 찾는다)에. `docs/api/README.md` 의 단계 표·§12 phase 규칙("1~8" → 9 는 v1.0 뒤 기능)·§16/§17(코드·권한·한도)·§2.2 의 multipart 예외(D-052 — 지금은 업로드 두 경로)에 POST `/wiki/pages/{pageId}/files`(실제 순서 테스트는 W7). 테스트: redocly lint · `./gradlew test --tests 'com.taskflow.contract.*'` · `npm run typecheck && npm run test`.
+- **W3 — V10·골격**: `V10__create_wiki_tables.sql` — `wiki_pages`·`wiki_files` 를 ADR-013 §3.2 그대로(복합 같은 워크스페이스 FK·CHECK·인덱스·D-008 이름·utf8mb4, 저장 키·`content_type` 은 `utf8mb4_nopad_bin`). 빈 MariaDB(Testcontainers) 마이그레이션·제약 테스트. `com.taskflow.wiki` 패키지와 domain(`WikiPage` 값, `WikiTreeRules` — 순환·깊이를 순수 함수로, `WikiTitles` — 정규화)과 단위 테스트. `ArchitectureRulesTest` 의 `MODULES`·`ALLOWED` 에 wiki(→ attachment, workspace, identity, shared), ADR-001 §3.3 표에 같은 줄 — overview §3.2 규칙(표·AR-07·ADR-001·ADR-002 를 함께)대로 ADR-002 의 허용 목록 코드 블록도 같은 변경에서 맞추고, `architecture-overview.md` §3.1 `wiki` 행·§3.2 계획 간선의 "[계획 — 카드 W3]" 표시를 지우며 그림·레벨 표·간선 대조 수를 다시 센다. 스키마 명세·ERD 갱신. **지금 스키마를 박아 둔 테스트·목록도 V10 에 맞춘다**: `migration/MigrationHistoryTest`(V1~V9·실행 9·대상 버전 "9"·테이블 34), `migration/SchemaSnapshotTest`(테이블 34·합계 270·124·70·94), `performance/RepresentativeSeedDatabase.TABLES` 와 `database/seed/representative-seed-check.sql` — 놓친 곳은 `V1~V9`·`34`·테이블 목록을 grep 해 찾는다. `performance/RepresentativeScalePerformanceTest` 주석의 "V10 후보"(D-087·D-099 에서 채택하지 않은 인덱스)는 위키 V10 과 헷갈리지 않게 이름을 바꾼다(동작 그대로). CLAUDE.md §2 모듈 목록에 `wiki`(Queen 소유 파일 — 이 카드 범위로 허용). **V10 커밋은 Queen 의 V10/V11 순서 확인 뒤.**
+- **W4 — 트리**: `listWikiPages`·`createWikiPage`·`getWikiPage`(본문 그대로)·`updateWikiPage`·`moveWikiPage`. `JdbcClient`·명시적 SQL·`JdbcValues.utc`. 권한은 `WorkspaceAccessService`(404/403). 구조 변경은 `lockForUpdate(workspaceId)` → 페이지 행 `FOR UPDATE` → 다시 판정, 빽빽한 다시 매기기, 2,000·깊이 10. 이름은 version 검사. 오류 422 `WIKI_MOVE_INVALID`·422 `LIMIT_EXCEEDED`·409 `VERSION_CONFLICT`. 테스트: 접근(비구성원 404 = 무작위 ID, `SpaCsrf`), 순서, 한도, 동시 순환 경쟁(`LockWaits` 지원), 목록 SQL 문장 수(N+1 없음). 5 오퍼레이션 `implemented`.
+- **W5 — 휴지통**: `trashWikiPage`(하위 트리를 한 묶음 — `trash_root_id`)·`listWikiTrash`·`restoreWikiPage`(살아 있고 깊이가 맞으면 원래 부모, 아니면 루트)·`purgeWikiPage`(ADMIN/OWNER, 잎부터, 부모가 지워진 다른 묶음은 루트로), 역할 표 FR-364. `AuditEventType` 에 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`. W7 이 채울 파일 정리 자리를 영구 삭제에 남긴다. 테스트: 역할 행렬, 깊은 하위 트리, 복원 대체 위치, 감사 행, 원자성(`FailureTrigger`), 가드 깨뜨려 보기 기록. 3 오퍼레이션 `implemented`. 구조 변경 잠금(W4 의 생성·이동 + 이 카드의 휴지통·복원·영구 삭제)이 모두 들어갔으므로 `architecture-overview.md` §7.3 L3a 의 "[계획 — 카드 W5]" 표시를 지운다.
+- **W6 — 본문 저장**: `replaceWikiPageContent`(ADR-013 §3.6 의 판독 순서 — 상한 스트림 1 MiB + 1 → 413, JSON 아니면 415, 위키 전용 `JsonFactory` 의 `STRICT_DUPLICATE_DETECTION`·깊이·문자열 상한). 허용 목록 스트리밍 검증(§3.5 의 PROVISIONAL 표 그대로 — 유형 이름·허용 부모·내용·속성의 형식·범위·null, 텍스트에만 마크), JSON 중첩 상한 67(Jackson 이 세는 방식에 맞추고 노드 깊이 32 통과·33 거부를 시험), `wiki.domain` 의 URL 규칙(위키 파일 경로 규칙 — §3.7: `/api/v1/wiki/files/` 경로는 정확한 소문자 형식만, 절대 URL·점 조각(한 번 퍼센트 디코드한 뒤 판정 — `%2e`·`.%2e`·`%2e.`·`%2e%2e`, 대소문자 무관)·퍼센트 인코딩 거부 — 무결성 규칙이고 접근 경계는 W7 의 요청마다 권한 검사)·노드/표 개수·정규형 복사, 정규형 `doc` 길이 재확인(1,048,576 바이트 초과 413). 참조 파일 ID(두 형식 모두) 중 옛 본문에 없던 것은 attachment 의 읽기 전용 `WikiFileQueryService.workspaceOf(ids)` 로 같은 워크스페이스인지 → 아니면 422 `WIKI_FILE_REFERENCE_INVALID`. W7 보다 먼저이므로 이 카드가 `WikiFileQueryService` 와 그것이 쓰는 attachment port·`infrastructure.persistence` 의 최소 `wiki_files` 읽기 어댑터를 들인다(W7 이 넓힌다). 판정 순서는 §3.6 — 낡은 version(409)이 무효 참조(422)보다 먼저, 마지막은 version 조건 UPDATE. Jackson 코드는 AR-02 가 허용하는 곳(domain 밖). 테스트: AC-362~364 벡터(위키 파일 경로 벡터·409/422 겹침 포함), 정규형 왕복, 메모리 점검(1 MiB 문서에 트리 없음), 가드 깨뜨려 보기 기록. 1 오퍼레이션 `implemented`.
+- **W7 — 위키 파일**: attachment 에 `WikiFileService`·`WikiPageFileTarget`(`CommentAttachmentTarget` 방식 — 트랜잭션 밖 임시 파일·판별·정규화, 트랜잭션 안에서 콜백이 페이지 행을 잠그고 다시 확인, 페이지당 100 판정과 동시 경쟁 테스트, INSERT, 롤백이면 옮긴 파일 삭제), 목록·열기(ADR-008 §3.5 헤더)·소프트 삭제(커밋 뒤 파일 삭제)·페이지 ID 묶음 영구 삭제. `JdbcWikiFileRepository`(W6 의 최소 `wiki_files` 읽기 어댑터를 넓힌다 — `WikiFileQueryService` 이름 그대로), `ActiveStorageKeys`(`activeAmong`·`hasAnyRow`)를 `attachments` ∪ `wiki_files` 로. wiki 에 컨트롤러 다섯(`uploadWikiPageFile`·`listWikiPageFiles`·`downloadWikiFile`·`previewWikiFile`·`deleteWikiFile` — 삭제는 올린 사람 또는 ADMIN/OWNER, 감사 `WIKI_FILE_DELETED`), W5 영구 삭제에 파일 정리 연결. `MultipartGateFilter.UPLOAD_PATH` 에 POST `/api/v1/wiki/pages/{id}/files`(그 테스트와 함께), `ATTACHMENT_UPLOAD_USER` 공유. 테스트: ADR-008 §8 전부를 옮긴 것(AC-365), 고아 정리 안전(AC-366), 영구 삭제의 커밋·롤백(AC-367), 위키 업로드 경로의 multipart 크기·구조 오류와 경로 404 의 실제 순서(W2 가 README §2.2 예외에 더한 줄과 같은지 — 다르면 보고). ADR-008 에 노트. 5 오퍼레이션 `implemented`. 끝나면 `architecture-overview.md` §3.3 위키 경로 행과 §3.1 attachment 행의 "[계획 — 카드 W7]" 표시를 지운다.
+- **W8 — 화면 골격**: `MainNavigation` 에 `wiki`(현재 워크스페이스를 따름, 섹션 `/workspaces/:workspaceId/wiki/*`), `routes.tsx` 에 위키 첫 화면·페이지·휴지통 지연 경로. `features/wiki/api.ts`(생성 타입 위 TanStack Query 훅, 상대 `/api/v1` 만), APG 트리 컴포넌트(FR-366 의 역할·속성·키), 항목 동작 메뉴, 인라인 생성·이름(RHF + Zod), 제목 필터, 이동 경로·제목이 있는 페이지 틀(본문 렌더링은 W10). 휴지통 화면(목록·복원·ADMIN/OWNER 영구 삭제·`ConfirmDialog`)과 404 의 `InaccessiblePanel`. i18n `wiki` 네임스페이스 ko/en·`nav.items.wiki`·`resources.ts` 등록. 두 스킴은 Mantine 변수. Vitest + RTL + FakeApi(AC-368).
+- **W9 — 트리 이동**: `features/board/use-board-drag.ts` 를 본뜬 `use-tree-drag`(앞·뒤·안 놓을 곳, 잘못된 대상 막기, Escape 취소, 끌기 그림), Alt+Shift+화살표, 이동 대화상자(부모 선택 + 위치). 모두 `moveWikiPage {parentId, afterPageId}` 를 부르고 낙관적 캐시 갱신·되돌리기, 409 면 다시 받기. 이동마다 라이브 영역 알림, 초점은 옮긴 항목에(AC-369).
+- **W10 — 편집기**: `npm view` 로 TipTap v3 패키지마다 존재·라이선스(MIT 전제 — 다르면 멈춤)·React 19.3 peer 확인 뒤 정확한 버전 고정(`@tiptap/core`·`react`·`pm`·`starter-kit`·`extension-table`·`extension-image`·`extensions`) — peer 충돌이면 멈추고 묻는다. 확장·옵션 이름은 계획의 이름이므로 고정한 버전에서 확인한다. 공유 스키마 설정(StarterKit 제목 1~6 · Link 는 서버와 같은 벡터의 `url-policy.ts`(위키 파일 경로 벡터 포함)로 `protocols`·`isAllowedUri`, 편집 중 클릭으로 열지 않음, `rel` · 표 확장(계획 이름 TableKit) 크기 조절 끔·셀 안 표 없음 · Image src 는 위키 미리보기 형식, alt 필수). **허용 목록 어긋남 검사**(ADR-013 §3.5): 고정한 스키마의 모든 노드·마크를 한 번씩 담은 문서를 `getJSON()` 으로 직렬화한 공유 픽스처 + 프런트 테스트(노드·마크·속성 키 집합 = §3.5 표) + 백엔드 테스트(서버 검증기가 거부 없이 정규형으로 왕복). 키 집합만이 아니라 값의 범위도 본다 — **클라이언트 정규화**(§3.5: 링크 `rel`·`target`·`class` 는 확장이 고정하고 HTML 에서 읽지 않음, `codeBlock` `language` 는 소문자 또는 `[a-z0-9+#-]{0,32}` 밖이면 null, `alt`·`title` 은 500 자에서 자름)를 스키마에 넣고, `rel`·`target`·`class` 가 든 `<a>`·`language-JSON`·`language-c_cpp` 코드 블록·501 자 `alt`/`title` 의 `<img>` 를 HTML 로 해석한 문서를 공유 픽스처에 더한다(AC-371 — 서버는 범위 밖 값을 고쳐 받지 않는다, AC-363). 맞으면 §3.5 의 PROVISIONAL 을 지우고, 어긋나면 멈추고 보고한다. 읽기 보기 `editable=false`. 편집: 도구 모음(접근 가능한 이름·키보드 로빙)·표 조작·링크 대화상자·명시적 저장(Mod+S)·`ConflictDialog`(초안 유지·최신 불러오기·초안 복사)·저장 안 한 변경 경고(라우터 차단·`beforeunload`)·크기 측정(90% 경고·1 MiB 초과 차단)·저장 404 안내. 내용 CSS 는 두 스킴. `features/wiki` 의 `innerHTML`·`dangerouslySetInnerHTML` 금지 테스트(AC-371). `npm run build` 로 번들 크기를 재 D-002·current-status 에(AC-370·371).
+- **W11 — 붙여넣기**: ProseMirror 붙여넣기 플러그인 — `transformPastedHTML` 이 `<style>`·주석·Office 이름공간·class·style 을 걷는다, `<table>` 은 스키마 해석(colspan/rowspan·th), 아니면 TSV 파서(Excel 따옴표·CRLF/LF·채우기·자르기)로 표 Slice(모든 비지 않은 줄에 탭이 있을 때). Mod+Shift+V·코드 블록은 일반 텍스트. 기존 표 안은 `prosemirror-tables` 삽입(늘리기·가로지르는 병합 나누기). 500 × 50 / 10,000 셀 한도 — 넘으면 알리고 바꾸지 않는다. 손으로 만든 Excel 형식 픽스처와 그 출처 목록(테스트 폴더 README 주석), `rel`·`target`·`class` 가 든 링크 하나가 있는 웹 페이지 클립보드 픽스처. 두 픽스처를 붙여넣은 문서를 `getJSON()` 해 W10 의 공유 픽스처에 더하고 백엔드 검증기가 거부 없이 받는지 확인한다(§3.5 클라이언트 정규화) — AC-372.
+- **W12 — 파일 화면**: `editorProps.handleDrop`·`handlePaste`(놓은 위치 계산), 숨은 파일 입력이 있는 도구 모음 업로드 단추. `uploadWikiPageFile` 로 차례로(한 번에 최대 10), 진행 자리표시. 성공하면 링크(글 = 파일 이름, href = 내려받기 URL) 또는 미리보기 가능한 이미지면 이미지 노드(미리보기 src, alt = 이름). 오류는 첨부 `upload-errors` 매핑·형식 안내 재사용. 페이지 파일 패널(목록·내려받기·삭제 + 죽은 링크 경고 — 올린 사람 또는 ADMIN/OWNER), 이미지 404 면 alt 글(AC-373).
+- **W13 — Markdown**: `@tiptap/markdown`·`marked` 를 `npm view` 로 존재·라이선스(MIT 전제)·peer 확인 뒤 정확한 버전으로(D-126 — 승인됨). 서식 ↔ 고정폭 Markdown 입력란 전환(양방향 변환, 되돌리기 상태가 말이 되게), Markdown 이 담지 못하는 것(병합 셀·밑줄) 감지와 평탄화 경고, Markdown 에서 태어난 링크·이미지는 `url-policy` 를 지난다, Markdown 모드에서 저장하면 먼저 JSON 으로. 펜스 정보 문자열은 §3.5 클라이언트 정규화를 지난다(소문자, 범위 밖이면 null). Vitest 왕복 테스트, 그리고 `JSON`·`c_cpp`·`ts` 펜스와 링크·위키 이미지를 담은 Markdown 에서 만든 문서를 W10 의 공유 픽스처에 더해 백엔드 검증기가 거부 없이 받는지 확인(AC-374).
+- **W14 — 마무리**: `e2e/e2e-15-wiki.spec.ts`(기존 두 프로젝트 ko 다크·en 라이트), `e2e/support` API 도우미(워크스페이스·구성원·페이지·파일)와 `e2e/support/files.ts` 픽스처, AC-375 흐름(합성 클립보드 붙여넣기·파일 끌어 놓기 포함)과 트리·보기·편집기·휴지통 axe. 위키 보안 검토(`taskflow-security-review` — XSS 벡터·링크 스킴·붙여넣은 HTML·파일 참조·권한·업로드·고아 정리). `current-status.md`·CLAUDE.md §3 수·README·`testing-strategy.md`(TS 항목·P-12 태그 — 점검 대상은 API·DB·UNIT·UI·E2E·CONTRACT 수준의 위키 AC, AC-352·376·377 은 문서·게이트 확인)·`security-review.md`·`docs/api/README.md` 단계 표·`architecture-overview.md`(머리 갱신 줄·§15 V10/V11 행과 남은 "[계획 — 카드 Wn]" 표시 정리). **실제 Excel(Windows·macOS) 수동 붙여넣기 확인은 사람의 확인 항목으로 남긴다.** 전체 스위트는 한 번(AC-376·377).
+
+### 5H.4 위험 (계획 — 완화는 카드에)
+
+| 위험 | 수준 | 완화 |
+|---|---|---|
+| 고아 파일 정리(P8-T22)가 `attachments` 의 키만 읽어 정리를 켜면 살아 있는 위키 파일을 지운다 | HIGH(데이터 손실) | W7 이 위키 파일 저장과 `ActiveStorageKeys` 확장을 한 변경에서, AC-366 |
+| 허용 목록·링크 규칙·클라이언트 렌더링의 틈 = 앱 오리진의 저장형 XSS | HIGH | 실패하면 닫히는 서버 검증, innerHTML 금지 테스트, 서버·클라이언트 공유 벡터, 가드 깨뜨려 보기, W14 보안 검토 |
+| V10 은 고칠 수 없고 V11(WBS)보다 먼저 모든 DB 에 닿아야 한다 | MEDIUM | Queen 이 V10 을 V11 보다 먼저 main 에 합치거나 커밋 전에 번호를 바꾼다. W3 는 처음에 맞게(빠진 컬럼은 V12) |
+| 계획 단계에서 확인하지 못한 외부 동작 — TipTap v3 패키지 이름·버전·React 19.3 peer, `@tiptap/markdown` 의 표·병합 셀, 병합 셀이 있는 표에 대한 `prosemirror-tables` 붙여넣기 | MEDIUM | W10 의 `npm view`·스파이크 테스트, W11·W13 이 시험으로 확인하고 다르면 사람에게 |
+| Excel 충실도 — 픽스처는 손으로 만든 Excel 형식이고 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice 는 다르다 | MEDIUM | 너그러운 HTML 정규화, TSV 대체, W14 의 사람 수동 확인(열린 확인 항목) |
+| jsdom 의 contenteditable·선택·클립보드 동작이 부분적이다 | MEDIUM | 순수 함수(TSV 파서·HTML 정규화·URL 규칙·붙여넣기 → Slice)와 ProseMirror 상태 변환은 단위 테스트, 실제 편집·붙여넣기는 Playwright 의 합성 `ClipboardEvent`/`DataTransfer` |
+| 규모 — 카드 약 14개(계약·마이그레이션·새 모듈·편집기·E2E) | MEDIUM | 카드마다 sibling task, W4·W7·W10 은 필요하면 다시 나눈다 |
+| 번들 — TipTap/ProseMirror 청크(계획의 대략 추정 120~250 KB gzip, 재지 않음) | LOW~MEDIUM | 지연 위키 경로, W10 이 재고 기록 |
+| 구조 변경이 워크스페이스 행을 잠가 같은 워크스페이스의 구성원·팀 작업과 잠깐 직렬화된다 | LOW | 짧은 트랜잭션, W4 테스트로 잰다 |
+| 파일 삭제·영구 삭제 뒤 본문의 링크·이미지가 404 | LOW | 파일 패널의 확인 문구, 보기에서 404 이미지는 alt 글 |
+
+### 5H.5 게이트 (W14 — Queen 재실행)
+
+- 팩토리 전체 게이트: 빌드·`./gradlew test`·`npm run test`·lint·typecheck·redocly lint, 위키 15 오퍼레이션 모두 `implemented`, 위키 보안 검토의 열린 CRITICAL/HIGH 0(AC-376).
+- `CI=1 npm run e2e` 두 프로젝트 통과(새 `e2e-15-wiki` 포함, 기존 143 그대로)·위키 화면 axe serious/critical 0(AC-375).
+- 문서·추적성: AC-377 — P-12 에서 API·DB·UNIT·UI·E2E·CONTRACT 수준 위키 AC 가운데 태그 없는 것 0(DOC·GATE 수준인 AC-352·376·377 은 문서 확인과 게이트 기록으로), overview 의 남은 카드 표시 0 — `grep -c '계획 — 카드 W[0-9]' docs/architecture/architecture-overview.md` 가 0(구체적인 카드 번호만 센다 — 표기 줄·작성 줄의 일반형 "[계획 — 카드 Wn]" 은 걸리지 않는다).
+- 열린 사람 확인: 실제 Excel 붙여넣기(W14). 판정 수치는 Queen 이 직접 잰 값만 쓴다.
 
 ## 6. 작업 배정 형식 (모든 작업자 지시에 포함)
 작업 ID · 목표 · 선행 조건 · 담당 에이전트 · 수정 가능한 파일 · 수정하면 안 되는 파일 · 입력 계약 · 예상 산출물 · 테스트 명령 · 완료 조건 · 통합 방법.

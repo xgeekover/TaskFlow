@@ -681,6 +681,8 @@
 
 ## F18 권한 검증과 동시 수정 충돌 방지 (AC-341~360)
 
+> 이 블록의 AC-352~360 은 `requirements-v1.md` §0 예외로 F19 위키가 쓴다(아래 F19).
+
 - **AC-341** · US-171 · P0 · Ph2/3/5/6 · API · **필수 시나리오 #1** · **E2E #12**
   - Given `outsider`(W2 OWNER, W1 비구성원), W1 의 P1·T1 / When `GET /projects/P1`, `GET /projects/P1/tasks`, `GET /projects/P1/board`, `GET /tasks/T1`, `PATCH /tasks/T1`, `PATCH /tasks/T1/status`, `PUT /tasks/T1/participants`, `POST /tasks/T1/archive`, `GET·POST /tasks/T1/comments`, `POST /projects/P1/tasks`, `PATCH /projects/P1`
   - Then 모두 404 `RESOURCE_NOT_FOUND`(404 동일 응답) · 각 요청 뒤 P1·T1 변화 없음 · outsider 의 `GET /projects` 와 검색 결과에 P1·T1 없음
@@ -714,6 +716,91 @@
 - **AC-351** · US-171 · P0 · Ph3/6 · API
   - Given viewer1 화면에는 숨겨진 동작(Task 보관, 첨부 업로드, 필드 정의 생성) / When 같은 API 를 직접 호출
   - Then 403 `ACCESS_DENIED`, 변화 없음 — 서버가 권한을 검사한다(숨김은 보안 수단이 아님)
+
+## F19 위키 — v1.0 뒤 기능 (AC-352~377)
+
+> 결정 D-123~D-127, 설계 ADR-013, 요구 FR-349~366·NFR-224~233(`requirements-v1.md` §5.19·§6.13). 번호는 블록 규칙의 예외로 연속(`requirements-v1.md` §0) — 위키 umbrella 의 AC-W01~26 과의 대응은 ADR-013 §9(AC-W*n* = AC-(351 + *n*)).
+> 머리줄: US 없음(`—`) · 우선순위 `—`(v1.0 뒤 기능 — §5.19) · Ph9 · 검증 수준 · **카드**(구현 계획 §5H). 이 블록에만 쓰는 검증 수준: DOC = 문서 확인(grep), CONTRACT = 계약 lint·계약 드리프트 테스트, GATE = 팩토리 전체 게이트.
+> 기준 데이터: 별도 언급이 없으면 §0 의 `W1`(TEAM)·`W2`(`outsider`) 를 쓰고, `W1` 의 위키에 페이지가 있다. 오류 코드 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 는 카드 W2 가 계약 `ErrorCode` 에 넣는다.
+
+- **AC-352** · — · — · Ph9 · DOC · W1
+  - Given 카드 W1 의 문서 변경 / When `grep -c 'D-12[3-7] ·' docs/development/decision-log.md` 와 문서 확인
+  - Then 5 · `docs/architecture/decisions/ADR-013-wiki.md` 존재 · `requirements-v1.md` 와 이 문서에 FR-349·NFR-224·AC-352 부터 매긴 위키 항목 · `implementation-plan.md` §5H 에 카드 W1~W14
+- **AC-353** · — · — · Ph9 · CONTRACT · W2
+  - Given 카드 W2 의 계약 변경 / When `REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml` · `cd apps/api && ./gradlew test --tests 'com.taskflow.contract.*'` · `cd apps/web && npm run typecheck && npm run test`
+  - Then `contracts/openapi.yaml` 에 위키 오퍼레이션 15개(`listWikiPages`·`createWikiPage`·`getWikiPage`·`updateWikiPage`·`replaceWikiPageContent`·`moveWikiPage`·`trashWikiPage`·`listWikiTrash`·`restoreWikiPage`·`purgeWikiPage`·`listWikiPageFiles`·`uploadWikiPageFile`·`downloadWikiFile`·`previewWikiFile`·`deleteWikiFile`) — 각각 `x-taskflow-status: planned`·`x-taskflow-phase: 9` — 와 `ErrorCode` 값 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` · redocly exit 0 · 계약 테스트 통과 · typecheck·웹 테스트 통과
+- **AC-354** · — · — · Ph9 · DB · W3
+  - Given 빈 MariaDB(Testcontainers) / When 마이그레이션 테스트가 `V10__create_wiki_tables.sql` 까지 적용하고 제약을 시험
+  - Then Flyway 버전 10, `flyway_schema_history` 10행 · 다른 워크스페이스의 부모 → FK 오류 1452 · `parent_id = id` → CHECK 실패 · `deleted_at`·`deleted_by`·`trash_root_id` 는 셋이 함께 NULL 이거나 함께 값(아니면 실패) · `content` 는 `JSON_VALID` 이고 1,048,576 바이트 이하(아니면 실패) · `wiki_files` 행은 같은 워크스페이스의 페이지만 가리킬 수 있다
+- **AC-355** · — · — · Ph9 · UNIT · W3
+  - Given `ArchitectureRulesTest` 의 `MODULES` 에 `wiki`, 허용 목록에 wiki → attachment, workspace, identity, shared / When `cd apps/api && ./gradlew test --tests 'com.taskflow.architecture.*'`
+  - Then 통과 · ADR-001 §3.3 표에 같은 줄
+- **AC-356** · — · — · Ph9 · API · W4
+  - Given `outsider`(W1 비구성원)와 W1 의 존재하는 페이지 ID / When 그때까지 구현된 모든 위키 엔드포인트를 호출
+  - Then 모두 404 `RESOURCE_NOT_FOUND`, 무작위 UUID 와 같은 본문(404 동일 응답) · 다른 워크스페이스의 ID 로 제목이 새지 않는다
+- **AC-357** · — · — · Ph9 · API · W4
+  - Given W1 의 페이지들 / When `listWikiPages` · `afterPageId` 를 준 `createWikiPage` · 낡은 `version` 으로 이름 바꾸기
+  - Then 목록은 부모·position 순 · 새 페이지가 맞는 위치에 들어가고 형제가 빽빽하게 다시 매겨진다 · 이름 바꾸기는 409 `VERSION_CONFLICT`, 제목 그대로
+- **AC-358** · — · — · Ph9 · API · W4
+  - Given W1 의 트리 / When 자기 아래 또는 자손 아래로 이동 · 결과 깊이가 11 인 이동 · 대상 부모의 자식이 아닌 `afterPageId` 로 이동 · (동시성) 합치면 순환이 되는 두 이동 — A 를 B 의 자손 아래로, B 를 A 의 자손 아래로 — 을 동시에
+  - Then 422 `WIKI_MOVE_INVALID` · 422 `LIMIT_EXCEEDED` · 409 · 동시 이동은 정확히 하나만 성공하고 트리는 비순환
+- **AC-359** · — · — · Ph9 · API · W4
+  - Given 페이지가 2,000개인 워크스페이스(휴지통 페이지 포함 셈) / When 2,001번째 페이지 생성
+  - Then 422 `LIMIT_EXCEEDED`
+- **AC-360** · — · — · Ph9 · API · W5
+  - Given 자손이 3단계인 페이지 / When 휴지통으로 보냄 → 목록·GET → 복원(원래 부모가 살아 있을 때 / 그사이 그 부모가 휴지통에 갔을 때) → MEMBER 가 영구 삭제 → ADMIN 이 영구 삭제 · 10단계 묶음 영구 삭제 · 부모가 영구 삭제된 다른 휴지통 묶음 확인
+  - Then 자손까지 모두 숨는다(목록에서 빠지고 GET 404) · 복원은 원래 부모 아래로, 부모가 휴지통이면 루트의 맨 뒤로 · MEMBER 403, ADMIN 204 이고 행이 없어진다 · 10단계 묶음이 FK 오류 없이 잎부터 지워진다 · 그 다른 묶음은 `parent_id` NULL · 감사 행 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED` 가 있다
+- **AC-361** · — · — · Ph9 · API · W5
+  - Given 역할 표(FR-364) / When MEMBER 가 남이 만든 페이지를 휴지통으로 · 만든 사람이 휴지통으로 · 그 묶음을 보내지 않은 MEMBER 가 복원 · ADMIN/OWNER 가 복원·영구 삭제
+  - Then 403 · 200 · 403 · 허용 · 가드 깨뜨려 보기(역할 검사를 빼면 테스트가 빨강) 기록
+- **AC-362** · — · — · Ph9 · API · W6
+  - Given 페이지 / When `replaceWikiPageContent` 를 낡은 `version` · 1 MiB 를 넘는 본문 · JSON 이 아닌 Content-Type · CSRF 헤더 없이 · 휴지통 페이지에
+  - Then 409, 본문 그대로 · 413 `PAYLOAD_TOO_LARGE`, 서버는 상한 + 1 바이트까지만 읽는다 · 415 `UNSUPPORTED_MEDIA_TYPE` · 403 `CSRF_INVALID` · 404
+- **AC-363** · — · — · Ph9 · API · W6
+  - Given 페이지 / When 다음을 담은 문서를 저장: 알 수 없는 노드 유형 · 알 수 없는 속성이나 키 · 텍스트가 아닌 노드의 마크 · 빈 텍스트 노드 · 표 안의 표 · href `javascript:alert(1)`·`␠JaVaScRiPt:x`(앞 공백)·`java<TAB>script:x`·`data:text/html,x`·`vbscript:x`·`//evil.example`·`/\evil`·2,049자 URL · `/api/v1/wiki/files/{uuid}/preview` 밖의 이미지 src · 중복 키 · 위키 파일 경로 벡터(href 와 src 각각 — ADR-013 §3.7): `/api/v1/wiki/files/{id}/preview?x=1`·`/api/v1/wiki/files/{id}/download#a`·`/api/v1/wiki/files/{id}/download/`(끝 `/`)·대문자 UUID·`/API/V1/WIKI/FILES/{id}/download`·`/api/v1/wiki/files/{id}/other`·`/api/v1/wiki/files/not-a-uuid/download`·`/api/v1/wiki/%66iles/{id}/preview`(퍼센트 인코딩)·`/api/v1/wiki/x/../files/{id}/preview`(점 조각)·퍼센트 인코딩한 점 조각(한 번 디코드한 뒤 판정 — 대소문자 무관): `/api/v1/wiki/x/%2e%2e/files/{id}/download`·`/api/v1/wiki/x/.%2e/files/{id}/download`·`/api/v1/wiki/x/%2E./files/{id}/preview`·`/api/v1/wiki/x/%2E%2E/files/{id}/download`·`/docs/%2e/x`·`https://<앱 호스트>/api/v1/wiki/files/{id}/download`(절대 URL)·이미지 src `/api/v1/wiki/files/{id}/download` · 노드 깊이 33 · ADR-013 §3.5 표에 없는 노드·마크·속성 · §3.5 범위 밖 속성 값(링크 `rel="nofollow"`·`target="_self"`·`class` 문자열, `codeBlock` `language` `JSON`·`c_cpp`, 501 자 `alt`) / (정상) 제목·중첩 목록·링크·colspan/rowspan 표가 있는 문서 · 노드 깊이 32 문서
+  - Then 거부는 모두 400 `VALIDATION_FAILED` 와 `doc` 아래 필드 경로 · 정상 문서는 저장되고 GET 이 같은 정규형 JSON 을 돌려준다 · 가드 깨뜨려 보기 기록
+- **AC-364** · — · — · Ph9 · API · W6
+  - Given 다른 워크스페이스의 위키 파일 ID·무작위 UUID·저장된 본문에 이미 있는 파일 참조 / When 앞의 둘을 새 참조로 넣어 저장 — 세 형식 각각: href `/api/v1/wiki/files/{id}/download`·href `/api/v1/wiki/files/{id}/preview`·이미지 src `/api/v1/wiki/files/{id}/preview` · 이미 있던 참조의 파일을 지우거나 영구 삭제한 뒤 다시 저장 · 낡은 `version` 과 무효 참조를 한 요청에
+  - Then 세 형식 모두 422 `WIKI_FILE_REFERENCE_INVALID` · 저장된다(이미 있던 참조는 계속 저장할 수 있다) · 409 `VERSION_CONFLICT`(409 가 422 보다 먼저 — ADR-013 §3.6)
+- **AC-365** · — · — · Ph9 · API · W7
+  - Given W1 의 위키 페이지 / When ADR-008 §8 점검표를 그대로 옮긴 업로드·미리보기·내려받기 시험
+  - Then CSRF 는 헤더로만(multipart `_csrf` 필드 → 403) · 정확히 20 MB 허용, 20 MB + 1 바이트는 413 problem · `.png` 이름의 HTML/SVG/PDF → 415 `FILE_TYPE_NOT_ALLOWED` · 파일명 정규화(`../`·RTLO) · 한 페이지의 101번째 살아 있는 파일 422 `LIMIT_EXCEEDED`(99 에서 동시 경쟁 포함) · 미리보기는 계약 헤더, PDF 미리보기 422 `PREVIEW_NOT_SUPPORTED` · 비구성원 404 · 휴지통 페이지의 파일 404 · 지운 파일 404, 다시 지우기도 404 · MEMBER 가 남의 파일 삭제 403
+- **AC-366** · — · — · Ph9 · API · W7
+  - Given 고아 파일 정리 켬·드라이런 끔(P8-T22), 살아 있는 위키 파일과 진짜 고아 파일 / When 정리 실행
+  - Then 위키 파일의 blob 은 남고 진짜 고아는 지워진다 · `ActiveStorageKeys.hasAnyRow()` 가 `wiki_files` 를 센다
+- **AC-367** · — · — · Ph9 · API · W7
+  - Given 파일이 있는 휴지통 묶음 / When 영구 삭제 · 롤백을 강제한 영구 삭제 · multipart 요청을 여러 경로로
+  - Then `wiki_files` 행이 지워지고 커밋 뒤 blob 도 지워진다 · 롤백이면 행과 blob 이 모두 남는다 · `MultipartGateFilter` 는 기존 두 경로 말고는 POST `/api/v1/wiki/pages/{id}/files` 에서만 multipart 를 받는다(그 테스트를 넓힌다)
+- **AC-368** · — · — · Ph9 · UI · W8
+  - Given Vitest + RTL, FakeApi / When MainNavigation·트리·휴지통 화면을 렌더하고 키보드로 조작
+  - Then MainNavigation 이 "위키"(ko)·"Wiki"(en)를 보이고 `/workspaces/{currentId}/wiki` 로 연결 · 트리는 `role=tree`, 항목에 `aria-level`·`aria-setsize`·`aria-posinset`·`aria-expanded` · Up·Down·Left·Right·Home·End·Enter 가 APG 대로 · 생성·이름 바꾸기·휴지통이 키보드만으로 된다 · 휴지통 화면이 목록·복원·(ADMIN 으로) 영구 삭제 · 제목 필터가 트리를 좁힌다
+- **AC-369** · — · — · Ph9 · UI · W9
+  - Given Vitest, 트리 / When Alt+Shift+Up/Down/Right/Left · 이동 대화상자를 키보드로 · 포인터 끌기 중 놓을 곳 확인과 Escape
+  - Then 순서 바꾸기·들여쓰기·내어쓰기가 되고 기대한 `{parentId, afterPageId}` 로 `moveWikiPage` 를 부른다 · 라이브 영역이 이동마다 알린다 · 대화상자가 키보드로 동작한다 · 끌기 중에 그 페이지와 자손은 놓을 곳이 아니고 Escape 는 요청 없이 취소한다
+- **AC-370** · — · — · Ph9 · UI · W10
+  - Given Vitest, 편집기 / When `# `·`- `·`1. `·`> `·`**b**`·`` `c` `` 입력 · 저장 · 저장 응답 409 · 저장하지 않은 채 다른 곳으로 이동 · 1 MiB 를 넘는 문서 저장
+  - Then 제목·글머리 목록·번호 목록·인용·굵게·코드가 된다 · 저장은 페이지 `version` 을 보낸다 · 충돌 대화상자가 열리고 초안이 남는다 · 확인을 묻는다 · 저장할 수 없고 크기 안내가 보인다
+- **AC-371** · — · — · Ph9 · UNIT · W10
+  - Given `apps/web/src/features/wiki`, 클라이언트 링크 규칙, 고정한 TipTap 클라이언트 스키마 / When `dangerouslySetInnerHTML`·`innerHTML`·`generateHTML` 기반 렌더링을 넣음 · AC-363 의 href 벡터(위키 파일 경로 벡터 포함)와 http·https·mailto·`/` 상대 링크를 규칙에 넣음 · 외부 링크를 렌더 · 스키마의 모든 노드·마크를 한 번씩 담은 문서를 직렬화한 공유 픽스처를 프런트 테스트와 백엔드 검증기에 넣음(ADR-013 §3.5) · `rel="nofollow"`·`target="_self"`·`class` 가 든 `<a>`, `language-JSON`·`language-c_cpp` 코드 블록, 501 자 `alt`·`title` 의 `<img>` 를 HTML 로 스키마에 해석해 `getJSON()` 한 문서를 같은 공유 픽스처에 더함
+  - Then 테스트가 실패한다 · 같은 벡터를 거부하고 http·https·mailto·`/` 상대 링크는 받는다 · 외부 링크는 `rel="noopener noreferrer nofollow"` · 스키마의 노드·마크·속성 키 집합이 ADR-013 §3.5 표와 같고 서버가 그 픽스처를 거부 없이 정규형으로 왕복한다 · 해석한 문서의 링크 `rel`·`target`·`class` 는 확장이 고정한 값, `language` 는 `json` 과 null, `alt`·`title` 은 500 자이고 서버 검증기가 거부 없이 받는다(ADR-013 §3.5 클라이언트 정규화)
+- **AC-372** · — · — · Ph9 · UNIT · W11
+  - Given Vitest, Excel 형식 클립보드 픽스처(StartFragment 주석·`<style>`·`class=xl..`·colspan/rowspan·`<th>` 가 있는 text/html, 따옴표 안 여러 줄 셀이 있는 text/plain TSV), 웹 페이지 클립보드 픽스처(`rel`·`target`·`class` 가 든 링크 하나) / When 붙여넣기 · TSV 만 · 기존 표 안에 · 10,000 셀을 넘는 붙여넣기 · Mod+Shift+V · 코드 블록 안 · Excel·웹 페이지 픽스처를 붙여넣은 문서를 `getJSON()` 해 공유 픽스처(AC-371)에 더함
+  - Then 병합 셀을 지킨 기대한 셀 격자, style 속성 없음 · TSV 만 있어도 표 · 기준 셀부터 덮어쓰고 표를 늘린다 · 거부되고 문서 그대로 · 일반 텍스트 · 텍스트로 남는다 · 모든 속성이 ADR-013 §3.5 범위 안이고(링크 `rel`·`target`·`class` 는 확장이 고정한 값) 서버 검증기가 거부 없이 받는다
+- **AC-373** · — · — · Ph9 · UI · W12
+  - Given Vitest, FakeApi / When PNG 와 PDF 를 편집기에 끌어 놓기 · 업로드 단추 · 실패하는 업로드(415·413·422 상한) · 페이지 파일 패널에서 삭제
+  - Then 업로드 뒤 놓은 위치에 인라인 이미지(미리보기 src, alt = 이름)와 링크(내려받기 href) · 단추는 커서 위치에 넣는다 · 대응 문구를 보이고 아무것도 넣지 않는다 · 패널이 파일을 나열하고 삭제 때 죽은 링크 경고를 보인다
+- **AC-374** · — · — · Ph9 · UNIT · W13
+  - Given Vitest, 서식 문서 / When 서식 → Markdown → 서식 · 병합 셀이나 밑줄이 있는 문서에서 Markdown 편집 시작 · Markdown 에 `javascript:` 링크 입력 · 정보 문자열이 `JSON`·`c_cpp`·`ts` 인 펜스와 링크·위키 이미지를 담은 Markdown 을 서식으로 바꿔 `getJSON()` 해 공유 픽스처(AC-371)에 더함
+  - Then 제목 1~6·중첩 목록·굵게·기울임·취소선·인라인 코드·코드 블록·인용·링크·위키 이미지·병합 없는 GFM 표가 보존된다 · 평탄화 경고가 먼저 보인다 · 그 링크는 버려지고 저장할 수 없다 · `language` 는 `json`·null·`ts` 이고 모든 속성이 ADR-013 §3.5 범위 안이며 서버 검증기가 거부 없이 받는다
+- **AC-375** · — · — · Ph9 · E2E · W14
+  - Given 실제 스택 / When `cd apps/web && CI=1 npm run e2e`(ko 다크·en 라이트 두 프로젝트, 새 `e2e-15-wiki` 스펙)
+  - Then 두 프로젝트에서 통과: 3단계 트리 만들기 · 키보드와 끌기로 이동 · Markdown 입력 규칙으로 편집·저장 · 합성 paste 이벤트(text/html + text/plain 의 DataTransfer)로 Excel 형식 붙여넣기 → 병합 셀이 있는 표 · 단추로 파일 업로드 → 링크가 200·`Content-Disposition: attachment` 로 내려받아진다 · PNG 끌어 놓기 → 인라인 이미지 · 비구성원 URL → 접근 불가 화면(404) · 휴지통·복원 · 위키 화면 axe serious/critical 0 · 기존 143 테스트 그대로 통과
+- **AC-376** · — · — · Ph9 · GATE · W14
+  - Given 마지막 브랜치 / When 팩토리 전체 게이트
+  - Then 빌드·`./gradlew test`·`npm run test`·lint·typecheck·redocly lint 통과 · 위키 오퍼레이션 15개 모두 `x-taskflow-status: implemented` · 보안 검토에 위키(XSS·링크 스킴·붙여넣은 HTML·파일 참조·권한·업로드)의 열린 CRITICAL/HIGH 0
+- **AC-377** · — · — · Ph9 · DOC · W14
+  - Given 마지막 브랜치 / When 문서 확인
+  - Then `current-status.md`(결과·수·위키 청크 크기)·CLAUDE.md §3 수·`docs/api/README.md` 단계 표와 §16·§17·`testing-strategy.md`·`security-review.md`·`architecture-overview.md`(남은 카드 표시 0 — 구체적인 카드 번호를 찾는 `grep -c '계획 — 카드 W[0-9]' docs/architecture/architecture-overview.md` 가 0. 표기 줄과 작성 줄의 일반형 "[계획 — 카드 Wn]" 은 숫자가 없어 세지 않는다)가 갱신됐다 · P-12 추적성 점검에서 검증 수준이 API·DB·UNIT·UI·E2E·CONTRACT 인 위키 AC 가운데 테스트 태그가 없는 것 0 — DOC·GATE 수준인 AC-352·AC-376·AC-377 은 테스트 태그 대상이 아니고 문서 확인(grep)과 팩토리 게이트 기록으로 검증한다
 
 ---
 
@@ -759,4 +846,5 @@
 | F16 | AC-301~314 | 14 |
 | F17 | AC-321~330 | 10 |
 | F18 | AC-341~351 | 11 |
-| **합계** | | **207** (유효 206 — P0-T08 에서 14 추가·1 폐기) |
+| F19 위키(v1.0 뒤) | AC-352~377 | 26 |
+| **합계** | | **233** (유효 232 — P0-T08 에서 14 추가·1 폐기, 2026-11-24 위키 카드 W1 에서 26 추가) |

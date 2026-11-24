@@ -289,6 +289,70 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-127 · 위키 계약 — 오퍼레이션 15개(`x-taskflow-phase: 9`), 새 오류 코드 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` · Accepted · 2026-11-24
+- **계획 채택(Queen — umbrella `T-20261124-085218-793a`)**: tag `wiki` 에 오퍼레이션 15개. 카드 W2 가 모두 `x-taskflow-status: planned` 로 넣고, 구현한 카드만 자기 것을 `implemented` 로 바꾼다(CLAUDE.md §7, D-028). 계약 오퍼레이션 89 → 104.
+
+  | 카드 | operationId — 메서드·경로 |
+  |---|---|
+  | W4 | `listWikiPages`·`createWikiPage` — GET·POST `/workspaces/{workspaceId}/wiki/pages` · `getWikiPage`·`updateWikiPage` — GET·PATCH `/wiki/pages/{pageId}` · `moveWikiPage` — POST `/wiki/pages/{pageId}/move` |
+  | W5 | `trashWikiPage` — POST `/wiki/pages/{pageId}/trash`(본문 `VersionRequest`, `archiveTask` 처럼) · `listWikiTrash` — GET `/workspaces/{workspaceId}/wiki/trash` · `restoreWikiPage` — POST `/wiki/trash/{pageId}/restore` · `purgeWikiPage` — DELETE `/wiki/trash/{pageId}` |
+  | W6 | `replaceWikiPageContent` — PUT `/wiki/pages/{pageId}/content`(application/json, 1 MiB, 413 — D-124) |
+  | W7 | `listWikiPageFiles`·`uploadWikiPageFile` — GET·POST `/wiki/pages/{pageId}/files`(multipart, `uploadTaskAttachment` 규칙) · `downloadWikiFile`·`previewWikiFile` — GET `/wiki/files/{fileId}/download`·`/preview` · `deleteWikiFile` — DELETE `/wiki/files/{fileId}` |
+
+- **`x-taskflow-phase: 9`** = v1.0 뒤 기능. `docs/api/README.md` §12 의 "1~8" 규칙 문장을 W2 가 고친다.
+- **새 오류 코드 둘**(W2 — 계약 `ErrorCode`·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑을 한 변경에서, D-028): `WIKI_MOVE_INVALID` 422(자기 또는 자손 아래로 이동), `WIKI_FILE_REFERENCE_INVALID` 422(새로 넣은 파일 참조가 같은 워크스페이스의 위키 파일이 아님 — D-124). 나머지는 있는 코드를 쓴다: 404 `RESOURCE_NOT_FOUND`·403 `ACCESS_DENIED`·409 `VERSION_CONFLICT`·422 `LIMIT_EXCEEDED`·413 `PAYLOAD_TOO_LARGE`·415 `UNSUPPORTED_MEDIA_TYPE`/`FILE_TYPE_NOT_ALLOWED`·422 `PREVIEW_NOT_SUPPORTED`. 휴지통 항목은 따로 된 리소스(`/wiki/trash/{pageId}`)라 살아 있는 페이지 ID 는 그냥 404 — 코드를 더 만들지 않는다.
+- **스키마**(W2): `WikiPageSummary`·`WikiPage`·`WikiDocument`(재귀, 설명에 허용 목록)·`CreateWikiPageRequest`·`UpdateWikiPageRequest`·`ReplaceWikiPageContentRequest`·`MoveWikiPageRequest`·`WikiTrashEntry`·`WikiFile`. 오류 응답 순서는 README §2.2, 권한은 D-123 의 역할 표.
+- 세부·대안은 ADR-013 §3.9.
+
+## D-126 · 위키 프런트 의존성 — TipTap 과 Markdown 변환 `@tiptap/markdown` + `marked` 승인(라이선스 MIT 는 미검증 — W10·W13 이 `npm view` 로 확인), 정확한 버전은 카드에서 실측 뒤 · Accepted(사용자 결정 2026-11-24) · 2026-11-24
+- **사용자 결정(2026-11-24)**: 편집기는 **TipTap**. Markdown 원문 보기·편집 전환은 **`@tiptap/markdown`(계획 기준 TipTap 공식 패키지)과 그 토크나이저 `marked`** — 그래서 카드 W13 은 범위 안이다. 사용자는 셋 다 MIT 라는 전제로 승인했다 — 라이선스는 아직 확인하지 않았다(아래 미검증, 다르면 그 카드가 멈추고 사람에게 묻는다). 거절됐을 때의 대안(`prosemirror-markdown` + `markdown-it`, 또는 전환 없이 StarterKit 입력 규칙만)은 쓰지 않는다.
+- **패키지(계획)**: W10 — `@tiptap/core`·`@tiptap/react`·`@tiptap/pm`·`@tiptap/starter-kit`·`@tiptap/extension-table`·`@tiptap/extension-image`·`@tiptap/extensions`. W13 — `@tiptap/markdown`·`marked`.
+- **미검증 — 버전을 적지 않는다**: 패키지 이름·버전·라이선스·React 19.3 peer 범위는 계획 단계에서 확인하지 않았다(네트워크 없음). W10·W13 이 `npm view` 로 존재·MIT·peer(React 19.3, `@tiptap/markdown` 은 TipTap v3 도)를 확인한 뒤 D-002 프런트 표에 **정확한 버전**(^·~ 없음)과 라이선스를 적는다(CLAUDE.md §1). peer 가 맞지 않으면 그 카드는 멈추고 사람에게 묻는다.
+- **번들**: TipTap 은 지연 로딩되는 위키 경로 청크에만. 메인 진입 청크 증가를 `npm run build` 로 재고 작게(목표 < 5 KB gzip), 위키 청크 크기는 current-status 에 적는다. 계획의 추정(core + pm + starter-kit + table + image 120~250 KB gzip)은 **재지 않은 값** — W10 이 잰다.
+- **들이지 않는 것**: DnD 라이브러리(트리 끌기는 보드 `features/board/use-board-drag.ts` 방식 — D-067), DOMPurify(HTML 로 그리지 않는다 — D-124), 파일 처리 확장, Mantine `Tree`. Mantine 9.7.3 `Tree` 는 treeitem·group·aria-expanded·aria-selected·화살표 키와 HTML5 끌어 놓기(`use-tree-node-drag-drop.mjs` — `Tree` 의 `onDragDrop`·`allowDrop`, 앞·뒤·안 놓을 곳)를 갖지만 **Home/End·aria-level/setsize/posinset·키보드 이동이 없다**(2026-11-24 main 체크아웃의 `esm/components/Tree/*` 로 확인). → APG 트리를 직접 만들고, 끌기는 보드와 같은 포인터 방식(D-067)으로 맞춘다(HTML5 끌기와 포인터 끌기 두 방식을 앱에 섞지 않는다). 백엔드 새 의존성 없음.
+- 세부는 ADR-013 §3.10.
+
+## D-125 · 위키 파일 — attachment 가 `wiki_files` 를 소유, `WikiPageFileTarget` 콜백, multipart 관문·고아 정리·레이트 리밋 공유 · Accepted · 2026-11-24
+- **계획 채택(Queen)**: 위키 파일 메타데이터는 V10 의 새 테이블 `wiki_files` 이고 **attachment 모듈이 소유**한다. 컬럼·CHECK 는 V8 `attachments` 를 따르고 `(workspace_id, page_id) → wiki_pages(workspace_id, id)` 복합 FK 로 같은 워크스페이스를 DB 가 강제한다(D-019 방식). `attachments` 는 바꾸지 않는다(출하된 테이블의 불변식·질의·Task 당 개수를 건드리지 않는다).
+- **호출 방향 — 댓글 첨부 선례**(ADR-008 §3.8, `attachment.application.CommentAttachmentTarget`): attachment 가 `WikiFileService`(저장·목록·내려받기/미리보기 열기·소프트 삭제(커밋 뒤 파일 삭제 — D-078)·페이지 묶음 영구 삭제), 읽기 전용 `WikiFileQueryService`(참조된 파일 ID → 워크스페이스 — W6 이 최소 `wiki_files` 읽기 어댑터와 함께 들이고 W7 이 `JdbcWikiFileRepository` 로 넓힌다)와 콜백 인터페이스 `WikiPageFileTarget` 을 둔다. wiki 가 콜백(`resolveWorkspaceId` — 잠그지 않고 404/403 먼저 · `lockForUpload` — 페이지 행 `FOR UPDATE`·살아 있는지 다시 확인 · `notFound`)을 구현한다. 파일 규칙(바이트 형식 판별·파일명 정규화·20 MB·페이지당 100·롤백 정리·응답 헤더)은 모두 attachment 에 남고 attachment 는 위키 페이지를 모른다 → **attachment 의 모듈 의존은 늘지 않는다**. 위키 컨트롤러가 파일 엔드포인트를 맡아 권한을 먼저 보고 위임한다.
+- **공유 지점 둘 — 카드 W7 이 함께 바꾼다**: ① `MultipartGateFilter.UPLOAD_PATH`(지금 `/api/v1/(?:tasks|comments)/[^/]+/attachments`)가 POST `/api/v1/wiki/pages/{id}/files` 도 받는다(업로드 경로 밖 multipart 는 415 — D-114). 계약 README §2.2 의 multipart 예외(D-052 — 업로드 경로의 본문 크기·구조 오류가 경로 404 보다 먼저)에도 이 경로를 더한다 — 문서는 W2, 실제 순서 테스트는 W7. ② 고아 파일 정리(P8-T22 — D-105)의 활성 키 출처 `ActiveStorageKeys`(`activeAmong`·`hasAnyRow` — 지금은 `JdbcAttachmentRepository` 가 `attachments` 만 본다)를 `attachments` ∪ `wiki_files` 로. **②를 빠뜨리면 정리를 켰을 때 살아 있는 위키 파일이 지워진다**(계획의 HIGH 위험) — 위키 파일을 처음 저장하는 W7 이 같은 변경에서 고치고 시험한다(AC-366).
+- **레이트 리밋**: 업로드는 Task 첨부와 같은 `RateLimitKey.ATTACHMENT_UPLOAD_USER`(`attachment-upload:user`) — 새 키 없음.
+- **접근**: 워크스페이스 구성원 + 살아 있는 페이지. 비구성원·휴지통 페이지의 파일·지운 파일 → 404. CSRF 헤더 전용(D-012a)·형식 이중 검사(D-050)·응답 헤더는 ADR-008 그대로. ADR-008 에는 W7 이 노트를 단다.
+- 세부·대안은 ADR-013 §3.8·§4.
+
+## D-124 · 위키 본문 형식과 보안 — 검증한 TipTap(ProseMirror) JSON, 허용 목록, 링크·이미지 규칙, 1 MiB 상한 스트리밍 판독 · Accepted(사용자 결정 2026-11-24) · 2026-11-24
+- **사용자 결정(2026-11-24 — 권장 기본값)**: 본문은 **검증한 TipTap JSON** 으로 저장한다. 서버는 허용 목록으로 검증하고 정규형으로 다시 써서 `wiki_pages.content` 에 둔다(MEDIUMTEXT, `JSON_VALID`, 1,048,576 바이트 이하, `content_schema` = 1 — 나중 스키마 이전용). 서버는 JSON 만 받는다 — Markdown 화면은 클라이언트가 만든다(D-126). 기각: 정화한 HTML(서버·클라이언트 정화기 두 벌을 스키마와 맞춰야 한다)·Markdown 저장(병합 셀·밑줄·이미지 속성을 못 담는다) — ADR-013 §4.
+- **허용 목록 — 어기면 저장하지 않는다**(400 `VALIDATION_FAILED`, 필드 경로 `doc…`): 노드 유형과 허용 부모, 마크는 텍스트에만, 유형·범위가 정해진 속성만(알 수 없는 노드·마크·속성·키 거부), 빈 텍스트 노드·표 안의 표·중복 키 거부. 한도: 노드 깊이 ≤ 32(`doc` = 1 부터 `text` 까지), 문서당 노드 ≤ 100,000, 표 하나 ≤ 500 행·50 열·10,000 셀, 링크 href·이미지 src ≤ 2,048 자. 노드·마크 유형 이름, 허용 부모·내용, 속성의 형식·범위·null 은 ADR-013 §3.5 의 표 — **PROVISIONAL**(W10 이 TipTap 을 고정하고 직렬화 테스트로 맞출 때까지). 서버는 범위 밖 값을 고쳐 받지 않는다(실패하면 닫힘) — 대신 클라이언트 스키마가 붙여넣은 HTML·Markdown 을 해석할 때 모든 속성을 그 범위로 맞춘다(링크 `rel`·`target`·`class` 는 확장이 고정, `codeBlock` `language` 는 소문자 또는 null, `alt`·`title` 은 500 자에서 자름 — ADR-013 §3.5, W10·W11·W13).
+- **링크 href**: `http:`·`https:`·`mailto:` 와 `/` 하나로 시작하는 같은 오리진 상대 경로만. 앞뒤 공백을 걷은 뒤 스킴을 대소문자 구분 없이 읽고, 제어 문자·공백·백슬래시·`//` 로 시작하는 값을 거부한다(`javascript:`·`data:`·`vbscript:`·`file:` 거부). 서버(`wiki.domain`)와 클라이언트(`url-policy.ts`)가 **같은 시험 벡터**를 쓴다. 외부 링크는 `rel="noopener noreferrer nofollow"`.
+- **이미지 src**: 정확히 `/api/v1/wiki/files/{uuid}/preview` 만(외부 이미지 URL 없음).
+- **위키 파일 경로**: 경로를 한 번 퍼센트 디코드하고 대소문자를 가리지 않고 봤을 때 `/api/v1/wiki/files/` 로 시작하는 href·src 는 원래 값이 정확히 `^/api/v1/wiki/files/<소문자 UUID>/(download|preview)$` 여야 한다 — 쿼리·조각·끝 `/`·대문자 UUID·다른 끝 조각·퍼센트 인코딩이 있으면 400 `VALIDATION_FAILED`. 그 경로를 담은 절대 URL(`http(s)://호스트/api/v1/wiki/files/…`)은 호스트와 관계없이 400 — 서버는 프록시 뒤에서 자기 오리진을 믿을 만하게 알 수 없고, 위키 파일 링크는 상대 경로로만 쓴다. `/` 상대 경로의 점 조각(`.`·`..` — 브라우저가 풀어 다른 경로가 된다)은 어느 경로든 400 — 판정은 한 번 퍼센트 디코드한 뒤의 경로에서 하므로 `%2e`·`.%2e`·`%2e.`·`%2e%2e`(대소문자 무관)도 400.
+- **파일 참조**: href·src 의 두 형식(`…/{id}/download`·`…/{id}/preview` — src 는 이미지 규칙상 `/preview` 만) 모두에서 파일 ID 를 모은다. 그중 저장된 본문에 **없던** 것은 같은 워크스페이스의 위키 파일이어야 한다(파일 상태 무관) — 아니면 422 `WIKI_FILE_REFERENCE_INVALID`(D-127). 이미 있던 참조는 그 파일이 지워지거나 영구 삭제된 뒤에도 저장된다(죽은 링크는 404, 화면은 이미지 대신 alt 글). 이 판정과 위키 파일 경로 규칙은 **무결성 규칙**이다 — 허용된 외부 링크도 파일 URL 로 리다이렉트할 수 있어 href 쪽 판정은 완전할 수 없고, 접근 경계는 내려받기·미리보기 때 요청마다 하는 권한 검사(ADR-013 §3.8)다.
+- **본문 판독**: `PUT /wiki/pages/{pageId}/content` 는 전역 MVC JSON 변환기를 쓰지 않는다 — `JsonInputConfiguration` 의 전역 상한(문서 2 MiB·문자열 64 Ki·깊이 32·토큰 20,000 — D-099)을 서식 문서가 넘고, 전역 상한을 올리면 그 힙 보호가 풀린다. 원본 요청 본문 전체(`{version, doc}`)를 상한 있는 스트림으로 읽고(1 MiB + 1 바이트까지, 넘으면 413 `PAYLOAD_TOO_LARGE`) 위키 전용 Jackson `JsonFactory`(스트리밍 파서·`STRICT_DUPLICATE_DETECTION`·위키 전용 `StreamReadConstraints` — JSON 중첩 상한은 노드 깊이 32 에서 끌어낸 67, ADR-013 §3.5)로 토큰마다 확인하며 정규형 `doc` 버퍼로 옮긴다 — 트리를 만들지 않아 메모리는 문서 크기에 비례. 정규형 `doc` 의 길이는 원본과 다를 수 있으므로 버퍼가 끝나면 다시 재 1,048,576 바이트를 넘으면 413(저장 CHECK 는 마지막 방어선 — 500 이 나지 않게). JSON 이 아닌 Content-Type 은 415. 낡은 `version` 과 무효 파일 참조가 한 요청에 함께 있으면 **409 가 먼저**(README §2.2 는 409·422 사이 순서를 정하지 않는다 — ADR-013 §3.6). Jackson 코드는 domain 밖(AR-02).
+- **클라이언트**: 저장된 JSON 을 같은 TipTap 스키마로만 그린다(보기 = `editable=false`). `features/wiki` 에 `dangerouslySetInnerHTML`·`innerHTML`·`generateHTML` 기반 렌더링 금지 — 테스트가 막는다(W10). 붙여넣은 HTML 은 ProseMirror 가 떨어진 문서에서 해석해 스키마로 줄인다. 저장 전에 보낼 요청 본문 전체의 UTF-8 바이트를 재 90% 에서 경고, 넘으면 막는다(서버 413 이 마지막 방어선).
+- **보안 테스트**: 규칙마다 부정 테스트, 새 보안 테스트는 가드를 일부러 부숴 빨강 확인(CLAUDE.md §5). W14 에 위키 보안 검토.
+
+## D-123 · 위키 범위와 모델 — 워크스페이스마다 하나, 페이지 트리·휴지통·역할·명시적 저장, 마이그레이션 V10(WBS 는 뒤 V11) · Accepted(사용자 결정 2026-11-24) · 2026-11-24
+- **사용자 결정(2026-11-24)**: v1.0.0(D-120) 뒤 첫 새 기능으로 Confluence 같은 위키. **워크스페이스마다 위키 하나**(TEAM·PERSONAL 모두, 만드는 단계 없음 — PERSONAL 은 구성원이 한 명이라 개인 노트), 왼쪽 내비게이션 **"위키"**(en "Wiki")가 현재 워크스페이스를 따른다. 권장 기본값을 그대로 받았다: 구성원은 읽고 편집 · 휴지통과 복원 · 영구 삭제는 ADMIN 이상 · 휴지통 보내기는 만든 사람 또는 ADMIN 이상 · 명시적 저장 · 개정 이력은 나중 · 깊이 10·페이지 2,000. TipTap·Markdown 변환은 D-126, 본문 형식은 D-124.
+- **실행**: 팩토리 umbrella `T-20261124-085218-793a`(요구사항·계획 — 저장소 밖). 카드 W1~W14 를 카드마다 sibling task 로 차례로(구현 계획 §5H). 이 기록은 카드 W1(`T-20261124-101738-7c1e`, 문서만). 설계는 ADR-013.
+- **요구사항 ID**: umbrella 의 FR-W01~18·NFR-W01~10·AC-W01~26 을 **FR-349~366·NFR-224~233·AC-352~377** 로 옮겼다 — 블록 규칙(requirements §0)의 예외로 마지막 번호 다음부터 연속. 대응표는 ADR-013 §9.
+- **트리**: 페이지 = 부모(null = 루트)·**빽빽한** 형제 순서(INT ≥ 0 — 생성·이동 때 0..n−1 로 다시 매김)·제목(1~200 코드 포인트)·`version`. 한도(서버가 강제): 워크스페이스당 살아 있는 + 휴지통 페이지 ≤ 2,000 · 깊이 ≤ 10(루트 = 1) · 페이지당 살아 있는 파일 ≤ 100 · 파일 ≤ 20 MB. 구조 변경(생성·이동·휴지통·복원·영구 삭제)은 `WorkspaceAccessService.lockForUpdate` → 페이지 행 `FOR UPDATE` → 다시 판정(잠금 순서 ADR-011 §3.4) — 동시 이동이 순환을 만들 수 없다. 제목·본문은 `version` 조건 UPDATE(409 — D-009).
+- **휴지통**: 휴지통 보내기는 페이지와 살아 있는 자손 전부를 한 묶음(`trash_root_id`)으로, 휴지통의 페이지·파일은 보이지 않는다(404). 복원은 원래 부모가 살아 있고 깊이가 맞으면 그 아래, 아니면 루트의 맨 뒤. 영구 삭제는 잎부터 지우고 파일 행을 지운 뒤 커밋 뒤 파일 삭제(D-078 방식), 부모가 영구 삭제된 다른 묶음은 루트로.
+- **역할**(워크스페이스 역할 — D-013):
+
+  | 동작 | MEMBER | ADMIN·OWNER |
+  |---|---|---|
+  | 읽기(트리·페이지·파일·휴지통 목록), 생성·이름·이동·본문 편집·업로드 | ✓ | ✓ |
+  | 휴지통 보내기(자손 전체 — 복원할 수 있으므로) | 그 페이지를 만든 사람만 | ✓ |
+  | 복원 | 그 묶음을 보낸 사람만 | ✓ |
+  | 영구 삭제 | ✗(403) | ✓ |
+  | 파일 삭제 | 올린 사람만 | ✓ |
+
+  비구성원은 모든 위키 엔드포인트에서 404(무작위 ID 와 같은 본문), 역할이 모자라면 403 `ACCESS_DENIED`. 감사 로그(D-027): `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`·`WIKI_FILE_DELETED` — 제목·본문 없이(`audit_logs.event_type` 은 형식 CHECK 뿐이라 마이그레이션 불필요).
+- **저장은 명시적**(저장 단추·Mod+S, 자동 저장 없음 — 낙관적 잠금과 겹치면 충돌 소음·부분 저장). 409 는 충돌 대화상자 — 초안은 편집기에 남고 "최신 불러오기"(확인 뒤)·"내 초안 복사". 저장하지 않은 변경은 앱 안 이동·탭 닫기에서 묻는다.
+- **마이그레이션**: 위키 = **V10**, WBS(별도 umbrella `T-20261124-085218-6bcc`)는 위키 **뒤**이고 **V11**. 커밋된 V10 은 고칠 수 없어 `wiki_pages`·`wiki_files` 의 모든 컬럼·제약을 V10 하나에 넣는다(W3). V10 은 모든 DB(main·내부망 배포)에 V11 보다 먼저 닿아야 한다(Flyway 는 기본 설정에서 이미 적용된 것보다 낮은 대기 번호를 거부한다) — W3 은 Queen 이 순서를 확인하기 전에 V10 을 커밋하지 않는다. D-087·D-099 에서 채택하지 않은 인덱스 후보 "V10" 은 번호 예약이 아니었다 — 다시 채택하면 그때의 다음 빈 번호를 쓴다.
+- **가정**: 워크스페이스는 지워지지 않는다(삭제 오퍼레이션 없음 — FR-002), 사용자는 실제로 지워지지 않는다 → 위키 테이블의 `workspaces`·`users` FK(RESTRICT)가 수명 주기를 막지 않는다.
+- **범위 밖**: 실시간 공동 편집·접속 표시 · 개정 이력·비교·옛 판 복원(나중 마이그레이션 `wiki_page_revisions` — V12 이후) · 위키의 댓글·멘션·반응·구독·알림 · 페이지 전체 텍스트 검색(트리의 제목 필터만) · 워크스페이스 역할보다 세밀한 페이지 권한·공개·익명 공유 · 워크스페이스당 여러 위키·템플릿·내보내기/가져오기(PDF·Word·Confluence)·인쇄 레이아웃 · N일 뒤 자동 영구 삭제·휴지통 한 번에 비우기 · 서버 이미지 처리·외부 이미지 URL·동영상/오디오·코드 구문 강조·체크박스 목록·수식·다이어그램 · 페이지 링크 고르개(내부 링크는 `/` 상대 URL) · Excel 셀 서식·수식 · 워크스페이스 용량 할당량·악성 파일 검사(Task 첨부와 같은 위치 — ADR-008 §3.9·§3.10).
+
 ## D-122 · 브랜드 마크 — 간트 막대 셋(안 A), 로그인 배치 1, `--tf-brand`, 파비콘 타일 · Accepted · 2026-11-24
 - **사용자 결정(2026-11-24)**: 로고 시안(팩토리 보고서 `taskflow-logo-ideas-20261124/logo-ideas.html` — 저장소 밖) 가운데 **안 A — 오른쪽 아래로 내려가는 둥근 간트 막대 셋**, 마지막 막대만 브랜드 색. 로그인 화면은 **배치 1 — 카드 위 가운데 브랜드 덩어리**. 새 컴포넌트 `apps/web/src/components/BrandMark.tsx`: 인라인 SVG `viewBox 0 0 32 32`, 막대 (3,5)·(9,13)·(15,21) 모두 14×6 `rx 3`. 앞 두 막대는 `currentColor` 이고 svg 자신이 `color: var(--mantine-color-text)` 를 가져 둘레 링크 색에 물들지 않는다. 셋째 막대는 인라인 스타일 `fill: var(--tf-brand)` — CSS 선언 안의 `var()` 는 모든 엔진에서 풀린다(표현 속성 `fill="var(…)"` 보다 안전). 장식이라 `aria-hidden`·`focusable=false` — 링크 이름은 그대로 "TaskFlow". `id`·그라디언트·`<defs>`·`<use>` 없음(한 페이지에 여러 번 나와도 충돌 없음).
 - **로그인 뒤 헤더(AppLayout)**: `/` 로 가는 앱 이름 링크 안, 글자 앞에 마크 — Mantine `sm`(48em) 미만 22 px·간격 6 px, 이상 26 px·8 px(Mantine 반응형 스타일 속성 — 클래스와 미디어 쿼리, 렌더 추가 없음). 320 px 헤더 예산 ~260 px 에 28 px 가 더해져 ~288 px — `p8-viewports` "narrow phones" 가 가로 스크롤 없음·44×44 를 확인한다.
@@ -1207,6 +1271,7 @@ database-engineer 가 MariaDB 12.3.3·11.8.9 에 전체 스키마(34 테이블, 
 | 2026-10-25 | D-045(테스트 전략 제안), D-046(마이그레이션 질문), D-047(일관성 검토 B — **D-045 마일스톤 항목 정정**, 참여자 50, 레이트 리밋 한도, Phase 1 게이트, E2E 배치) | Queen |
 | 2026-10-25 ~ 2026-10-31 | D-048 ~ D-058 (P0-T07·T08 검토 반영, Phase 1·2 실측, Phase 3 P3-T01·T02, 환경 변수 템플릿 위치, E2E 격리) — 날짜는 각 항목 제목 | Queen |
 | 2026-10-31 | D-059(Phase 3 게이트), D-060(사용자 정의 필드 오류 위치 정본 + 보완), D-061(P4-T01 workflow 확정 사항), D-062(P4-T02 customfield 확정 사항 — 보관 옵션 판정 정밀화, D-021 보완), D-063(Phase 4 보안 검토 — JSON 스칼라 강제 변환 전역 차단·날짜/시각 범위, 수정 라운드 확정 사항) | Queen |
+| 2026-11-24 | D-123~D-127(위키 — 카드 W1, 문서만: 워크스페이스마다 위키·트리·휴지통·역할·명시적 저장·V10(WBS 는 뒤 V11)·요구사항 FR-349~366·NFR-224~233·AC-352~377, 본문 = 검증한 TipTap JSON·허용 목록·링크·이미지·파일 참조 규칙·1 MiB 스트리밍 판독, 위키 파일은 attachment 소유 `wiki_files`·`WikiPageFileTarget`·multipart 관문·고아 정리 합집합·업로드 레이트 리밋 공유, TipTap·`@tiptap/markdown`·`marked` 승인(버전·라이선스 미검증), 계약 15·`x-taskflow-phase: 9`·`WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID`) — ADR-013 | 사용자 결정 · developer · Queen |
 | 2026-11-24 | D-122(브랜드 마크 — 간트 막대 셋 안 A·로그인 배치 1, `BrandMark`, `--tf-brand` 4.98 / 4.73 / 5.23 / 5.55, 태그라인 dimmed 7.76 / 8.31, 파비콘 타일, 인증 화면 Tab 순서 언어 → 테마 → TaskFlow) | developer · Queen |
 | 2026-11-23 | D-121(색 스킴 — 다크 기본, 다크 / 라이트 / 시스템 메뉴, 이 브라우저에만 저장·깜박임 없음, 다크 토큰 감사, 다크 링크 밑줄, E2E ko=다크·en=라이트, 좁은 헤더 Q1 = B) | developer · Queen |
 | 2026-11-22 | D-120(v1.0.0 — 원격 CI 2차 녹색(e2e 133, F8 확인), 태그·GitHub Release, 라이선스 MIT(LICENSE·계약 info.license), 여기서 멈춤) | Queen |

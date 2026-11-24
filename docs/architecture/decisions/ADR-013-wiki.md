@@ -1,0 +1,297 @@
+# ADR-013: 위키 — 워크스페이스 페이지 트리, 검증한 TipTap JSON 본문, attachment 를 거치는 파일
+
+| 항목 | 내용 |
+|---|---|
+| 날짜 | 2026-11-24 |
+| 근거 결정 | D-123(범위·모델·역할·휴지통·V10), D-124(본문 형식·보안·1 MiB 스트리밍 판독), D-125(위키 파일 — attachment 소유), D-126(프런트 의존성), D-127(계약 15·오류 코드 둘). 따르는 기존 결정: D-008(명명)·D-009(낙관적 잠금)·D-010(404/403)·D-012a(CSRF 헤더 전용)·D-013(워크스페이스 역할)·D-019(같은 범위 복합 FK)·D-025·D-050(파일 규칙)·D-027(감사 로그)·D-028(계약 드리프트)·D-029(모듈·계층)·D-067(자체 끌기)·D-078(커밋 뒤 파일 삭제)·D-099(전역 JSON 입력 상한)·D-105(고아 파일 정리)·D-114(업로드 경로 밖 multipart 415)·D-121(두 색 스킴) |
+| 관련 | ADR-001 §3.3(허용 목록 — 카드 W3), ADR-002(계층 규칙), ADR-008(파일 저장 — 카드 W7 이 노트), ADR-011 §3.4(잠금 순서), `architecture-overview.md` §3.1~§3.3·§7.3, 요구사항 FR-349~366·NFR-224~233·AC-352~377(§9 대응표), 구현 계획 §5H |
+| 갱신 | 2026-11-24 카드 W1(팩토리 task `T-20261124-101738-7c1e`) — 최초 작성. 코드·계약·마이그레이션은 아직 없다 |
+
+## 1. 상태
+
+**Accepted(사용자 결정 2026-11-24)** — 워크스페이스마다 위키 하나(TEAM·PERSONAL), 권장 기본값(구성원은 읽고 편집 · 휴지통과 복원 · 영구 삭제는 ADMIN 이상 · 휴지통 보내기는 만든 사람 또는 ADMIN 이상 · 명시적 저장 · 개정 이력은 나중 · 깊이 10·페이지 2,000), 본문 = 검증한 TipTap JSON, TipTap·`@tiptap/markdown` + `marked`(라이선스 MIT 는 미검증 — W10·W13 이 `npm view` 로 확인).
+**Accepted(계획 채택 — Queen, umbrella `T-20261124-085218-793a`)** — 모듈 배치(§3.1), 저장 구조(§3.2), 트리 잠금(§3.3), 본문 판독 방식(§3.6), 파일 배치(§3.8), 계약(§3.9).
+**구현 전** — 카드 W2~W14(구현 계획 §5H)가 차례로 들여온다. 구현한 카드가 §8 의 항목을 체크한다.
+**미검증** — TipTap·Markdown 패키지의 이름·버전·라이선스·React 19.3 peer 범위와 번들 크기(§3.10 — W10·W13 이 실측), 확장·옵션 이름(StarterKit·TableKit·Image·Link·`protocols`·`isAllowedUri`·`transformPastedHTML` 등 — 계획의 이름), §3.5 허용 목록 표(**PROVISIONAL** — W10 이 TipTap 을 고정하고 직렬화 테스트로 맞출 때까지), `@tiptap/markdown` 의 표·병합 셀 동작, 병합 셀이 있는 기존 표에 `prosemirror-tables` 가 붙여넣는 방식(W11·W13 이 시험으로 확인 — 계획과 다르면 사람에게), 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice 클립보드(W14 의 사람 수동 확인).
+
+## 2. 문맥과 문제
+
+- v1.0.0(D-120) 뒤 사용자가 Confluence 같은 위키를 요청했다(2026-11-24): 워크스페이스 구성원이 함께 쓰는 페이지 트리, 서식 편집, Markdown 입력과 원문 보기, Excel 표 붙여넣기, 파일 끌어 놓기.
+- 사용자가 쓴 서식 문서를 앱 오리진에서 보여 준다 → 본문 형식·링크·렌더링 어디에 틈이 있어도 **앱 오리진의 저장형 XSS** 다. ADR-008 §2 의 위험(사용자 파일)이 본문 전체로 넓어진다.
+- 서식 문서는 크다. 전역 JSON 입력 상한(`shared.presentation.web.JsonInputConfiguration` — 문서 2 MiB·문자열 64 Ki·깊이 32·토큰 20,000)은 힙 보호를 위해 있고(D-099) 표·중첩 목록이 많은 문서는 그것을 넘는다.
+- 파일 파이프라인(ADR-008)은 Task·댓글 첨부에 묶여 있고, 고아 파일 정리(P8-T22 — D-105)의 활성 키 출처 `ActiveStorageKeys` 는 `JdbcAttachmentRepository` 가 구현하며 `attachments` 만 본다.
+- 트리 구조 변경(이동·휴지통·복원)이 동시에 일어나면 순환·깊이 초과·순서 충돌이 생길 수 있다.
+- 커밋된 마이그레이션은 고칠 수 없다(CLAUDE.md §6). 지금 마지막은 V9 이고, 같은 시기에 WBS 가 별도 umbrella(`T-20261124-085218-6bcc`)로 계획되고 있다.
+
+## 3. 선택한 결정
+
+### 3.1 모듈 배치 [D-123 — 허용 목록 반영은 카드 W3]
+
+- 새 백엔드 모듈 `com.taskflow.wiki`(`domain`·`application`·`infrastructure`·`presentation.rest`). 허용 목록 한 줄: **wiki → attachment, workspace, identity, shared**. W3 가 `ArchitectureRulesTest` 의 `MODULES`(AR-01)·`ALLOWED`(AR-07), ADR-001 §3.3 표, ADR-002 의 허용 목록 코드 블록, `architecture-overview.md` §3.2 에 글자 그대로 같은 줄을 넣는다(overview §3.2 — 함께 바꾸는 규칙). 그 전까지 overview 의 wiki 행·간선은 "[계획 — 카드 W3]" 표시이고 간선 42개 대조에서 빠진다(overview 표기 줄).
+- `wiki.domain` 은 순수 규칙만: 트리 검증(순환·깊이), 제목 정규화, 링크·이미지 URL 규칙, 문서 허용 목록 표, 노드·표 개수. Jackson 은 domain 에 들어가지 않는다(AR-02).
+- 권한: `WorkspaceAccessService.requireMember / requireRole`(비구성원 404, 역할 부족 403 — D-010). 위키는 프로젝트에 속하지 않으므로 `ProjectAccessService` 를 쓰지 않는다.
+- attachment 는 새 모듈 의존을 얻지 않는다(§3.8 — wiki → attachment 한 방향).
+- 프런트: `features/wiki`(`api.ts` — 생성 타입 위의 openapi-fetch·TanStack Query, `tree/`·`editor/`·`paste/`·`files/`·`markdown/`)와 `pages/wiki`. `MainNavigation` 에 `wiki` 항목(프로젝트 항목처럼 현재 워크스페이스를 따른다), `routes.tsx` 에 지연 로딩 경로 셋 — `/workspaces/:workspaceId/wiki`(트리 + 첫 루트 페이지 또는 빈 상태)·`/workspaces/:workspaceId/wiki/:pageId`·`/workspaces/:workspaceId/wiki/trash`.
+
+### 3.2 저장 구조 — 마이그레이션 V10 [D-123·D-125 — 카드 W3]
+
+| 테이블 | 쓰기 소유 | 컬럼·제약(정본은 W3 이 갱신하는 스키마 명세) |
+|---|---|---|
+| `wiki_pages` | wiki | `id` · `workspace_id`(FK workspaces) · `parent_id`(복합 FK `(workspace_id, parent_id) → wiki_pages(workspace_id, id)`) · `position` INT ≥ 0 · `title` VARCHAR(200)(공백만 거부 CHECK) · `content` MEDIUMTEXT(CHECK `JSON_VALID`, CHECK `OCTET_LENGTH ≤ 1,048,576`) · `content_schema` SMALLINT = 1 · `created_by`/`created_at` · `updated_by`/`updated_at` · `version` · `deleted_at`·`deleted_by`·`trash_root_id`(복합 자기 FK — 셋이 함께 NULL 이거나 함께 값) · UNIQUE `(workspace_id, id)` · CHECK `parent_id <> id` · KEY `(workspace_id, deleted_at, parent_id, position)` · KEY `(workspace_id, trash_root_id)` |
+| `wiki_files` | **attachment** | V8 `attachments` 와 같은 모양: `id` · `workspace_id` · `page_id` · `uploaded_by` · `file_name` · `storage_key`(UNIQUE) · `content_type` · `size_bytes` > 0 · `sha256` · `deleted_at`/`deleted_by` · `created_at`, 같은 CHECK · 복합 FK `(workspace_id, page_id) → wiki_pages(workspace_id, id)` |
+
+- FK 는 RESTRICT(D-008). 이름은 D-008, 문자셋·콜레이션은 D-035(정확 일치 문자열 — 저장 키·`content_type` — 은 `utf8mb4_nopad_bin`). 같은 워크스페이스 무결성은 앱 판정과 복합 FK 둘 다로(D-019 방식).
+- 두 테이블을 V10 하나에 처음부터 다 넣는다 — 커밋된 V10 은 고칠 수 없어 빠진 컬럼은 V12 가 된다. 그래서 W3 는 "처음에 맞게"가 완료 조건이다.
+- **번호 — 위키 V10, WBS V11**: V10 은 모든 DB(main·내부망 배포)에 V11 보다 먼저 적용돼야 한다. Flyway 는 기본 설정에서 이미 적용된 번호보다 낮은 대기 마이그레이션을 거부하므로, V11 이 먼저 닿은 DB 는 V10 을 받지 못한다. Queen 이 V10 을 V11 보다 먼저 main 에 합치거나 커밋 전에 번호를 바꾼다. W3 는 Queen 이 순서를 확인하기 전에 V10 을 커밋하지 않는다.
+- 가정: 워크스페이스는 지워지지 않고(삭제 오퍼레이션 없음 — FR-002) 사용자도 실제로 지워지지 않는다 → `workspaces`·`users` 로의 RESTRICT FK 가 수명 주기를 막지 않는다.
+
+### 3.3 트리·순서·잠금 [D-123 — 카드 W4·W5]
+
+- **순서**: 형제마다 빽빽한 `position` 0..n−1. 생성(`afterPageId` 뒤 — 기본 맨 뒤)과 이동 때 해당 형제들을 다시 매긴다. 2,000 페이지 상한과 워크스페이스 단위 잠금 덕에 다시 매기기가 싸고 결정적이다.
+- **구조 변경**(생성·이동·휴지통·복원·영구 삭제): `WorkspaceAccessService.lockForUpdate(workspaceId)` → 관련 페이지 행 `FOR UPDATE` → 다시 판정(순환·깊이·2,000·살아 있는 부모·`afterPageId`) → 쓰기. 워크스페이스 행이 먼저인 것은 ADR-011 §3.4 의 잠금 순서이고, 팀 200 상한이 이미 같은 방식이다. 그래서 "A 를 B 의 자손 아래로"와 "B 를 A 의 자손 아래로"가 동시에 와도 하나만 성공하고 트리는 비순환이다(AC-358).
+- **편집**: 제목·본문은 `UPDATE … WHERE id = ? AND version = ?` → 0행이면 409 `VERSION_CONFLICT`(D-009). 이동은 페이지의 `version` 을 바꾸지 않는다.
+- **이동 판정**: 자기 아래·자손 아래 → 422 `WIKI_MOVE_INVALID` · 결과 깊이 > 10(루트 = 1) → 422 `LIMIT_EXCEEDED` · 부모가 같은 워크스페이스의 살아 있는 페이지가 아님 → 404 · `afterPageId` 가 대상 부모의 살아 있는 자식이 아님 → 409 `VERSION_CONFLICT`(화면이 트리를 다시 받는다).
+- **목록**: `GET /workspaces/{workspaceId}/wiki/pages` 는 살아 있는 페이지 전부를 본문 없이 평평하게, 부모·`position` 순으로 SQL 한 문장(2,000 페이지에서도 N+1 없음 — NFR-227).
+- **휴지통**: 페이지와 그 살아 있는 자손 전부가 한 묶음(`deleted_at`·`deleted_by`·`trash_root_id` = 묶음의 뿌리). 휴지통의 페이지·파일은 GET 404, 트리에서 빠진다. 휴지통 목록은 묶음 뿌리만(제목·`deletedAt`·`deletedBy`·`pageCount`). 복원은 원래 부모가 살아 있고 깊이가 맞으면 그 아래, 아니면 루트의 맨 뒤. 영구 삭제는 묶음의 페이지를 **잎부터** 지우고(RESTRICT 자기 FK), 그 파일 행을 지우고, **커밋 뒤** 파일을 지운다(D-078). 부모가 영구 삭제된 다른 휴지통 묶음은 `parent_id = NULL`(루트)로 바꾼다. 휴지통 엔드포인트에 살아 있는 페이지 ID 를 주면 404.
+- **잠금 경합**: 구조 변경이 워크스페이스 행을 잠그는 동안 같은 워크스페이스의 구성원·팀 작업과 잠깐 직렬화된다 — 트랜잭션이 짧아 받아들인다(계획의 위험 LOW, W4 테스트로 잰다).
+
+### 3.4 역할 [D-123 — 카드 W4·W5·W7]
+
+| 동작 | MEMBER | ADMIN·OWNER | 비고 |
+|---|---|---|---|
+| 트리·페이지·파일·휴지통 목록 읽기 | ✓ | ✓ | |
+| 생성·이름 바꾸기·이동·본문 편집·업로드 | ✓ | ✓ | |
+| 휴지통 보내기 | 그 페이지를 만든 사람만 | ✓ | 자손 전체에 미친다 — 복원할 수 있으므로 |
+| 복원 | 그 묶음을 휴지통에 보낸 사람만 | ✓ | |
+| 영구 삭제 | ✗ 403 | ✓ | 되돌릴 수 없다 |
+| 파일 삭제 | 올린 사람만 | ✓ | 확인 문구가 "본문의 링크가 끊긴다"고 알린다 |
+
+비구성원은 **모든** 위키 엔드포인트에서 404 `RESOURCE_NOT_FOUND`(무작위 ID 와 같은 본문 — D-010), 구성원인데 역할이 모자라면 403 `ACCESS_DENIED`. 감사 로그(D-027 방식, `AuditLogService`): `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`·`WIKI_FILE_DELETED` — workspaceId·행위자·페이지/파일 ID, 제목·본문은 넣지 않는다. `audit_logs.event_type` 은 형식 CHECK(`ck_audit_logs__event_type_format`, V1)뿐이라 마이그레이션이 필요 없다.
+
+### 3.5 본문 형식과 허용 목록 [D-124 — 카드 W6(서버)·W10(클라이언트)]
+
+- 저장 = ProseMirror/TipTap 문서 JSON 의 **정규형**. 서버가 검증한 것만 `wiki_pages.content` 에 들어간다. `content_schema` = 1 은 나중에 노드가 바뀔 때의 이전 표지다.
+- 편집기 범위(FR-357): 문단, 제목 1~6, 굵게·기울임·밑줄·취소선·인라인 코드, 코드 블록(일반 텍스트), 인용, 글머리·번호 목록(중첩), 가로줄, 줄바꿈, 링크, 표(머리 행, 셀 병합·나누기), 위키 파일 이미지.
+- 허용 목록 규칙(어기면 400 `VALIDATION_FAILED`, 필드 경로 `doc…`): 아래 표의 유형·부모·내용·속성만 · 마크는 `text` 에만 · 알 수 없는 노드·마크·속성·키 거부 · 빈 `text` 거부 · 표 안의 표 거부 · 중복 키 거부. 노드 객체의 키는 `type`·`attrs`·`content`·`marks`(`text` 만)·`text`(`text` 만), 마크 객체의 키는 `type`·`attrs` 뿐이다. 속성이 없는 유형에 빈 `attrs` 객체가 오면 받을지는 W10 이 본 출력으로 정한다.
+
+**허용 목록 표 — PROVISIONAL.** 유형 이름과 속성은 계획 단계의 TipTap v3 기대값이다. W10 이 패키지를 고정하고 실제 `getJSON()` 출력을 보기 전에는 확정이 아니다. W6 은 이 표대로 서버 허용 목록을 만든다. W10 의 직렬화 테스트(아래)가 어긋남을 찾으면 Queen 이 이 표·서버·클라이언트 설정 중 무엇을 고칠지 정한다. "예상 — W10 확인" 은 TipTap 이 내보낼 것으로 보이지만 확인하지 않은 키다. **블록 용기** = `doc`·`blockquote`·`listItem`·`tableCell`·`tableHeader`.
+
+| 노드 `type` | 그룹 | 내용(허용 자식) | 허용 부모 | 속성(형식 · 범위 · null) |
+|---|---|---|---|---|
+| `doc` | 뿌리 | 블록 1개 이상 | 없음(최상위만) | 없음 |
+| `paragraph` | 블록 | 인라인 0개 이상 | 블록 용기 | 없음 |
+| `heading` | 블록 | 인라인 0개 이상 | 블록 용기 | `level` 정수 1~6, 필수 |
+| `blockquote` | 블록 | 블록 1개 이상 | 블록 용기 | 없음 |
+| `bulletList` | 블록 | `listItem` 1개 이상 | 블록 용기 | 없음 |
+| `orderedList` | 블록 | `listItem` 1개 이상 | 블록 용기 | `start` 정수 0 이상 Java `int` 범위(예상 기본 1) · `type` 문자열 또는 null(예상 — 값 목록은 W10 확인) |
+| `listItem` | — | 첫 자식 `paragraph`, 그 뒤 블록 0개 이상 | `bulletList`·`orderedList` | 없음 |
+| `codeBlock` | 블록 | `text` 0개 이상, 마크 없음 | 블록 용기 | `language` 문자열 `[a-z0-9+#-]{0,32}` 또는 null |
+| `horizontalRule` | 블록 | 없음(잎) | 블록 용기 | 없음 |
+| `table` | 블록 | `tableRow` 1개 이상 | `doc`·`blockquote`·`listItem` — 셀 안은 안 된다 | 없음 |
+| `tableRow` | — | `tableCell`·`tableHeader` 1개 이상(예상 — W10 확인) | `table` | 없음 |
+| `tableCell`·`tableHeader` | — | `table` 을 뺀 블록 1개 이상 | `tableRow` | `colspan` 정수 1~50, 필수 · `rowspan` 정수 1~500, 필수 · `colwidth` null 만(열 크기 조절을 끄므로 — 켜려면 이 표를 바꾸는 결정이 먼저) |
+| `image` | 인라인 또는 블록 — W10 이 TipTap Image 의 `inline` 설정으로 정한다 | 없음(잎) | 그룹에 맞는 부모 | `src` 문자열, 필수 — §3.7 · `alt` 문자열 ≤ 500 또는 null(클라이언트는 파일 이름으로 채운다) · `title` 문자열 ≤ 500 또는 null · `width`·`height` null 만(크기 조절 없음 — 예상, W10 확인) |
+| `hardBreak` | 인라인 | 없음(잎) | `paragraph`·`heading` | 없음 |
+| `text` | 인라인 | 문자열 `text` 1자 이상 | `paragraph`·`heading`·`codeBlock` | 없음 — `marks` 는 아래 표(`codeBlock` 안에서는 없음) |
+
+| 마크 `type` | 속성(형식 · 범위 · null) | 규칙 |
+|---|---|---|
+| `bold`·`italic`·`underline`·`strike` | 없음 | `text` 에만, 한 `text` 에 같은 마크는 한 번 |
+| `code` | 없음 | 다른 마크와 함께 쓰지 않는다(예상 — TipTap 의 `excludes`, W10 확인) |
+| `link` | `href` 문자열, 필수 — §3.7 · `target` null 또는 `"_blank"`(예상) · `rel` null 또는 정확히 `"noopener noreferrer nofollow"`(예상) · `class` null 만(예상) | 다른 값은 거부 |
+
+- **문서 한도**(FR-355): 노드 깊이 ≤ 32 — `doc` = 1 부터 `text` 까지 센다 · 문서당 노드 ≤ 100,000 · 표 하나 ≤ 500 행·≤ 50 열·≤ 10,000 셀 · href·src ≤ 2,048 자 · 요청 본문 ≤ 1 MiB 이고 저장되는 정규형 `doc` ≤ 1,048,576 UTF-8 바이트(§3.6).
+- **JSON 중첩 상한 = 67** — 노드 깊이 32 에서 끌어낸다: 감싼 요청 객체 `{version, doc}` 1단계, 노드 한 단계마다 노드 객체와 그 `content` 배열 2단계(깊이 *d* 의 노드 객체는 JSON 2*d* 단계 — 깊이 32 면 64), 가장 깊은 `text` 아래의 `marks` 배열·마크 객체·마크 `attrs` 객체 3단계 → 64 + 3. 노드 `attrs` 객체(65)는 그 안이다. 위키 전용 `StreamReadConstraints` 의 중첩 상한을 이 값으로 두되, Jackson 이 뿌리를 세는 방식에 맞추는 것은 W6 이 하고 경계(노드 깊이 32 통과 · 33 은 400)를 시험한다. 노드 깊이 판정은 검증기가 따로 세고, JSON 상한은 그것을 넘는 입력을 파서 단계에서 끊는 바깥 울타리다. 문자열 하나의 상한은 본문 상한(1 MiB)으로 충분하다 — 값 하나가 본문보다 길 수 없다(전역 64 Ki 문자열 상한은 쓰지 않는다).
+- **클라이언트 정규화(W10·W11·W13)**: 서버 허용 목록은 엄격한 그대로 둔다(D-124 — 범위 밖 값은 400, 서버가 고쳐 받아 주지 않는다). 그 대신 클라이언트 스키마가 붙여넣은 HTML·Markdown 을 해석할 때 **모든 속성을 이 표의 범위로 맞춘다**: 링크의 `rel`·`target`·`class` 는 확장이 고정하고 HTML 에서 읽지 않는다 · `codeBlock` 의 `language` 는 소문자로 바꾸고 `[a-z0-9+#-]{0,32}` 에 맞지 않으면 null · `image` 의 `alt`·`title` 은 500 자에서 자른다. TipTap 의 기본 속성 해석은 같은 이름의 HTML 속성을 읽으므로(계획의 이해 — 미검증, W10 확인) 이 정규화가 없으면 `<a rel="nofollow" target="_self">` 가 든 웹 페이지나 `JSON`·`c_cpp` 로 표시한 Markdown 펜스를 붙여넣은 보통 문서를 저장할 수 없다.
+- **어긋남 검사(W10)**: 고정한 클라이언트 스키마의 모든 노드·마크를 한 번씩(속성이 있으면 기본값과 경계값으로) 담은 문서를 `getJSON()` 으로 직렬화해 공유 픽스처로 둔다(위치는 W10 이 정한다). 프런트 테스트는 그 스키마의 노드·마크·속성 키 집합이 이 표와 같은지 확인하고, 백엔드 테스트는 같은 픽스처를 서버 검증기에 넣어 거부 없이 정규형으로 왕복하는지 확인한다. 키 집합만이 아니라 **값의 범위**도 본다 — W10 은 `rel`·`target`·`class` 가 든 링크 HTML, 대문자·범위 밖 `language` 의 코드 블록 HTML, 500 자를 넘는 `alt`·`title` 을 스키마로 해석한 문서를 픽스처에 더하고, W11 은 붙여넣기 픽스처(Excel, 그리고 `rel`·`target`·`class` 가 든 웹 페이지 링크 하나)에서, W13 은 Markdown 펜스(`JSON`·`c_cpp` 포함)에서 만든 문서를 더한다. 모두 서버 검증기의 벡터를 거부 없이 지나야 한다(AC-371·AC-372·AC-374). 어긋나면 W10 은 멈추고 보고한다(AC-371).
+
+### 3.6 본문 판독 — 상한 있는 스트리밍 [D-124 — 카드 W6]
+
+- `PUT /wiki/pages/{pageId}/content` 만 전역 MVC JSON 변환기를 거치지 않는다. 전역 상한(`JsonInputConfiguration` 의 `MAX_DOCUMENT_BYTES` 2 MiB·`MAX_STRING_CHARS` 64 Ki·`MAX_NESTING_DEPTH` 32·`MAX_TOKENS` 20,000)을 서식 문서가 넘는다 — 계획의 예: 1,000 셀 표, 6 단계 목록. 전역 상한을 올리면 P8-T09·P8-T21 의 힙 보호(D-099)가 풀리고, 본문을 JSON 문자열 필드 하나로 보내도 64 Ki 문자열 상한에 걸린다.
+- 처리 단계(CSRF·인증은 필터가 먼저):
+  1. Content-Type 이 JSON 이 아니면 415 `UNSUPPORTED_MEDIA_TYPE`.
+  2. **원본 요청 본문 전체**(`{version, doc}`)를 상한 있는 스트림으로 읽는다 — 최대 1 MiB + 1 바이트, 넘으면 413 `PAYLOAD_TOO_LARGE`(그 이상 읽지 않는다).
+  3. 위키 전용 Jackson `JsonFactory`(스트리밍 파서, `STRICT_DUPLICATE_DETECTION`, 위키 전용 `StreamReadConstraints` — 중첩 상한 67·문자열 상한은 §3.5)로 토큰마다 허용 목록(§3.5)·href/src 규칙(§3.7)·개수를 확인하며 **정규형 `doc` 버퍼**로 옮긴다 — 위반은 400 `VALIDATION_FAILED`, 전체 트리를 만들지 않아 요청당 메모리는 문서 크기에 비례한다. 버퍼가 끝나면 정규형 `doc` 의 길이를 다시 재 1,048,576 바이트를 넘으면 413 — 정규형은 원본과 길이가 다를 수 있고, 저장 CHECK(`OCTET_LENGTH ≤ 1,048,576`)는 마지막 방어선일 뿐이다(그 위반이 500 으로 새지 않게).
+  4. 페이지 접근(비구성원·휴지통 404)과 역할(구성원이면 된다 — §3.4).
+  5. 저장된 행의 `version` 과 비교 — 다르면 409 `VERSION_CONFLICT`.
+  6. 새로 넣은 파일 참조 판정(§3.7) — 422 `WIKI_FILE_REFERENCE_INVALID`.
+  7. `version` 조건 UPDATE — 그사이 다른 저장이 끼어 0행이면 409.
+- **409 와 422**: 계약 README §2.2 는 "상태 충돌(409)·도메인 규칙(422)" 을 한데 적고 둘 사이 순서를 정하지 않는다. 이 오퍼레이션은 **409 가 먼저**다 — 낡은 `version` 과 무효 참조가 한 요청에 있으면 409(업로드의 "상태 충돌 → 개수 상한", ADR-008 §3.3 과 같은 방향). 낡은 판으로 판정한 참조 오류를 보여 주면 사용자가 고쳐도 다시 409 를 받는다. 댓글 규칙(D-065)이 422 `INVALID_PARENT_COMMENT` 를 409 `COMMENT_DELETED` 보다 먼저 보는 것은 참조한 다른 엔터티의 상태 409 라 이 페이지 자신의 `version` 409 와 다르므로, 이 순서의 반대 선례로 인용하지 않는다. 그 밖의 순서는 README §2.2 그대로(요청 형식 → 리소스 접근 → 역할). 본문 크기·형식 오류의 실제 순서와 이 겹침은 W6 테스트가 고정한다.
+- **크기의 세 지점**: 서버 상한은 원본 요청 본문 전체에(2단계), 저장 한도는 정규형 `doc` 에(3단계 끝과 DB CHECK) 걸린다. 화면의 크기 측정(FR-358)은 보낼 요청 본문 전체의 UTF-8 바이트를 잰다 — 서버가 재는 것과 같은 대상이다. 감싼 부분(`version`)은 작아 두 한도의 차이는 무시할 만하다.
+- Jackson 코드는 AR-02 가 허용하는 곳(domain 밖)에 둔다. 허용 목록 표와 URL 규칙은 `wiki.domain` 의 순수 코드라 단위 테스트한다.
+
+### 3.7 링크·이미지·파일 참조 [D-124 — 카드 W6·W10·W13]
+
+| 대상 | 허용 | 거부 |
+|---|---|---|
+| 링크 href | `http:`·`https:`·`mailto:`, `/` 하나로 시작하는 같은 오리진 상대 경로 | `javascript:`·`data:`·`vbscript:`·`file:`·그 밖의 스킴, 제어 문자·공백·백슬래시가 든 값, `//` 로 시작하는 값, `/` 상대 경로의 점 조각(한 번 퍼센트 디코드한 경로에서 `.`·`..` — 그래서 `%2e`·`.%2e`·`%2e.`·`%2e%2e` 도, 대소문자 무관), 2,048 자 초과, 아래 위키 파일 경로 규칙 위반. 스킴은 앞뒤 공백을 걷은 뒤 대소문자 구분 없이 읽는다 |
+| 이미지 src | 정확히 `/api/v1/wiki/files/{uuid}/preview`(소문자 UUID) | 그 밖의 모든 값(외부 이미지 URL·`/download` 형식 포함) |
+
+- **위키 파일 경로 규칙**(href·src 모두): 경로 부분을 한 번 퍼센트 디코드하고(잘못된 인코딩은 400) 대소문자를 가리지 않고 봤을 때 `/api/v1/wiki/files/` 로 시작하는 값은, **원래 값이** 정확히 `^/api/v1/wiki/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(download|preview)$` 여야 한다 — 쿼리·조각·끝 `/`·대문자 UUID·다른 끝 조각·퍼센트 인코딩 없이. 아니면 400 `VALIDATION_FAILED`. 그 경로를 담은 절대 URL(`http(s)://호스트/api/v1/wiki/files/…`)은 **호스트와 관계없이** 400 — 서버는 프록시 뒤에서 자기 오리진을 믿을 만하게 알 수 없고, 위키 파일 링크는 상대 경로로만 쓴다(정규화해 받아 주지 않는다). 점 조각은 브라우저가 풀어(`/api/v1/wiki/x/../files/…`) 다른 경로가 되므로 `/` 상대 경로 어디서든 400. 점 조각 판정은 **한 번 퍼센트 디코드한 뒤의 경로**를 `/` 로 나눈 조각마다 한다 — 브라우저는 `%2e`·`.%2e`·`%2e.`·`%2e%2e`(대소문자 무관)도 점 조각으로 풀므로(WHATWG URL) `/api/v1/wiki/x/%2e%2e/files/{id}/download` 도 400. 이 규칙은 **무결성 규칙**이다 — 쿼리·조각·대문자·`/preview` 형식의 href·절대 URL·점 조각이 보통 링크로 저장되어 파일 참조 판정(아래)을 비켜 가지 않게 한다. 접근 경계는 아니다: 허용된 외부 `https` 링크도 `/api/v1/wiki/files/{id}/download` 로 리다이렉트할 수 있으므로 href 쪽 참조 판정은 완전할 수 없고, 파일을 지키는 것은 내려받기·미리보기 때 요청마다 하는 권한 검사(§3.8)다.
+- 서버(`wiki.domain`)와 클라이언트(`features/wiki/url-policy.ts` — TipTap Link 의 `protocols`·`isAllowedUri`)가 **같은 시험 벡터**를 쓴다(AC-363·AC-371). Markdown 에서 태어난 링크·이미지도 같은 규칙을 지난다(W13). 외부 링크는 `rel="noopener noreferrer nofollow"`, 편집 중에는 클릭으로 열지 않는다.
+- **파일 참조**: 위 규칙을 지난 href·src 의 두 형식(`…/{id}/download`·`…/{id}/preview` — src 는 `/preview` 만) **모두**에서 ID 를 모은다. 저장된 본문에 **없던** ID 는 같은 워크스페이스의 위키 파일이어야 한다(상태 무관 — attachment 의 읽기 전용 `WikiFileQueryService`, W6) — 아니면 422 `WIKI_FILE_REFERENCE_INVALID`. 이미 있던 참조는 그 파일이 지워지거나 영구 삭제된 뒤에도 저장된다. 죽은 링크·이미지는 404 이고 화면은 이미지 대신 alt 글을 보인다(위험 LOW — 파일 패널의 확인 문구로 알린다).
+- **렌더링**: 저장된 JSON 을 같은 TipTap 스키마로만 그린다(보기 = `editable=false`). `features/wiki` 에서 `dangerouslySetInnerHTML`·`innerHTML`·`generateHTML` 기반 렌더링을 쓰면 테스트가 실패한다(W10 — AC-371). 붙여넣은 HTML 은 ProseMirror 가 떨어진 문서에서 해석해 스키마로 줄인다 — 스키마 밖은 남지 않는다.
+
+### 3.8 파일 — attachment 를 거친다 [D-125 — 카드 W7(서버)·W12(화면)]
+
+- 댓글 첨부 선례(ADR-008 §3.8 — collaboration 이 검증하고 `attachment.application.CommentAttachmentTarget` 로 위임)를 따른다. attachment 에 `WikiFileService`(저장 · 페이지별 목록 · 내려받기/미리보기 열기 · 소프트 삭제와 커밋 뒤 파일 삭제 · 페이지 ID 묶음 영구 삭제), 읽기 전용 `WikiFileQueryService`(참조된 파일 ID → 워크스페이스, §3.7)와 콜백 인터페이스 `WikiPageFileTarget` 을 둔다. W6 은 W7 보다 먼저라 `WikiFileQueryService` 와 그것이 쓰는 **최소 `wiki_files` 읽기 어댑터**(attachment 의 port·`infrastructure.persistence` — 이름은 작업자가 보고)를 W6 이 들이고, W7 이 그것을 `JdbcWikiFileRepository` 로 넓힌다.
+- wiki 가 `WikiPageFileTarget` 을 구현한다: `resolveWorkspaceId`(잠그지 않는다 — 잠금 전에 404/403) · `lockForUpload`(페이지 행 `FOR UPDATE`, 살아 있는지 다시 확인, 아니면 404) · `notFound`.
+- 업로드 단계는 ADR-008 §3.3 그대로: 트랜잭션 밖에서 임시 파일·형식 판별·정규화 → 트랜잭션 안에서 콜백이 페이지 행을 잠그고 다시 확인 → 페이지당 살아 있는 파일 100 판정 → INSERT → 롤백이면 옮긴 파일 삭제. 파일 규칙(바이트 판별·형식 이중 검사 D-050·파일명 정규화·20 MB(정확히 20 MB 허용)·응답 헤더 `nosniff`·CSP `sandbox; default-src 'none'`·`Cache-Control: private, no-store`·다운로드 `Content-Disposition: attachment`·미리보기는 래스터 이미지만, 그 외 422 `PREVIEW_NOT_SUPPORTED`)는 모두 attachment 에 남는다. attachment 는 위키 페이지가 무엇인지 모른다.
+- 위키 REST 컨트롤러가 파일 엔드포인트 다섯(§3.9)을 맡아 권한(§3.4)을 먼저 보고 위임한다. 접근 = 워크스페이스 구성원 + 살아 있는 페이지 — 비구성원·휴지통 페이지의 파일·지운 파일은 404.
+- **공유 지점 둘**(W7 한 카드에서 함께): ① `MultipartGateFilter.UPLOAD_PATH`(`shared.presentation.web` — 지금 `/api/v1/(?:tasks|comments)/[^/]+/attachments`)가 POST `/api/v1/wiki/pages/{id}/files` 도 받는다(그 밖의 multipart 는 415 — D-114). 계약 README §2.2 의 multipart 예외(D-052 — 업로드 두 경로는 본문 크기·구조 오류가 경로 404 보다 먼저)에도 POST `/wiki/pages/{pageId}/files` 를 더한다 — 문서는 W2, 실제 순서를 고정하는 테스트는 W7 ② `ActiveStorageKeys`(`attachment.application.port` — `activeAmong`·`hasAnyRow`)를 `attachments` ∪ `wiki_files` 로. ②를 빠뜨리고 정리를 켜면 살아 있는 위키 파일이 지워진다(§6).
+- 업로드는 `RateLimitKey.ATTACHMENT_UPLOAD_USER`(`attachment-upload:user`)를 Task 첨부와 함께 쓴다.
+- 화면(W12): 편집기에 끌어 놓기(놓은 위치)·파일 붙여넣기·도구 모음 업로드 단추(커서 위치), 한 번에 10개까지 차례로 진행 표시와 자리표시. 성공하면 링크(글 = 파일 이름, href = 내려받기 URL), 미리보기 가능한 래스터 이미지(PNG·JPEG·GIF·WebP)는 인라인 이미지(src = 미리보기 URL, alt = 파일 이름 — 고칠 수 있음). 실패는 기존 첨부 업로드 오류 문구(`features/attachments/upload-errors.ts`)를 쓰고 아무것도 넣지 않는다. 페이지 파일 패널(목록·내려받기·삭제). 이미지 URL 은 Task 첨부처럼 같은 오리진 상대 URL(`features/attachments/api.ts` 의 `attachmentPreviewUrl` 방식 — 세션 쿠키가 따라가고 서버가 매번 권한을 본다).
+
+### 3.9 계약 [D-127 — 카드 W2]
+
+- tag `wiki`, 오퍼레이션 15개, 모두 `x-taskflow-phase: 9`(v1.0 뒤 기능 — `docs/api/README.md` §12 의 "1~8" 문장을 W2 가 고친다), `planned` 로 시작해 구현 카드가 `implemented` 로 바꾼다. 계약 오퍼레이션 89 → 104.
+
+| operationId | 메서드·경로 | 구현 카드 |
+|---|---|---|
+| `listWikiPages` | GET `/workspaces/{workspaceId}/wiki/pages` | W4 |
+| `createWikiPage` | POST `/workspaces/{workspaceId}/wiki/pages` | W4 |
+| `getWikiPage` | GET `/wiki/pages/{pageId}`(본문 포함) | W4 |
+| `updateWikiPage` | PATCH `/wiki/pages/{pageId}` `{version, title}` | W4 |
+| `moveWikiPage` | POST `/wiki/pages/{pageId}/move` `{parentId, afterPageId}` | W4 |
+| `trashWikiPage` | POST `/wiki/pages/{pageId}/trash`(`VersionRequest` — `archiveTask` 처럼) | W5 |
+| `listWikiTrash` | GET `/workspaces/{workspaceId}/wiki/trash` | W5 |
+| `restoreWikiPage` | POST `/wiki/trash/{pageId}/restore` | W5 |
+| `purgeWikiPage` | DELETE `/wiki/trash/{pageId}` | W5 |
+| `replaceWikiPageContent` | PUT `/wiki/pages/{pageId}/content` `{version, doc}`(application/json, 1 MiB, 413) | W6 |
+| `listWikiPageFiles` | GET `/wiki/pages/{pageId}/files` | W7 |
+| `uploadWikiPageFile` | POST `/wiki/pages/{pageId}/files`(multipart — `uploadTaskAttachment` 규칙) | W7 |
+| `downloadWikiFile` | GET `/wiki/files/{fileId}/download` | W7 |
+| `previewWikiFile` | GET `/wiki/files/{fileId}/preview` | W7 |
+| `deleteWikiFile` | DELETE `/wiki/files/{fileId}` | W7 |
+
+- 스키마: `WikiPageSummary`·`WikiPage`·`WikiDocument`(재귀 — 설명에 허용 목록)·`CreateWikiPageRequest`·`UpdateWikiPageRequest`·`ReplaceWikiPageContentRequest`·`MoveWikiPageRequest`·`WikiTrashEntry`·`WikiFile`.
+- 새 오류 코드: `WIKI_MOVE_INVALID`(422)·`WIKI_FILE_REFERENCE_INVALID`(422) — 계약·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑을 한 변경에서(D-028). 나머지는 있는 코드(D-127). 휴지통은 따로 된 리소스라 "휴지통에 없는 페이지" 코드가 필요 없다(404).
+
+### 3.10 프런트 — 트리·편집기·붙여넣기·Markdown [D-126 — 카드 W8~W13]
+
+- **트리(W8·W9)**: 직접 만든 WAI-ARIA APG 트리 — `role=tree`(접근 가능한 이름), `treeitem` 에 `aria-level`·`aria-setsize`·`aria-posinset`·부모의 `aria-expanded`, 열린 페이지 `aria-current=page`, 자식은 `role=group`, 로빙 tabindex, 키 Up/Down·Right(펼침 → 첫 자식)·Left(접음 → 부모)·Home/End·Enter. Mantine 9.7.3 `Tree` 는 HTML5 끌어 놓기(`use-tree-node-drag-drop.mjs` — `onDragDrop`·`allowDrop`, 앞·뒤·안)는 있지만 Home/End·aria-level/setsize/posinset·키보드 이동이 없어 쓰지 않는다 — 끌기도 보드와 같은 포인터 방식으로 맞춘다(D-067, D-126). 항목마다 동작 메뉴(하위 페이지 추가·이름 바꾸기·이동…·휴지통), 이동 대화상자(부모 선택 + 위치), Alt+Shift+Up/Down(순서)·Right(앞 형제 아래로 들여쓰기)·Left(부모 뒤로 내어쓰기). 포인터 끌기는 보드 `use-board-drag` 방식(D-067 — 앞·뒤·안 놓을 곳, 자기·자손·깊이 초과는 놓을 수 없음, Escape 취소). 라이브 영역이 이동을 알린다. 제목 필터 상자(클라이언트).
+- **편집기(W10)**: TipTap. 확장·옵션 이름은 계획의 이름이고 W10 이 고정한 버전에서 확인한다(미검증) — StarterKit(Markdown 입력 규칙 포함), 표 확장(계획 이름 `TableKit` — 크기 조절 끔, 셀 안 표 없음), Image(src 를 위키 미리보기 형식으로 제한, alt 필수), Link(§3.7). 노드·마크 출력은 §3.5 의 표와 직렬화 테스트로 맞춘다. 도구 모음은 키보드로 닿고 단추마다 접근 가능한 이름. Mod+B/I/U·Mod+K·Mod+Z·Mod+Shift+Z·Mod+S(저장). 충돌은 기존 `ConflictDialog` 계열, 404 는 `InaccessiblePanel`. 저장 전 UTF-8 크기 측정(90% 경고, 1 MiB 초과 차단). 내용 CSS 는 Mantine CSS 변수로 두 스킴(D-121)에서 대비 규칙을 지킨다.
+- **Excel 붙여넣기(W11)**: 작은 ProseMirror 플러그인(훅 이름 `transformPastedHTML`·`handlePaste` 와 `prosemirror-tables` 의 동작은 계획 기준 — W10·W11 이 확인). `transformPastedHTML` 이 `<style>`·주석·Office 이름공간·class·style 을 걷어낸다. HTML 에 `<table>` 이 있으면 스키마로 해석(colspan·rowspan·`<th>` 유지, 글과 b/i/u/s/a 만). 없으면 TSV(모든 비지 않은 줄에 탭 — Excel 따옴표 규칙, CRLF/LF, 모자란 칸 채우기, 끝 빈 행·열 자르기)로 표 Slice 를 만들고 기존 표 안에서는 `prosemirror-tables` 가 기준 셀부터 덮어쓰며 늘린다. 표 한도를 넘는 붙여넣기는 아무것도 바꾸지 않고 알린다. Mod+Shift+V·코드 블록 안은 일반 텍스트.
+- **Markdown(W13)**: 서식 ↔ 고정폭 Markdown(GFM) 입력란 전환, 변환은 클라이언트에서 양방향(`@tiptap/markdown` + `marked`), 서버는 JSON 만 받는다. Markdown 이 담지 못하는 것(병합 셀·밑줄·이미지 alt·크기 세부)이 있으면 Markdown 편집 전에 평탄화를 경고한다.
+- **번들**: TipTap 은 위키 경로 청크에만. 메인 진입 청크 증가 목표 < 5 KB gzip, 위키 청크 크기는 current-status 에(W10 이 `npm run build` 로 잰다 — 지금 수치 없음).
+- **i18n·접근성**: 새 네임스페이스 `wiki`(ko 기본·en), `nav.items.wiki`, 새 오류 코드의 `apiErrors` ko/en. 핵심 동작은 모두 키보드로, 화면 전환 때 h1 으로 초점. axe serious/critical 0(트리·보기·편집기(도구 모음·표 포함)·휴지통, ko 다크·en 라이트).
+
+## 4. 대안
+
+| 대안 | 기각 이유 |
+|---|---|
+| 정화한 HTML 로 저장 | 서버 정화기(OWASP Java HTML Sanitizer, Apache-2.0 — 새 의존성, 과거에 Guava 를 끌어왔다는 점은 확인 필요)의 정책이 HTML 표면 전체를 덮어야 하고, HTML 로 그리려면 클라이언트 정화기(DOMPurify)도 필요하다. colspan/rowspan 은 왕복되지만 XSS 방어가 TipTap 스키마와 맞춰야 하는 정화기 설정 두 벌에 기댄다 — 공격면과 의존성만 늘고 JSON 보다 나은 점이 없다 |
+| Markdown(GFM)으로 저장 | 읽기·비교는 쉽지만 병합 셀·밑줄·이미지 속성·인라인 글 밖의 셀 내용을 담지 못한다 — 병합이 있는 Excel 붙여넣기가 저장 때 깨진다. Markdown 안의 원시 HTML 은 어차피 정화기가 필요하다. Markdown 은 파생 보기·편집 방식으로만 둔다 |
+| 본문을 보통의 `@RequestBody` JSON 변환기로 | 전역 상한(토큰 20,000·깊이 32·문자열 64 Ki)에 막힌다. 전역으로 올리면 P8-T09·P8-T21 의 힙 보호(D-099)가 풀리고, JSON 문자열 필드 하나로 보내도 64 Ki 문자열 상한에 걸린다 → 오퍼레이션 하나만 전용 상한 스트리밍 판독 |
+| `attachments` 를 고쳐(`task_id` NULL 허용 + `wiki_page_id`) 함께 쓰기 | 출하되어 많이 시험된 테이블의 불변식·질의(Task 당 개수·댓글 FK·활동 이력)가 바뀐다. attachment 가 소유하는 따로 된 `wiki_files` 는 V8 의 뜻을 지키면서 고아 정리가 한 모듈 안에서 모든 키를 보게 한다 |
+| wiki 가 `wiki_files` 를 소유하고 attachment 파이프라인을 직접 쓰기 | `FileStorage` 는 `attachment.application` 의 포트이고 AR-06 은 다른 모듈의 포트 사용을 막는다. 고아 정리가 위키 키를 알려면 SPI 도 더 필요하다 → 이미 있는 `CommentAttachmentTarget` 식 위임 |
+| 페이지와 하위 트리를 바로 물리 삭제 | 단순하지만 되돌릴 수 없고 개정 이력도 없다 → 휴지통·복원, 영구 삭제는 ADMIN/OWNER |
+| Mantine `Tree` 또는 DnD 라이브러리(`@dnd-kit/core`, MIT) | Mantine 9.7.3 `Tree` 는 HTML5 끌어 놓기(`onDragDrop`·`allowDrop`)는 있지만 APG 의 Home/End·aria-level/setsize/posinset 과 키보드 이동이 없다(§3.10) — 빠진 것을 덧대느니 직접 만들고, 끌기는 보드의 포인터 방식(D-067)과 맞춘다. `@dnd-kit` 은 승인되지 않은 의존성을 하나 더 들이고, 보드가 이미 의존성 없는 포인터 끌기 방식을 보여 준다(D-067) |
+| 성긴 BIGINT 순서(Task 처럼 — V5) | 2,000 페이지 상한과 워크스페이스 단위 잠금이면 빽빽한 다시 매기기가 싸고 결정적이다. 나중에 성긴 순서로 바꿔도 API 는 그대로다 |
+| 자동 저장 | 낙관적 잠금과 겹치면 충돌 소음과 부분 저장이 계속 생긴다 → 명시적 저장 + 저장 안 한 변경 경고 |
+| 개정 이력을 지금 | 테이블·엔드포인트 묶음·보존 한도·비교 화면 — 카드가 대략 둘 더. 미룬다 — V10 이 나중 추가를 막지 않는다(§7) |
+
+## 5. 장점과 단점
+
+| 장점 | 단점 |
+|---|---|
+| 저장된 본문이 허용 목록을 지난 정규형 JSON 뿐이고 HTML 로 그리지 않는다 — 정화기 의존성이 없다 | 허용 목록이 스키마와 함께 움직여야 한다 — 노드를 더할 때마다 서버 표·클라이언트 스키마·계약 설명·시험 벡터를 함께 고친다(`content_schema`) |
+| 전역 JSON 상한(힙 보호)을 건드리지 않고 큰 문서를 받는다, 메모리는 문서 크기에 비례 | 본문 엔드포인트 하나에 전용 판독기가 생긴다 — 오류 순서·응답 모양을 따로 시험해야 한다 |
+| 파일 규칙(판별·정규화·헤더·롤백)이 attachment 한 곳에 남고 attachment 의 의존이 늘지 않는다 | 공유 지점 둘(multipart 관문·고아 정리 키)을 빠뜨리면 업로드가 415 이거나 정리가 위키 파일을 지운다 — W7 한 카드에 묶었다 |
+| 워크스페이스 행 잠금 하나로 트리 불변식(순환·깊이·2,000·순서)이 직렬화된다 | 같은 워크스페이스의 구성원·팀 작업과 잠깐 직렬화된다 |
+| 휴지통으로 실수를 되돌릴 수 있다 | 개정 이력이 없어 저장한 본문의 옛 판은 되살릴 수 없다(범위 밖 — §7) |
+| 새 화면이 기존 공용 부품(충돌 대화상자·접근 불가 화면·업로드 오류 문구)을 쓴다 | TipTap·ProseMirror 가 큰 청크를 더한다(지연 로딩으로 위키 경로에만 — 크기 미측정) |
+
+## 6. 보안 및 운영 영향
+
+- **저장형 XSS(HIGH)**: 실패하면 닫히는 서버 검증(허용 목록·href/src 규칙), HTML 렌더링 금지(테스트가 강제), 서버·클라이언트 공유 시험 벡터, 붙여넣은 HTML 의 스키마 축소, 새 보안 테스트마다 가드 깨뜨려 보기(CLAUDE.md §5), W14 의 위키 보안 검토(XSS·링크 스킴·붙여넣은 HTML·파일 참조·권한·업로드 — 열린 CRITICAL/HIGH 0 이 게이트, AC-376).
+- **데이터 손실(HIGH)**: 고아 파일 정리(P8-T22)는 활성 키를 `attachments` 에서만 읽는다. 위키 파일을 처음 저장하는 카드(W7)가 같은 변경에서 `ActiveStorageKeys.activeAmong`·`hasAnyRow` 를 `wiki_files` 까지 넓히고, 정리를 켠 상태(드라이런 끔)에서 위키 파일이 남고 진짜 고아만 지워짐을 시험한다(AC-366).
+- **권한**: 모든 위키 요청에서 서버가 워크스페이스 구성원·역할·페이지 상태를 본다. 위키 파일의 접근 경계는 내려받기·미리보기 때의 이 검사다 — 본문의 파일 참조 판정(§3.7)은 무결성 규칙이고, 리다이렉트하는 외부 링크까지 막지는 못한다. UUID 를 알아도 다른 워크스페이스는 404(무작위 ID 와 같은 본문), 제목이 새지 않는다(AC-356). CSRF 는 헤더로만(multipart `_csrf` 필드 무시 — D-012a).
+- **로그·감사**: 감사 로그에 제목·본문을 넣지 않는다. 파일 내용·본문은 애플리케이션 로그에 남기지 않는다(CLAUDE.md §5, ADR-008 §6 과 같다).
+- **자원**: 본문 요청은 1 MiB + 1 바이트까지만 읽고 트리를 만들지 않는다. 트리 목록은 한 문장. 업로드는 Task 첨부와 같은 레이트 리밋 키를 나눠 쓴다.
+- **백업·디스크**: 위키 파일도 attachment 의 `FileStorage`(`TASKFLOW_STORAGE_DIR`)에 들어가므로 백업·정합성 점검 범위는 ADR-008 §6 과 같다. 워크스페이스 용량 할당량·악성 파일 검사는 Task 첨부와 같은 위치(ADR-008 §3.9·§3.10 — 범위 밖).
+- **마이그레이션 순서(MEDIUM)**: V10(위키)이 모든 DB 에 V11(WBS)보다 먼저 닿아야 한다(§3.2). 내부망 배포에도 V11 이 먼저 들어가지 않게 Queen 이 합치는 순서를 지킨다.
+
+## 7. 변경 시 마이그레이션 영향
+
+| 변경 | 영향 |
+|---|---|
+| 개정 이력·비교·옛 판 복원 | 새 테이블(계획 이름 `wiki_page_revisions`)을 V12 이후 마이그레이션으로, 저장 경로에 판 기록, 보존 한도, 엔드포인트 묶음, 비교 화면. `wiki_pages` 는 그대로 |
+| 노드·마크 추가(체크박스 목록·구문 강조 등) | 허용 목록 표 + `content_schema` 올림 + 계약 `WikiDocument` 설명 + 클라이언트 스키마 + 시험 벡터. 옛 문서는 그대로 읽히거나 변환 작업 |
+| 전체 텍스트 검색 | JSON 에서 뽑은 텍스트 컬럼을 나중 마이그레이션으로 더하고 채운다 |
+| 성긴 순서 | `position` 의 뜻만 바뀐다 — API(`afterPageId`)는 그대로 |
+| 페이지 단위 권한·공유 | 새 테이블과 판정 — 지금의 "비구성원 404" 규칙은 그대로 둔다 |
+| 자동 영구 삭제(N일) | 스케줄 작업(D-032 방식) + 설정값. 스키마 변경 없음(`deleted_at` 이 있다) |
+| 저장소를 오브젝트 스토리지로 | ADR-008 §7 과 같다 — `wiki_files` 도 같은 키 형식 |
+
+## 8. 구현 시 확인할 항목
+
+- [ ] (W1) 결정 D-123~D-127, 이 ADR, FR-349~366·NFR-224~233·AC-352~377, 구현 계획 §5H, `architecture-overview.md` 의 wiki 모듈 — AC-352.
+- [ ] (W2) 계약 15 오퍼레이션(`planned`·phase 9)·스키마·오류 코드 둘, redocly·계약 테스트·웹 typecheck/test 통과 — AC-353. README §2.2 multipart 예외에 위키 업로드 경로.
+- [ ] (W3) V10 이 빈 MariaDB 에 적용되고 제약(다른 워크스페이스 부모 FK 1452·`parent_id <> id`·휴지통 세 컬럼 함께 NULL·`JSON_VALID`·1,048,576 바이트·`wiki_files` 같은 워크스페이스)이 시험된다 — AC-354. ArchUnit 에 wiki 허용 목록, ADR-001 §3.3·ADR-002 같은 줄 — AC-355. 지금 스키마를 박아 둔 테스트·목록(`MigrationHistoryTest`·`SchemaSnapshotTest`·대표 시드의 테이블 목록)과 CLAUDE.md §2 모듈 목록을 V10·wiki 에 맞췄다.
+- [ ] (W4) 비구성원 404 동일 응답(구현된 모든 위키 엔드포인트) — AC-356. 순서·다시 매기기·이름 409 — AC-357. 이동 422/409 와 동시 순환 경쟁 — AC-358. 2,001 번째 페이지 422 — AC-359. 목록 SQL 문장 수(N+1 없음).
+- [ ] (W5) 휴지통·복원 대체 위치·영구 삭제 잎부터·다른 묶음 루트로·감사 행 — AC-360. 역할 표와 가드 깨뜨려 보기 — AC-361.
+- [ ] (W6) 본문 409·413(상한 + 1 바이트만 읽음)·415·CSRF 403·휴지통 404 — AC-362. 허용 목록(§3.5 표대로)·href 벡터·위키 파일 경로 벡터(퍼센트 인코딩한 점 조각 포함)·JSON 중첩 경계·정규형 왕복·가드 깨뜨려 보기 — AC-363. 두 형식의 파일 참조 422·이미 있던 참조 유지·409 가 422 보다 먼저 — AC-364. `WikiFileQueryService` 와 최소 `wiki_files` 읽기 어댑터.
+- [ ] (W7) ADR-008 §8 을 옮긴 업로드·미리보기·내려받기 시험 — AC-365. 고아 정리가 위키 파일을 지키는 시험 — AC-366. 파일 있는 묶음 영구 삭제(롤백 포함)·multipart 관문 — AC-367. 위키 업로드 경로의 multipart 오류 순서(README §2.2 예외)를 테스트로 고정. W6 의 읽기 어댑터를 `JdbcWikiFileRepository` 로 넓혔다. ADR-008 에 노트.
+- [ ] (W8~W13) 화면 AC-368~374(트리 APG·이동·편집기·HTML 렌더링 금지·붙여넣기·파일·Markdown). W10 이 패키지 버전·라이선스를 D-002 에, 청크 크기를 current-status 에 적었고, 클라이언트 스키마 직렬화 픽스처가 서버 허용 목록과 맞음을 확인한 뒤 §3.5 의 PROVISIONAL 표시를 지웠다(AC-371). 붙여넣기(W11)·Markdown(W13)에서 만든 문서도 §3.5 의 클라이언트 정규화를 거쳐 서버 검증기를 거부 없이 지난다(AC-372·AC-374).
+- [ ] (W14) E2E 두 프로젝트·axe 0 — AC-375. 전체 게이트·15 오퍼레이션 `implemented`·보안 검토 CRITICAL/HIGH 0 — AC-376. 문서 마무리 — AC-377(P-12 태그 점검은 API·DB·UNIT·UI·E2E·CONTRACT 수준의 위키 AC 만, AC-352·376·377 은 문서·게이트 확인으로 검증). 사람의 실제 Excel 붙여넣기 확인은 열린 확인 항목으로 남긴다.
+
+## 9. 요구사항 ID 대응표 (umbrella → 저장소)
+
+umbrella `T-20261124-085218-793a` 의 요구사항 산출물(저장소 밖)이 쓴 ID 와 저장소 문서의 ID. 뒤 카드는 어느 쪽을 인용해도 된다 — 같은 요구다. 저장소 ID 는 요구사항 §0 의 블록 규칙 예외로 마지막 번호 다음부터 연속으로 매겼다(D-123).
+
+**기능(FR)** — `requirements-v1.md` §5.19
+
+| umbrella | 저장소 | 요지 |
+|---|---|---|
+| FR-W01 | FR-349 | 워크스페이스마다 위키, 내비 항목, 경로 셋, 지연 로딩 |
+| FR-W02 | FR-350 | 페이지 모델·평평한 목록 한 쿼리 |
+| FR-W03 | FR-351 | 페이지 만들기(루트·자식·`afterPageId`) |
+| FR-W04 | FR-352 | 이름 바꾸기(`version`) |
+| FR-W05 | FR-353 | 이동·판정·워크스페이스 단위 직렬화 |
+| FR-W06 | FR-354 | 휴지통·복원·영구 삭제 |
+| FR-W07 | FR-355 | 한도 |
+| FR-W08 | FR-356 | 페이지 보기 |
+| FR-W09 | FR-357 | 서식 편집(TipTap)·입력 규칙·단축키 |
+| FR-W10 | FR-358 | 명시적 저장·409·저장 안 한 변경 |
+| FR-W11 | FR-359 | Markdown 원문 모드 |
+| FR-W12 | FR-360 | Excel·TSV 붙여넣기 |
+| FR-W13 | FR-361 | 편집기 안 파일 업로드·삽입 |
+| FR-W14 | FR-362 | 페이지 파일 패널 |
+| FR-W15 | FR-363 | 파일 저장·권한(ADR-008 재사용) |
+| FR-W16 | FR-364 | 역할 |
+| FR-W17 | FR-365 | 감사 로그 |
+| FR-W18 | FR-366 | 접근 가능한 트리(APG)·이동 수단 |
+
+**비기능(NFR)** — `requirements-v1.md` §6.13
+
+| umbrella | 저장소 | 요지 |
+|---|---|---|
+| NFR-W01 | NFR-224 | 보안(허용 목록·href/src·파일 참조·HTML 렌더링 금지) |
+| NFR-W02 | NFR-225 | i18n |
+| NFR-W03 | NFR-226 | 두 색 스킴·axe |
+| NFR-W04 | NFR-227 | 자원 한도(상한 스트리밍·한 쿼리 목록) |
+| NFR-W05 | NFR-228 | 번들 |
+| NFR-W06 | NFR-229 | 의존성(정확한 버전·실측) |
+| NFR-W07 | NFR-230 | 아키텍처(모듈·허용 목록) |
+| NFR-W08 | NFR-231 | 마이그레이션 V10 |
+| NFR-W09 | NFR-232 | 키보드 |
+| NFR-W10 | NFR-233 | 계약 우선 |
+
+**수용 기준(AC)** — `acceptance-criteria.md` F19
+
+| umbrella | 저장소 | 카드 | umbrella | 저장소 | 카드 |
+|---|---|---|---|---|---|
+| AC-W01 | AC-352 | W1 | AC-W14 | AC-365 | W7 |
+| AC-W02 | AC-353 | W2 | AC-W15 | AC-366 | W7 |
+| AC-W03 | AC-354 | W3 | AC-W16 | AC-367 | W7 |
+| AC-W04 | AC-355 | W3 | AC-W17 | AC-368 | W8 |
+| AC-W05 | AC-356 | W4 | AC-W18 | AC-369 | W9 |
+| AC-W06 | AC-357 | W4 | AC-W19 | AC-370 | W10 |
+| AC-W07 | AC-358 | W4 | AC-W20 | AC-371 | W10 |
+| AC-W08 | AC-359 | W4 | AC-W21 | AC-372 | W11 |
+| AC-W09 | AC-360 | W5 | AC-W22 | AC-373 | W12 |
+| AC-W10 | AC-361 | W5 | AC-W23 | AC-374 | W13 |
+| AC-W11 | AC-362 | W6 | AC-W24 | AC-375 | W14 |
+| AC-W12 | AC-363 | W6 | AC-W25 | AC-376 | W14 |
+| AC-W13 | AC-364 | W6 | AC-W26 | AC-377 | W14 |
