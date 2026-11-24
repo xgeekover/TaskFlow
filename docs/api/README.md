@@ -730,7 +730,8 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
 
 ### 17.5 위키 계약 규칙 (Phase 9 — D-123~D-127, ADR-013)
 tag `wiki` 의 15 오퍼레이션은 모두 `x-taskflow-status: planned`·`x-taskflow-phase: 9` 로 들어왔다(카드 W2). 구현한 카드(W4 — 트리 5 · W5 — 휴지통 3 ·
-W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이션만 `implemented` 로 바꾼다. 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
+W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이션만 `implemented` 로 바꾼다 — W4 의 다섯(`listWikiPages`·`createWikiPage`·`getWikiPage`·
+`updateWikiPage`·`moveWikiPage`)은 `implemented`. 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
 
 **권한**(FR-364 — D-123 역할 표, 워크스페이스 역할 D-013):
 
@@ -752,6 +753,20 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
 
 **판정 순서**: §2.2 그대로. 더한 것 — 위키 업로드 경로의 multipart 크기·구조 오류가 경로 404 보다 먼저(§2.2 의 업로드 경로 예외 — W7 이 테스트로
 고정), `replaceWikiPageContent` 는 409 가 422 보다 먼저(§2.2, ADR-013 §3.6 — W6 이 테스트로 고정), 위키 업로드는 첨부와 같은 레이트 리밋 키(§1.3).
+- **트리 구조 변경의 순서**(Queen 결정 R2 — `createWikiPage`·`moveWikiPage` 같다, W4 테스트가 고정): 요청 형식 400 → 리소스 접근 404(워크스페이스·옮기는
+  페이지 — 비구성원 포함) → `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아님 404 → `afterPageId` 가 대상 부모의 살아 있는 자식이 아님 409
+  `VERSION_CONFLICT`(낡은 트리가 먼저 — 본문 저장의 "409 가 422 보다 먼저"와 같은 이유: 낡은 트리로 판정한 422 는 고쳐도 다시 409 다) → 이동만:
+  422 `WIKI_MOVE_INVALID`(자기 뒤·자기 아래·자손 아래) → 422 `LIMIT_EXCEEDED`(결과 깊이 10, 생성은 그다음 페이지 2,000). 구조 변경은
+  워크스페이스 행을 잠근 뒤 다시 읽은 트리로 판정한다(ADR-013 §3.3).
+- **`afterPageId` = 옮기는 페이지 자신**(Queen 결정 R3): 422 `WIKI_MOVE_INVALID`. 단 판정 순서대로 409 를 먼저 보므로, 그 페이지가 대상 부모의 살아
+  있는 자식이 아니면(화면의 트리가 낡았다) 409 다.
+- **version**: 이름 바꾸기(`updateWikiPage`)는 바뀌면 `version` + 1·`updatedAt`·`updatedBy`(같은 제목이면 바꾸지 않고 200 — `version` 그대로).
+  생성·이동의 형제 다시 매기기와 이동 자체는 어느 페이지의 `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다(§17.4-4 와 같다 — ADR-013 §3.3).
+  휴지통 보내기·복원이 `version` 을 바꾸는지는 그 오퍼레이션을 구현하는 카드 W5 가 정해 여기에 적는다.
+- **휴지통 보내기·복원은 멱등이 아니다**(Queen 결정 R4 — §17.4-3 "보관·복원 멱등"의 예외): 휴지통 항목은 `/wiki/trash/{pageId}` 의 따로 된
+  리소스라, 다시 보낸 `trashWikiPage` 는 살아 있는 페이지가 없어 404, 다시 보낸 `restoreWikiPage` 는 휴지통 항목이 없어 404 다(보관·복원처럼 200 이
+  아니다). 화면은 404 를 받으면 트리·휴지통 목록을 다시 받는다. `restoreWikiPage` 는 `VersionRequest` 를 받지 않는다 — 휴지통 묶음은 편집할 수
+  없어(GET·쓰기 404) 그사이 바뀔 판이 없고, 복원 자리는 서버가 정한다(원래 부모가 살아 있고 깊이가 맞으면 그 아래, 아니면 루트 맨 뒤 — ADR-013 §3.3).
 
 **결정 로그 밖에서 정한 계약 규칙(카드 W2 — Queen 확인 대상)**:
 1. 응답 모양 — `createWikiPage`·`getWikiPage` 는 본문이 든 `WikiPage`, `updateWikiPage`·`moveWikiPage`·`replaceWikiPageContent`·`restoreWikiPage` 는
@@ -762,7 +777,8 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
    `listWikiPageFiles` `createdAt` 내림차순 → `id` 내림차순(`listTaskAttachments` 와 같다).
 4. 휴지통 항목은 묶음의 뿌리다 — `restoreWikiPage`·`purgeWikiPage` 에 살아 있는 페이지나 묶음 안의 뿌리가 아닌 페이지 ID 를 주면 404.
 5. `createWikiPage` 의 `parentId`·`afterPageId` 판정은 `moveWikiPage` 와 같다(부모가 같은 워크스페이스의 살아 있는 페이지가 아니면 404, `afterPageId` 가
-   그 부모의 살아 있는 자식이 아니면 409 `VERSION_CONFLICT`). 이 409 의 `currentVersion` 값은 구현 카드(W4)가 정한다.
+   그 부모의 살아 있는 자식이 아니면 409 `VERSION_CONFLICT`). 이 409 의 `currentVersion` 은 (카드 W4 가 정함) `moveWikiPage` 면 옮기는 페이지의
+   지금 `version`, `createWikiPage` 면 0(아직 없는 페이지 — 가리킬 판이 없다)이다. 화면은 이 값을 쓰지 않고 트리를 다시 받는다.
 6. `WikiDocument` 안의 노드·마크 객체는 "응답 필드는 항상 존재"(D-028)의 예외다 — 저장된 정규형 그대로라 없는 키는 응답에도 없다. 노드 모양은 재귀
    스키마 `WikiNode`·`WikiMark`(계약이 더한 이름)로 적고, 유형별 키·속성은 서버가 허용 목록으로 판정한다.
 7. 제목은 공용 스키마 `WikiPageTitle`(1~200자, 공백뿐 거부 — 앞뒤 공백 제거·제어 문자 거부는 서버 규칙, FR-350)을 요청·응답이 함께 쓴다.

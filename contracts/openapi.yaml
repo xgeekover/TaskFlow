@@ -3716,7 +3716,7 @@ paths:
         워크스페이스당 살아 있는 + 휴지통 페이지는 최대 2,000개(FR-355 — 생성에서 강제)라 최대 2,000건이고, 서버는 SQL 한 문장으로 읽는다
         (N+1 없음 — NFR-227). 위키는 TEAM·PERSONAL 모든 워크스페이스에 하나씩 있고 만드는 단계가 없다(FR-349).
         권한: 워크스페이스 구성원(MEMBER 이상 — FR-364). 비구성원·없는 워크스페이스는 404(무작위 ID 와 같은 본문 — D-010).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -3747,8 +3747,11 @@ paths:
         - 구조 변경이라 워크스페이스마다 직렬화된다(`WorkspaceAccessService.lockForUpdate` → 페이지 행 `FOR UPDATE` → 다시 판정 — ADR-013 §3.3).
         - `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아니면(없음·다른 워크스페이스·휴지통) 404.
         - `afterPageId` 가 그 부모의 살아 있는 자식이 아니면 409 `VERSION_CONFLICT` — 화면은 트리를 다시 받는다(`moveWikiPage` 와 같다).
+          이 409 의 `currentVersion` 은 0 이다(아직 없는 페이지 — README §17.5).
         - 한도(FR-355): 워크스페이스의 살아 있는 + 휴지통 페이지 2,000개, 결과 깊이 10(루트 = 1) — 넘으면 422 `LIMIT_EXCEEDED`.
-      x-taskflow-status: planned
+        - **판정 순서**(README §17.5 — `moveWikiPage` 와 같다): 요청 형식 400 → 워크스페이스 접근 404 → `parentId` 404 → `afterPageId` 409
+          (낡은 트리가 먼저) → 결과 깊이 10 초과 422 → 페이지 2,000 422.
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -3796,7 +3799,7 @@ paths:
       description: |
         페이지 하나를 저장된 정규형 본문(`doc`)과 함께 돌려준다(FR-356). 권한: 그 워크스페이스의 구성원(MEMBER 이상 — FR-364).
         휴지통의 페이지·비구성원·없는 페이지는 모두 404(무작위 ID 와 같은 본문 — D-010, D-123).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -3819,9 +3822,10 @@ paths:
       summary: 위키 페이지 이름 바꾸기
       description: |
         제목을 바꾼다(FR-352) — `version` 필수, 낡으면 409 `VERSION_CONFLICT`(+ `currentVersion`)이고 아무것도 바꾸지 않는다(D-009).
-        `UPDATE … WHERE id = ? AND version = ?` 로 쓴다(구조 변경이 아니라 워크스페이스를 잠그지 않는다 — ADR-013 §3.3).
+        `UPDATE … WHERE id = ? AND version = ?` 로 쓴다(구조 변경이 아니라 워크스페이스를 잠그지 않는다 — ADR-013 §3.3). 바뀌면 `version` + 1 과
+        `updatedAt`·`updatedBy` 가 바뀌고, 걷은 제목이 지금과 같으면 아무것도 바꾸지 않고 200(`version` 그대로 — 팀·프로젝트 수정과 같다).
         제목 규칙은 `createWikiPage` 와 같다. 권한: 구성원(MEMBER 이상 — FR-364). 휴지통의 페이지는 404.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -3930,13 +3934,19 @@ paths:
       description: |
         페이지(와 그 하위 트리)를 `parentId`(null = 루트) 아래 `afterPageId` 바로 뒤로 옮기고 원래·대상 형제의 `position` 을 다시 매긴다
         (FR-353). 두 필드 모두 필수이고 null 일 수 있다 — `afterPageId` = null 은 **맨 앞**이다(`createWikiPage` 의 생략 = 맨 뒤와 다르다 —
-        맨 앞으로 옮기는 길이 이것뿐이다). 이동은 페이지의 `version` 을 바꾸지 않는다. 권한: 구성원(MEMBER 이상 — FR-364).
+        맨 앞으로 옮기는 길이 이것뿐이다). 이동은 어느 페이지의 `version`·`updatedAt`·`updatedBy` 도 바꾸지 않는다(형제의 `position` 만 다시
+        매긴다). 권한: 구성원(MEMBER 이상 — FR-364).
         구조 변경이라 워크스페이스마다 직렬화된다(`lockForUpdate` → 페이지 행 `FOR UPDATE` → 다시 판정) — 동시 이동이 순환을 만들 수 없다(AC-358).
-        - 자기 아래나 자손 아래로 → 422 `WIKI_MOVE_INVALID`(자기 자신을 부모로 지정하는 것도 — README §17.3 E-3 과 같은 이유, D-127).
-        - 결과 깊이(하위 트리 포함)가 10 을 넘으면(루트 = 1) → 422 `LIMIT_EXCEEDED`.
         - `parentId` 가 같은 워크스페이스의 살아 있는 페이지가 아니면 → 404.
-        - `afterPageId` 가 대상 부모의 살아 있는 자식이 아니면 → 409 `VERSION_CONFLICT`(화면은 트리를 다시 받는다).
-      x-taskflow-status: planned
+        - `afterPageId` 가 대상 부모의 살아 있는 자식이 아니면 → 409 `VERSION_CONFLICT`(화면은 트리를 다시 받는다 — `currentVersion` 은 옮기는
+          페이지의 지금 `version`, README §17.5).
+        - 자기 아래나 자손 아래로 → 422 `WIKI_MOVE_INVALID`(자기 자신을 부모로 지정하는 것도 — README §17.3 E-3 과 같은 이유, D-127).
+          `afterPageId` 가 옮기는 페이지 자신인 것도 422 `WIKI_MOVE_INVALID` 다(그 페이지가 대상 부모의 살아 있는 자식일 때 — 아니면 아래 순서대로
+          409 가 먼저).
+        - 결과 깊이(하위 트리 포함)가 10 을 넘으면(루트 = 1) → 422 `LIMIT_EXCEEDED`.
+        - **판정 순서**(README §17.5 — `createWikiPage` 와 같다): 요청 형식 400 → 페이지 접근 404 → `parentId` 404 → `afterPageId` 409(낡은
+          트리가 먼저) → 422 `WIKI_MOVE_INVALID`(자기 뒤·자기 아래·자손 아래) → 결과 깊이 422 `LIMIT_EXCEEDED`.
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -3971,7 +3981,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`WIKI_MOVE_INVALID`(자기 또는 자손 아래로) · `LIMIT_EXCEEDED`(결과 깊이 10 초과)'
+          description: '`WIKI_MOVE_INVALID`(자기 또는 자손 아래로, `afterPageId` 가 자기 자신) · `LIMIT_EXCEEDED`(결과 깊이 10 초과)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /wiki/pages/{pageId}/trash:
@@ -5086,7 +5096,7 @@ components:
         | `CUSTOM_FIELD_VALUE_INVALID` | 422 | 값이 프로젝트 상태 기준으로 유효하지 않음 — USER 값이 프로젝트 구성원이 아님(길이·개수·범위처럼 스키마로 표현되는 위반은 `VALIDATION_FAILED`) | Task 생성·수정 |
         | `INVALID_PARENT_COMMENT` | 422 | 답글의 부모가 같은 Task 의 최상위 댓글이 아님(없음·다른 Task·답글 — D-024) | `createComment` |
         | `PREVIEW_NOT_SUPPORTED` | 422 | 래스터 이미지(PNG·JPEG·GIF·WebP)가 아닌 첨부·위키 파일의 미리보기(D-025·D-125) | `previewAttachment`, `previewWikiFile` |
-        | `WIKI_MOVE_INVALID` | 422 | 위키 페이지를 자기 자신 아래나 자기 자손 아래로 옮기려 함 — 트리가 순환한다(D-127). 자기 자신을 부모로 지정하는 것도 이것(README §17.3 E-3 과 같은 이유) | `moveWikiPage` |
+        | `WIKI_MOVE_INVALID` | 422 | 위키 페이지를 자기 자신 아래나 자기 자손 아래로 옮기려 함 — 트리가 순환한다(D-127). 자기 자신을 부모로 지정하는 것도, `afterPageId` 를 자기 자신으로 주는 것도 이것(README §17.3 E-3 과 같은 이유, §17.5) | `moveWikiPage` |
         | `WIKI_FILE_REFERENCE_INVALID` | 422 | 본문에 새로 넣은 파일 참조(`/api/v1/wiki/files/{id}/download`·`…/preview`)가 같은 워크스페이스의 위키 파일이 아님 — 저장된 본문에 이미 있던 참조는 판정하지 않는다(D-124·D-127). 낡은 `version` 의 409 가 먼저(ADR-013 §3.6) | `replaceWikiPageContent` |
         | `RATE_LIMITED` | 429 | 요청 횟수 제한 초과. `Retry-After` 헤더. 키·기본 한도는 D-031·D-047(`member-add:actor` 는 D-013a) | `login`, `register`, `requestPasswordReset`, `changePassword`, `addWorkspaceMember` |
         | `INTERNAL_ERROR` | 500 | 예상하지 못한 서버 오류. 내부 정보 없이 `traceId` 만 의미 있음(D-010) | 모든 오퍼레이션(`default`) |
@@ -7707,7 +7717,7 @@ components:
     WikiPageSummary:
       type: object
       description: 위키 트리의 페이지 한 항목 — 본문 없음(FR-350). `listWikiPages` 의 항목이고, 이름 바꾸기·이동·본문 저장·복원의 응답이다.
-      required: [id, parentId, position, title, updatedAt, updatedBy, version]
+      required: [id, parentId, position, title, createdBy, updatedAt, updatedBy, version]
       properties:
         id:
           type: string
@@ -7723,6 +7733,9 @@ components:
           description: 형제 안의 빽빽한 순서 0..n−1 — 생성·이동 때 서버가 다시 매긴다(D-123 — 형제의 `version` 은 그대로, README §17.4-4).
         title:
           $ref: '#/components/schemas/WikiPageTitle'
+        createdBy:
+          $ref: '#/components/schemas/UserSummary'
+          description: 페이지를 만든 사람 — 화면이 MEMBER 에게 "휴지통으로" 동작을 보일지 정한다(휴지통 보내기는 만든 사람 또는 ADMIN/OWNER — FR-364).
         updatedAt:
           type: string
           format: date-time
