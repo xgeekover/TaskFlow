@@ -65,6 +65,19 @@ public interface WikiPageRepository {
      */
     boolean rename(WikiPage renamed, long expectedVersion);
 
+    // ── 본문 (카드 W6 — ADR-013 §3.6) ─────────────────────────────────────────────────────────
+
+    /** 살아 있는 페이지의 저장된 정규형 본문. 휴지통·없음이면 empty. */
+    Optional<String> findLiveContent(UUID pageId);
+
+    /**
+     * 본문 바꾸기 — {@code version = expectedVersion} 이고 살아 있을 때만(D-009), {@code version + 1}·바꾼 사람·시각.
+     *
+     * @param canonicalDoc 검증한 정규형 본문(≤ 1,048,576 UTF-8 바이트 — 저장 CHECK 는 마지막 방어선)
+     * @return 바뀌었으면 true, 그사이 다른 요청이 바꿨거나 휴지통으로 갔으면 false
+     */
+    boolean replaceContent(UUID pageId, long expectedVersion, String canonicalDoc, UUID updatedBy, Instant updatedAt);
+
     // ── 휴지통 (카드 W5 — FR-354, ADR-013 §3.3) ─────────────────────────────────────────────
 
     /** 휴지통 묶음의 뿌리({@code trash_root_id = id}). 살아 있는 페이지·묶음 안의 뿌리가 아닌 페이지·없음이면 empty. */

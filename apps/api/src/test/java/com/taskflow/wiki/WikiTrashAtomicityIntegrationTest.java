@@ -21,9 +21,16 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 위키 휴지통의 원자성 (카드 W5, 테스트 전략 E-17·V-09 — {@link FailureTrigger}). 보내기·복원·영구 삭제는 여러 행·여러 문장을 바꾸는 한
- * 트랜잭션이다: 마지막 단계(묶음의 가장 깊은 페이지·뿌리 DELETE·감사 행)가 실패하면 앞 단계(다른 페이지 표시·형제 다시 매기기·다른 묶음 떼기)까지
- * 모두 롤백되고, 응답은 500 {@code INTERNAL_ERROR} + {@code traceId} 뿐(카나리·SQL 비노출)이다. 트리거를 지운 뒤 같은 요청은 성공한다.
+ * 위키 휴지통의 원자성 (카드 W5, 테스트 전략 E-17·V-09 — {@link FailureTrigger}; W5 리뷰 R2 를 카드 W6 에서 고침). 보내기·복원·영구 삭제는 여러 행·여러
+ * 문장을 바꾸는 한 트랜잭션이다. 테스트마다 <b>앞 문장이 실제로 무언가를 바꾼 뒤</b> 마지막 문장이 실패하게 해 여러 문장이 함께 롤백되는 것을 본다:
+ * <ul>
+ *   <li>보내기 — 묶음의 가장 깊은 페이지 표시가 실패: 앞서 표시한 뿌리·자식과 뒤 형제의 다시 매기기가 롤백.</li>
+ *   <li>보내기 — 감사 행 INSERT 가 실패: 뒤에 살아 있는 형제가 있어 다시 매기기와 묶음 표시가 모두 실행된 뒤다 — 모두 롤백.</li>
+ *   <li>복원 — 감사 행 INSERT 가 실패: 원래 부모에 그사이 다른 자식이 생겨 뿌리의 자리가 실제로 바뀌고(0 → 1) 묶음 전체의 휴지통 표시를 비운 뒤다
+ *       — 모두 롤백.</li>
+ *   <li>영구 삭제 — 뿌리 DELETE 가 실패: 다른 묶음 떼기·잎 삭제·뿌리 표시 비우기가 롤백.</li>
+ * </ul>
+ * 응답은 500 {@code INTERNAL_ERROR} + {@code traceId} 뿐(카나리·SQL 비노출)이다. 트리거를 지운 뒤 같은 요청은 성공하고 바뀌어야 할 것이 바뀐다.
  */
 class WikiTrashAtomicityIntegrationTest extends IntegrationTest {
 
@@ -67,29 +74,41 @@ class WikiTrashAtomicityIntegrationTest extends IntegrationTest {
     void aFailingAuditRowRollsBackTheTrash() {
         String root = createPage(owner, w, "감사 실패");
         createPage(owner, w, "감사 실패 자식", root, null);
+        String after = createPage(owner, w, "뒤 형제");
+        assertThat(position(after)).isEqualTo(1);
         Map<String, Object> before = snapshot();
 
-        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE INSERT", "audit_logs", "NEW.target_id = '" + root + "'")) {
+        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE INSERT", "audit_logs",
+                "NEW.event_type = 'WIKI_PAGE_TRASHED' AND NEW.target_id = '" + root + "'")) {
             trigger.assertConcealedFailure(trash(owner, root, 0));
         }
-        assertThat(snapshot()).as("감사 행이 실패하면 휴지통 보내기도 없다(같은 트랜잭션 — AuditLogService.record MANDATORY)").isEqualTo(before);
+        assertThat(snapshot()).as("감사 행이 실패하면 묶음 표시·형제 다시 매기기도 없다(같은 트랜잭션 — AuditLogService.record MANDATORY)")
+                .isEqualTo(before);
+        trash(owner, root, 0).expectStatus(200);
+        assertThat(position(after)).as("성공한 보내기는 뒤 형제를 다시 매긴다 — 실패한 요청에서도 이 문장이 실행됐었다").isZero();
+        assertThat(audits("WIKI_PAGE_TRASHED", root)).isEqualTo(1);
     }
 
     @Test
-    void aFailingRestoreLeavesTheBundleInTheTrash() {
+    void aFailingRestoreAuditRollsBackThePlacementAndTheBundle() {
         String parent = createPage(owner, w, "원래 부모");
         String root = createPage(owner, w, "복원 뿌리", parent, null);
-        String leaf = createPage(owner, w, "복원 잎", root, null);
+        createPage(owner, w, "복원 잎", root, null);
         trash(owner, root, 0).expectStatus(200);
+        String sibling = createPage(owner, w, "그사이 생긴 자식", parent, null);
+        assertThat(position(sibling)).isZero();
+        assertThat(position(root)).isZero();
         Map<String, Object> before = snapshot();
 
-        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE UPDATE", "wiki_pages",
-                "NEW.id = '" + leaf + "' AND NEW.deleted_at IS NULL AND OLD.deleted_at IS NOT NULL")) {
+        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE INSERT", "audit_logs",
+                "NEW.event_type = 'WIKI_PAGE_RESTORED' AND NEW.target_id = '" + root + "'")) {
             trigger.assertConcealedFailure(restore(owner, root));
         }
-        assertThat(snapshot()).as("뿌리 자리·휴지통 표시 모두 그대로").isEqualTo(before);
+        assertThat(snapshot()).as("뿌리 자리(0 → 1)·묶음 전체의 휴지통 표시 비우기 모두 롤백").isEqualTo(before);
         assertThat(audits("WIKI_PAGE_RESTORED", root)).isZero();
         restore(owner, root).expectStatus(200);
+        assertThat(position(root)).as("성공한 복원은 원래 부모의 맨 뒤 — 실패한 요청에서도 자리가 실제로 바뀌었었다").isEqualTo(1);
+        assertThat(audits("WIKI_PAGE_RESTORED", root)).isEqualTo(1);
     }
 
     @Test

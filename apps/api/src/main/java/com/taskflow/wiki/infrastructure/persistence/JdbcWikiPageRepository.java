@@ -218,6 +218,29 @@ public class JdbcWikiPageRepository implements WikiPageRepository {
     }
 
     @Override
+    public Optional<String> findLiveContent(UUID pageId) {
+        return jdbc.sql("SELECT content FROM wiki_pages WHERE id = :id AND deleted_at IS NULL")
+                .param("id", pageId)
+                .query(String.class)
+                .optional();
+    }
+
+    @Override
+    public boolean replaceContent(UUID pageId, long expectedVersion, String canonicalDoc, UUID updatedBy, Instant updatedAt) {
+        return jdbc.sql("""
+                UPDATE wiki_pages
+                   SET content = :content, updated_by = :updatedBy, updated_at = :updatedAt, version = version + 1
+                 WHERE id = :id AND version = :version AND deleted_at IS NULL
+                """)
+                .param("content", canonicalDoc)
+                .param("updatedBy", updatedBy)
+                .param("updatedAt", JdbcValues.utc(updatedAt))
+                .param("id", pageId)
+                .param("version", expectedVersion)
+                .update() == 1;
+    }
+
+    @Override
     public Optional<WikiPage> findTrashRoot(UUID pageId) {
         return jdbc.sql("SELECT " + PAGE_COLUMNS + " FROM wiki_pages p WHERE p.id = :id AND p.trash_root_id = p.id")
                 .param("id", pageId)

@@ -67,6 +67,10 @@ public final class Client {
         return perform(HttpMethod.PATCH, path, body);
     }
 
+    public ApiResponse put(String path, Object body) {
+        return perform(HttpMethod.PUT, path, body);
+    }
+
     public ApiResponse delete(String path) {
         return perform(HttpMethod.DELETE, path, null);
     }

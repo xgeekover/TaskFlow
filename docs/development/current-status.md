@@ -145,6 +145,12 @@
 | 프런트 | lint 0 · typecheck 0 · **test 203** · build 성공 |
 | CI | actionlint 0(e2e 잡 포함) — GitHub 미실행 |
 
+### 위키 카드 W6 — 본문 저장 `replaceWikiPageContent` (2026-11-24, `T-20261124-180141-bfd7`, 미커밋)
+- 구현: 상한 판독(`WikiContentBody` — 1 MiB + 1 바이트까지만, 선언 길이 초과는 읽지 않고 413) · `consumes` JSON(415) · 위키 전용 `JsonFactory`(`STRICT_DUPLICATE_DETECTION`, 중첩 67 — Jackson 3.1 은 최상위 객체 = 1, 문서·문자열·토큰 = 1 MiB) 스트리밍 검증·정규형 복사(`wiki.infrastructure.content.StreamingWikiDocumentCodec` — databind 의존 없음) · 순수 도메인 `WikiLinkPolicy`·`WikiNodeType`·`WikiMarkType`·`WikiDocumentRules`·`WikiTableGrid` · `WikiContentService`(판독은 트랜잭션 밖 → 404 → 409 → 422 → version 조건 UPDATE) · attachment `WikiFileQueryService.workspaceOf` + 포트 `WikiFileRepository` + 최소 어댑터 `JdbcWikiFileRepository`(W7 이 넓힌다). 계약 1 오퍼레이션 `implemented`.
+- W6 이 정한 것(ADR-013 §3.5 "W6 구현이 정한 것" — W10 확인): 노드·마크의 첫 키 `type` · `image` 는 블록·인라인 자리 모두 · `orderedList.type` 값 다섯 · 정규형 규칙.
+- 테스트: `WikiLinkPolicyTest`·`StreamingWikiDocumentCodecTest`(AC-362·363 벡터, 깊이 32/33, 중첩 67/68, 중복 키, 정규형 왕복, 재측정 413, 1 MiB 문서 할당 < 32 × 크기 + databind 의존 0)·`WikiContentBodyTest`(읽은 바이트 = 상한 + 1)·`WikiContentIntegrationTest`(AC-361·362·364 — 409/413/415/403/404/422, 판정 순서·409 가 422 보다 먼저, 이미 있던 참조는 파일 영구 삭제 뒤에도 저장, P-21 `WIKI_FILE_REFERENCE_INVALID` 관찰). W5 리뷰 R1(잠근 뒤 재판정 LockWaits 3 — `WikiPageLockIntegrationTest`)·R2(`WikiTrashAtomicityIntegrationTest` — 실제로 바뀐 뒤 감사 INSERT 실패로 롤백), R3~R5(스키마 명세 §2.5·§2.35·테스트 표, ERD INV-48), R16·R17(D-124·NFR-224·ADR-013 §3.7).
+- 가드 깨뜨려 보기(모두 빨강 확인 후 되돌림): 표 안의 표 판정 · 마크는 text 에만 · 알 수 없는 노드 유형 · 허용 밖 스킴 · 절대 URL 점 조각(R17) · 위키 파일 경로 정확 일치 · 상한 판독(+1 바이트) · 참조의 워크스페이스 판정 · "새 참조만" 판정 · 휴지통·복원·영구 삭제의 잠근 뒤 재판정 3.
+
 ## 단계 게이트 판정 근거
 ### Phase 0
 | 기준(원본 §11) | 근거 |

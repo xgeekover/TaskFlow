@@ -3881,7 +3881,7 @@ paths:
           요청 형식 단계 안의 실제 순서(경로 ID 404 와 본문 판정)는 카드 W6 의 테스트가 고정한다.
         - 파일 참조(ADR-013 §3.7): 링크 `href` 의 `/api/v1/wiki/files/{id}/download`·`…/preview` 와 이미지 `src` 의 `…/preview` 에서 ID 를 모은다.
           저장된 본문에 **없던** ID 만 판정한다(파일 상태 무관) — 이미 있던 참조는 그 파일이 지워진 뒤에도 그대로 저장된다.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []

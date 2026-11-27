@@ -53,6 +53,15 @@ public final class WikiApi {
         return actor.browser().patch(pagePath(pageId), Map.of("version", version, "title", title));
     }
 
+    public static String contentPath(String pageId) {
+        return pagePath(pageId) + "/content";
+    }
+
+    /** {@code replaceWikiPageContent} — {@code doc} 은 JSON 원문 그대로 싣는다(정규형 왕복 시험). */
+    public static ApiResponse saveContent(RegisteredUser actor, String pageId, long version, String docJson) {
+        return actor.browser().put(contentPath(pageId), "{\"version\":" + version + ",\"doc\":" + docJson + "}");
+    }
+
     public static String trashListPath(String workspaceId) {
         return "/api/v1/workspaces/" + workspaceId + "/wiki/trash";
     }

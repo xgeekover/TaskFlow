@@ -361,8 +361,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ATTACHMENT_DELETED` | `deleteAttachment` | 업로더 또는 MANAGER | `ATTACHMENT` | D-027, FR-228 |
 | `COMMENT_DELETED` | `deleteComment`(이미 삭제된 댓글의 멱등 204 는 기록 안 함) — `details` 에 `taskId`, **본문 없음** | 작성자 또는 MANAGER | `COMMENT` | D-046, D-051 |
 | `WIKI_PAGE_TRASHED` | `trashWikiPage`(묶음의 뿌리 1건 — `details.pageCount` = 묶음의 페이지 수), **제목·본문 없음** | 그 페이지를 만든 사람 또는 ADMIN·OWNER | `WIKI_PAGE`(묶음의 뿌리) | D-123, FR-365 |
-| `WIKI_PAGE_RESTORED` | `restoreWikiPage` — `details.pageCount`·`details.toRoot`(원래 부모로 못 가 루트로 갔으면 true), **제목·본문 없음** | 그 묶음을 보낸 사람 또는 ADMIN·OWNER | `WIKI_PAGE`(묶음의 뿌리) | D-123, FR-365 |
-| `WIKI_PAGE_PURGED` | `purgeWikiPage` — `details.pageCount`, **제목·본문 없음**(행이 사라진 뒤에도 남는 유일한 기록) | ADMIN·OWNER | `WIKI_PAGE`(지운 묶음의 뿌리 ID) | D-123, FR-365 |
+| `WIKI_PAGE_RESTORED` | `restoreWikiPage` — `details.pageCount`·`details.toRoot` — 뿌리 행에 원래 부모(`parent_id`)가 남아 있는데 그 부모가 살아 있지 않아 루트로 갔으면 true. 원래 루트 페이지였거나, 다른 묶음의 영구 삭제가 이 묶음을 이미 루트로 뗀(`parent_id = NULL` — 영구 삭제 ②) 경우는 루트로 돌아가도 **false** 다("루트로 대신 갔는가" 가 아니라 "원래 부모를 잃어 루트로 갔는가" — W5 리뷰 R4), **제목·본문 없음** | 그 묶음을 보낸 사람 또는 ADMIN·OWNER | `WIKI_PAGE`(묶음의 뿌리) | D-123, FR-365 |
+| `WIKI_PAGE_PURGED` | `purgeWikiPage` — `details.pageCount`·`details.detachedBundles`(부모가 지워져 루트로 뗀 다른 휴지통 묶음 수 — 영구 삭제 ②, W5 리뷰 R5), **제목·본문 없음**(행이 사라진 뒤에도 남는 유일한 기록) | ADMIN·OWNER | `WIKI_PAGE`(지운 묶음의 뿌리 ID) | D-123, FR-365 |
 
 `target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 23개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED`, 위키 카드 W5(D-123·FR-365)의 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
 
@@ -1748,7 +1748,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 - **비고**
   - 순환(자손 아래로 옮기기)·깊이 10(루트 = 1)·워크스페이스당 살아 있는 + 휴지통 페이지 2,000 은 앱이다 — 구조 변경은 `WorkspaceAccessService.lockForUpdate` → 페이지 행 `FOR UPDATE` 아래에서 `WikiTreeRules` 로 판정한다(ADR-013 §3.3, §1.13).
   - 휴지통: 페이지와 살아 있는 자손이 한 묶음(`deleted_at`·`deleted_by` 같은 값, `trash_root_id` = 뿌리). 휴지통의 페이지는 트리·GET 에서 빠진다.
-  - **영구 삭제 순서(W5 — 테스트 INV-48 이 고정)**: 그 묶음의 파일 행 → 페이지를 잎부터(자기 FK 가 RESTRICT) → 부모가 지워지는 다른 휴지통 묶음은 먼저 `parent_id = NULL` → 묶음 구성원을 다 지운 뒤 **뿌리는 휴지통 세 컬럼을 한 UPDATE 로 비우고**(CHECK 를 지킨다) 지운다 — 뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다(실측). 파일은 커밋 뒤 지운다(D-078).
+  - **영구 삭제 순서(W5 — 테스트 INV-48 이 고정, W5 리뷰 R3 로 실제 코드 순서에 맞춤)**: ① 그 묶음의 파일 행 → ② 부모가 지워지는 **다른** 휴지통 묶음의 뿌리를 루트로(`parent_id = NULL` — 자기 FK 가 RESTRICT) → ③ 묶음의 뿌리가 아닌 페이지를 잎부터(깊은 층부터) → ④ 뿌리만 남으면 휴지통 세 컬럼을 한 UPDATE 로 비우고(CHECK 를 지킨다 — 뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다, 실측) → ⑤ 뿌리를 지운다 → 파일(블롭)은 커밋 뒤 지운다(D-078).
   - 감사 로그·애플리케이션 로그에 제목·본문을 남기지 않는다(ADR-013 §6 — `WikiPage.toString()` 도 제목을 싣지 않는다).
 
 ### 2.36 `wiki_files`
@@ -1909,7 +1909,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `MemberRemovalOrderTest` | 2 | D-019a·P-03 절차: 프로젝트 구성원(담당 — 보관된 Task 포함 — · 참여 · USER 값을 모두 정리해야 삭제), 워크스페이스 구성원(프로젝트 멤버십 · 소유권 · 팀 소속 정리 후 삭제) |
 | `DepthGuardConcurrencyTest` | 2 | INV-14 동시성(READ COMMITTED, D-042): 두 방향 모두 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽 커밋 → 1451/1452. 이 테스트만 실제로 커밋하고 끝에 지운다 |
 | `NopadCollationTest` | 3 | ③ D-041 P-08 재검증: 끝 공백 코드 값 4025 거부, 끝 공백만 다른 키 공존·`=` 구분, 서버 비교 동작 고정 |
-| `WikiSchemaMigrationTest` | 5 | (카드 W3) INV-44~48: 다른 워크스페이스의 부모 1452·`parent_id = id` 4025·워크스페이스 변경 1451/1452 · 휴지통 세 컬럼 조합 4025·다른 워크스페이스의 묶음 뿌리 1452 · 본문 `JSON_VALID`·정확히 1,048,576 바이트 통과 / +1 바이트·한글로 넘긴 바이트 4025·`content` 기본값 없음 1364·제목·`position`·`content_schema` · 위키 파일의 같은 워크스페이스 페이지 1452·저장 키·MIME·크기·삭제 짝 · 영구 삭제 순서(파일 → 잎부터 → 다른 묶음 루트로 → 뿌리는 휴지통 표시를 비운 뒤 — 뿌리의 자기 참조도 1451) |
+| `WikiSchemaMigrationTest` | 5 | (카드 W3) INV-44~48: 다른 워크스페이스의 부모 1452·`parent_id = id` 4025·워크스페이스 변경 1451/1452 · 휴지통 세 컬럼 조합 4025·다른 워크스페이스의 묶음 뿌리 1452 · 본문 `JSON_VALID`·정확히 1,048,576 바이트 통과 / +1 바이트·한글로 넘긴 바이트 4025·`content` 기본값 없음 1364·제목·`position`·`content_schema` · 위키 파일의 같은 워크스페이스 페이지 1452·저장 키·MIME·크기·삭제 짝 · 영구 삭제 순서(파일 → 파일 → 다른 묶음 루트로 → 잎부터 → 뿌리의 휴지통 표시를 비운 뒤 → 뿌리 삭제 — 뿌리의 자기 참조도 1451) |
 | `InvariantCoverageTest` | 1 | `@DisplayName` 의 INV 번호로 INV-01~INV-48 이 모두 테스트되는지 확인(불변식을 추가하면 숫자와 테스트를 함께 늘린다) |
 
 실행: `cd apps/api && ./gradlew test`(마이그레이션만 `./gradlew test --tests 'com.taskflow.migration.*'`). 실행 기록:

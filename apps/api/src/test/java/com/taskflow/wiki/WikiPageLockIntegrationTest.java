@@ -3,6 +3,9 @@ package com.taskflow.wiki;
 import static com.taskflow.support.api.WikiApi.create;
 import static com.taskflow.support.api.WikiApi.createPage;
 import static com.taskflow.support.api.WikiApi.move;
+import static com.taskflow.support.api.WikiApi.purge;
+import static com.taskflow.support.api.WikiApi.restore;
+import static com.taskflow.support.api.WikiApi.trash;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
@@ -222,6 +225,128 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
     }
 
     /** 구성원 행을 별도 연결(자동 커밋)로 바로 지운다 — 구성원 제거 API 는 워크스페이스 행을 잠가 blocker 뒤에서 기다리므로 쓰지 않는다. */
+    // ── W5 리뷰 R1 (카드 W6 에서) — 휴지통·복원·영구 삭제가 잠근 뒤 다시 하는 판정 ─────────────────────────────
+
+    /**
+     * R1(a) 보내기: MEMBER 만든 사람의 보내기가 워크스페이스 행을 기다리는 동안 구성원에서 빠지면 404, ADMIN 이 남의 페이지를 보내려고 기다리는 동안
+     * MEMBER 로 강등되면 403 — 둘 다 아무것도 바뀌지 않는다. 가드 깨뜨려 보기: {@code WikiTrashService#trash} 의 잠근 뒤 {@code requireMayTrash}
+     * 를 빼면 둘 다 200 이 되어 빨갛다(current-status W6).
+     */
+    @Test
+    void aWaitingTrashIsRejectedWhenTheActorIsRemovedOrDemotedMeanwhile() throws Exception {
+        RegisteredUser owner = world.owner1();
+        TestApi api = new TestApi(mockMvc);
+        RegisteredUser creator = api.register("wikilock-trash-creator");
+        RegisteredUser admin = api.register("wikilock-trash-admin");
+        String w = ProjectWorld.createWorkspace(owner, "위키 잠금 보내기");
+        ProjectWorld.addWorkspaceMember(owner, w, creator, "MEMBER");
+        ProjectWorld.addWorkspaceMember(owner, w, admin, "ADMIN");
+        String own = createPage(creator, w, "만든 사람의 페이지");
+        String others = createPage(owner, w, "소유자의 페이지");
+
+        ApiResponse removed;
+        try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+            Future<ApiResponse> trashed = pool.submit(() -> trash(creator, own, 0));
+            LockWaits.awaitAtLeast(1, "보내기가 워크스페이스 행 배타 잠금을 기다려야 한다(첫 판정은 통과)");
+            removeMembership(w, creator);
+            blocker.release();
+            removed = trashed.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+        removed.expectProblem(404, "RESOURCE_NOT_FOUND");
+
+        ApiResponse demoted;
+        try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+            Future<ApiResponse> trashed = pool.submit(() -> trash(admin, others, 0));
+            LockWaits.awaitAtLeast(1, "ADMIN 의 보내기가 워크스페이스 행을 기다려야 한다");
+            setRole(w, admin, "MEMBER");
+            blocker.release();
+            demoted = trashed.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+        demoted.expectProblem(403, "ACCESS_DENIED");
+        assertThat(trashedCount(w)).as("아무 페이지도 휴지통에 가지 않았다").isZero();
+    }
+
+    /**
+     * R1(b) 복원: MEMBER 가 보낸 묶음의 복원이 기다리는 동안 묶음이 (관리자의 복원 뒤) 다른 사람에게 다시 보내지면 403 — 묶음은 그 사람이 보낸 그대로.
+     * 기다리는 동안 다른 API 요청은 같은 잠금 줄에 서므로 그 결과(보낸 사람이 바뀐 묶음)를 SQL 로 만든다. 가드 깨뜨려 보기: {@code restore} 의
+     * 잠근 뒤 {@code requireMayRestore(…, lockedRoot, …)} 를 빼면 200.
+     */
+    @Test
+    void aWaitingRestoreIsRejectedWhenTheBundleWasRetrashedBySomeoneElse() throws Exception {
+        RegisteredUser owner = world.owner1();
+        RegisteredUser member = new TestApi(mockMvc).register("wikilock-restore-member");
+        String w = ProjectWorld.createWorkspace(owner, "위키 잠금 복원");
+        ProjectWorld.addWorkspaceMember(owner, w, member, "MEMBER");
+        String root = createPage(member, w, "보낸 뿌리");
+        String child = createPage(member, w, "보낸 자식", root, null);
+        trash(member, root, 0).expectStatus(200);
+
+        ApiResponse response;
+        try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+            Future<ApiResponse> restored = pool.submit(() -> restore(member, root));
+            LockWaits.awaitAtLeast(1, "복원이 워크스페이스 행 배타 잠금을 기다려야 한다(첫 판정은 통과)");
+            int retrashed = jdbc.sql("UPDATE wiki_pages SET deleted_by = :owner WHERE trash_root_id = :root")
+                    .param("owner", owner.id()).param("root", UUID.fromString(root)).update();
+            assertThat(retrashed).as("다시 보낸 묶음의 페이지").isEqualTo(2);
+            blocker.release();
+            response = restored.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+        response.expectProblem(403, "ACCESS_DENIED");
+        assertThat(trashedCount(w)).as("묶음은 휴지통에 그대로").isEqualTo(2);
+        assertThat(child).isNotBlank();
+    }
+
+    /**
+     * R1(c) 같은 묶음의 영구 삭제와 복원이 함께 기다리면 하나만 성공하고 다른 하나는 404 — 행 수는 이긴 쪽과 맞다. 가드 깨뜨려 보기: {@code purge}
+     * 의 잠근 뒤 "묶음이 비었으면 404" 를 빼면 복원이 이겼을 때 영구 삭제가 404 가 아니다.
+     */
+    @Test
+    void concurrentPurgeAndRestoreOfOneBundleLetExactlyOneSucceed() throws Exception {
+        RegisteredUser owner = world.owner1();
+        for (boolean restoreQueuedFirst : new boolean[] {true, false}) {
+            String w = ProjectWorld.createWorkspace(owner, "위키 잠금 영구 삭제 " + restoreQueuedFirst);
+            String root = createPage(owner, w, "경쟁 뿌리");
+            createPage(owner, w, "경쟁 자식", root, null);
+            trash(owner, root, 0).expectStatus(200);
+
+            ApiResponse purged;
+            ApiResponse restored;
+            try (Blocker blocker = Blocker.shareWorkspaceRow(dataSource, w)) {
+                Future<ApiResponse> first = pool.submit(() -> restoreQueuedFirst ? restore(owner, root) : purge(owner, root));
+                LockWaits.awaitAtLeast(1, "먼저 보낸 요청이 워크스페이스 행을 기다려야 한다");
+                Future<ApiResponse> second = pool.submit(() -> restoreQueuedFirst ? purge(owner, root) : restore(owner, root));
+                LockWaits.awaitAtLeast(2, "나중 요청도 워크스페이스 행을 기다려야 한다");
+                blocker.release();
+                ApiResponse firstDone = first.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                ApiResponse secondDone = second.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                restored = restoreQueuedFirst ? firstDone : secondDone;
+                purged = restoreQueuedFirst ? secondDone : firstDone;
+            }
+            int pages = jdbc.sql("SELECT COUNT(*) FROM wiki_pages WHERE workspace_id = :w").param("w", UUID.fromString(w))
+                    .query(Integer.class).single();
+            if (purged.status() == 204) {
+                restored.expectProblem(404, "RESOURCE_NOT_FOUND");
+                assertThat(pages).as("영구 삭제가 이겼다 — 묶음이 없다").isZero();
+            } else {
+                purged.expectProblem(404, "RESOURCE_NOT_FOUND");
+                restored.expectStatus(200);
+                assertThat(pages).as("복원이 이겼다 — 두 페이지가 살아 있다").isEqualTo(2);
+                assertThat(trashedCount(w)).isZero();
+            }
+        }
+    }
+
+    private void setRole(String workspaceId, RegisteredUser member, String role) {
+        int changed = jdbc.sql("UPDATE workspace_members SET role = :role WHERE workspace_id = :w AND user_id = :u")
+                .param("role", role).param("w", UUID.fromString(workspaceId)).param("u", member.id()).update();
+        assertThat(changed).as("바꾼 구성원 행").isEqualTo(1);
+    }
+
+    private int trashedCount(String workspaceId) {
+        return jdbc.sql("SELECT COUNT(*) FROM wiki_pages WHERE workspace_id = :w AND deleted_at IS NOT NULL")
+                .param("w", UUID.fromString(workspaceId)).query(Integer.class).single();
+    }
+
     private void removeMembership(String workspaceId, RegisteredUser member) {
         int removed = jdbc.sql("DELETE FROM workspace_members WHERE workspace_id = :w AND user_id = :u")
                 .param("w", UUID.fromString(workspaceId)).param("u", member.id()).update();

@@ -575,7 +575,7 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | INV-45 | 휴지통 세 컬럼 `deleted_at`·`deleted_by`·`trash_root_id` 는 함께 NULL 이거나 함께 값, 묶음 뿌리는 같은 워크스페이스의 페이지 | `ck_wiki_pages__deleted_triple` + `fk_wiki_pages__wiki_pages__trash_root` | D-123 · ADR-013 §3.3 | 카드 W3 테스트 (4025, 1452) |
 | INV-46 | 위키 본문은 유효한 JSON 이고 **1,048,576 바이트 이하**(문자 수가 아니다), DB 기본값 없음 · 노드 깊이 32(JSON 66단계) 문서는 상한 크기에서도 받는다(JSON 검사가 문서 한도보다 먼저 막지 않는다 — MariaDB 12.3.3 실측) · 제목 공백만 금지 · `position ≥ 0` · `content_schema ≥ 1` | `ck_wiki_pages__content_json`·`__content_size`·`__title_not_blank`·`__position_not_negative`·`__content_schema_positive` + `content` NOT NULL 기본값 없음 | D-124 · FR-355 | 카드 W3 테스트 (4025, 1048, 1364, 1406) |
 | INV-47 | 위키 파일의 페이지는 같은 워크스페이스, 저장 키 유일·형식, MIME 형식, 크기 1 이상, 삭제 짝(V8 첨부와 같은 규칙) | `fk_wiki_files__wiki_pages` + UNIQUE + CHECK 5 | D-125 · ADR-013 §3.8 | 카드 W3 테스트 (1452, 1451, 1062, 4025) |
-| INV-48 | 자식·묶음 구성원·파일이 가리키는 위키 페이지는 지울 수 없다 — 영구 삭제는 파일 → 잎부터 → 부모가 지워지는 다른 묶음은 루트로 → 뿌리는 휴지통 표시를 비운 뒤(뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다 — 실측) | RESTRICT 자기 FK 2 + `fk_wiki_files__wiki_pages` | ADR-013 §3.3 | 카드 W3 테스트 (1451) |
+| INV-48 | 자식·묶음 구성원·파일이 가리키는 위키 페이지는 지울 수 없다 — 영구 삭제는 파일 → 부모가 지워지는 다른 묶음은 루트로 → 잎부터 → 뿌리의 휴지통 표시를 비운 뒤 뿌리 삭제(뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다 — 실측) | RESTRICT 자기 FK 2 + `fk_wiki_files__wiki_pages` | ADR-013 §3.3 | 카드 W3 테스트 (1451) |
 
 ## 5. 애플리케이션이 강제하는 불변식 (DB 미강제) — 그리고 이유
 
