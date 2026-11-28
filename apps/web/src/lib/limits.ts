@@ -107,6 +107,8 @@ export const LIMITS = {
   taskAttachmentsMax: 100,
   /** Attachments of one comment that are not deleted (D-048 A-23). */
   commentAttachmentsMax: 10,
+  /** `WikiPageTitle` (create and rename): 1–200 code points after trimming (FR-350). */
+  wikiPageTitleMax: 200,
 } as const;
 
 /**

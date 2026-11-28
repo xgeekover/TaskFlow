@@ -1,0 +1,166 @@
+import { Anchor, Box, Flex, Paper, Skeleton, Stack, Title, VisuallyHidden } from '@mantine/core';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type ReactNode, type Ref, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
+
+import { ApiError } from '@/api/errors';
+import { ContentLoader } from '@/components/ContentLoader';
+import { ErrorAlert } from '@/components/ErrorAlert';
+import { InaccessiblePanel } from '@/components/InaccessiblePanel';
+import { type BreadcrumbItem, PageBreadcrumbs } from '@/components/PageBreadcrumbs';
+import { useSignedInUser } from '@/features/auth/session';
+import { wikiKeys, type WikiPageSummary, wikiPagesQuery } from '@/features/wiki/api';
+import { wikiPagePath, wikiPath, wikiTrashPath } from '@/features/wiki/paths';
+import { canTrashWikiPage } from '@/features/wiki/permissions';
+import { WikiTree } from '@/features/wiki/tree/WikiTree';
+import { type Workspace, workspaceQuery } from '@/features/workspaces/api';
+
+import type { WikiOutletContext } from './wiki-outlet';
+
+/**
+ * The layout route of `workspaces/:workspaceId/wiki` (home, page and trash). A workspace I cannot read (not a member, or
+ * none) is the 404 screen of anything else (D-010). Otherwise the page tree sits beside the screen's own title,
+ * breadcrumbs and content (the child route). The tree lives here, not in the screens, so it stays mounted while pages are
+ * opened and the trash is visited: expanded branches, the title filter and the active row survive (FR-366).
+ */
+export function WikiLayout() {
+  const { workspaceId = '', pageId } = useParams();
+  const workspace = useQuery(workspaceQuery(workspaceId));
+  if (workspace.error instanceof ApiError && workspace.error.status === 404) {
+    return <InaccessiblePanel />;
+  }
+  if (workspace.isPending) {
+    return <ContentLoader />;
+  }
+  if (!workspace.data) {
+    return <ErrorAlert error={workspace.error} onRetry={() => void workspace.refetch()} />;
+  }
+  // Another workspace is another wiki: a fresh tree.
+  return <WikiFrame key={workspace.data.id} workspace={workspace.data} currentPageId={pageId ?? null} />;
+}
+
+interface Departure {
+  from: string;
+  done: () => void;
+}
+
+/**
+ * The tree panel first, as a navigation landmark on the left (a wiki sidebar, like the main navigation), then the screen
+ * column; on narrow screens the panel sits above the screen. A page change still starts at the new screen's title: the
+ * focus goes to its h1 (route focus — NFR-083, NFR-232), and the landmark lets a screen reader user skip the tree.
+ */
+function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; currentPageId: string | null }) {
+  const { t } = useTranslation('wiki');
+  const { t: tCommon } = useTranslation();
+  const me = useSignedInUser();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const queryClient = useQueryClient();
+  const pages = useQuery(wikiPagesQuery(workspace.id));
+  const departure = useRef<Departure | null>(null);
+  const lostAccess = pages.error instanceof ApiError && pages.error.status === 404;
+
+  // A departure (below) ends once the new screen is committed: the trashed page's screen is unmounted by then.
+  useEffect(() => {
+    if (departure.current && departure.current.from !== pathname) {
+      departure.current.done();
+      departure.current = null;
+    }
+  }, [pathname]);
+  useEffect(
+    () => () => {
+      departure.current?.done();
+      departure.current = null;
+    },
+    [],
+  );
+
+  /**
+   * The open page went to the trash from the tree, by itself or with an ancestor: its screen moves on to the page's
+   * nearest surviving ancestor — the trashed group's parent — or to the wiki home, in place of the gone page's entry in
+   * the history. Resolves once the new screen is there, so the tree's dialog closes and moves the focus only then.
+   */
+  const leaveTrashedPage = async (page: WikiPageSummary, trashedIds: readonly string[]) => {
+    if (currentPageId === null || !trashedIds.includes(currentPageId)) {
+      return;
+    }
+    const to = page.parentId === null ? wikiPath(workspace.id) : wikiPagePath(workspace.id, page.parentId);
+    const arrived = new Promise<void>((resolve) => {
+      departure.current?.done();
+      departure.current = { from: pathname, done: resolve };
+    });
+    void navigate(to, { replace: true });
+    await arrived;
+    // Nothing shows the gone pages any more: their last data must not come back with a later visit (D-010).
+    trashedIds.forEach((id) => queryClient.removeQueries({ queryKey: wikiKeys.page(workspace.id, id), exact: true }));
+  };
+
+  if (lostAccess) {
+    return <InaccessiblePanel />;
+  }
+
+  const context: WikiOutletContext = { workspace };
+  return (
+    <Flex gap="lg" direction={{ base: 'column', md: 'row' }} align="flex-start" maw={1200}>
+      {/* `nav`, not `aside`: a complementary landmark inside `main` is not top level (axe best practice). */}
+      <Paper
+        component="nav"
+        aria-label={t('tree.navLabel')}
+        withBorder
+        p="sm"
+        w={{ base: '100%', md: 320 }}
+        style={{ flexShrink: 0 }}
+      >
+        <Stack gap="sm">
+          {pages.isPending ? (
+            <Stack gap="xs" role="status">
+              <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
+              {[0, 1, 2].map((index) => (
+                <Skeleton key={index} height={24} aria-hidden="true" />
+              ))}
+            </Stack>
+          ) : pages.isError ? (
+            <ErrorAlert error={pages.error} onRetry={() => void pages.refetch()} />
+          ) : (
+            <WikiTree
+              workspaceId={workspace.id}
+              pages={pages.data}
+              currentPageId={currentPageId}
+              canTrash={(page) => canTrashWikiPage(page, me.id, workspace.myRole)}
+              onOpen={(pageId) => void navigate(wikiPagePath(workspace.id, pageId))}
+              onTrashed={leaveTrashedPage}
+            />
+          )}
+          <Anchor component={Link} to={wikiTrashPath(workspace.id)} size="sm">
+            {t('tree.trash')}
+          </Anchor>
+        </Stack>
+      </Paper>
+      <Box style={{ flex: 1, minWidth: 0 }} w="100%">
+        <Outlet context={context} />
+      </Box>
+    </Flex>
+  );
+}
+
+interface WikiHeaderProps {
+  breadcrumbs: readonly BreadcrumbItem[];
+  title: string;
+  titleRef?: Ref<HTMLHeadingElement>;
+  children?: ReactNode;
+}
+
+/** The top of every wiki screen: where it sits (breadcrumbs) and its title (the h1 that takes the focus — NFR-083). */
+export function WikiHeader({ breadcrumbs, title, titleRef, children }: WikiHeaderProps) {
+  const { t } = useTranslation('wiki');
+  return (
+    <Stack gap="md">
+      <PageBreadcrumbs label={t('breadcrumbs')} items={breadcrumbs} />
+      <Title order={1} ref={titleRef} tabIndex={-1}>
+        {title}
+      </Title>
+      {children}
+    </Stack>
+  );
+}

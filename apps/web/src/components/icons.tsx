@@ -271,3 +271,14 @@ export function PaperclipIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+/** "More actions" (three dots in a row) — the wiki tree's per-page actions menu button. */
+export function MoreIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </StrokeIcon>
+  );
+}

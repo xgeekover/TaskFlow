@@ -2,10 +2,11 @@ import { Box, Divider, NavLink, Stack } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, useLocation } from 'react-router';
 
+import { wikiPath } from '@/features/wiki/paths';
 import { useCurrentWorkspace, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher';
 
-type NavLabelKey = 'dashboard' | 'myTasks' | 'projects' | 'workspaces' | 'notifications' | 'settings';
+type NavLabelKey = 'dashboard' | 'myTasks' | 'projects' | 'wiki' | 'workspaces' | 'notifications' | 'settings';
 
 interface NavItem {
   to: string;
@@ -23,6 +24,12 @@ function navItems(currentWorkspaceId: string): NavItem[] {
       to: workspaceProjectsPath(currentWorkspaceId),
       labelKey: 'projects',
       sections: ['/projects/*', '/workspaces/:workspaceId/projects/*', '/tasks/*'],
+    },
+    {
+      // Every workspace has a wiki (FR-349); like projects, the link follows the current workspace.
+      to: wikiPath(currentWorkspaceId),
+      labelKey: 'wiki',
+      sections: ['/workspaces/:workspaceId/wiki/*'],
     },
     { to: '/workspaces', labelKey: 'workspaces', sections: ['/workspaces', '/workspaces/:workspaceId'] },
     { to: '/notifications', labelKey: 'notifications', sections: ['/notifications/*'] },

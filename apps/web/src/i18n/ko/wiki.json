@@ -1,0 +1,82 @@
+{
+  "title": "위키",
+  "description": "{{workspace}}의 페이지를 트리로 정리합니다. 구성원은 누구나 페이지를 만들고 이름을 바꿀 수 있습니다.",
+  "breadcrumbs": "위치",
+  "home": {
+    "pick": "왼쪽 트리에서 페이지를 고르거나 새 페이지를 만드세요.",
+    "emptyTitle": "아직 페이지가 없습니다",
+    "emptyText": "첫 페이지를 만들어 위키를 시작하세요."
+  },
+  "tree": {
+    "label": "위키 페이지",
+    "navLabel": "위키 탐색",
+    "hint": "화살표 키로 옮겨 다니고 Enter 로 엽니다. Shift+F10 은 페이지 동작 메뉴를 엽니다.",
+    "empty": "아직 페이지가 없습니다.",
+    "noMatches": "제목이 맞는 페이지가 없습니다.",
+    "filterLabel": "제목으로 좁히기",
+    "filterPlaceholder": "페이지 제목",
+    "matches_other": "{{count}}개 페이지가 맞습니다.",
+    "newPage": "새 페이지",
+    "trash": "휴지통"
+  },
+  "actions": {
+    "menuFor": "'{{title}}' 동작",
+    "addChild": "하위 페이지 추가",
+    "rename": "이름 바꾸기",
+    "move": "이동…",
+    "trash": "휴지통으로"
+  },
+  "form": {
+    "newTitle": "새 페이지 제목",
+    "rename": "'{{title}}'의 새 제목",
+    "hint": "Enter 로 저장하고 Esc 로 취소합니다.",
+    "save": "저장",
+    "cancel": "취소",
+    "titleRequired": "제목을 입력하세요.",
+    "titleTooLong": "제목은 {{wikiPageTitleMax}}자까지 쓸 수 있습니다.",
+    "titleControl": "제목에 탭·줄바꿈 같은 제어 문자를 쓸 수 없습니다.",
+    "created": "'{{title}}' 페이지를 만들었습니다.",
+    "renamed": "이름을 '{{title}}'(으)로 바꿨습니다.",
+    "conflict": "다른 사람이 먼저 이 페이지를 바꿨습니다. 트리를 새로 불러왔으니 확인한 뒤 다시 저장하세요.",
+    "parentGone": "상위 페이지가 휴지통으로 갔거나 없어졌습니다. 트리를 새로 불러왔습니다.",
+    "pageGone": "이 페이지가 휴지통으로 갔거나 없어졌습니다. 트리를 새로 불러왔습니다."
+  },
+  "trashConfirm": {
+    "title": "휴지통으로 보낼까요?",
+    "body": "'{{title}}' 페이지를 휴지통으로 보냅니다.",
+    "bodyWithChildren_other": "'{{title}}' 페이지와 그 아래 페이지 {{count}}개를 함께 휴지통으로 보냅니다.",
+    "restorable": "휴지통에서 되돌릴 수 있습니다.",
+    "confirm": "휴지통으로",
+    "done": "'{{title}}' 페이지를 휴지통으로 보냈습니다.",
+    "conflict": "다른 사람이 먼저 이 페이지를 바꿨습니다. 트리를 새로 불러왔으니 확인한 뒤 다시 휴지통으로 보내세요.",
+    "gone": "이 페이지는 이미 휴지통으로 갔거나 없어졌습니다. 트리를 새로 불러왔습니다."
+  },
+  "page": {
+    "updated": "마지막 수정: {{name}} · {{time}}",
+    "contentPlaceholder": "본문 보기와 편집은 다음 단계에서 추가됩니다."
+  },
+  "trash": {
+    "title": "위키 휴지통",
+    "description": "휴지통에 보낸 페이지 묶음입니다. 보낸 사람이나 관리자는 되돌릴 수 있고, 관리자는 영구 삭제할 수 있습니다.",
+    "empty": "휴지통이 비어 있습니다.",
+    "listLabel": "휴지통 묶음",
+    "columns": {
+      "title": "제목",
+      "pages": "페이지 수",
+      "deletedBy": "보낸 사람",
+      "deletedAt": "보낸 시각",
+      "actions": "동작"
+    },
+    "pageCount_other": "{{count}}개",
+    "restore": "복원",
+    "restoreFor": "'{{title}}' 복원",
+    "restored": "'{{title}}' 묶음을 되돌렸습니다.",
+    "purge": "영구 삭제",
+    "purgeFor": "'{{title}}' 영구 삭제",
+    "purgeTitle": "영구 삭제할까요?",
+    "purgeBody_other": "'{{title}}' 묶음의 페이지 {{count}}개와 그 파일을 영구히 지웁니다. 되돌릴 수 없습니다.",
+    "purged": "'{{title}}' 묶음을 영구 삭제했습니다.",
+    "gone": "이미 처리된 항목입니다. 목록을 새로 불러왔습니다.",
+    "backToWiki": "위키로 돌아가기"
+  }
+}

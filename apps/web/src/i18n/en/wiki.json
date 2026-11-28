@@ -1,0 +1,86 @@
+{
+  "title": "Wiki",
+  "description": "Organise the pages of {{workspace}} in a tree. Every member can create and rename pages.",
+  "breadcrumbs": "Location",
+  "home": {
+    "pick": "Pick a page in the tree, or create a new one.",
+    "emptyTitle": "No pages yet",
+    "emptyText": "Create the first page to start the wiki."
+  },
+  "tree": {
+    "label": "Wiki pages",
+    "navLabel": "Wiki navigation",
+    "hint": "Use the arrow keys to move and Enter to open. Shift+F10 opens the page's actions menu.",
+    "empty": "No pages yet.",
+    "noMatches": "No page title matches.",
+    "filterLabel": "Filter by title",
+    "filterPlaceholder": "Page title",
+    "matches_one": "{{count}} page matches.",
+    "matches_other": "{{count}} pages match.",
+    "newPage": "New page",
+    "trash": "Trash"
+  },
+  "actions": {
+    "menuFor": "Actions for '{{title}}'",
+    "addChild": "Add child page",
+    "rename": "Rename",
+    "move": "Move…",
+    "trash": "Move to trash"
+  },
+  "form": {
+    "newTitle": "New page title",
+    "rename": "New title for '{{title}}'",
+    "hint": "Press Enter to save, Esc to cancel.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "titleRequired": "Enter a title.",
+    "titleTooLong": "A title can have at most {{wikiPageTitleMax}} characters.",
+    "titleControl": "A title cannot contain control characters such as tabs or line breaks.",
+    "created": "Created the page '{{title}}'.",
+    "renamed": "Renamed the page to '{{title}}'.",
+    "conflict": "Someone else changed this page first. The tree was reloaded: check it, then save again.",
+    "parentGone": "The parent page was moved to the trash or no longer exists. The tree was reloaded.",
+    "pageGone": "This page was moved to the trash or no longer exists. The tree was reloaded."
+  },
+  "trashConfirm": {
+    "title": "Move to the trash?",
+    "body": "The page '{{title}}' goes to the trash.",
+    "bodyWithChildren_one": "The page '{{title}}' and the {{count}} page below it go to the trash together.",
+    "bodyWithChildren_other": "The page '{{title}}' and the {{count}} pages below it go to the trash together.",
+    "restorable": "You can restore them from the trash.",
+    "confirm": "Move to trash",
+    "done": "Moved the page '{{title}}' to the trash.",
+    "conflict": "Someone else changed this page first. The tree was reloaded: check it, then move it to the trash again.",
+    "gone": "This page was already moved to the trash or no longer exists. The tree was reloaded."
+  },
+  "page": {
+    "updated": "Last changed by {{name}} · {{time}}",
+    "contentPlaceholder": "Viewing and editing the content comes in a later step."
+  },
+  "trash": {
+    "title": "Wiki trash",
+    "description": "Page groups moved to the trash. Whoever moved a group, or an admin, can restore it; admins can delete it permanently.",
+    "empty": "The trash is empty.",
+    "listLabel": "Trashed page groups",
+    "columns": {
+      "title": "Title",
+      "pages": "Pages",
+      "deletedBy": "Moved by",
+      "deletedAt": "Moved at",
+      "actions": "Actions"
+    },
+    "pageCount_one": "{{count}}",
+    "pageCount_other": "{{count}}",
+    "restore": "Restore",
+    "restoreFor": "Restore '{{title}}'",
+    "restored": "Restored '{{title}}'.",
+    "purge": "Delete permanently",
+    "purgeFor": "Delete '{{title}}' permanently",
+    "purgeTitle": "Delete permanently?",
+    "purgeBody_one": "The {{count}} page of '{{title}}' and its files are deleted for good. This cannot be undone.",
+    "purgeBody_other": "The {{count}} pages of '{{title}}' and their files are deleted for good. This cannot be undone.",
+    "purged": "Deleted '{{title}}' permanently.",
+    "gone": "This entry was already handled. The list was reloaded.",
+    "backToWiki": "Back to the wiki"
+  }
+}

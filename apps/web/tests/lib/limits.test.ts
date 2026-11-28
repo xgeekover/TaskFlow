@@ -349,6 +349,11 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     stated(operation('uploadCommentAttachment').description, /댓글 하나의 삭제되지 않은 첨부 최대 ([\d,]+)개/),
     stated(property('Comment', 'attachments').description, /최대 ([\d,]+)개/),
   ],
+  // Create and rename share the schema `WikiPageTitle` (a `$ref` in both request bodies).
+  wikiPageTitleMax: () => [
+    contract.components.schemas['WikiPageTitle']?.maxLength,
+    stated(operation('createWikiPage').description, /앞뒤 공백을 걷은 뒤 1~(\d+)자/),
+  ],
 };
 
 describe('paging the replies of a thread matches contracts/openapi.yaml (D-080)', () => {

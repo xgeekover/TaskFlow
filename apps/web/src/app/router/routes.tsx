@@ -91,6 +91,26 @@ export const routes: RouteObject[] = [
                 lazy: async () => ({ Component: (await import('@/pages/projects/ProjectListPage')).ProjectListPage }),
               },
               {
+                // Every workspace has one wiki (FR-349); its section is `/workspaces/:workspaceId/wiki/*` (W8). The
+                // layout holds the page tree, so it stays mounted from screen to screen (FR-366).
+                path: 'workspaces/:workspaceId/wiki',
+                lazy: async () => ({ Component: (await import('@/pages/wiki/WikiLayout')).WikiLayout }),
+                children: [
+                  {
+                    index: true,
+                    lazy: async () => ({ Component: (await import('@/pages/wiki/WikiHomePage')).WikiHomePage }),
+                  },
+                  {
+                    path: 'pages/:pageId',
+                    lazy: async () => ({ Component: (await import('@/pages/wiki/WikiPageScreen')).WikiPageScreen }),
+                  },
+                  {
+                    path: 'trash',
+                    lazy: async () => ({ Component: (await import('@/pages/wiki/WikiTrashPage')).WikiTrashPage }),
+                  },
+                ],
+              },
+              {
                 path: 'projects',
                 lazy: async () => ({ Component: (await import('@/pages/projects/ProjectsRedirect')).ProjectsRedirect }),
               },

@@ -20,6 +20,7 @@ import enTeam from './en/team.json';
 import enTimeline from './en/timeline.json';
 import enValidation from './en/validation.json';
 import enWorkflow from './en/workflow.json';
+import enWiki from './en/wiki.json';
 import enWorkspace from './en/workspace.json';
 import koActivity from './ko/activity.json';
 import koApiErrors from './ko/apiErrors.json';
@@ -42,6 +43,7 @@ import koTeam from './ko/team.json';
 import koTimeline from './ko/timeline.json';
 import koValidation from './ko/validation.json';
 import koWorkflow from './ko/workflow.json';
+import koWiki from './ko/wiki.json';
 import koWorkspace from './ko/workspace.json';
 
 export const defaultNS = 'common';
@@ -70,6 +72,7 @@ const ko = {
   activity: koActivity,
   notification: koNotification,
   dashboard: koDashboard,
+  wiki: koWiki,
 };
 
 /** `satisfies` makes tsc fail when English lacks a Korean key; tests/i18n/keys.test.ts also checks the reverse. */
@@ -96,6 +99,7 @@ const en = {
   activity: enActivity,
   notification: enNotification,
   dashboard: enDashboard,
+  wiki: enWiki,
 } satisfies typeof ko;
 
 export const resources = { ko, en } satisfies Record<AppLanguage, typeof ko>;
