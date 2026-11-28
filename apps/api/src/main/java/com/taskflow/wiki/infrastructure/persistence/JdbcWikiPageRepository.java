@@ -83,6 +83,14 @@ public class JdbcWikiPageRepository implements WikiPageRepository {
     }
 
     @Override
+    public Optional<WikiPage> lockLive(UUID pageId) {
+        return jdbc.sql("SELECT " + PAGE_COLUMNS + " FROM wiki_pages p WHERE p.id = :id AND p.deleted_at IS NULL FOR UPDATE")
+                .param("id", pageId)
+                .query((rs, rowNum) -> mapPage(rs))
+                .optional();
+    }
+
+    @Override
     public Optional<WikiPageSummaryView> findLiveSummary(UUID pageId) {
         return jdbc.sql(SUMMARY_SELECT + " WHERE p.id = :id AND p.deleted_at IS NULL")
                 .param("id", pageId)

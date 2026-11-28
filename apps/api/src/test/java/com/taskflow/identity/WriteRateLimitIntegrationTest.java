@@ -13,6 +13,8 @@ import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
+import com.taskflow.support.api.WikiApi;
+import com.taskflow.support.api.WikiFileApi;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -240,6 +242,43 @@ class WriteRateLimitIntegrationTest extends IntegrationTest {
 
         limiterClock.advance(Duration.ofMinutes(1));
         AttachmentApi.upload(actor.browser(), taskPath, "새 창.txt", TEXT).expectStatus(201);
+    }
+
+    /**
+     * 위키 파일 업로드(카드 W7 — AC-365, D-093·D-125)도 같은 {@code attachment-upload:user} 한도를 Task·댓글 첨부와 <b>함께</b> 쓴다: 위키 5개 +
+     * Task 5개로 창이 차면 위키·Task 업로드 모두 429 이고(원래 404 였을 없는 페이지도 — 세지 않는 이른 판정) 행·파일이 남지 않는다. 415 는 세지
+     * 않는다. 다른 사용자·새 창은 영향 없음.
+     */
+    @Test
+    @Tag("AC-365")
+    void wikiFileUploadsShareTheAttachmentUploadLimit() {
+        ProjectWorld world = ProjectWorld.create(api, "rlwiki");
+        RegisteredUser actor = world.pmember1();
+        String task = TaskApi.createTask(world.manager1(), world.p1(), "위키 올리기 한도");
+        String page = WikiApi.createPage(actor, world.w1(), "올리기 한도 페이지");
+        String taskPath = AttachmentApi.taskAttachmentsPath(task);
+
+        WikiFileApi.upload(actor.browser(), page, "run.exe", TEXT).expectStatus(415);
+        for (int i = 0; i < 5; i++) {
+            WikiFileApi.upload(actor.browser(), page, "w" + i + ".txt", TEXT).expectStatus(201);
+            AttachmentApi.upload(actor.browser(), taskPath, "t" + i + ".txt", TEXT).expectStatus(201);
+        }
+        long wikiFiles = countWikiFiles(page);
+        Set<String> files = storedFiles();
+        assertLimited(WikiFileApi.upload(actor.browser(), page, "11.txt", TEXT), 60);
+        assertLimited(WikiFileApi.upload(actor.browser(), UUID.randomUUID().toString(), "없음.txt", TEXT), 60);
+        assertLimited(AttachmentApi.upload(actor.browser(), taskPath, "11.txt", TEXT), 60);
+        assertThat(countWikiFiles(page)).isEqualTo(wikiFiles);
+        assertThat(storedFiles()).isEqualTo(files);
+        WikiFileApi.upload(world.manager1().browser(), page, "다른 사용자.txt", TEXT).expectStatus(201);
+
+        limiterClock.advance(Duration.ofMinutes(1));
+        WikiFileApi.upload(actor.browser(), page, "새 창.txt", TEXT).expectStatus(201);
+    }
+
+    private long countWikiFiles(String pageId) {
+        return jdbc.sql("SELECT COUNT(*) FROM wiki_files WHERE page_id = :p AND deleted_at IS NULL")
+                .param("p", UUID.fromString(pageId)).query(Long.class).single();
     }
 
     private static final byte[] TEXT = "rate limit".getBytes(StandardCharsets.UTF_8);

@@ -4,13 +4,11 @@ import com.taskflow.attachment.application.AttachmentReader.Located;
 import com.taskflow.attachment.application.AttachmentViews.AttachmentView;
 import com.taskflow.attachment.application.port.AttachmentRepository;
 import com.taskflow.attachment.application.port.FileStorage;
+import com.taskflow.attachment.application.AttachmentFiles.Prepared;
+import com.taskflow.attachment.application.AttachmentFiles.StoredFileRef;
 import com.taskflow.attachment.application.port.FileStorage.StagedFile;
 import com.taskflow.attachment.domain.Attachment;
-import com.taskflow.attachment.domain.AttachmentFileNames;
 import com.taskflow.attachment.domain.AttachmentPolicies;
-import com.taskflow.attachment.domain.FileKind;
-import com.taskflow.attachment.domain.FileKindDetector;
-import com.taskflow.attachment.domain.FileTypePolicy;
 import com.taskflow.attachment.domain.StorageKeys;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
@@ -25,22 +23,15 @@ import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.task.application.TaskAttachments;
 import com.taskflow.task.application.TaskAttachments.LockedTask;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -100,7 +91,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <h2>삭제의 파일 (D-078 P6-S-01)</h2>
  * 삭제({@link #delete})·댓글 삭제 연쇄({@link #softDeleteByComment})는 메타데이터를 소프트 삭제하고, 그 트랜잭션이 <b>커밋된 뒤</b> 파일을
- * 지운다({@link DeleteFilesAfterCommit} — 지금 트랜잭션의 완료 콜백). 삭제된 첨부는 어디에도 나오지 않으므로(D-048 A-17) 잃을 것이 없고,
+ * 지운다({@link AttachmentFiles#deleteAfterCommit} — 지금 트랜잭션의 완료 콜백). 삭제된 첨부는 어디에도 나오지 않으므로(D-048 A-17) 잃을 것이 없고,
  * 파일이 남으면 "올리기 → 지우기" 반복으로 개수 상한(삭제되지 않은 것만 센다)을 넘어 디스크를 채울 수 있다. 롤백되면 지우지 않는다 —
  * 메타데이터가 되살아났으니 파일도 남아야 한다(먼저 지우면 "메타데이터만 있고 파일 없음"이 생긴다). 지우기가 실패하면 응답은 그대로이고
  * (이미 커밋됐다) 첨부 ID·저장 키만 로그에 남긴다 — 그 파일과, 커밋 뒤 지우기 전에 프로세스가 죽어 남은 파일은 고아 정리(P2)가 맡는다.
@@ -108,10 +99,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AttachmentService {
 
-    private static final Logger log = LoggerFactory.getLogger(AttachmentService.class);
-
     private final AttachmentRepository attachments;
-    private final FileStorage storage;
+    private final AttachmentFiles files;
     private final AttachmentReader reader;
     private final TaskAttachments tasks;
     private final ProjectAccessService projectAccess;
@@ -119,15 +108,13 @@ public class AttachmentService {
     private final TransactionTemplate transactions;
     private final IdGenerator idGenerator;
     private final Clock clock;
-    private final long maxFileSizeBytes;
     private final long workspaceQuotaBytes;
-    private final FileTypePolicy typePolicy;
 
     AttachmentService(AttachmentRepository attachments, FileStorage storage, AttachmentReader reader,
             TaskAttachments tasks, ProjectAccessService projectAccess, AuditLogService audit,
             TransactionTemplate transactions, IdGenerator idGenerator, Clock clock, AttachmentSettings settings) {
         this.attachments = attachments;
-        this.storage = storage;
+        this.files = new AttachmentFiles(storage, settings);
         this.reader = reader;
         this.tasks = tasks;
         this.projectAccess = projectAccess;
@@ -135,18 +122,16 @@ public class AttachmentService {
         this.transactions = transactions;
         this.idGenerator = idGenerator;
         this.clock = clock;
-        this.maxFileSizeBytes = settings.maxFileSizeBytes();
         this.workspaceQuotaBytes = settings.workspaceQuotaBytes();
-        this.typePolicy = new FileTypePolicy(settings.deniedExtensions());
     }
 
     // ── Task 첨부 ─────────────────────────────────────────────────────────────────
 
     /** Task 에 파일 첨부 — MEMBER 이상(D-044). 트랜잭션 밖에서 부른다(파일 I/O — 클래스 설명 "처리 단계"). */
     public AttachmentView uploadToTask(UUID actorId, UUID taskId, UploadedFile file) {
-        requireNoTransaction();
+        AttachmentFiles.requireNoTransaction();
         tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 임시 저장·해시·판별하기 전에 429(세지 않는다 — multipart 본문은 컨테이너가 이미 읽었다, D-052)
-        try (Prepared prepared = prepare(file)) {
+        try (Prepared prepared = files.prepare(file)) {
             ProjectAccess access = reader.locateTask(actorId, taskId);
             if (!access.isAtLeast(ProjectRole.MEMBER)) {
                 throw AttachmentErrors.accessDenied(); // VIEWER — 잠그기 전에
@@ -168,11 +153,11 @@ public class AttachmentService {
      * @return 계약 {@code Attachment}({@code commentId} 가 채워진다) — 201 본문
      */
     public AttachmentView storeForComment(UUID actorId, UploadedFile file, CommentAttachmentTarget target) {
-        requireNoTransaction();
+        AttachmentFiles.requireNoTransaction();
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(target.commentId(), "target.commentId");
         tasks.checkUploadLimit(actorId); // 한도가 이미 찼으면 파일을 임시 저장·해시·판별하기 전에 429(세지 않는다 — multipart 본문은 컨테이너가 이미 읽었다, D-052)
-        try (Prepared prepared = prepare(file)) {
+        try (Prepared prepared = files.prepare(file)) {
             UUID taskId = Objects.requireNonNull(target.resolveTaskId(), "target.resolveTaskId");
             UUID projectId = tasks.projectIdOf(taskId).orElseThrow(target::notFound);
             return store(actorId, prepared, new Target(projectId, taskId, target, ProjectRole.VIEWER, target::notFound));
@@ -258,71 +243,13 @@ public class AttachmentService {
         }
     }
 
-    /** 본문 판정(413·400·415)을 통과한 임시 파일 — 닫으면(옮기지 않았으면) 지운다. */
-    private record Prepared(StagedFile staged, String fileName, String contentType) implements AutoCloseable {
-
-        @Override
-        public void close() {
-            staged.close();
-        }
-    }
-
-    /**
-     * 본문 판정 — 크기 413 → 빈 파일 400 → 파일명 400 → (임시 파일로 복사) → 실제 길이 재확인 413·400 → 형식 이중 검사 415. 통과하면
-     * 임시 파일을 돌려준다(호출자가 닫는다). 실패하면 임시 파일을 지우고 던진다.
-     */
-    private Prepared prepare(UploadedFile file) {
-        Objects.requireNonNull(file, "file");
-        if (file.size() > maxFileSizeBytes) {
-            throw AttachmentErrors.tooLarge(); // 컨테이너가 먼저 막는다(multipart 설정) — 방어
-        }
-        if (file.size() == 0) {
-            throw AttachmentErrors.emptyFile();
-        }
-        String fileName = AttachmentFileNames.normalize(file.submittedFileName());
-        if (fileName.isEmpty()) {
-            throw AttachmentErrors.emptyFileName();
-        }
-        StagedFile staged = stage(file);
-        try {
-            if (staged.size() > maxFileSizeBytes) {
-                throw AttachmentErrors.tooLarge();
-            }
-            if (staged.size() == 0) {
-                throw AttachmentErrors.emptyFile();
-            }
-            FileKind detected = FileKindDetector.detect(staged).orElse(null);
-            String contentType = typePolicy.contentTypeOf(detected, fileName)
-                    .orElseThrow(AttachmentErrors::fileTypeNotAllowed);
-            return new Prepared(staged, fileName, contentType);
-        } catch (IOException e) {
-            staged.close();
-            throw new UncheckedIOException("업로드 임시 파일을 읽지 못했다", e);
-        } catch (RuntimeException | Error e) {
-            staged.close();
-            throw e;
-        }
-    }
-
-    private StagedFile stage(UploadedFile file) {
-        try (InputStream content = file.content().getInputStream()) {
-            return storage.stage(content, maxFileSizeBytes);
-        } catch (IOException e) {
-            throw new UncheckedIOException("업로드를 임시 파일로 받지 못했다", e);
-        }
-    }
-
     /**
      * 옮기고(트랜잭션 밖) → 트랜잭션에서 재판정·잠금·상한·INSERT·이력 → 실패하면 옮긴 파일을 지운다. 판정 순서는 클래스 설명과 같다.
      */
     private AttachmentView store(UUID actorId, Prepared prepared, Target target) {
         UUID attachmentId = idGenerator.newId();
         String storageKey = StorageKeys.forAttachment(attachmentId);
-        try {
-            storage.commit(prepared.staged(), storageKey);
-        } catch (IOException e) {
-            throw new UncheckedIOException("업로드 파일을 저장 위치로 옮기지 못했다", e); // 메타데이터 행은 없다
-        }
+        files.commit(prepared, storageKey);
         try {
             AttachmentView view = transactions.execute(status -> {
                 // 워크스페이스 행 — 이 트랜잭션의 첫 행 잠금(용량의 직렬화, 클래스 설명 "워크스페이스 첨부 용량")
@@ -336,7 +263,7 @@ public class AttachmentService {
             });
             return Objects.requireNonNull(view, "업로드 결과");
         } catch (RuntimeException | Error failure) {
-            discardStored(storageKey, attachmentId);
+            files.discard(storageKey, attachmentId);
             throw failure;
         }
     }
@@ -396,71 +323,10 @@ public class AttachmentService {
         }
     }
 
-    /**
-     * 업로드는 트랜잭션 밖에서만 — 바깥 트랜잭션 안에서 부르면 큰 파일 동안 커넥션을 쥐고(overview §7.1), 바깥이 나중에 롤백해도 옮긴 파일을
-     * 지울 수 없다(이 서비스의 실패 정리는 자기 트랜잭션의 실패만 안다 — D-073). 그런 호출은 설계 결함이라 바로 실패시킨다.
-     */
-    private static void requireNoTransaction() {
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("첨부 업로드는 트랜잭션 밖에서 부른다(파일 I/O — D-073)");
-        }
-    }
-
-    /** 트랜잭션이 실패했다 — 옮긴 파일을 지운다(지우지 못하면 키만 남기고 원래 실패를 그대로 던진다). */
-    private void discardStored(String storageKey, UUID attachmentId) {
-        try {
-            storage.delete(storageKey);
-        } catch (IOException | RuntimeException e) {
-            log.error("Failed to remove the stored file of attachment {} (key {}) after a failed upload", attachmentId,
-                    storageKey, e);
-        }
-    }
-
-    // ── 삭제의 파일 (커밋 뒤 — D-078) ─────────────────────────────────────────────────────
-
-    /**
-     * 이 트랜잭션이 소프트 삭제한 첨부들의 파일을 <b>커밋된 뒤</b> 지우도록 지금 트랜잭션에 완료 콜백을 건다(클래스 설명 "삭제의 파일").
-     * 트랜잭션 동기화가 없으면(트랜잭션 밖에서 불렸으면) 지우지 않고 실패한다 — 바로 지우면 뒤의 롤백이 파일을 되살릴 수 없다(설계 결함은
-     * 바로 드러낸다, {@link #requireNoTransaction} 과 같은 이유).
-     */
+    /** 이 트랜잭션이 소프트 삭제한 첨부들의 파일을 <b>커밋된 뒤</b> 지운다(클래스 설명 "삭제의 파일" — {@link AttachmentFiles#deleteAfterCommit}). */
     private void deleteFilesAfterCommit(List<Attachment> deleted) {
-        if (deleted.isEmpty()) {
-            return;
-        }
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            throw new IllegalStateException("지운 첨부의 파일은 그 소프트 삭제 트랜잭션이 커밋된 뒤에만 지운다 — 트랜잭션 동기화가 없다");
-        }
-        TransactionSynchronizationManager.registerSynchronization(new DeleteFilesAfterCommit(
-                deleted.stream().map(attachment -> new StoredFileRef(attachment.id(), attachment.storageKey())).toList()));
-    }
-
-    /** 지울 파일 — 첨부 ID 와 저장 키만 들고 간다(파일명은 콜백·로그 어디에도 없다 — ADR-008 §6). */
-    private record StoredFileRef(UUID attachmentId, String storageKey) {
-    }
-
-    /**
-     * 커밋 뒤 파일 삭제 — {@code afterCommit} 은 커밋이 성공했을 때만 불린다(롤백·결과 불명이면 불리지 않는다). 여기서 나는 예외는 잡는다:
-     * Spring 은 {@code afterCommit} 의 예외를 호출자에게 그대로 던지므로(트랜잭션은 이미 커밋됐는데 응답이 500 이 된다) 파일 삭제 실패가
-     * 응답을 바꾸지 않게 하고, 한 파일의 실패가 나머지 파일을 막지 않게 한다. DB 는 쓰지 않는다.
-     */
-    private final class DeleteFilesAfterCommit implements TransactionSynchronization {
-
-        private final List<StoredFileRef> files;
-
-        private DeleteFilesAfterCommit(List<StoredFileRef> files) {
-            this.files = List.copyOf(files);
-        }
-
-        @Override
-        public void afterCommit() {
-            for (StoredFileRef file : files) {
-                try {
-                    storage.delete(file.storageKey());
-                } catch (IOException | RuntimeException e) {
-                    log.warn("Failed to remove the stored file of deleted attachment {} (key {}) after commit — it stays"
-                            + " until the orphan cleanup (P2)", file.attachmentId(), file.storageKey(), e);
-                }
-            }
-        }
+        files.deleteAfterCommit(deleted.stream()
+                .map(attachment -> new StoredFileRef(attachment.id(), attachment.storageKey()))
+                .toList());
     }
 }

@@ -132,6 +132,13 @@
 - 댓글 소프트 삭제(D-024) 시 그 댓글의 첨부도 같은 트랜잭션에서 소프트 삭제한다(D-046 — 댓글 본문도 지운다) — 본문을 지운 댓글의 파일이 계속 내려받아지면 삭제 의도와 어긋난다.
 - 댓글 목록 응답은 각 댓글의 첨부 목록을 포함할 수 있다(상위 → 하위 조회, `listByComments(commentIds)` 일괄).
 
+### 3.8a 위키 파일 (노트 — 카드 W7, D-125 · ADR-013 §3.8)
+
+- 위키 페이지의 파일(`wiki_files` — attachment 소유)도 이 ADR 의 규칙을 **같은 코드**로 쓴다: `AttachmentFiles`(업로드 처리 단계 a~e·실패 정리·커밋 뒤 삭제 — `AttachmentService` 에서 뽑아 Task·댓글·위키가 함께 쓴다)와 `FileContentResponses`(§3.5 의 응답 헤더). 저장 키 모양(`StorageKeys.forAttachment`)과 저장소(`FileStorage`)도 같다.
+- 댓글 첨부(§3.8)처럼 처리 모듈은 wiki 다: wiki 가 구성원·살아 있는 페이지·삭제 권한(올린 사람 또는 ADMIN/OWNER)을 판정하고 `WikiFileService` 에 위임한다(콜백 `WikiPageFileTarget`). attachment 는 위키 페이지를 모른다 — 모듈 의존은 늘지 않는다.
+- 다른 점: 개수 상한은 페이지당 100, 워크스페이스 첨부 용량(D-092)은 Task·댓글 첨부와 **한 용량**(Queen 결정), 업로드의 첫 행 잠금은 워크스페이스 행(architecture-overview §7.3 L3a), 삭제 감사는 `WIKI_FILE_DELETED`. 위키 파일 행은 그 페이지 묶음의 영구 삭제 때 지워진다(ADR-013 §3.3 — 파일은 커밋 뒤, D-078). 고아 파일 정리(P8-T22)의 활성 키는 `attachments` ∪ `wiki_files` 다.
+- §8 체크리스트는 위키 경로에도 같은 테스트로 옮겼다(`WikiFileApiIntegrationTest`·`WikiFileUploadHttpIntegrationTest`).
+
 ### 3.9 크기 상한 (D-025)
 
 | 계층 | 값 |

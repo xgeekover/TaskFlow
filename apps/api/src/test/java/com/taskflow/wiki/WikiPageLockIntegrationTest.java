@@ -224,7 +224,6 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
         return responses;
     }
 
-    /** 구성원 행을 별도 연결(자동 커밋)로 바로 지운다 — 구성원 제거 API 는 워크스페이스 행을 잠가 blocker 뒤에서 기다리므로 쓰지 않는다. */
     // ── W5 리뷰 R1 (카드 W6 에서) — 휴지통·복원·영구 삭제가 잠근 뒤 다시 하는 판정 ─────────────────────────────
 
     /**
@@ -293,7 +292,9 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
         }
         response.expectProblem(403, "ACCESS_DENIED");
         assertThat(trashedCount(w)).as("묶음은 휴지통에 그대로").isEqualTo(2);
-        assertThat(child).isNotBlank();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM wiki_pages WHERE id = :child AND trash_root_id = :root AND deleted_at IS NOT NULL")
+                .param("child", UUID.fromString(child)).param("root", UUID.fromString(root)).query(Integer.class).single())
+                .as("자식도 같은 묶음으로 휴지통에 남았다").isEqualTo(1);
     }
 
     /**
@@ -347,6 +348,7 @@ class WikiPageLockIntegrationTest extends IntegrationTest {
                 .param("w", UUID.fromString(workspaceId)).query(Integer.class).single();
     }
 
+    /** 구성원 행을 별도 연결(자동 커밋)로 바로 지운다 — 구성원 제거 API 는 워크스페이스 행을 잠가 blocker 뒤에서 기다리므로 쓰지 않는다. */
     private void removeMembership(String workspaceId, RegisteredUser member) {
         int removed = jdbc.sql("DELETE FROM workspace_members WHERE workspace_id = :w AND user_id = :u")
                 .param("w", UUID.fromString(workspaceId)).param("u", member.id()).update();

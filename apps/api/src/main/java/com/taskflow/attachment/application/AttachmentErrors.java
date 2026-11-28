@@ -64,6 +64,16 @@ final class AttachmentErrors {
                 "The workspace has reached its attachment storage limit.");
     }
 
+    /** 위키 파일이 없음·삭제됨·읽을 수 없음(비구성원·휴지통 페이지) — 같은 본문(파일 경로 {@code /wiki/files/{id}…}). */
+    static DomainException wikiFileNotFound() {
+        return new DomainException(ErrorCode.RESOURCE_NOT_FOUND, "Wiki file was not found.");
+    }
+
+    /** 페이지의 살아 있는 위키 파일 100(FR-355). */
+    static DomainException wikiPageLimitExceeded() {
+        return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The wiki page already has the maximum number of files.");
+    }
+
     static DomainException commentLimitExceeded() {
         return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The comment already has the maximum number of attachments.");
     }

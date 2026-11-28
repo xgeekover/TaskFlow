@@ -151,6 +151,13 @@
 - 테스트: `WikiLinkPolicyTest`·`StreamingWikiDocumentCodecTest`(AC-362·363 벡터, 깊이 32/33, 중첩 67/68, 중복 키, 정규형 왕복, 재측정 413, 1 MiB 문서 할당 < 32 × 크기 + databind 의존 0)·`WikiContentBodyTest`(읽은 바이트 = 상한 + 1)·`WikiContentIntegrationTest`(AC-361·362·364 — 409/413/415/403/404/422, 판정 순서·409 가 422 보다 먼저, 이미 있던 참조는 파일 영구 삭제 뒤에도 저장, P-21 `WIKI_FILE_REFERENCE_INVALID` 관찰). W5 리뷰 R1(잠근 뒤 재판정 LockWaits 3 — `WikiPageLockIntegrationTest`)·R2(`WikiTrashAtomicityIntegrationTest` — 실제로 바뀐 뒤 감사 INSERT 실패로 롤백), R3~R5(스키마 명세 §2.5·§2.35·테스트 표, ERD INV-48), R16·R17(D-124·NFR-224·ADR-013 §3.7).
 - 가드 깨뜨려 보기(모두 빨강 확인 후 되돌림): 표 안의 표 판정 · 마크는 text 에만 · 알 수 없는 노드 유형 · 허용 밖 스킴 · 절대 URL 점 조각(R17) · 위키 파일 경로 정확 일치 · 상한 판독(+1 바이트) · 참조의 워크스페이스 판정 · "새 참조만" 판정 · 휴지통·복원·영구 삭제의 잠근 뒤 재판정 3.
 
+### 위키 카드 W7 — 위키 파일 다섯 오퍼레이션 (2026-11-28, `T-20261128-071324-5e0e`, 미커밋)
+- 구현: attachment `WikiFileService`(저장·목록·자리·열기·소프트 삭제 MANDATORY·묶음 영구 삭제 MANDATORY)·`WikiPageFileTarget`·`WikiFileViews`·도메인 `WikiFile`, Task·댓글·위키가 함께 쓰는 `AttachmentFiles`(`AttachmentService` 에서 뽑음)·`shared.presentation.web.FileContentResponses`(응답 헤더), wiki `WikiPageFileService`·`WikiFileController`, 영구 삭제 파일 단계 `WikiFilePurgeCleanup`(W5 의 `PendingWikiPurgeFileCleanup` 삭제), `MultipartGateFilter` 업로드 세 경로, `ActiveStorageKeys` = `attachments` ∪ `wiki_files`(`activeAmong`·`hasAnyRow`), 감사 `WIKI_FILE_DELETED`(대상 `WIKI_FILE`). 계약 다섯 오퍼레이션 `implemented` — 위키 15개 모두 implemented.
+- Queen 결정: 위키 파일은 워크스페이스 첨부 용량(D-092)에 Task·댓글 첨부와 **한 용량**(ADR-013 §3.8·D-125·README §4.1·§19 닫음). 업로드의 첫 행 잠금 = 워크스페이스 행 배타(L3a), 그다음 페이지 행.
+- 테스트: `WikiFileApiIntegrationTest` 7(계약 모양·목록 순서·헤더·형식/이름 Task 첨부 대조·404 동일 본문·다른 워크스페이스 ID·휴지통 페이지·삭제 권한 403/204·감사·CSRF) · `WikiFileUploadHttpIntegrationTest` 3(실제 HTTP — 20 MB 201/+1 413·D-052 순서(README §2.2 와 일치)·`_csrf` 필드 403) · `WikiFileLimitIntegrationTest` 3(페이지당 100·한 용량·이동 뒤 업로드 교착 없음 LockWaits) · `WikiFilePurgeIntegrationTest` 2(AC-367 — 행 삭제·커밋 뒤 블롭 삭제·강제 롤백이면 둘 다 남음) · `AttachmentOrphanCleanupIntegrationTest` +1·브레이크 확장(AC-366 — 살아 있는 위키 파일 유지·고아 삭제·`hasAnyRow` 가 `wiki_files` 를 셈) · `WriteRateLimitIntegrationTest` +1(한 한도). W6 리뷰 R2(`WikiLinkPolicy.comparablePath` — 연속 `/`·`;` 매개변수·디코드된 `\` 정규화 후 접두 판정, 벡터 17)·R3·R4·R5 반영.
+- 가드 깨뜨려 보기(한 번에 깨고 19 테스트 중 6 빨강 확인 후 되돌림 — 파일 해시 일치): 삭제 역할 판정 → 삭제 권한 테스트 · 내려받기/미리보기의 워크스페이스 판정 → 404 테스트 둘 · `ActiveStorageKeys` 의 `UNION` → AC-366 · CSRF 헤더 전용 처리기 → 실제 HTTP `_csrf` 테스트(MockMvc 테스트는 multipart 텍스트 파트를 파라미터로 만들지 않아 녹색 — Javadoc 에 기록) · (추가) 업로드 잠금 순서 뒤집기 → 업로드 500(1213).
+- 검증: `./gradlew test` **2652 테스트 통과**(283 클래스, 실패·오류·건너뜀 0) · redocly lint 0 · web `npm ci`·`gen:api`·`typecheck` 0 · `npm run test` **1126 통과**(79 파일).
+
 ## 단계 게이트 판정 근거
 ### Phase 0
 | 기준(원본 §11) | 근거 |

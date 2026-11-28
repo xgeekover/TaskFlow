@@ -23,7 +23,8 @@ class WikiLinkPolicyTest {
     @Tag("AC-363")
     @ValueSource(strings = {"https://example.com", "http://example.com/a/b?q=1#x", "HTTPS://Example.com/Path",
             "mailto:someone@example.com", "/", "/api/v1/tasks/abc", "/wiki/a%20b", "https://ko.wikipedia.org/wiki/한국",
-            "https://example.com/%252e%252e/x", "/api/v1/wiki/files", "https://example.com/api/v1/wiki/filesX/1"})
+            "https://example.com/%252e%252e/x", "/api/v1/wiki/files", "https://example.com/api/v1/wiki/filesX/1",
+            "/wiki/a;b", "/a//b", "https://example.com/a;v=1/b"})
     void acceptsAllowedHrefs(String href) {
         WikiValueCheck check = WikiLinkPolicy.checkHref(href);
         assertThat(check.accepted()).as(href).isTrue();
@@ -50,7 +51,8 @@ class WikiLinkPolicyTest {
             "/api/v1/wiki/x/../files/" + FILE_ID + "/download", "/api/v1/wiki/x/%2e%2e/files/" + FILE_ID + "/download",
             "https://example.com/a/../b", "https://example.com/api/v1/wiki/x/../files/" + FILE_ID + "/download",
             "https://example.com/api/v1/wiki/x/%2e%2e/files/" + FILE_ID + "/download", "http://example.com/%2E%2e",
-            "https://example.com/a/.%2E?x=1"})
+            "https://example.com/a/.%2E?x=1", "/a/..;x/b", "/a/.;x/b", "/a/..%5Cb", "/a%5C..%5Cb",
+            "https://example.com/a/..;x/b"})
     void rejectsDotSegmentsAfterOnePercentDecode(String href) {
         assertThat(WikiLinkPolicy.checkHref(href).violation()).as(href).isEqualTo(FieldErrorCode.INVALID_VALUE);
     }
@@ -77,7 +79,14 @@ class WikiLinkPolicyTest {
             "/api/v1/wiki/files/" + FILE_ID + "%2fdownload", "/api/v1/wiki/files//" + FILE_ID + "/download",
             "/api/v1/wiki/files/not-a-uuid/download", "/api/v1/wiki/files/" + FILE_ID + "/download;x",
             "https://taskflow.example/api/v1/wiki/files/" + FILE_ID + "/download", "http://localhost" + PREVIEW,
-            "HTTPS://evil.example/API/V1/WIKI/FILES/" + FILE_ID + "/download", "https://evil.example/api/v1/wiki/%66iles/x"})
+            "HTTPS://evil.example/API/V1/WIKI/FILES/" + FILE_ID + "/download", "https://evil.example/api/v1/wiki/%66iles/x",
+            // W6 리뷰 R2 (카드 W7): 연속 /·; 경로 매개변수·디코드된 \ 는 접두 판정 전에 정규화된다 — 위키 파일 경로로 판정되고 정확한 형식이 아니라 거부
+            "/api/v1/wiki//files/" + FILE_ID + "/download", "/api//v1/wiki/files/" + FILE_ID + "/preview",
+            "/api/v1;x/wiki/files/" + FILE_ID + "/download", "/api/v1/wiki;x/files/" + FILE_ID + "/download",
+            "/api/v1/wiki/files;x/" + FILE_ID + "/download", "/api/v1/wiki%5Cfiles/" + FILE_ID + "/download",
+            "/api/v1/wiki/files%5C" + FILE_ID + "%5Cdownload", "/api%5Cv1%5Cwiki%5Cfiles%5C" + FILE_ID + "%5Cpreview",
+            "https://evil.example/api/v1/wiki//files/" + FILE_ID + "/download", "https://evil.example/api/v1;x/wiki/files/x",
+            "https://evil.example/api/v1/wiki%5Cfiles/x"})
     void rejectsWikiFilePathsThatAreNotExact(String href) {
         assertThat(WikiLinkPolicy.checkHref(href).violation()).as(href).isEqualTo(FieldErrorCode.INVALID_VALUE);
     }

@@ -25,6 +25,10 @@ import java.util.regex.Pattern;
  *       로 나눈 조각에 {@code .}·{@code ..} 가 있으면 거부 — 그래서 {@code %2e}·{@code .%2e}·{@code %2e.}·{@code %2e%2e}(대소문자 무관)도 거부.
  *       디코드한 경로가 ASCII 대소문자 무관으로 {@code /api/v1/wiki/files/} 로 시작하면 <b>원래 값</b>이 정확히
  *       {@code /api/v1/wiki/files/{소문자 UUID}/(download|preview)} 여야 한다(쿼리·조각·끝 {@code /}·대문자·퍼센트 인코딩 없이) — 그러면 파일 참조.</li>
+ *   <li>점 조각·위키 파일 접두 판정은 디코드한 경로를 <b>비교용으로 정규화한 것</b>({@link #comparablePath})으로 한다(W6 리뷰 R2 — 카드 W7): 디코드된
+ *       {@code \}({@code %5C})는 {@code /} 로, 조각의 {@code ;} 경로 매개변수는 떼고, 연속 {@code /} 는 하나로. 서버·프록시가 이 모양들을 같은
+ *       경로로 읽을 수 있어서다 — 그래서 {@code /api/v1/wiki//files/…}·{@code /api/v1;x/wiki/files/…}·{@code /api/v1/wiki%5Cfiles/…} 는 위키 파일
+ *       경로로 판정되고, 원래 값이 정확한 형식이 아니므로 거부된다({@code StrictHttpFirewall} 기본값에만 기대지 않는다).</li>
  * </ul>
  * <p><b>src</b>: 정확히 {@code /api/v1/wiki/files/{소문자 UUID}/preview} 만 — 그 밖은 {@code INVALID_VALUE}.
  *
@@ -126,7 +130,8 @@ public final class WikiLinkPolicy {
         if (decoded == null) {
             return WikiValueCheck.rejected(FieldErrorCode.INVALID_FORMAT);
         }
-        if (hasDotSegment(decoded) || asciiLower(decoded).startsWith(WIKI_FILE_PATH_PREFIX)) {
+        String comparable = comparablePath(decoded);
+        if (hasDotSegment(comparable) || asciiLower(comparable).startsWith(WIKI_FILE_PATH_PREFIX)) {
             return WikiValueCheck.rejected(FieldErrorCode.INVALID_VALUE);
         }
         return WikiValueCheck.ACCEPTED;
@@ -138,10 +143,11 @@ public final class WikiLinkPolicy {
         if (decoded == null) {
             return WikiValueCheck.rejected(FieldErrorCode.INVALID_FORMAT);
         }
-        if (hasDotSegment(decoded)) {
+        String comparable = comparablePath(decoded);
+        if (hasDotSegment(comparable)) {
             return WikiValueCheck.rejected(FieldErrorCode.INVALID_VALUE);
         }
-        if (!asciiLower(decoded).startsWith(WIKI_FILE_PATH_PREFIX)) {
+        if (!asciiLower(comparable).startsWith(WIKI_FILE_PATH_PREFIX)) {
             return WikiValueCheck.ACCEPTED;
         }
         Matcher path = WIKI_FILE_PATH.matcher(value);
@@ -149,7 +155,30 @@ public final class WikiLinkPolicy {
                 : WikiValueCheck.rejected(FieldErrorCode.INVALID_VALUE);
     }
 
-    /** {@code /} 로 나눈 조각 중 {@code .}·{@code ..} 가 있는가(디코드한 경로). */
+    /**
+     * 비교용 경로(W6 리뷰 R2 — 카드 W7) — 디코드한 경로의 {@code \} 를 {@code /} 로 보고, 조각마다 {@code ;} 부터 다음 {@code /} 앞까지(경로 매개변수)를
+     * 떼고, 연속 {@code /} 를 하나로 접는다. 판정에만 쓰고 저장 값은 바꾸지 않는다.
+     */
+    static String comparablePath(String decodedPath) {
+        StringBuilder comparable = new StringBuilder(decodedPath.length());
+        boolean inParameters = false;
+        for (int i = 0; i < decodedPath.length(); i++) {
+            char c = decodedPath.charAt(i) == '\\' ? '/' : decodedPath.charAt(i);
+            if (c == '/') {
+                inParameters = false;
+                if (comparable.isEmpty() || comparable.charAt(comparable.length() - 1) != '/') {
+                    comparable.append('/');
+                }
+            } else if (c == ';') {
+                inParameters = true;
+            } else if (!inParameters) {
+                comparable.append(c);
+            }
+        }
+        return comparable.toString();
+    }
+
+    /** {@code /} 로 나눈 조각 중 {@code .}·{@code ..} 가 있는가(비교용 경로). */
     static boolean hasDotSegment(String decodedPath) {
         for (String segment : decodedPath.split("/", -1)) {
             if (segment.equals(".") || segment.equals("..")) {

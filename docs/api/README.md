@@ -67,7 +67,7 @@
 | `changePassword` | `password-change:account`(D-044) | 5회/15분 |
 | `addWorkspaceMember` | `member-add:actor` — 요청한 OWNER·ADMIN 기준(D-013a 의 "레이트 리밋으로 완화", D-047 로 확정) | 30회/10분 |
 | `createComment`(답글 포함) | `comment-create:user` — 요청한 사용자 기준(D-093) | 20회/1분 |
-| `uploadTaskAttachment`·`uploadCommentAttachment`·`uploadWikiPageFile`(Phase 9 — 계획) | `attachment-upload:user` — 요청한 사용자 기준, **이 오퍼레이션들이 한 한도를 함께 쓴다**(D-093, 위키 업로드는 D-125 — 새 키 없음) | 10회/1분 |
+| `uploadTaskAttachment`·`uploadCommentAttachment`·`uploadWikiPageFile`(위키 — 카드 W7) | `attachment-upload:user` — 요청한 사용자 기준, **이 오퍼레이션들이 한 한도를 함께 쓴다**(D-093, 위키 업로드는 D-125 — 새 키 없음) | 10회/1분 |
 | `createTask`(하위 Task·빠른 추가 포함 — Task 를 만드는 모든 요청) | `task-create:user` — 요청한 사용자 기준(D-093) | 60회/1분 |
 | `createProject` | `project-create:user` — 요청한 사용자 기준(D-093) | 20회/1시간 |
 
@@ -138,7 +138,7 @@
   (D-049, P1-T06 실측) — 그래서 **경로 ID 형식 오류(404)가 본문 오류(400)보다 먼저** 나온다. 보관 상태는 바깥부터:
   `PROJECT_ARCHIVED` → `TASK_ARCHIVED`.
   - **예외 — 업로드 경로의 multipart 본문 크기 초과·구조 오류(D-052, P6-T01 실측)**: `POST /tasks/{taskId}/attachments`·`POST /comments/{commentId}/attachments`·
-    `POST /wiki/pages/{pageId}/files`(위키 — Phase 9 계획, D-125: 카드 W7 이 `MultipartGateFilter` 업로드 경로에 더하고 이 순서를 테스트로 고정한다)
+    `POST /wiki/pages/{pageId}/files`(위키 — D-125: 카드 W7 이 `MultipartGateFilter` 업로드 경로에 더했고 `WikiFileUploadHttpIntegrationTest` 가 이 순서를 고정한다)
     (경로 ID 자리는 비어 있지 않은 경로 조각 하나면 맞는다 — UUID 인지는 보지 않는다)는 서블릿이 핸들러를 고르기 전에 multipart 본문을 해석하므로 413
     `PAYLOAD_TOO_LARGE`·400 `MALFORMED_REQUEST`(깨진 multipart)가 경로 ID 형식 오류의 404 보다 **먼저**다(CSRF 403·인증 401 은 그보다도 먼저). 그 밖의 첨부
     본문 판정(`file` 파트 400·빈 파일·파일명·형식 415)은 위 일반 순서다.
@@ -147,7 +147,7 @@
     415 `UNSUPPORTED_MEDIA_TYPE` 이다 — 해석할 수 없는 쿼리의 400(D-086)과 보안 체인(방화벽이 거부한 URL·머리 값의 400 `MALFORMED_REQUEST`·CSRF 403·인증 401) 뒤, 없는 경로·경로 ID 404 를 포함한 다른
     모든 판정보다 앞이다(고치기 전에는 없는 경로의 큰 multipart 도 413 이었다). 오류 응답을 만드는 서버 안의 디스패치는 multipart 를 해석하지 않는다.
   - **예외 — 한도가 이미 찬 쓰기의 이른 429(D-093, P8-T02 — §1.3)**: `createProject`·`createTask`·`createComment`·`uploadTaskAttachment`·
-    `uploadCommentAttachment`(그리고 같은 키를 쓰는 위키 `uploadWikiPageFile` — Phase 9 계획, D-125) 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
+    `uploadCommentAttachment`(그리고 같은 키를 쓰는 위키 `uploadWikiPageFile` — D-125, 카드 W7) 는 사용자의 쓰기 한도 창이 이미 찼으면 요청 형식 단계(CSRF 403·인증 401·경로 ID 404·쿼리·본문 400·415, multipart
     본문 413·400) 바로 뒤에 429 `RATE_LIMITED` 로 답한다 — 리소스 접근 404·역할 403·상태 409·도메인 422 보다 **먼저**다(업로드는 `file` 파트 400
     뒤, 첨부 본문 판정 — 크기 413·빈 파일·파일명 400·형식 415 — 보다도 먼저). 이 판정은 세지 않는다. 창이 차지 않았으면 한도는 판정 순서의
     마지막에 센다(§1.3).
@@ -253,7 +253,7 @@
 | 프로젝트당 활성 마일스톤 | 500 | 보관되지 않은 마일스톤 | `createMilestone`, `restoreMilestone` | `listMilestones`(기본), `Timeline.milestones` | D-048 A-23 |
 | Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함**(§17.4-15) | `uploadTaskAttachment`, `uploadCommentAttachment` | `listTaskAttachments` | D-048 A-23 |
 | 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `uploadCommentAttachment` | `Comment.attachments` | D-048 A-23 |
-| 워크스페이스 첨부 용량 | 2 GiB = 2,147,483,648바이트(서버 설정) | 그 워크스페이스의 모든 프로젝트(**보관된 프로젝트 포함**)의 삭제되지 않은 첨부 바이트 합 + 올리는 파일 — PERSONAL 포함, 사용자별 용량은 없음 | `uploadTaskAttachment`, `uploadCommentAttachment` | (목록과 무관 — 저장 용량) | D-092 |
+| 워크스페이스 첨부 용량 | 2 GiB = 2,147,483,648바이트(서버 설정) | 그 워크스페이스의 모든 프로젝트(**보관된 프로젝트 포함**)의 삭제되지 않은 첨부 바이트 합 + **삭제되지 않은 위키 파일 바이트 합**(카드 W7 Queen 결정 — 한 용량) + 올리는 파일 — PERSONAL 포함, 사용자별 용량은 없음 | `uploadTaskAttachment`, `uploadCommentAttachment`, `uploadWikiPageFile` | (목록과 무관 — 저장 용량) | D-092 |
 | 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준) | `Task.subtasks` | D-049 |
 | 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 남으므로) | `createComment`(답글) | `listCommentReplies`(페이지 — `totalElements` = `CommentThread.replyCount`) | D-049 |
 | Task 당 의존성 | 100 | 그 Task 의 선행+후행 의존성 — 상대 Task 가 보관된 것 포함. 추가할 때 양쪽 Task 를 모두 검사 | `addTaskDependency` | `listTaskDependencies`(`predecessors`+`successors`) | D-049 |
@@ -266,7 +266,7 @@
 | 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
 | 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — Phase 9 계획 |
 | 위키 페이지 깊이 | 10(루트 = 1) | 결과 트리에서 가장 깊은 페이지의 깊이(옮기는 하위 트리 포함) | `createWikiPage`, `moveWikiPage`(복원은 거부하지 않고 원래 부모 대신 루트로 — FR-354) | (트리 모양) | D-123(FR-355) — Phase 9 계획 |
-| 페이지당 위키 파일 | 100 | 그 페이지의 삭제되지 않은 위키 파일 | `uploadWikiPageFile` | `listWikiPageFiles` | D-123(FR-355) — Phase 9 계획 |
+| 페이지당 위키 파일 | 100 | 그 페이지의 삭제되지 않은 위키 파일 | `uploadWikiPageFile` | `listWikiPageFiles` | D-123(FR-355) — 카드 W7 |
 | 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
 - 프로젝트 구성원은 같은 워크스페이스의 구성원이어야 하므로(D-019 복합 FK) 프로젝트 구성원 1,000 은 워크스페이스 구성원 1,000 의 부분집합이라
@@ -402,7 +402,7 @@
      않고, 확장자가 없으면 맞지 않는 것으로 본다.
   - 서버는 압축을 풀지 않는다(ZIP·OOXML 의 내용물은 검사하지 않음). 운영 악성 파일 검사는 ADR-008(운영 과제). Phase 6 보안 검토 항목.
 - 개수 상한(§4.1): Task 하나의 첨부(댓글 첨부 포함) 100개, 댓글 하나의 첨부 10개, 그리고 워크스페이스 첨부 용량(기본 2 GiB — 보관된
-  프로젝트 포함, 삭제된 첨부 제외) → 넘으면 422 `LIMIT_EXCEEDED`(같은 코드 — D-092). 올리기 한도 `attachment-upload:user` 10회/1분(§1.3)은 그 뒤 429.
+  프로젝트 포함, 삭제된 첨부 제외, **위키 파일도 같은 용량에 든다** — 카드 W7) → 넘으면 422 `LIMIT_EXCEEDED`(같은 코드 — D-092). 올리기 한도 `attachment-upload:user` 10회/1분(§1.3)은 그 뒤 429.
 - 미리보기(`…/preview`): 래스터 이미지(PNG·JPEG·GIF·WebP)만, 그 외 422 `PREVIEW_NOT_SUPPORTED`. 헤더 `Content-Disposition: inline; filename*=UTF-8''…`,
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`.
 - 다운로드(`…/download`): `Content-Disposition: attachment; filename*=UTF-8''…` + 같은 보안 헤더. 보관된 Task 의 첨부도 미리보기·다운로드 가능.
@@ -811,8 +811,7 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
   RTLO 파일명·`.jar`·`.apk`·확장자 없음·대문자 확장자·다른 프로젝트 필드 ID 의 경로(`fieldKey` 비노출)가 부정 테스트 후보다. Phase 6 보안 검토 항목.
 - ~~깨진 multipart 는 백엔드에서 현재 500 이다~~ — Phase 6(P6-T01 — D-076)에서 계약대로 400 `MALFORMED_REQUEST` 로 맞췄다. 쿼리 문자열 해석 실패도 Phase 7 에서 400 `MALFORMED_REQUEST`(D-086).
 - ✅ `info-license` 경고 — MIT 로 정해 `info.license` 추가(D-120 — Redocly 경고 0).
-- **위키(Phase 9) — 열린 항목**: 위키 파일이 워크스페이스 첨부 용량(2 GiB — D-092, §4.1)에 들어가는지는 아직 정하지 않았다 — 계약의 `uploadWikiPageFile`
-  은 페이지당 100개 상한만 적는다. 위키 파일을 처음 저장하는 카드 W7 이 Queen 확인을 받아 정하고 계약·§4.1 을 함께 고친다. §17.5 의 "결정 로그 밖
-  계약 규칙" 일곱 가지도 Queen 확인 대상이다.
+- **위키(Phase 9) — 열린 항목**: §17.5 의 "결정 로그 밖 계약 규칙" 일곱 가지는 Queen 확인 대상이다. (닫힘 — 카드 W7: 위키 파일은 워크스페이스 첨부
+  용량(2 GiB — D-092)에 Task·댓글 첨부와 **한 용량**으로 든다 — Queen 결정, §4.1·계약 `uploadWikiPageFile`·ADR-013 §3.8·D-125.)
 - 범위 밖으로 남긴 것: 워크스페이스 보관(P2), 팀 삭제·보관(P2), 저장된 뷰(P1/P2), 칸반 수동 순서(P1), 옵션·상태 복원, 사용자 정의 필드로 필터·정렬,
   이메일 변경, 프로젝트·Task 삭제(보관·복원만 제공), 보관분 목록의 페이지네이션(위험 수용 — §4.1, 필요하면 P2).

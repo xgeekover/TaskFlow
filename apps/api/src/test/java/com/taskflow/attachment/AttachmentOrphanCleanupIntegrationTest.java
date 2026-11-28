@@ -1,6 +1,7 @@
 package com.taskflow.attachment;
 
 import static com.taskflow.support.api.AttachmentApi.uploadToTask;
+import static com.taskflow.support.api.WikiFileApi.uploadToPage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -19,6 +20,8 @@ import com.taskflow.support.api.AttachmentApi.Samples;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
+import com.taskflow.support.api.WikiApi;
+import com.taskflow.support.api.WikiFileApi;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +40,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -124,6 +128,44 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
                 .as("로그에 원래 파일명 없음").doesNotContain(canary);
     }
 
+    /**
+     * 위키 파일(카드 W7 — AC-366 · AC-W15, ADR-013 §3.8 ②): 같은 저장소·같은 키 모양이라 정리는 두 표({@code attachments} ∪ {@code wiki_files})를
+     * 함께 본다. 정리를 켜고(트리거가 부르는 것과 같은 서비스 실행) 드라이런을 끈 실행에서 살아 있는 위키 파일·살아 있는 첨부의 오래된 파일은 남고,
+     * 소프트 삭제된 위키 파일의 파일(지우기 실패로 남은 것)·행이 없는 키의 파일은 지운다. 가드: 어댑터의 {@code UNION} 을 빼면 살아 있는 위키 파일이
+     * 고아로 지워져 빨갛다.
+     */
+    @Test
+    @Tag("AC-366")
+    void liveWikiFilesStayAndRealOrphansGoWhenTheCleanupRunsForReal(@TempDir Path temp) throws IOException {
+        String canary = "wikicanary" + UUID.randomUUID().toString().substring(0, 8);
+        Rows attachment = rows(canary);
+        String page = WikiApi.createPage(world.pmember1(), world.w1(), "고아 정리 위키 " + canary);
+        String liveWikiId = uploadToPage(world.pmember1(), page, canary + "-위키 그림.png", Samples.png());
+        String goneWikiId = uploadToPage(world.pmember1(), page, canary + "-지운 위키.txt", Samples.text("지운 것"));
+        WikiFileApi.delete(world.pmember1().browser(), goneWikiId).expectStatus(204);
+        String liveWiki = wikiStorageKey(liveWikiId);
+        String goneWiki = wikiStorageKey(goneWikiId);
+        LocalFileStorage storage = new LocalFileStorage(temp.resolve("store"));
+        Path liveWikiFile = place(storage, liveWiki);
+        Path goneWikiFile = place(storage, goneWiki);
+        Path liveAttachmentFile = place(storage, attachment.live());
+        Path noRowFile = place(storage, attachment.missing());
+
+        assertThat(activeStorageKeys.activeAmong(List.of(liveWiki, goneWiki, attachment.live(), attachment.missing())))
+                .as("두 표의 활성 키").containsExactlyInAnyOrder(liveWiki, attachment.live());
+        OrphanCleanupReport report = service(storage, false).run();
+
+        assertThat(liveWikiFile).as("살아 있는 위키 파일").exists();
+        assertThat(liveAttachmentFile).as("살아 있는 첨부").exists();
+        assertThat(goneWikiFile).as("소프트 삭제된 위키 파일 — 고아").doesNotExist();
+        assertThat(noRowFile).as("행이 없는 키 — 고아").doesNotExist();
+        assertThat(report.dryRun()).isFalse();
+        assertThat(report.keptActive()).isEqualTo(2);
+        assertThat(report.deleted()).isEqualTo(2);
+        assertThat(WikiFileApi.download(world.pmember1().browser(), liveWikiId).expectOk().body())
+                .as("공용 저장소의 살아 있는 위키 파일은 그대로 내려받힌다").isEqualTo(Samples.png());
+    }
+
     /** JDBC 어댑터: 활성 행이 있는 키만(소프트 삭제·행 없음은 빠진다), 쿼리 하나에 500개까지, 비어 있으면 묻지 않는다. */
     @Test
     void theAdapterReturnsOnlyKeysWithAnActiveRow() {
@@ -200,6 +242,14 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
                 assertThat(refused).isEqualTo(new OrphanCleanupReport(false, true, false, NOW.minus(GRACE), 2, 0, 0, 0, 2, 0, 0, 0));
 
                 admin.execute("SET FOREIGN_KEY_CHECKS = 0"); // 이 버리는 DB 의 행 하나만 — 작업·사용자 행 없이
+                // 위키 파일 행만 있어도 "행 있음"이다(카드 W7 — AC-366): hasAnyRow 가 wiki_files 를 센다. 확인한 뒤 지워 빈 표로 되돌린다
+                admin.executeUpdate("INSERT INTO " + BRAKE_DATABASE + ".wiki_files (id, workspace_id, page_id, uploaded_by,"
+                        + " file_name, storage_key, content_type, size_bytes, sha256, deleted_at, deleted_by, created_at)"
+                        + " VALUES (UUID(), UUID(), UUID(), UUID(), 'wiki.txt', '" + StorageKeys.forAttachment(UUID.randomUUID())
+                        + "', 'text/plain', 1, UNHEX(SHA2('wiki', 256)), NULL, NULL, '2026-10-01 00:00:00')");
+                assertThat(adapter.hasAnyRow()).as("위키 파일 행 하나만").isTrue();
+                admin.executeUpdate("DELETE FROM " + BRAKE_DATABASE + ".wiki_files");
+                assertThat(adapter.hasAnyRow()).as("다시 빈 표").isFalse();
                 admin.executeUpdate("INSERT INTO " + BRAKE_DATABASE + ".attachments (id, task_id, comment_id, uploaded_by,"
                         + " file_name, storage_key, content_type, size_bytes, sha256, deleted_at, deleted_by, created_at)"
                         + " VALUES (UUID(), UUID(), NULL, UUID(), 'gone.txt', '" + orphanKey + "', 'text/plain', 1,"
@@ -263,6 +313,11 @@ class AttachmentOrphanCleanupIntegrationTest extends IntegrationTest {
     private static Path touch(Path path) throws IOException {
         Files.setLastModifiedTime(path, FileTime.from(OLD));
         return path;
+    }
+
+    private String wikiStorageKey(String wikiFileId) {
+        return jdbc.sql("SELECT storage_key FROM wiki_files WHERE id = ?").param(UUID.fromString(wikiFileId))
+                .query(String.class).single();
     }
 
     private String storageKey(String attachmentId) {

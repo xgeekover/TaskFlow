@@ -8,5 +8,6 @@ public enum AuditTargetType {
     CUSTOM_FIELD,
     ATTACHMENT,
     COMMENT,
-    WIKI_PAGE
+    WIKI_PAGE,
+    WIKI_FILE
 }

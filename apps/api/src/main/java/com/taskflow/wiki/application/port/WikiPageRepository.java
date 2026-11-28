@@ -28,6 +28,12 @@ public interface WikiPageRepository {
     /** 살아 있는 페이지(본문 제외). 휴지통·없음이면 empty. */
     Optional<WikiPage> findLive(UUID pageId);
 
+    /**
+     * 살아 있는 페이지 행 하나를 {@code FOR UPDATE} 로 잠그고 읽는다(본문 제외) — 위키 파일 업로드가 워크스페이스 행을 잠근 <b>뒤에만</b> 부른다
+     * (L3a — workspaces 행보다 먼저 wiki_pages 행을 잠그지 않는다). 휴지통·없음이면 empty.
+     */
+    Optional<WikiPage> lockLive(UUID pageId);
+
     /** 살아 있는 페이지의 표현(만든 사람·바꾼 사람 이름 포함, 본문 제외). */
     Optional<WikiPageSummaryView> findLiveSummary(UUID pageId);
 

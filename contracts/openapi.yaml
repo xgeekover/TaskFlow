@@ -3225,7 +3225,7 @@ paths:
           description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함 — 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
+          description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함 — 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadCommentAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
@@ -3322,7 +3322,7 @@ paths:
           description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`LIMIT_EXCEEDED`(댓글 하나의 첨부 10개, Task 하나의 첨부 100개 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
+          description: '`LIMIT_EXCEEDED`(댓글 하나의 첨부 10개, Task 하나의 첨부 100개 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadTaskAttachment` 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
@@ -3873,8 +3873,8 @@ paths:
           상한 있는 스트림으로 읽고(최대 1 MiB + 1 바이트) 위키 전용 스트리밍 파서로 토큰마다 검증한다(트리를 만들지 않는다 — ADR-013 §3.6).
         - 판정 순서(ADR-013 §3.6 — CSRF 403·인증 401 은 필터가 먼저): ① Content-Type 이 `application/json` 이 아니면 415
           `UNSUPPORTED_MEDIA_TYPE` ② 요청 본문 전체가 1 MiB(1,048,576 바이트)를 넘으면 413 `PAYLOAD_TOO_LARGE`(그 이상 읽지 않는다)
-          ③ 해석할 수 없는 JSON 은 400 `MALFORMED_REQUEST`, 스키마·허용 목록·링크/이미지 규칙·문서 한도(FR-355) 위반은 400 `VALIDATION_FAILED`
-          (필드 경로 `doc…`, 중복 키 포함), 정규형 `doc` 이 1,048,576 UTF-8 바이트를 넘으면 413 ④ 페이지 접근(비구성원·휴지통·없음 → 404)
+          ③ 해석할 수 없는 JSON(봉투 `{version, doc}` 의 중복 키·파서 제약 위반 — 중첩 67 초과 등 — 포함)은 400 `MALFORMED_REQUEST`, 스키마·허용 목록·
+          링크/이미지 규칙·문서 한도(FR-355) 위반은 400 `VALIDATION_FAILED`(필드 경로 `doc…`, `doc` 안의 중복 키 포함), 정규형 `doc` 이 1,048,576 UTF-8 바이트를 넘으면 413 ④ 페이지 접근(비구성원·휴지통·없음 → 404)
           ⑤ 저장된 `version` 과 다르면 409 `VERSION_CONFLICT` ⑥ 새로 넣은 파일 참조가 같은 워크스페이스의 위키 파일이 아니면 422
           `WIKI_FILE_REFERENCE_INVALID` ⑦ `version` 조건 UPDATE — 그사이 다른 저장이 끼면 409.
           **낡은 `version` 과 무효 참조가 함께 있으면 409 가 먼저**다(README §2.2 는 409·422 사이 순서를 정하지 않는다 — ADR-013 §3.6).
@@ -3901,7 +3901,7 @@ paths:
                 $ref: '#/components/schemas/WikiPageSummary'
         '400':
           $ref: '#/components/responses/BadRequest'
-          description: '`VALIDATION_FAILED`(필드 경로 `doc…` — 허용 목록·링크/이미지 규칙·문서 한도 위반·중복 키, `version` 누락) · `MALFORMED_REQUEST`(JSON 으로 해석할 수 없음)'
+          description: '`VALIDATION_FAILED`(필드 경로 `doc…` — 허용 목록·링크/이미지 규칙·문서 한도 위반·`doc` 안의 중복 키, `version` 누락) · `MALFORMED_REQUEST`(JSON 으로 해석할 수 없음 — 봉투 `{version, doc}` 의 중복 키, 파서 제약 위반(중첩 67 초과 등)도 여기다)'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4135,7 +4135,7 @@ paths:
         페이지의 삭제되지 않은 위키 파일 전부(FR-362). 페이지 없이 `{items}` — 페이지당 살아 있는 파일은 최대 100개(FR-355 — 업로드에서 강제)라
         최대 100건이다. 정렬(고정): `createdAt` 내림차순 → `id` 내림차순(최신순 — `listTaskAttachments` 와 같다).
         권한: 구성원(MEMBER 이상 — FR-364). 휴지통의 페이지·비구성원은 404.
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4162,11 +4162,15 @@ paths:
         빈 파일 400 `VALIDATION_FAILED`(`file`, `REQUIRED`), 파일명 정규화(NFC·경로 구분자·Cc·Cf 제거·앞뒤 공백 제거, 비면 400, 255자를 넘으면
         확장자를 보존해 자름 — D-048 A-20·D-050), 형식 이중 검사(바이트 판별 허용 목록 + 확장자 거부 목록 + 확장자·형식 일치 — 어기면 415
         `FILE_TYPE_NOT_ALLOWED`, D-050), 저장 키는 파일명과 무관한 서버 생성 UUID 경로(D-025). 요청이 multipart 가 아니면 415 `UNSUPPORTED_MEDIA_TYPE`.
-        - 개수 상한(FR-355): 페이지의 살아 있는 파일 100개 → 넘으면 422 `LIMIT_EXCEEDED`.
-        - 휴지통의 페이지·비구성원·없는 페이지는 404. 트랜잭션 안에서 페이지 행을 잠그고 살아 있는지 다시 확인한다(ADR-013 §3.8).
+        - 개수 상한(FR-355): 페이지의 살아 있는 파일 100개 → 넘으면 422 `LIMIT_EXCEEDED`. 워크스페이스 첨부 용량(D-092 — 기본 2 GiB):
+          위키 파일은 Task·댓글 첨부와 **한 용량**이다(카드 W7 Queen 결정) — 그 워크스페이스의 삭제되지 않은 첨부·위키 파일 바이트 합 + 이 파일이
+          넘으면 422 `LIMIT_EXCEEDED`. 올리기 한도 `attachment-upload:user`(Task·댓글 첨부와 한 한도 — D-093)는 판정 순서의 마지막 429
+          (이미 찼으면 파일 판정 전에 429 — README §2.2).
+        - 휴지통의 페이지·비구성원·없는 페이지는 404. 트랜잭션 안에서 워크스페이스 행을 먼저 잠그고(L3a) 구성원·페이지 행을 다시 확인한다
+          (페이지 행 `FOR UPDATE` — ADR-013 §3.8).
         - multipart 본문 크기·구조 오류(413·400)는 경로 ID 404 보다 먼저다(README §2.2 의 업로드 경로 예외 — D-052).
         - 올린 뒤 본문에 넣을 URL: 링크 `/api/v1/wiki/files/{id}/download`, 미리보기 가능한 이미지는 `/api/v1/wiki/files/{id}/preview`(FR-361).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4201,7 +4205,7 @@ paths:
           description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`LIMIT_EXCEEDED` — 페이지의 살아 있는 파일 100개(FR-355)'
+          description: '`LIMIT_EXCEEDED` — 페이지의 살아 있는 파일 100개(FR-355) 또는 워크스페이스 첨부 용량(Task·댓글 첨부와 한 용량 — D-092, 카드 W7)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — `attachment-upload:user`(기본 10회/1분)를 `uploadTaskAttachment`·`uploadCommentAttachment` 와 한 한도로 함께 쓴다(D-125). 세는 시점과 이른 429 는 `uploadTaskAttachment` 와 같다(README §1.3·§2.2)'
@@ -4218,7 +4222,7 @@ paths:
         원본 파일을 `attachment` 로 내려준다. 요청마다 권한을 본다 — 그 워크스페이스의 구성원이고 파일의 페이지가 살아 있어야 한다
         (비구성원·휴지통 페이지의 파일·지운 파일 → 404, FR-363). 이 검사가 위키 파일의 접근 경계다(본문의 파일 참조 판정은 무결성 규칙 —
         ADR-013 §3.7). 응답 헤더는 `downloadAttachment` 와 같다(ADR-008).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4265,7 +4269,7 @@ paths:
         `previewable=true` 인 위키 파일(PNG·JPEG·GIF·WebP)만 인라인으로 돌려준다 — 그 외 형식은 422 `PREVIEW_NOT_SUPPORTED`. 본문의 이미지
         `src`(`/api/v1/wiki/files/{id}/preview`)가 이 경로다. 권한은 `downloadWikiFile` 과 같다(요청마다, 아니면 404). 응답 헤더는
         `previewAttachment` 와 같다(ADR-008).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []
@@ -4329,7 +4333,7 @@ paths:
         본문의 링크·이미지는 그대로 남아 죽은 링크(404)가 된다 — 화면은 확인 문구로 알린다(FR-362).
         - 권한(FR-364): 올린 사람 또는 ADMIN/OWNER — 다른 MEMBER 는 403 `ACCESS_DENIED`.
         - 이미 지운 파일·휴지통 페이지의 파일·비구성원은 404(`deleteAttachment` 와 같다).
-      x-taskflow-status: planned
+      x-taskflow-status: implemented
       x-taskflow-phase: 9
       security:
         - sessionCookie: []

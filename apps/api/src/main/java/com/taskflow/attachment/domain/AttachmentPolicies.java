@@ -12,6 +12,9 @@ public final class AttachmentPolicies {
     /** 댓글 하나의 첨부. 댓글 첨부 업로드는 이것과 {@link #MAX_PER_TASK} 를 모두 검사한다. */
     public static final int MAX_PER_COMMENT = 10;
 
+    /** 위키 페이지 하나의 살아 있는(소프트 삭제되지 않은) 위키 파일 — FR-355, ADR-013 §3.8. */
+    public static final int MAX_PER_WIKI_PAGE = 100;
+
     private AttachmentPolicies() {
     }
 }

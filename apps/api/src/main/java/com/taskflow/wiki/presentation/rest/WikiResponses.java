@@ -2,6 +2,7 @@ package com.taskflow.wiki.presentation.rest;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.annotation.JsonRawValue;
+import com.taskflow.attachment.application.WikiFileViews.WikiFileView;
 import com.taskflow.wiki.application.WikiViews.WikiPageDetailView;
 import com.taskflow.wiki.application.WikiViews.WikiPageSummaryView;
 import com.taskflow.wiki.application.WikiViews.WikiTrashEntryView;
@@ -11,7 +12,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * wiki 응답 본문 — 계약 {@code WikiPageSummary}·{@code WikiPage}·{@code WikiPageList}·{@code WikiTrashEntry}·{@code WikiTrashList} 와 필드명·nullable 이 같다(필드는 항상 존재 — D-028).
+ * wiki 응답 본문 — 계약 {@code WikiPageSummary}·{@code WikiPage}·{@code WikiPageList}·{@code WikiTrashEntry}·{@code WikiTrashList}·{@code WikiFile}·
+ * {@code WikiFileList} 와 필드명·nullable 이 같다(필드는 항상 존재 — D-028).
  * 제목·본문은 {@code toString()} 에 싣지 않는다(로그로 새지 않게 — ADR-013 §6).
  */
 final class WikiResponses {
@@ -101,6 +103,32 @@ final class WikiResponses {
         @Override
         public String toString() {
             return "WikiPageListResponse[items=" + items.size() + "]";
+        }
+    }
+
+    /** 계약 {@code WikiFile} — 파일명은 {@code toString()} 에 싣지 않는다(ADR-008 §6). */
+    @JsonPropertyOrder({"id", "pageId", "fileName", "contentType", "sizeBytes", "previewable", "uploadedBy", "createdAt"})
+    record WikiFileResponse(UUID id, UUID pageId, String fileName, String contentType, long sizeBytes, boolean previewable,
+            UserSummaryResponse uploadedBy, Instant createdAt) {
+
+        static WikiFileResponse from(WikiFileView view) {
+            return new WikiFileResponse(view.id(), view.pageId(), view.fileName(), view.contentType(), view.sizeBytes(),
+                    view.previewable(), new UserSummaryResponse(view.uploadedBy().id(), view.uploadedBy().displayName()),
+                    view.createdAt());
+        }
+
+        @Override
+        public String toString() {
+            return "WikiFileResponse[id=" + id + ", pageId=" + pageId + ", sizeBytes=" + sizeBytes + "]";
+        }
+    }
+
+    /** 계약 {@code WikiFileList}. */
+    record WikiFileListResponse(List<WikiFileResponse> items) {
+
+        @Override
+        public String toString() {
+            return "WikiFileListResponse[items=" + items.size() + "]";
         }
     }
 }

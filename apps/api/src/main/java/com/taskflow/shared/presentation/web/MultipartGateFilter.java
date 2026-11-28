@@ -21,9 +21,9 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * multipart 본문은 <b>업로드 두 경로에서만</b> 해석한다 (P8-FIX-B12 — P8-S-07, D-052 를 업로드 경로 밖에서 바꾼 사용자 승인 2026-11-20).
+ * multipart 본문은 <b>업로드 세 경로에서만</b> 해석한다 (P8-FIX-B12 — P8-S-07, D-052 를 업로드 경로 밖에서 바꾼 사용자 승인 2026-11-20).
  * 해석을 허락하는 것은 REQUEST 디스패치 ∧ {@code POST} ∧ {@code /api/v1/tasks/{id}/attachments}·{@code /api/v1/comments/{id}/attachments}
- * ({@code {id}} = 비어 있지 않은 경로 조각 하나 — UUID 인지 보지 않는다, UUID 판정은 지금처럼 핸들러 쪽 404)뿐이다. 그 두 경로 안의 D-052 순서
+ * ·{@code /api/v1/wiki/pages/{id}/files}(위키 파일 — 카드 W7, D-125) ({@code {id}} = 비어 있지 않은 경로 조각 하나 — UUID 인지 보지 않는다, UUID 판정은 지금처럼 핸들러 쪽 404)뿐이다. 그 세 경로 안의 D-052 순서
  * (크기 초과 413·깨진 multipart 400 이 경로 ID 404 보다 먼저 — {@code resolve-lazily: false})는 그대로다.
  *
  * <ul>
@@ -59,8 +59,12 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  */
 public final class MultipartGateFilter extends HttpFilter {
 
-    /** 업로드 두 경로 — {@code {id}} 는 비어 있지 않은 경로 조각 하나(UUID 검사 없음). 끝 슬래시는 매핑되지 않으므로 맞지 않는다. */
-    static final Pattern UPLOAD_PATH = Pattern.compile("/api/v1/(?:tasks|comments)/[^/]+/attachments");
+    /**
+     * 업로드 세 경로 — Task·댓글 첨부와 위키 파일({@code /api/v1/wiki/pages/{id}/files} — 카드 W7, D-125). {@code {id}} 는 비어 있지 않은 경로
+     * 조각 하나(UUID 검사 없음). 끝 슬래시는 매핑되지 않으므로 맞지 않는다.
+     */
+    static final Pattern UPLOAD_PATH = Pattern.compile(
+            "/api/v1/(?:(?:tasks|comments)/[^/]+/attachments|wiki/pages/[^/]+/files)");
 
     private static final String MULTIPART_PREFIX = "multipart/";
 
@@ -99,7 +103,7 @@ public final class MultipartGateFilter extends HttpFilter {
                 && contentType.trim().regionMatches(true, 0, MULTIPART_PREFIX, 0, MULTIPART_PREFIX.length());
     }
 
-    /** REQUEST 디스패치에서 해석을 허락하는 요청 — {@code POST} ∧ 업로드 두 경로(디코드된 서블릿 경로). */
+    /** REQUEST 디스패치에서 해석을 허락하는 요청 — {@code POST} ∧ 업로드 세 경로(디코드된 서블릿 경로). */
     static boolean isUploadRequest(HttpServletRequest request) {
         return "POST".equals(request.getMethod()) && UPLOAD_PATH.matcher(decodedPath(request)).matches();
     }

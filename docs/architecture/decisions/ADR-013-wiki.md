@@ -116,7 +116,7 @@
 - 처리 단계(CSRF·인증은 필터가 먼저):
   1. Content-Type 이 JSON 이 아니면 415 `UNSUPPORTED_MEDIA_TYPE`.
   2. **원본 요청 본문 전체**(`{version, doc}`)를 상한 있는 스트림으로 읽는다 — 최대 1 MiB + 1 바이트, 넘으면 413 `PAYLOAD_TOO_LARGE`(그 이상 읽지 않는다).
-  3. 위키 전용 Jackson `JsonFactory`(스트리밍 파서, `STRICT_DUPLICATE_DETECTION`, 위키 전용 `StreamReadConstraints` — 중첩 상한 67·문자열 상한은 §3.5)로 토큰마다 허용 목록(§3.5)·href/src 규칙(§3.7)·개수를 확인하며 **정규형 `doc` 버퍼**로 옮긴다 — 위반은 400 `VALIDATION_FAILED`, 전체 트리를 만들지 않아 요청당 메모리는 문서 크기에 비례한다. 버퍼가 끝나면 정규형 `doc` 의 길이를 다시 재 1,048,576 바이트를 넘으면 413 — 정규형은 원본과 길이가 다를 수 있고, 저장 CHECK(`OCTET_LENGTH ≤ 1,048,576`)는 마지막 방어선일 뿐이다(그 위반이 500 으로 새지 않게).
+  3. 위키 전용 Jackson `JsonFactory`(스트리밍 파서, `STRICT_DUPLICATE_DETECTION`, 위키 전용 `StreamReadConstraints` — 중첩 상한 67·문자열 상한은 §3.5)로 토큰마다 허용 목록(§3.5)·href/src 규칙(§3.7)·개수를 확인하며 **정규형 `doc` 버퍼**로 옮긴다 — 위반은 400 `VALIDATION_FAILED`(`doc` 안의 중복 키 포함). 해석할 수 없는 JSON 과 **봉투 `{version, doc}` 의 중복 키·파서 제약 위반(중첩 67 초과 등 `StreamReadConstraints`)은 400 `MALFORMED_REQUEST`** 다(W6 리뷰 R5 — 카드 W7 에서 문서화, 동작은 W6 그대로). 전체 트리를 만들지 않아 요청당 메모리는 문서 크기에 비례한다. 버퍼가 끝나면 정규형 `doc` 의 길이를 다시 재 1,048,576 바이트를 넘으면 413 — 정규형은 원본과 길이가 다를 수 있고, 저장 CHECK(`OCTET_LENGTH ≤ 1,048,576`)는 마지막 방어선일 뿐이다(그 위반이 500 으로 새지 않게).
   4. 페이지 접근(비구성원·휴지통 404)과 역할(구성원이면 된다 — §3.4).
   5. 저장된 행의 `version` 과 비교 — 다르면 409 `VERSION_CONFLICT`.
   6. 새로 넣은 파일 참조 판정(§3.7) — 422 `WIKI_FILE_REFERENCE_INVALID`.
@@ -140,11 +140,13 @@
 ### 3.8 파일 — attachment 를 거친다 [D-125 — 카드 W7(서버)·W12(화면)]
 
 - 댓글 첨부 선례(ADR-008 §3.8 — collaboration 이 검증하고 `attachment.application.CommentAttachmentTarget` 로 위임)를 따른다. attachment 에 `WikiFileService`(저장 · 페이지별 목록 · 내려받기/미리보기 열기 · 소프트 삭제와 커밋 뒤 파일 삭제 · 페이지 ID 묶음 영구 삭제), 읽기 전용 `WikiFileQueryService`(참조된 파일 ID → 워크스페이스, §3.7)와 콜백 인터페이스 `WikiPageFileTarget` 을 둔다. W6 은 W7 보다 먼저라 `WikiFileQueryService` 와 그것이 쓰는 **최소 `wiki_files` 읽기 어댑터**(attachment 의 port·`infrastructure.persistence` — 이름은 작업자가 보고)를 W6 이 들이고, W7 이 그것을 `JdbcWikiFileRepository` 로 넓힌다.
-- wiki 가 `WikiPageFileTarget` 을 구현한다: `resolveWorkspaceId`(잠그지 않는다 — 잠금 전에 404/403) · `lockForUpload`(페이지 행 `FOR UPDATE`, 살아 있는지 다시 확인, 아니면 404) · `notFound`.
-- 업로드 단계는 ADR-008 §3.3 그대로: 트랜잭션 밖에서 임시 파일·형식 판별·정규화 → 트랜잭션 안에서 콜백이 페이지 행을 잠그고 다시 확인 → 페이지당 살아 있는 파일 100 판정 → INSERT → 롤백이면 옮긴 파일 삭제. 파일 규칙(바이트 판별·형식 이중 검사 D-050·파일명 정규화·20 MB(정확히 20 MB 허용)·응답 헤더 `nosniff`·CSP `sandbox; default-src 'none'`·`Cache-Control: private, no-store`·다운로드 `Content-Disposition: attachment`·미리보기는 래스터 이미지만, 그 외 422 `PREVIEW_NOT_SUPPORTED`)는 모두 attachment 에 남는다. attachment 는 위키 페이지가 무엇인지 모른다.
+- wiki 가 `WikiPageFileTarget` 을 구현한다: `resolveWorkspaceId`(잠그지 않는다 — 잠금 전에 404/403) · `lockForUpload`(**워크스페이스 행 배타 잠금이 첫 행 잠금** — 아래 용량·개수 판정을 직렬화하고 L3a 규칙 "workspaces 행보다 먼저 wiki_pages 행을 잠그지 않는다"를 지킨다 → 구성원 재판정 → 페이지 행 `FOR UPDATE`, 살아 있는지 다시 확인, 아니면 404 — 카드 W7 구현) · `notFound`.
+- 업로드 단계는 ADR-008 §3.3 그대로: 트랜잭션 밖에서 임시 파일·형식 판별·정규화 → 트랜잭션 안에서 콜백이 워크스페이스 행 → 페이지 행을 잠그고 다시 확인 → 페이지당 살아 있는 파일 100 판정 → 워크스페이스 첨부 용량 판정 → 올리기 한도 → INSERT → 롤백이면 옮긴 파일 삭제. 파일 규칙(바이트 판별·형식 이중 검사 D-050·파일명 정규화·20 MB(정확히 20 MB 허용)·응답 헤더 `nosniff`·CSP `sandbox; default-src 'none'`·`Cache-Control: private, no-store`·다운로드 `Content-Disposition: attachment`·미리보기는 래스터 이미지만, 그 외 422 `PREVIEW_NOT_SUPPORTED`)는 모두 attachment 에 남는다. attachment 는 위키 페이지가 무엇인지 모른다.
 - 위키 REST 컨트롤러가 파일 엔드포인트 다섯(§3.9)을 맡아 권한(§3.4)을 먼저 보고 위임한다. 접근 = 워크스페이스 구성원 + 살아 있는 페이지 — 비구성원·휴지통 페이지의 파일·지운 파일은 404.
 - **공유 지점 둘**(W7 한 카드에서 함께): ① `MultipartGateFilter.UPLOAD_PATH`(`shared.presentation.web` — 지금 `/api/v1/(?:tasks|comments)/[^/]+/attachments`)가 POST `/api/v1/wiki/pages/{id}/files` 도 받는다(그 밖의 multipart 는 415 — D-114). 계약 README §2.2 의 multipart 예외(D-052 — 업로드 두 경로는 본문 크기·구조 오류가 경로 404 보다 먼저)에도 POST `/wiki/pages/{pageId}/files` 를 더한다 — 문서는 W2, 실제 순서를 고정하는 테스트는 W7 ② `ActiveStorageKeys`(`attachment.application.port` — `activeAmong`·`hasAnyRow`)를 `attachments` ∪ `wiki_files` 로. ②를 빠뜨리고 정리를 켜면 살아 있는 위키 파일이 지워진다(§6).
 - 업로드는 `RateLimitKey.ATTACHMENT_UPLOAD_USER`(`attachment-upload:user`)를 Task 첨부와 함께 쓴다.
+- **워크스페이스 첨부 용량(D-092) — Queen 결정(카드 W7, 2026-11-28)**: 위키 파일은 Task·댓글 첨부와 **한 용량**(기본 2 GiB)에 든다 — 판정 합은 그 워크스페이스의 삭제되지 않은 첨부(보관된 프로젝트 포함)와 삭제되지 않은 위키 파일 바이트의 합이다(`JdbcAttachmentRepository.sumActiveSizeByWorkspace` 의 두 부분 합). 같은 저장소·같은 디스크를 쓰므로 따로 세면 용량이 두 배로 새고, 위키 전용 한도를 따로 두면 설정·문구가 둘이 된다. 업로드는 같은 워크스페이스 행 배타 잠금 뒤에서 판정하므로 세 업로드 경로 사이의 경쟁도 직렬화된다. 지운 위키 파일과 영구 삭제된 묶음의 파일은 세지 않는다.
+- **구현(카드 W7)**: 위 다섯 오퍼레이션과 두 공유 지점(①·②)이 구현됐다 — 테스트는 `WikiFileApiIntegrationTest`(계약 모양·헤더·형식·이름·404·삭제 권한·감사·CSRF)·`WikiFileUploadHttpIntegrationTest`(20 MB 경계·D-052 순서·`_csrf` 필드)·`WikiFileLimitIntegrationTest`(100·용량·잠금 순서)·`WikiFilePurgeIntegrationTest`(AC-367)·`AttachmentOrphanCleanupIntegrationTest`(AC-366)·`WriteRateLimitIntegrationTest`(한 한도). 파일 삭제의 감사는 `WIKI_FILE_DELETED`(대상 `WIKI_FILE`, `details.pageId` — 파일명 없음).
 - 화면(W12): 편집기에 끌어 놓기(놓은 위치)·파일 붙여넣기·도구 모음 업로드 단추(커서 위치), 한 번에 10개까지 차례로 진행 표시와 자리표시. 성공하면 링크(글 = 파일 이름, href = 내려받기 URL), 미리보기 가능한 래스터 이미지(PNG·JPEG·GIF·WebP)는 인라인 이미지(src = 미리보기 URL, alt = 파일 이름 — 고칠 수 있음). 실패는 기존 첨부 업로드 오류 문구(`features/attachments/upload-errors.ts`)를 쓰고 아무것도 넣지 않는다. 페이지 파일 패널(목록·내려받기·삭제). 이미지 URL 은 Task 첨부처럼 같은 오리진 상대 URL(`features/attachments/api.ts` 의 `attachmentPreviewUrl` 방식 — 세션 쿠키가 따라가고 서버가 매번 권한을 본다).
 
 ### 3.9 계약 [D-127 — 카드 W2]
@@ -214,7 +216,7 @@
 - **권한**: 모든 위키 요청에서 서버가 워크스페이스 구성원·역할·페이지 상태를 본다. 위키 파일의 접근 경계는 내려받기·미리보기 때의 이 검사다 — 본문의 파일 참조 판정(§3.7)은 무결성 규칙이고, 리다이렉트하는 외부 링크까지 막지는 못한다. UUID 를 알아도 다른 워크스페이스는 404(무작위 ID 와 같은 본문), 제목이 새지 않는다(AC-356). CSRF 는 헤더로만(multipart `_csrf` 필드 무시 — D-012a).
 - **로그·감사**: 감사 로그에 제목·본문을 넣지 않는다. 파일 내용·본문은 애플리케이션 로그에 남기지 않는다(CLAUDE.md §5, ADR-008 §6 과 같다).
 - **자원**: 본문 요청은 1 MiB + 1 바이트까지만 읽고 트리를 만들지 않는다. 트리 목록은 한 문장. 업로드는 Task 첨부와 같은 레이트 리밋 키를 나눠 쓴다.
-- **백업·디스크**: 위키 파일도 attachment 의 `FileStorage`(`TASKFLOW_STORAGE_DIR`)에 들어가므로 백업·정합성 점검 범위는 ADR-008 §6 과 같다. 워크스페이스 용량 할당량·악성 파일 검사는 Task 첨부와 같은 위치(ADR-008 §3.9·§3.10 — 범위 밖).
+- **백업·디스크**: 위키 파일도 attachment 의 `FileStorage`(`TASKFLOW_STORAGE_DIR`)에 들어가므로 백업·정합성 점검 범위는 ADR-008 §6 과 같다. 워크스페이스 용량 할당량은 Task·댓글 첨부와 한 용량이다(§3.8 — 카드 W7 Queen 결정, D-092). 악성 파일 검사는 Task 첨부와 같은 위치(ADR-008 §3.10 — 범위 밖).
 - **마이그레이션 순서(MEDIUM)**: V10(위키)이 모든 DB 에 V11(WBS)보다 먼저 닿아야 한다(§3.2). 내부망 배포에도 V11 이 먼저 들어가지 않게 Queen 이 합치는 순서를 지킨다.
 
 ## 7. 변경 시 마이그레이션 영향

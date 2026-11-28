@@ -46,7 +46,8 @@ class MultipartGateFilterTest {
 
     @ParameterizedTest
     @ValueSource(strings = {UPLOAD, "/api/v1/comments/0190f7a2-1c00-7000-8000-000000000002/attachments",
-        "/api/v1/tasks/not-a-uuid/attachments", "/api/v1/comments/x/attachments"})
+        "/api/v1/tasks/not-a-uuid/attachments", "/api/v1/comments/x/attachments",
+        "/api/v1/wiki/pages/0190f7a2-1c00-7000-8000-000000000003/files", "/api/v1/wiki/pages/not-a-uuid/files"})
     void aRequestDispatchPostToAnUploadPathIsPassedOnUntouched(String path) throws Exception {
         TrapRequest request = new TrapRequest("POST", path, MULTIPART, DispatcherType.REQUEST);
         Outcome outcome = run(request);
@@ -63,7 +64,12 @@ class MultipartGateFilterTest {
         "POST, /api/v1/tasks/x/attachments/", "POST, /api/v1/tasks//attachments", "POST, /api/v1/tasks/a/b/attachments",
         "POST, /api/v1/projects/x/attachments", "POST, /api/v1/tasks/x/attachments/y", "POST, /api/v1/tasks/x/comments",
         "POST, /api/v1/no-such-endpoint", "GET, /actuator/health", "GET, /actuator/health/liveness", "GET, /actuator/info",
-        "POST, /error", "POST, /v1/tasks/x/attachments"})
+        "POST, /error", "POST, /v1/tasks/x/attachments",
+        // 위키 파일(카드 W7) — POST /api/v1/wiki/pages/{id}/files 만 열린다. 그 옆의 경로·다른 메서드는 닫힌 채다
+        "GET, /api/v1/wiki/pages/x/files", "PUT, /api/v1/wiki/pages/x/files", "post, /api/v1/wiki/pages/x/files",
+        "POST, /api/v1/wiki/pages/x/files/", "POST, /api/v1/wiki/pages/x/files/y", "POST, /api/v1/wiki/pages//files",
+        "POST, /api/v1/wiki/pages/a/b/files", "POST, /api/v1/wiki/pages/x", "POST, /api/v1/wiki/files/x/preview",
+        "POST, /api/v1/wiki/pages/x/content", "DELETE, /api/v1/wiki/files/x", "POST, /api/v1/wiki/files/x"})
     void anyOtherMethodOrPathInTheRequestDispatchIsRefusedWith415BeforeTheBodyIsRead(String method, String path)
             throws Exception {
         assertRefused(new TrapRequest(method, path, MULTIPART, DispatcherType.REQUEST));

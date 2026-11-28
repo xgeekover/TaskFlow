@@ -105,18 +105,24 @@ public class JdbcAttachmentRepository implements AttachmentRepository, ActiveSto
     }
 
     /**
-     * {@code projects}(접두 {@code workspace_id} 인덱스) → {@code tasks}(접두 {@code project_id}) → {@code attachments}
-     * ({@code ix_attachments__task_id_comment_id_created_at}) — 계획과 시간은 {@code AttachmentWorkspaceUsagePerformanceTest} 기록.
+     * 두 합의 더하기 — Task·댓글 첨부: {@code projects}(접두 {@code workspace_id} 인덱스) → {@code tasks}(접두 {@code project_id}) →
+     * {@code attachments}({@code ix_attachments__task_id_comment_id_created_at}) — 계획과 시간은 {@code AttachmentWorkspaceUsagePerformanceTest}
+     * 기록. 위키 파일: {@code wiki_files}(접두 {@code workspace_id} — {@code ix_wiki_files__workspace_id_page_id_created_at}). 한 워크스페이스
+     * 용량을 셋이 함께 쓴다(D-092 — 위키 파일 포함은 카드 W7 의 Queen 결정, ADR-013 §3.8).
      */
     @Override
     public long sumActiveSizeByWorkspace(UUID workspaceId) {
         return jdbc.sql("""
-                SELECT COALESCE(SUM(a.size_bytes), 0)
-                  FROM projects p
-                  JOIN tasks t ON t.project_id = p.id
-                  JOIN attachments a ON a.task_id = t.id
-                 WHERE p.workspace_id = :workspaceId
-                   AND a.deleted_at IS NULL
+                SELECT (SELECT COALESCE(SUM(a.size_bytes), 0)
+                          FROM projects p
+                          JOIN tasks t ON t.project_id = p.id
+                          JOIN attachments a ON a.task_id = t.id
+                         WHERE p.workspace_id = :workspaceId
+                           AND a.deleted_at IS NULL)
+                     + (SELECT COALESCE(SUM(f.size_bytes), 0)
+                          FROM wiki_files f
+                         WHERE f.workspace_id = :workspaceId
+                           AND f.deleted_at IS NULL)
                 """)
                 .param("workspaceId", workspaceId)
                 .query(Long.class)
@@ -165,8 +171,9 @@ public class JdbcAttachmentRepository implements AttachmentRepository, ActiveSto
         if (storageKeys.isEmpty()) {
             return Set.of();
         }
-        return new HashSet<>(jdbc.sql("SELECT storage_key FROM attachments"
-                        + " WHERE storage_key IN (:keys) AND deleted_at IS NULL")
+        // 두 표 모두(카드 W7 — 위키 파일도 같은 저장소·같은 키 모양이다). 빠뜨리면 정리를 켰을 때 살아 있는 위키 파일이 지워진다(ADR-013 §6)
+        return new HashSet<>(jdbc.sql("SELECT storage_key FROM attachments WHERE storage_key IN (:keys) AND deleted_at IS NULL"
+                        + " UNION SELECT storage_key FROM wiki_files WHERE storage_key IN (:keys) AND deleted_at IS NULL")
                 .param("keys", List.copyOf(new HashSet<>(storageKeys)))
                 .query(String.class)
                 .list());
@@ -174,7 +181,8 @@ public class JdbcAttachmentRepository implements AttachmentRepository, ActiveSto
 
     @Override
     public boolean hasAnyRow() {
-        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM attachments)").query(Boolean.class).single();
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM attachments) OR EXISTS(SELECT 1 FROM wiki_files)").query(Boolean.class)
+                .single();
     }
 
     private static Attachment map(ResultSet rs) throws SQLException {
