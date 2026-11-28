@@ -50,9 +50,12 @@ function sorted(pages: readonly WikiPageSummary[]): WikiPageSummary[] {
   );
 }
 
+/** The deepest level of a page, a root page being 1 (FR-355 — `moveWikiPage` 422 `LIMIT_EXCEEDED` beyond). */
+const DEPTH_MAX = 10;
+
 /**
- * An in-memory wiki of one workspace behind the FakeApi: the tree, a page, create, rename, trash (with its subtree),
- * the trash list, restore and purge — with the contract's 404/409 answers where the screens rely on them.
+ * An in-memory wiki of one workspace behind the FakeApi: the tree, a page, create, rename, move, trash (with its
+ * subtree), the trash list, restore and purge — with the contract's 404/409/422 answers where the screens rely on them.
  */
 export function installWiki(
   api: FakeApi,
@@ -122,6 +125,44 @@ export function installWiki(
       page.title = body.title;
       page.version += 1;
     }
+    return json(page);
+  });
+  const level = (pageId: string | null): number => {
+    let depth = 0;
+    for (let id = pageId; id !== null; id = wiki.pages.find((page) => page.id === id)?.parentId ?? null) {
+      depth += 1;
+    }
+    return depth;
+  };
+  const height = (pageId: string): number =>
+    1 + Math.max(0, ...wiki.pages.filter((page) => page.parentId === pageId).map((child) => height(child.id)));
+  // `moveWikiPage` in the contract's order (README §17.5): the page 404 → `parentId` 404 → `afterPageId` not a live
+  // child of the target parent 409 → under itself or a descendant, or after itself 422 `WIKI_MOVE_INVALID` → deeper
+  // than 10 with its subtree 422 `LIMIT_EXCEEDED`. Then the page goes right after `afterPageId` (null — first) and
+  // both groups of siblings are numbered densely again; no `version` changes.
+  api.on('POST', '/wiki/pages/:pageId/move', (call, { pageId }) => {
+    const page = wiki.pages.find((candidate) => candidate.id === pageId);
+    const { parentId, afterPageId } = call.body as { parentId: string | null; afterPageId: string | null };
+    if (!page || (parentId !== null && !wiki.pages.some((candidate) => candidate.id === parentId))) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    if (afterPageId !== null && !siblings(parentId).some((candidate) => candidate.id === afterPageId)) {
+      return problem(409, 'VERSION_CONFLICT', { currentVersion: page.version });
+    }
+    if ((parentId !== null && subtree(page.id).includes(parentId)) || afterPageId === page.id) {
+      return problem(422, 'WIKI_MOVE_INVALID');
+    }
+    if (level(parentId) + height(page.id) > DEPTH_MAX) {
+      return problem(422, 'LIMIT_EXCEEDED');
+    }
+    const from = page.parentId;
+    const others = siblings(parentId).filter((candidate) => candidate.id !== page.id);
+    const at = afterPageId === null ? 0 : others.findIndex((candidate) => candidate.id === afterPageId) + 1;
+    page.parentId = parentId;
+    [...others.slice(0, at), page, ...others.slice(at)].forEach((candidate, position) => {
+      candidate.position = position;
+    });
+    renumber(from);
     return json(page);
   });
   api.on('POST', '/wiki/pages/:pageId/trash', (call, { pageId }) => {

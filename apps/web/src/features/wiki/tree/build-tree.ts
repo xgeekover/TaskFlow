@@ -17,7 +17,8 @@ export interface VisibleTreeItem {
   parentId: string | null;
 }
 
-function bySiblingOrder(a: WikiPageSummary, b: WikiPageSummary): number {
+/** Sibling order: `position`, then `id` (FR-350). */
+export function bySiblingOrder(a: WikiPageSummary, b: WikiPageSummary): number {
   return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
@@ -98,7 +99,12 @@ export function subtreeIds(pages: readonly WikiPageSummary[], pageId: string): s
   const children = new Map<string, string[]>();
   for (const page of pages) {
     if (page.parentId !== null) {
-      children.set(page.parentId, [...(children.get(page.parentId) ?? []), page.id]);
+      const group = children.get(page.parentId);
+      if (group) {
+        group.push(page.id);
+      } else {
+        children.set(page.parentId, [page.id]);
+      }
     }
   }
   const ids: string[] = [];

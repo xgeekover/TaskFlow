@@ -10,7 +10,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { type BreadcrumbItem, PageBreadcrumbs } from '@/components/PageBreadcrumbs';
 import { useSignedInUser } from '@/features/auth/session';
-import { wikiKeys, type WikiPageSummary, wikiPagesQuery } from '@/features/wiki/api';
+import { forgetTrashedPages, wikiKeys, type WikiPageSummary, wikiPagesQuery } from '@/features/wiki/api';
 import { wikiPagePath, wikiPath, wikiTrashPath } from '@/features/wiki/paths';
 import { canTrashWikiPage } from '@/features/wiki/permissions';
 import { WikiTree } from '@/features/wiki/tree/WikiTree';
@@ -59,7 +59,13 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
   const queryClient = useQueryClient();
   const pages = useQuery(wikiPagesQuery(workspace.id));
   const departure = useRef<Departure | null>(null);
+  // Where the screen is now — a trash that settles later reads it from here, not from the render that started it.
+  const location = useRef({ currentPageId, pathname });
+  useEffect(() => {
+    location.current = { currentPageId, pathname };
+  });
   const lostAccess = pages.error instanceof ApiError && pages.error.status === 404;
+  const onTrashScreen = pathname === wikiTrashPath(workspace.id);
 
   // A departure (below) ends once the new screen is committed: the trashed page's screen is unmounted by then.
   useEffect(() => {
@@ -77,18 +83,24 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
   );
 
   /**
-   * The open page went to the trash from the tree, by itself or with an ancestor: its screen moves on to the page's
-   * nearest surviving ancestor — the trashed group's parent — or to the wiki home, in place of the gone page's entry in
-   * the history. Resolves once the new screen is there, so the tree's dialog closes and moves the focus only then.
+   * A page went to the trash from the tree. When the screen open now — read when the trash succeeded, the user may
+   * have gone Back or elsewhere meanwhile — is one of the trashed pages, it moves on to the trashed group's parent or to
+   * the wiki home, in place of the gone page's entry in the history; this resolves once the new screen is there, so the
+   * tree's dialog closes and moves the focus only then. Otherwise (or when already there) it resolves at once.
    */
   const leaveTrashedPage = async (page: WikiPageSummary, trashedIds: readonly string[]) => {
-    if (currentPageId === null || !trashedIds.includes(currentPageId)) {
+    const here = location.current;
+    const to = page.parentId === null ? wikiPath(workspace.id) : wikiPagePath(workspace.id, page.parentId);
+    if (here.currentPageId === null || !trashedIds.includes(here.currentPageId) || here.pathname === to) {
+      // No screen shows a trashed page now. The trash dropped the cached data of those no screen showed when it
+      // succeeded; one still open then (left by Back while the tree reloaded) is dropped here, or a Forward to it would
+      // show its last data before the "not found" screen (D-010).
+      forgetTrashedPages(queryClient, workspace.id, trashedIds);
       return;
     }
-    const to = page.parentId === null ? wikiPath(workspace.id) : wikiPagePath(workspace.id, page.parentId);
     const arrived = new Promise<void>((resolve) => {
       departure.current?.done();
-      departure.current = { from: pathname, done: resolve };
+      departure.current = { from: here.pathname, done: resolve };
     });
     void navigate(to, { replace: true });
     await arrived;
@@ -132,7 +144,12 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
               onTrashed={leaveTrashedPage}
             />
           )}
-          <Anchor component={Link} to={wikiTrashPath(workspace.id)} size="sm">
+          <Anchor
+            component={Link}
+            to={wikiTrashPath(workspace.id)}
+            size="sm"
+            aria-current={onTrashScreen ? 'page' : undefined}
+          >
             {t('tree.trash')}
           </Anchor>
         </Stack>

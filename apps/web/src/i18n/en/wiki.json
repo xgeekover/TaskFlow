@@ -10,7 +10,7 @@
   "tree": {
     "label": "Wiki pages",
     "navLabel": "Wiki navigation",
-    "hint": "Use the arrow keys to move and Enter to open. Shift+F10 opens the page's actions menu.",
+    "hint": "Use the arrow keys to move around and Enter to open. Alt+Shift+arrow keys move the page, and Shift+F10 opens the page's actions menu.",
     "empty": "No pages yet.",
     "noMatches": "No page title matches.",
     "filterLabel": "Filter by title",
@@ -52,6 +52,35 @@
     "done": "Moved the page '{{title}}' to the trash.",
     "conflict": "Someone else changed this page first. The tree was reloaded: check it, then move it to the trash again.",
     "gone": "This page was already moved to the trash or no longer exists. The tree was reloaded."
+  },
+  "move": {
+    "movedUnder": "Moved '{{title}}' under '{{parent}}', position {{position}} of {{total}}.",
+    "movedRoot": "Moved '{{title}}' to the top level, position {{position}} of {{total}}.",
+    "busy": "The previous move is still being saved. Move the page again once it is done.",
+    "conflict": "The tree changed meanwhile, so '{{title}}' was not moved. The tree was reloaded; move it again.",
+    "gone": "'{{title}}' or its new parent went to the trash or no longer exists. The tree was reloaded.",
+    "invalid": "'{{title}}' cannot go under itself or one of its subpages. It is back in its place and the tree was reloaded.",
+    "tooDeep": "Pages go at most {{max}} levels deep, so '{{title}}' cannot go there. It is back in its place and the tree was reloaded.",
+    "failed": "'{{title}}' could not be moved. It is back in its place and the tree was reloaded.",
+    "blocked": {
+      "first": "'{{title}}' is already first.",
+      "last": "'{{title}}' is already last.",
+      "noPrevious": "'{{title}}' has no page before it to go under.",
+      "root": "'{{title}}' is already at the top level.",
+      "depth": "Pages go at most {{max}} levels deep, so '{{title}}' cannot go under the page before it."
+    }
+  },
+  "moveDialog": {
+    "title": "Move '{{title}}'",
+    "parent": "New parent page",
+    "root": "(Top level)",
+    "tooDeep": "{{label}} — deeper than {{max}} levels",
+    "position": "Position",
+    "first": "First",
+    "after": "After '{{title}}'",
+    "hint": "Its subpages move with it. Pages go at most {{max}} levels deep.",
+    "cancel": "Cancel",
+    "confirm": "Move"
   },
   "page": {
     "updated": "Last changed by {{name}} · {{time}}",

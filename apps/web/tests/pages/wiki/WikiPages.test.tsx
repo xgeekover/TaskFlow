@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { wikiKeys } from '@/features/wiki/api';
 import { changeLanguage } from '@/i18n/i18n';
 import koCommon from '@/i18n/ko/common.json';
 
@@ -165,5 +166,113 @@ describe('the wiki trash page (FR-354, FR-364, AC-368)', () => {
     renderRoute(`${BASE}/trash`);
     expect(await screen.findByText('휴지통이 비어 있습니다.')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('marks the sidebar trash link as the current page on the trash screen only (W8 review N9)', async () => {
+    setup();
+    const { router } = renderRoute(`${BASE}/trash`);
+    await screen.findByRole('heading', { level: 1, name: '위키 휴지통' });
+    const sidebar = screen.getByRole('navigation', { name: '위키 탐색' });
+    expect(within(sidebar).getByRole('link', { name: '휴지통' })).toHaveAttribute('aria-current', 'page');
+
+    await act(() => router.navigate(BASE));
+    await screen.findByRole('heading', { level: 1, name: '위키' });
+    expect(within(sidebar).getByRole('link', { name: '휴지통' })).not.toHaveAttribute('aria-current');
+  });
+});
+
+describe('trashing the open page while the screen moves on meanwhile (W8 review N1)', () => {
+  /** Holds the trash of 화면 back until `release()`, then answers like the server. */
+  function holdTrash(api: ReturnType<typeof setup>['api'], wiki: ReturnType<typeof setup>['wiki']) {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.on('POST', '/wiki/pages/:pageId/trash', async () => {
+      await gate;
+      wiki.pages = wiki.pages.filter((page) => page.id !== SCREENS.id);
+      return json({ id: SCREENS.id, title: '화면', deletedAt: '2026-11-21T03:00:00Z', deletedBy: ME, pageCount: 1 });
+    });
+    return () => release();
+  }
+
+  async function confirmTrashOf(name: string) {
+    const user = userEvent.setup();
+    const tree = screen.getByRole('tree', { name: '위키 페이지' });
+    act(() => within(tree).getByRole('treeitem', { name }).focus());
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '하위 페이지 추가' })).toHaveFocus());
+    await user.keyboard('{End}{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: '휴지통으로 보낼까요?' });
+    await user.click(within(dialog).getByRole('button', { name: '휴지통으로' }));
+    return dialog;
+  }
+
+  it('Back to another screen before the trash settles: no replace-navigation over the entry the user went to', async () => {
+    const { api, wiki } = setup();
+    const { router } = renderRoute(BASE);
+    await screen.findByRole('heading', { level: 1, name: '위키' });
+    await act(() => router.navigate(`${BASE}/pages/${SCREENS.id}`));
+    await screen.findByRole('heading', { level: 1, name: '화면' });
+    const release = holdTrash(api, wiki);
+    await confirmTrashOf('화면');
+
+    await act(() => router.navigate(-1));
+    await screen.findByRole('heading', { level: 1, name: '위키' });
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe(BASE);
+    expect(router.state.historyAction).toBe('POP');
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '화면' })).not.toBeInTheDocument());
+  });
+
+  it('already at the trashed page\'s parent when the trash settles: the dialog closes at once instead of waiting', async () => {
+    const { api, wiki } = setup();
+    const { router } = renderRoute(`${BASE}/pages/${SCREENS.id}`);
+    await screen.findByRole('heading', { level: 1, name: '화면' });
+    const release = holdTrash(api, wiki);
+    await confirmTrashOf('화면');
+
+    await act(() => router.navigate(`${BASE}/pages/${DESIGN.id}`));
+    await screen.findByRole('heading', { level: 1, name: '설계' });
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe(`${BASE}/pages/${DESIGN.id}`);
+    expect(router.state.historyAction).toBe('PUSH');
+  });
+
+  it('Back while the tree reloads after the trash: the page left behind is dropped too, so Forward shows no stale title (review R9)', async () => {
+    const { api, wiki } = setup();
+    const { router, queryClient } = renderRoute(BASE);
+    await screen.findByRole('heading', { level: 1, name: '위키' });
+    await act(() => router.navigate(`${BASE}/pages/${SCREENS.id}`));
+    await screen.findByRole('heading', { level: 1, name: '화면' });
+    // The trash answers at once; the reload of the tree it causes is held back.
+    const list = `/workspaces/${TEAM_WORKSPACE_ID}/wiki/pages`;
+    let release = () => {};
+    const reload = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.on('GET', list, async () => {
+      await reload;
+      return json({ items: wiki.pages });
+    });
+    const lists = api.callsTo('GET', list).length;
+    await confirmTrashOf('화면');
+    // The trash succeeded while 화면 was still open (so its data was kept), and the tree is reloading.
+    await waitFor(() => expect(api.callsTo('GET', list).length).toBeGreaterThan(lists));
+    expect(queryClient.getQueryData(wikiKeys.page(TEAM_WORKSPACE_ID, SCREENS.id))).toBeDefined();
+
+    await act(() => router.navigate(-1));
+    await screen.findByRole('heading', { level: 1, name: '위키' });
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe(BASE);
+    // No screen shows 화면 now: its last data is gone with it.
+    expect(queryClient.getQueryData(wikiKeys.page(TEAM_WORKSPACE_ID, SCREENS.id))).toBeUndefined();
+
+    await act(() => router.navigate(1));
+    expect(await screen.findByRole('heading', { level: 1, name: koCommon.inaccessible.title })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: '화면' })).not.toBeInTheDocument();
   });
 });

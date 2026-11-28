@@ -27,6 +27,15 @@
   border-radius: var(--mantine-radius-sm);
   color: var(--mantine-color-text);
   cursor: pointer;
+  /* Dragging a page over the rows must not select the titles it passes (as the board's cards — BoardCard). */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The inline title input (a new page, a rename) keeps its text selectable. */
+.tf-wiki-tree-row input {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .tf-wiki-tree-row:hover {
@@ -75,4 +84,57 @@
   gap: 4px;
   min-width: 0;
   padding-block: 2px;
+}
+
+/*
+ * Dragging a page (W9, use-tree-drag). The row under the pointer shows where the page would go: a line above it
+ * (before), a line below it (after), a framed row (inside, as its last child) or — at the bottom of an expanded parent,
+ * whose children come right below it — a line from the children's indent at its bottom edge, so above its first child
+ * (first); a refused row (the page itself, its descendants, past the depth limit) shows the "not allowed" cursor and no
+ * line. The dragged page and its subtree are faded. Lines and frames use Mantine variables, so both schemes work; the
+ * shape, not only the colour, tells them apart.
+ */
+.tf-wiki-tree-row[data-drag-source] {
+  opacity: 0.5;
+}
+
+.tf-wiki-tree-row[data-drop='before'] {
+  box-shadow: inset 0 3px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-wiki-tree-row[data-drop='after'] {
+  box-shadow: inset 0 -3px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-wiki-tree-row[data-drop='first'] {
+  position: relative;
+}
+
+.tf-wiki-tree-row[data-drop='first']::after {
+  position: absolute;
+  inset-inline: var(--tf-wiki-tree-drop-indent, 0) 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--mantine-primary-color-filled);
+  content: '';
+  pointer-events: none;
+}
+
+.tf-wiki-tree-row[data-drop='inside'] {
+  outline: 2px dashed var(--mantine-primary-color-filled);
+  outline-offset: -2px;
+  background: var(--mantine-primary-color-light);
+}
+
+.tf-wiki-tree-row[data-drop='none'] {
+  cursor: not-allowed;
+}
+
+.tf-wiki-tree-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 280px;
+  pointer-events: none;
 }

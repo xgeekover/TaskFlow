@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { wikiKeys } from '@/features/wiki/api';
 import { changeLanguage } from '@/i18n/i18n';
@@ -64,25 +64,55 @@ async function openTrashDialog(user: ReturnType<typeof userEvent.setup>, name: s
   return screen.findByRole('dialog', { name: '휴지통으로 보낼까요?' });
 }
 
-/** Whether a heading with this text was ever put on the screen while watching (a flash counts too). */
+/** Observers still watching; every test ends with none (afterEach), also one that failed before its `stop()`. */
+const watchers = new Set<MutationObserver>();
+
+/**
+ * Whether a heading with this text was ever put on the screen while watching — a flash counts too: the nodes each
+ * mutation added are inspected themselves (an h1 added and removed again before the observer ran is still in its
+ * records), as are changed texts inside an h1.
+ */
 function watchHeading(text: string) {
   let seen = false;
-  const check = () => {
-    if ([...document.querySelectorAll('h1')].some((heading) => heading.textContent === text)) {
+  const isHeading = (node: Node | null) => node instanceof HTMLHeadingElement && node.tagName === 'H1' && node.textContent === text;
+  const within = (node: Node) =>
+    isHeading(node) || (node instanceof Element && [...node.querySelectorAll('h1')].some((heading) => isHeading(heading)));
+  const check = (records: readonly MutationRecord[]) => {
+    for (const record of records) {
+      if (
+        [...record.addedNodes].some(within) ||
+        (record.type === 'characterData' && isHeading(record.target.parentElement?.closest('h1') ?? null))
+      ) {
+        seen = true;
+      }
+    }
+    if (within(document.body)) {
       seen = true;
     }
   };
   const observer = new MutationObserver(check);
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-  check();
+  watchers.add(observer);
+  check([]);
   return {
-    seen: () => seen,
-    stop: () => observer.disconnect(),
+    seen: () => {
+      check(observer.takeRecords());
+      return seen;
+    },
+    stop: () => {
+      observer.disconnect();
+      watchers.delete(observer);
+    },
   };
 }
 
 beforeEach(async () => {
   await changeLanguage('ko');
+});
+
+afterEach(() => {
+  watchers.forEach((observer) => observer.disconnect());
+  watchers.clear();
 });
 
 describe('WikiTree — the APG tree view (FR-366, AC-368)', () => {
@@ -258,6 +288,7 @@ describe('WikiTree — the APG tree view (FR-366, AC-368)', () => {
     expect(within(others).getAllByRole('menuitem').map((element) => element.textContent)).toEqual([
       '하위 페이지 추가',
       '이름 바꾸기',
+      '이동…',
     ]);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(item('회의록')).toHaveFocus());
@@ -377,6 +408,20 @@ describe('WikiTree — keys, the context menu and the draft row (FR-366)', () =>
     ['설계', '회의록', '온보딩'].forEach((name) => expect(item(name)).toHaveAttribute('aria-setsize', '4'));
   });
 
+  it('a right-click on a new page\'s draft opens no menu — not the parent row\'s either (W8 review N3)', async () => {
+    const { user } = await openWiki();
+    await openMenuOf(user, '온보딩');
+    await user.keyboard('{Enter}');
+    const draft = await within(tree()).findByRole('treeitem', { name: '새 페이지 제목' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    // On the draft's buttons and on the draft row itself; the browser's own menu stays.
+    expect(fireEvent.contextMenu(within(draft).getByRole('button', { name: '취소' }))).toBe(true);
+    expect(fireEvent.contextMenu(draft)).toBe(true);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(within(item('온보딩')).getByRole('button', { name: "'온보딩' 동작" })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toBeInTheDocument();
+  });
+
   it('keeps the focus in the search box when a page created under a filter shows up later', async () => {
     const { user, api } = await openWiki();
     await user.type(searchBox(), '트리');
@@ -443,6 +488,36 @@ describe('WikiTree — one tree for the wiki screens (the layout route)', () => 
     expect(item('화면')).toHaveAttribute('aria-current', 'page');
     expect(within(tree()).getAllByRole('treeitem').filter((element) => element.tabIndex === 0)).toEqual([item('화면')]);
   });
+
+  it('another workspace is another wiki: only its rows, no expanded branch and an empty filter (W8 review N5)', async () => {
+    const workspaceA = teamWorkspace({ myRole: 'MEMBER' });
+    const workspaceB = teamWorkspace({ id: '0192f5d0-0000-7000-8000-0000000000c2', name: '마케팅팀', myRole: 'MEMBER' });
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, workspaceA, workspaceB] });
+    api.on('GET', `/workspaces/${workspaceA.id}`, json(workspaceA));
+    api.on('GET', `/workspaces/${workspaceB.id}`, json(workspaceB));
+    installWiki(api, workspaceA.id, PAGES);
+    installWiki(api, workspaceB.id, [
+      wikiPage({ id: wikiPageId(501), title: '캠페인', position: 0 }),
+      wikiPage({ id: wikiPageId(502), title: '설계 노트', position: 1 }),
+      // A parent whose child matches A's filter: were that filter (all open) carried over, 캠페인 would show open.
+      wikiPage({ id: wikiPageId(503), title: '설계 초안', parentId: wikiPageId(501), position: 0 }),
+    ]);
+    const { router } = renderRoute(`/workspaces/${workspaceA.id}/wiki`);
+    await screen.findByRole('tree', { name: '위키 페이지' });
+    const user = userEvent.setup();
+    focus(item('설계'));
+    await user.keyboard('{ArrowRight}');
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    await user.type(searchBox(), '설계');
+    await waitFor(() => expect(itemNames()).toEqual(['설계']));
+
+    await act(() => router.navigate(`/workspaces/${workspaceB.id}/wiki`));
+    await waitFor(() => expect(itemNames()).toEqual(['캠페인', '설계 노트']));
+    expect(searchBox()).toHaveValue('');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(item('캠페인')).toHaveAttribute('aria-expanded', 'false');
+    expect(item('설계 노트')).not.toHaveAttribute('aria-expanded');
+  });
 });
 
 describe('WikiTree — rows that go away (trashed here or by someone else meanwhile)', () => {
@@ -490,6 +565,28 @@ describe('WikiTree — rows that go away (trashed here or by someone else meanwh
     expect(screen.queryByRole('treeitem', { name: '화면' })).not.toBeInTheDocument();
     expect(panel.seen()).toBe(false);
     panel.stop();
+  });
+
+  it('a trashed page visited before shows no stale title when Back returns to it, only the 404 panel (W8 review N2)', async () => {
+    const { base } = setup();
+    const { router } = renderRoute(`${base}/pages/${ONBOARDING.id}`);
+    await screen.findByRole('heading', { level: 1, name: '온보딩' });
+    const user = userEvent.setup();
+    await user.click(within(item('회의록')).getByText('회의록'));
+    await screen.findByRole('heading', { level: 1, name: '회의록' });
+
+    const dialog = await openTrashDialog(user, '온보딩');
+    await user.click(within(dialog).getByRole('button', { name: '휴지통으로' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Trashing a page that is not open moves no screen.
+    expect(router.state.location.pathname).toBe(`${base}/pages/${MINUTES.id}`);
+
+    const stale = watchHeading('온보딩');
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole('heading', { level: 1, name: koCommon.inaccessible.title })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`${base}/pages/${ONBOARDING.id}`);
+    expect(stale.seen()).toBe(false);
+    stale.stop();
   });
 
   it('a new page under a parent trashed meanwhile (404) says so, ends the draft and focuses the nearest row', async () => {

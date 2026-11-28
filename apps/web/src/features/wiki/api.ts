@@ -4,6 +4,7 @@ import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 
 import { subtreeIds } from './tree/build-tree';
+import { applyMove } from './tree/tree-moves';
 
 export type WikiPageSummary = components['schemas']['WikiPageSummary'];
 export type WikiPage = components['schemas']['WikiPage'];
@@ -95,36 +96,75 @@ export function useRenameWikiPage(workspaceId: string) {
 }
 
 /**
- * `moveWikiPage`: under `parentId` (null = the root), right after `afterPageId` (null = first). Both are required.
- * The screens that move pages (tree shortcuts, drag and the move dialog) come with card W9.
+ * `moveWikiPage`: under `parentId` (null = the root), right after `afterPageId` (null = first). Both are required; a
+ * move needs no `version` (it changes none — contract). The one way the tree's shortcuts, its drag and the move dialog
+ * move a page (FR-366): the tree shows the page in its new place at once (the pages cache). When the server refuses,
+ * the list as it was comes back at once and the wiki is reloaded — every refusal means the tree on screen is out of
+ * date: a 409 (a stale `afterPageId`), a 404 (the page or the new parent went to the trash), and a 422 too
+ * (`WIKI_MOVE_INVALID`, `LIMIT_EXCEEDED` — the screen refuses both before asking, so the server found children or a
+ * parent the screen does not know yet). The list from before may also be older than a reload the move cut short. A
+ * success reloads too (the siblings' positions, what others did meanwhile). The move settles after that reload.
  */
 export function useMoveWikiPage(workspaceId: string) {
   const queryClient = useQueryClient();
+  const pagesKey = wikiPagesQuery(workspaceId).queryKey;
   return useMutation({
-    mutationFn: async ({ pageId, ...body }: MoveWikiPageRequest & { pageId: string }) =>
-      unwrap(await api.POST('/wiki/pages/{pageId}/move', { params: { path: { pageId } }, body })),
+    mutationFn: async ({ pageId, parentId, afterPageId }: MoveWikiPageRequest & { pageId: string }) =>
+      unwrap(
+        await api.POST('/wiki/pages/{pageId}/move', { params: { path: { pageId } }, body: { parentId, afterPageId } }),
+      ),
+    onMutate: async ({ pageId, parentId, afterPageId }) => {
+      // A reload on its way would put the old place back over the optimistic one.
+      await queryClient.cancelQueries({ queryKey: pagesKey });
+      const before = queryClient.getQueryData(pagesKey);
+      if (before) {
+        queryClient.setQueryData(pagesKey, applyMove(before, pageId, { parentId, afterPageId }));
+      }
+      return { before };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.before) {
+        queryClient.setQueryData(pagesKey, context.before);
+      }
+    },
     onSettled: () => refreshWiki(queryClient, workspaceId),
   });
 }
 
 /**
+ * Drops the cached pages of a trashed group that no screen shows (D-010 — a later visit, Back or Forward to one, must
+ * not show its last data first); a page still on screen keeps its data until the screen has moved on.
+ */
+export function forgetTrashedPages(queryClient: QueryClient, workspaceId: string, trashedIds: readonly string[]) {
+  const trashed = new Set(trashedIds);
+  queryClient.removeQueries({
+    queryKey: wikiKeys.workspace(workspaceId),
+    predicate: (query) => isTrashedPage(query.queryKey, trashed) && query.getObserversCount() === 0,
+  });
+}
+
+function isTrashedPage(queryKey: readonly unknown[], trashed: ReadonlySet<string>): boolean {
+  return queryKey[2] === 'page' && typeof queryKey[3] === 'string' && trashed.has(queryKey[3]);
+}
+
+/**
  * After a successful trash: like {@link refreshWiki}, except the pages that went to the trash. They answer 404 from now
- * on, so they are only marked stale, not fetched again — the open page among them keeps its last data until the screen
- * has moved on (the wiki layout leaves it for its parent), instead of turning into the "not found" screen under the
- * user's own action.
+ * on: the ones no screen shows are dropped from the cache — a later visit (Back to a page opened before) must not show
+ * their last data first (D-010) — and the open page among them is only marked stale, not fetched again: it keeps its
+ * last data until the screen has moved on (the wiki layout leaves it for its parent and then drops it), instead of
+ * turning into the "not found" screen under the user's own action.
  */
 function refreshWikiAfterTrash(queryClient: QueryClient, workspaceId: string, trashedIds: readonly string[]) {
   const trashed = new Set(trashedIds);
-  const isTrashedPage = (queryKey: readonly unknown[]) =>
-    queryKey[2] === 'page' && typeof queryKey[3] === 'string' && trashed.has(queryKey[3]);
+  forgetTrashedPages(queryClient, workspaceId, trashedIds);
   return Promise.all([
     queryClient.invalidateQueries({
       queryKey: wikiKeys.workspace(workspaceId),
-      predicate: (query) => !isTrashedPage(query.queryKey),
+      predicate: (query) => !isTrashedPage(query.queryKey, trashed),
     }),
     queryClient.invalidateQueries({
       queryKey: wikiKeys.workspace(workspaceId),
-      predicate: (query) => isTrashedPage(query.queryKey),
+      predicate: (query) => isTrashedPage(query.queryKey, trashed),
       refetchType: 'none',
     }),
   ]);

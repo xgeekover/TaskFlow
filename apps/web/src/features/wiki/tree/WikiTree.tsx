@@ -1,6 +1,6 @@
 import './wiki-tree.css';
 
-import { ActionIcon, Button, Group, Menu, Stack, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Group, Menu, Paper, Stack, Text, TextInput, VisuallyHidden } from '@mantine/core';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -19,7 +19,14 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ChevronDownIcon, MoreIcon } from '@/components/icons';
 import { notifyError, notifySuccess } from '@/lib/notify';
 
-import { useCreateWikiPage, useRenameWikiPage, useTrashWikiPage, type WikiPageSummary, wikiPagesQuery } from '../api';
+import {
+  useCreateWikiPage,
+  useMoveWikiPage,
+  useRenameWikiPage,
+  useTrashWikiPage,
+  type WikiPageSummary,
+  wikiPagesQuery,
+} from '../api';
 import {
   ancestorIds,
   buildWikiTree,
@@ -32,6 +39,17 @@ import {
   visibleTreeItems,
   type WikiTreeNode,
 } from './build-tree';
+import {
+  keyboardMove,
+  type MoveDirection,
+  type MoveTarget,
+  placeOf,
+  positionOf,
+  samePlace,
+  WIKI_DEPTH_MAX,
+} from './tree-moves';
+import { useTreeDrag } from './use-tree-drag';
+import { WikiMoveDialog } from './WikiMoveDialog';
 import { WikiTitleForm } from './WikiTitleForm';
 
 interface WikiTreeProps {
@@ -44,10 +62,6 @@ interface WikiTreeProps {
   canTrash: (page: WikiPageSummary) => boolean;
   /** Opens a page (Enter, or a click on its row). */
   onOpen: (pageId: string) => void;
-  /**
-   * Hook point for moving a page (card W9: the move dialog). When given, each page's actions menu offers "Move…".
-   */
-  onMoveRequest?: (page: WikiPageSummary) => void;
   /**
    * After a page went to the trash from the tree, with the ids of its group (the page and its descendants). The trash
    * dialog stays open (busy) until it settles, then closes and puts the focus on the nearest row still there — the
@@ -74,6 +88,31 @@ const TRASH_ERRORS = {
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
+/** Alt+Shift+arrow → the keyboard move (FR-366). */
+const MOVE_KEYS: Partial<Record<string, MoveDirection>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowRight: 'indent',
+  ArrowLeft: 'outdent',
+};
+
+/** What a refused move says (the tree goes back to where it was and is reloaded — `useMoveWikiPage`). */
+const MOVE_ERRORS = {
+  VERSION_CONFLICT: 'move.conflict',
+  RESOURCE_NOT_FOUND: 'move.gone',
+  WIKI_MOVE_INVALID: 'move.invalid',
+  LIMIT_EXCEEDED: 'move.tooDeep',
+} as const;
+
+/** What a keyboard move that does nothing says. */
+const MOVE_BLOCKED = {
+  first: 'move.blocked.first',
+  last: 'move.blocked.last',
+  noPrevious: 'move.blocked.noPrevious',
+  root: 'move.blocked.root',
+  depth: 'move.blocked.depth',
+} as const;
+
 function treeItemId(prefix: string, pageId: string): string {
   return `${prefix}-item-${pageId}`;
 }
@@ -87,8 +126,14 @@ function findItem(prefix: string, pageId: string): HTMLElement | null {
  * `aria-level`, `aria-setsize`, `aria-posinset`, `aria-expanded` on parents, `aria-current="page"` on the open page and
  * children in `role="group"`. One item is in the Tab order (roving tabindex). Keys: Up/Down, Right (expand, then the
  * first child), Left (collapse, then the parent), Home/End and Enter (open). Shift+F10 (or the context-menu key) opens
- * the item's actions menu — add a child page, rename, move… (W9) and move to the trash; the same menu is behind each
- * row's "…" button for a pointer. New pages and renames are typed inline. A title filter narrows the tree.
+ * the item's actions menu — add a child page, rename, move… and move to the trash; the same menu is behind each row's
+ * "…" button for a pointer. New pages and renames are typed inline. A title filter narrows the tree.
+ *
+ * Pages move three ways, all with the same request (`useMoveWikiPage` — shown at once, undone when refused): Alt+Shift+
+ * Up/Down among the siblings, Alt+Shift+Right under the previous sibling and Alt+Shift+Left after the parent; the move
+ * dialog; and a mouse drag onto a row (before, after or inside it — `use-tree-drag`). A live region of its own (hidden,
+ * polite — the filter's count stays on screen) says where the page went or why it did not, the branch it went into
+ * opens, and the focus stays on the moved page until the user takes it elsewhere.
  */
 export function WikiTree({
   workspaceId,
@@ -96,7 +141,6 @@ export function WikiTree({
   currentPageId,
   canTrash,
   onOpen,
-  onMoveRequest,
   onTrashed,
 }: WikiTreeProps) {
   const { t } = useTranslation('wiki');
@@ -109,13 +153,22 @@ export function WikiTree({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [trashTarget, setTrashTarget] = useState<TrashTarget | null>(null);
+  const [moving, setMoving] = useState<WikiPageSummary | null>(null);
+  /** What the moves' live region says last: where a page went, or why it did not. */
+  const [announcement, setAnnouncement] = useState('');
   const pendingFocus = useRef<string | null>(null);
+  /**
+   * The page just moved: its row takes the focus back each time a re-render (its new place, a rollback) took it — until
+   * the move settles, or the user goes to another row (a key, a click, a press).
+   */
+  const keepFocus = useRef<string | null>(null);
   const actionChosen = useRef(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
   const treeList = useRef<HTMLUListElement>(null);
   const create = useCreateWikiPage(workspaceId);
   const rename = useRenameWikiPage(workspaceId);
   const trash = useTrashWikiPage(workspaceId);
+  const move = useMoveWikiPage(workspaceId);
 
   const filtering = filter.query.trim() !== '';
   const shown = useMemo(() => (filtering ? filterWikiTree(roots, filter.query) : roots), [filtering, roots, filter]);
@@ -150,16 +203,22 @@ export function WikiTree({
   }
 
   // A focus asked for a row that was not rendered yet (just created) lands once it is — unless the focus has gone
-  // somewhere else meanwhile: it may only come from the page itself (left there by a removed input) or the tree.
+  // somewhere else meanwhile: it may only come from the page itself (left there by a removed input) or the tree. A moved
+  // row is a new element in another group (or loses the focus as its node moves): it takes it back the same way.
   useLayoutEffect(() => {
+    const focused = document.activeElement;
+    const mayTake = focused === null || focused === document.body || treeList.current?.contains(focused) === true;
     const pageId = pendingFocus.current;
     const element = pageId === null ? null : findItem(prefix, pageId);
     if (element) {
       pendingFocus.current = null;
-      const focused = document.activeElement;
-      if (focused === null || focused === document.body || treeList.current?.contains(focused)) {
+      if (mayTake) {
         element.focus();
       }
+    }
+    const moved = keepFocus.current === null ? null : findItem(prefix, keepFocus.current);
+    if (moved && document.activeElement !== moved && mayTake) {
+      moved.focus();
     }
   });
 
@@ -173,7 +232,15 @@ export function WikiTree({
     return candidates.find((id) => live.has(id)) ?? null;
   };
 
+  /** Another row than the moved one took the focus or a press: the focus is the user's again. */
+  const releaseFocus = (pageId: string) => {
+    if (keepFocus.current !== pageId) {
+      keepFocus.current = null;
+    }
+  };
+
   const focusItem = (pageId: string) => {
+    releaseFocus(pageId);
     setActiveId(pageId);
     const element = findItem(prefix, pageId);
     if (element) {
@@ -228,6 +295,21 @@ export function WikiTree({
     action();
   };
 
+  /**
+   * Shows a page's place: its ancestors (and itself) expand — also under the title filter, where only the rows collapsed
+   * there are closed — so its row is rendered.
+   */
+  const reveal = (pageIds: readonly string[]) => {
+    setExpanded((current) => (pageIds.every((id) => current.has(id)) ? current : new Set([...current, ...pageIds])));
+    if (filtering) {
+      setFilter((current) =>
+        pageIds.some((id) => current.collapsed.has(id))
+          ? { ...current, collapsed: new Set([...current.collapsed].filter((id) => !pageIds.includes(id))) }
+          : current,
+      );
+    }
+  };
+
   const startCreate = (parentId: string | null) => {
     if (parentId !== null) {
       setOpen(parentId, true);
@@ -268,6 +350,96 @@ export function WikiTree({
     });
   };
 
+  /** A new text each time, so the same message twice is announced twice. */
+  const announce = (text: string) => setAnnouncement((previous) => (previous === text ? `${text}\u200b` : text));
+
+  /** The pages as last loaded, or as the move on its way shows them. */
+  const livePages = () => queryClient.getQueryData(wikiPagesQuery(workspaceId).queryKey) ?? pages;
+
+  const movedMessage = (pageId: string, title: string): string => {
+    const place = positionOf(livePages(), pageId);
+    if (!place) {
+      return '';
+    }
+    const values = { title, position: place.position, total: place.count };
+    return place.parent
+      ? t('move.movedUnder', { ...values, parent: place.parent.title })
+      : t('move.movedRoot', values);
+  };
+
+  const moveError = (error: unknown, title: string): string => {
+    const code = isApiError(error) ? error.code : null;
+    const key = code !== null && code in MOVE_ERRORS ? MOVE_ERRORS[code as keyof typeof MOVE_ERRORS] : 'move.failed';
+    return t(key, { title, max: WIKI_DEPTH_MAX });
+  };
+
+  /**
+   * Moves a page — the one way of the shortcuts, the drag and the dialog. The page shows in its new place at once (its
+   * new parent and all that parent's ancestors expand, so its row is there — a dialog move can go into any closed
+   * branch) and keeps the focus; the live region then says where it is, or why it went back. One move at a time: the
+   * next waits until the tree has the server's answer.
+   */
+  const movePage = (page: WikiPageSummary, target: MoveTarget) => {
+    const place = placeOf(livePages(), page.id);
+    if (place === null || samePlace(place, target)) {
+      // Nothing would change (a drop on its own place, the dialog confirmed as it opened): no request.
+      focusItem(page.id);
+      return;
+    }
+    if (move.isPending) {
+      focusItem(page.id);
+      announce(t('move.busy'));
+      return;
+    }
+    if (target.parentId !== null) {
+      // The new parent is not inside the moved subtree (refused before), so its ancestors stay as they are now.
+      reveal([...ancestorIds(livePages(), target.parentId), target.parentId]);
+    }
+    const around = rowsAround(visible, page.id);
+    keepFocus.current = page.id;
+    setActiveId(page.id);
+    move.mutate(
+      { pageId: page.id, ...target },
+      {
+        onSuccess: (saved) => announce(movedMessage(saved.id, page.title)),
+        onError: (error) => {
+          announce(moveError(error, page.title));
+          if (!livePageIds().has(page.id)) {
+            // The page itself went to the trash meanwhile (404): the reloaded tree has no row for it.
+            keepFocus.current = null;
+            fallbackFocus(around)?.focus();
+          }
+        },
+        onSettled: () => {
+          // After the reload's render the row stays where it is: the focus is the user's again.
+          setTimeout(() => {
+            if (keepFocus.current === page.id) {
+              keepFocus.current = null;
+            }
+          }, 0);
+        },
+      },
+    );
+  };
+
+  const moveByKey = (page: WikiPageSummary, direction: MoveDirection) => {
+    const result = keyboardMove(livePages(), page.id, direction);
+    if (result === null) {
+      return;
+    }
+    if ('blocked' in result) {
+      announce(t(MOVE_BLOCKED[result.blocked], { title: page.title, max: WIKI_DEPTH_MAX }));
+      return;
+    }
+    movePage(page, result.target);
+  };
+
+  const {
+    drag,
+    control: dragControl,
+    ghost,
+  } = useTreeDrag({ pages: livePages, canStart: () => draft === null && !move.isPending, onDrop: movePage });
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     const pageId = target.getAttribute('role') === 'treeitem' ? target.dataset['pageId'] : undefined;
@@ -279,6 +451,8 @@ export function WikiTree({
     const hasChildren = item.node.children.length > 0;
     const open = hasChildren && isExpanded(pageId);
     const modified = event.altKey || event.ctrlKey || event.metaKey;
+    const moveDirection =
+      event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey ? MOVE_KEYS[event.key] : undefined;
     const go = (to: VisibleTreeItem | undefined) => {
       if (to) {
         focusItem(to.node.page.id);
@@ -286,8 +460,10 @@ export function WikiTree({
     };
     if ((event.key === 'F10' && event.shiftKey && !modified) || event.key === 'ContextMenu') {
       openMenu(pageId);
+    } else if (moveDirection) {
+      moveByKey(item.node.page, moveDirection);
     } else if (modified || event.shiftKey) {
-      // Alt+Shift+arrows move pages (card W9); other combinations are the browser's.
+      // Other combinations are the browser's.
       return;
     } else if (event.key === 'ArrowDown') {
       go(visible[index + 1]);
@@ -334,6 +510,11 @@ export function WikiTree({
         aria-posinset={siblings + 1}
         tabIndex={-1}
         className="tf-wiki-tree-item"
+        onContextMenu={(event) => {
+          // The draft is no page yet: it has no actions menu, and a right-click on its buttons must not open the parent
+          // row's (the event would bubble up to it). The browser's own menu stays.
+          event.stopPropagation();
+        }}
       >
         <div className="tf-wiki-tree-row" style={{ paddingInlineStart: indent(level) }}>
           <span className="tf-wiki-tree-toggle" aria-hidden="true" />
@@ -378,6 +559,7 @@ export function WikiTree({
       const renaming = renameDraft !== null;
       const showGroup = open || draftParentId === page.id;
       const titleId = `${treeItemId(prefix, page.id)}-title`;
+      const dropZone = drag?.overId === page.id ? (drag.target ? (drag.zone ?? undefined) : 'none') : undefined;
       return (
         <li
           key={page.id}
@@ -399,6 +581,7 @@ export function WikiTree({
           className="tf-wiki-tree-item"
           onFocus={(event) => {
             if (event.target === event.currentTarget) {
+              releaseFocus(page.id);
               setActiveId(page.id);
             }
           }}
@@ -417,12 +600,35 @@ export function WikiTree({
           }}
         >
           <div
-            // The keys are the treeitem's (the tree handles them); a click on the row is the pointer's Enter.
+            // The keys are the treeitem's (the tree handles them); a click on the row is the pointer's Enter, and a
+            // mouse drag from it moves the page (`use-tree-drag` finds the drop row by `data-drop-page-id`).
             role="presentation"
             className="tf-wiki-tree-row"
             data-current={page.id === currentPageId || undefined}
-            style={{ paddingInlineStart: indent(item.level) }}
+            data-drop-page-id={page.id}
+            // Its children are shown right below it: the bottom of the row is above the first of them (a drop there).
+            data-drop-open={open || undefined}
+            data-drop={dropZone}
+            data-drag-source={drag?.subtree.has(page.id) || undefined}
+            style={{
+              paddingInlineStart: indent(item.level),
+              // Above the first child: the line starts where the children's rows do.
+              ...(dropZone === 'first' ? { '--tf-wiki-tree-drop-indent': indent(item.level + 1) } : {}),
+            }}
+            onPointerDown={(event) => {
+              releaseFocus(page.id);
+              if (!renaming) {
+                dragControl.press(event, page);
+              }
+            }}
+            onPointerMove={dragControl.follow}
+            onPointerUp={dragControl.release}
+            onPointerCancel={dragControl.cancel}
+            onLostPointerCapture={dragControl.lose}
             onClick={() => {
+              if (dragControl.takeClick()) {
+                return;
+              }
               if (!renaming) {
                 setActiveId(page.id);
                 onOpen(page.id);
@@ -495,9 +701,7 @@ export function WikiTree({
                 >
                   {t('actions.rename')}
                 </Menu.Item>
-                {onMoveRequest ? (
-                  <Menu.Item onClick={() => runAction(() => onMoveRequest(page))}>{t('actions.move')}</Menu.Item>
-                ) : null}
+                <Menu.Item onClick={() => runAction(() => setMoving(page))}>{t('actions.move')}</Menu.Item>
                 {canTrash(page) ? (
                   <Menu.Item onClick={() => runAction(() => startTrash(item))}>
                     {t('actions.trash')}
@@ -534,6 +738,7 @@ export function WikiTree({
         onChange={(event) => {
           // A focus still waiting for a row must not jump out of the search box when that row shows up.
           pendingFocus.current = null;
+          keepFocus.current = null;
           setFilter({ query: event.currentTarget.value, collapsed: NO_IDS });
         }}
       />
@@ -542,7 +747,7 @@ export function WikiTree({
           {t('tree.hint')}
         </Text>
         {/* Always mounted, so a screen reader announces the first count too (a live region inserted together with its
-            text often is not); empty while not filtering. */}
+            text often is not): the filter's count; empty without a filter. */}
         <Text size="xs" role="status">
           {filtering
             ? shownCount === 0
@@ -550,6 +755,11 @@ export function WikiTree({
               : t('tree.matches', { count: countMatches(shown, filter.query) })
             : null}
         </Text>
+        {/* The moves' own live region, always mounted too: where the last move put a page, or why it did not. Hidden —
+            the row itself shows the move — so it never covers the filter's count. */}
+        <VisuallyHidden aria-live="polite" aria-atomic="true" className="tf-wiki-tree-moves">
+          {announcement}
+        </VisuallyHidden>
       </Stack>
       {pages.length === 0 && draft === null ? <Text size="sm">{t('tree.empty')}</Text> : null}
       {shownCount > 0 || draftParentId !== undefined ? (
@@ -620,6 +830,42 @@ export function WikiTree({
         </Text>
         <Text size="sm">{t('trashConfirm.restorable')}</Text>
       </ConfirmDialog>
+      <WikiMoveDialog
+        page={moving}
+        pages={pages}
+        onCancel={() => {
+          const page = moving;
+          setMoving(null);
+          if (page && findItem(prefix, page.id)) {
+            focusItem(page.id);
+          } else if (page) {
+            fallbackFocus([])?.focus();
+          }
+        }}
+        onMove={(page, target) => {
+          setMoving(null);
+          focusItem(page.id);
+          movePage(page, target);
+        }}
+      />
+      {drag ? (
+        // The page under the pointer; the pointer goes through it to the row below (the drop target).
+        <Paper
+          ref={ghost}
+          withBorder
+          shadow="md"
+          px="xs"
+          py={4}
+          radius="sm"
+          aria-hidden="true"
+          className="tf-wiki-tree-ghost"
+          style={{ transform: `translate(${drag.startX + 12}px, ${drag.startY + 12}px)` }}
+        >
+          <Text size="sm" fw={600} lineClamp={1}>
+            {drag.page.title}
+          </Text>
+        </Paper>
+      ) : null}
     </Stack>
   );
 }
