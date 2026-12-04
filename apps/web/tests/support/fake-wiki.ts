@@ -36,6 +36,8 @@ export interface FakeWiki {
   byTitle(title: string): WikiPageSummary;
   /** Someone else renamed the page meanwhile: its `version` moves on. */
   bump(title: string): void;
+  /** The stored documents by page id (the canonical empty document when absent). */
+  docs: Map<string, unknown>;
 }
 
 /** A trash entry as the contract has it (without the fake's own bookkeeping). */
@@ -77,6 +79,7 @@ export function installWiki(
       const page = wiki.byTitle(title);
       page.version += 1;
     },
+    docs: new Map(),
   };
   let created = 100;
   const siblings = (parentId: string | null) =>
@@ -92,7 +95,7 @@ export function installWiki(
   const full = (page: WikiPageSummary): WikiPage => ({
     ...page,
     workspaceId,
-    doc: { type: 'doc', content: [{ type: 'paragraph' }] },
+    doc: (wiki.docs.get(page.id) ?? { type: 'doc', content: [{ type: 'paragraph' }] }) as WikiPage['doc'],
     createdAt: '2026-11-20T03:00:00Z',
   });
 
@@ -111,6 +114,19 @@ export function installWiki(
     const page = wikiPage({ id: wikiPageId(created), title: body.title, parentId, position: siblings(parentId).length });
     wiki.pages.push(page);
     return json(full(page), 201);
+  });
+  api.on('PUT', '/wiki/pages/:pageId/content', (call, { pageId }) => {
+    const page = wiki.pages.find((candidate) => candidate.id === pageId);
+    const body = call.body as { version: number; doc: unknown };
+    if (!page) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    if (body.version !== page.version) {
+      return problem(409, 'VERSION_CONFLICT', { currentVersion: page.version });
+    }
+    wiki.docs.set(page.id, body.doc);
+    page.version += 1;
+    return json(page);
   });
   api.on('PATCH', '/wiki/pages/:pageId', (call, { pageId }) => {
     const page = wiki.pages.find((candidate) => candidate.id === pageId);

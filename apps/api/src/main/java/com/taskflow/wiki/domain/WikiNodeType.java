@@ -8,12 +8,12 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 위키 본문의 노드 유형 — ADR-013 §3.5 의 허용 목록 표(PROVISIONAL — W10 이 TipTap 의 실제 {@code getJSON()} 으로 확정한다). 유형 이름·허용
- * 부모·내용(최소 자식 수·잎)·속성 이름(정규형의 순서)을 담는다. 속성 값의 형식·범위는 {@link WikiDocumentRules#checkNodeAttribute}.
+ * 위키 본문의 노드 유형 — ADR-013 §3.5 의 허용 목록 표(확정 — W10 이 TipTap 3.35.1 의 실제 {@code getJSON()} 과 공유 픽스처의 왕복으로 확인).
+ * 유형 이름·허용 부모·내용(최소 자식 수·잎)·속성 이름(정규형의 순서)을 담는다. 속성 값의 형식·범위는 {@link WikiDocumentRules#checkNodeAttribute}.
  *
- * <p><b>블록 용기</b> = {@code doc}·{@code blockquote}·{@code listItem}·{@code tableCell}·{@code tableHeader}. {@code image} 의 그룹(인라인·블록)은
- * W10 이 TipTap Image 의 {@code inline} 설정으로 정한다 — 그 전까지 두 자리(블록 용기, {@code paragraph}·{@code heading})를 모두 받는다(W6 결정 —
- * W10 이 하나로 좁힌다). 표 안의 표는 부모 규칙과 별도로 조상 판정으로 막는다(셀 → 목록 → 표 같은 우회 포함).
+ * <p><b>블록 용기</b> = {@code doc}·{@code blockquote}·{@code listItem}·{@code tableCell}·{@code tableHeader}. {@code image} 는 두 자리(블록 용기,
+ * {@code paragraph}·{@code heading})를 모두 받는다 — 클라이언트 스키마는 블록 이미지만 만들지만(W10 — TipTap Image {@code inline: false}) 서버 허용
+ * 목록은 좁히지 않는다(W6 리뷰 R1). 표 안의 표는 부모 규칙과 별도로 조상 판정으로 막는다(셀 → 목록 → 표 같은 우회 포함).
  */
 public enum WikiNodeType {
     DOC("doc", 1, List.of()),

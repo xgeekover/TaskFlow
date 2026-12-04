@@ -1,6 +1,7 @@
 import { type QueryClient, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api, unwrap } from '@/api/client';
+import { ApiError } from '@/api/errors';
 import type { components } from '@/api/generated/schema';
 
 import { subtreeIds } from './tree/build-tree';
@@ -11,6 +12,7 @@ export type WikiPage = components['schemas']['WikiPage'];
 export type WikiTrashEntry = components['schemas']['WikiTrashEntry'];
 export type CreateWikiPageRequest = components['schemas']['CreateWikiPageRequest'];
 export type MoveWikiPageRequest = components['schemas']['MoveWikiPageRequest'];
+export type WikiDocument = components['schemas']['WikiDocument'];
 
 /**
  * Query keys of the wiki (tag `wiki`). Everything of one workspace's wiki — the tree, the trash and the pages opened
@@ -205,5 +207,31 @@ export function usePurgeWikiPage(workspaceId: string) {
       await api.DELETE('/wiki/trash/{pageId}', { params: { path: { pageId } } });
     },
     onSettled: () => refreshWiki(queryClient, workspaceId),
+  });
+}
+
+/**
+ * `replaceWikiPageContent`: the whole document with the `version` the edit started from (FR-358 — explicit save, a
+ * stale `version` is 409 and saves nothing). A success refreshes the tree and the page (its new `version`). A failure
+ * refreshes the tree, and after a 409 the page too — someone else's version is newer, so the read view shows it once
+ * the draft is dropped (W10 review R10). The editor does not remount on that refetch: it keeps the draft and the
+ * `version` it started from, and its conflict dialog still loads the latest page itself. After a 404 (the page went
+ * to the trash meanwhile) the page is not refetched here, so the editor stays on screen and the draft can be copied.
+ */
+export function useSaveWikiContent(workspaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ pageId, version, doc }: { pageId: string; version: number; doc: WikiDocument }) =>
+      unwrap(
+        await api.PUT('/wiki/pages/{pageId}/content', { params: { path: { pageId } }, body: { version, doc } }),
+      ),
+    onSuccess: () => refreshWiki(queryClient, workspaceId),
+    onError: (error, { pageId }) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: wikiKeys.pages(workspaceId) }),
+        error instanceof ApiError && error.status === 409
+          ? queryClient.invalidateQueries({ queryKey: wikiKeys.page(workspaceId, pageId) })
+          : undefined,
+      ]),
   });
 }

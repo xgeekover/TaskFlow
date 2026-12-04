@@ -1,5 +1,6 @@
-import { Paper, Stack, Text } from '@mantine/core';
+import { Button, Group, Paper, Stack, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useParams } from 'react-router';
 
@@ -9,6 +10,8 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { useFormatters } from '@/features/account/use-formatters';
 import { wikiPageQuery, wikiPagesQuery } from '@/features/wiki/api';
+import { WikiContentView } from '@/features/wiki/editor/WikiContentView';
+import { WikiEditor } from '@/features/wiki/editor/WikiEditor';
 import { wikiPagePath } from '@/features/wiki/paths';
 import { ancestorIds } from '@/features/wiki/tree/build-tree';
 import type { Workspace } from '@/features/workspaces/api';
@@ -19,9 +22,10 @@ import { useWikiWorkspace } from './wiki-outlet';
 import { WikiHeader } from './WikiLayout';
 
 /**
- * One wiki page (FR-356): breadcrumbs through its ancestors, its title and who changed it last. Rendering and editing
- * the document come with card W10. A trashed page, one I cannot read and an unknown id are all the same 404 panel
- * (D-010), beside the tree of the workspace I can read.
+ * One wiki page (FR-356): breadcrumbs through its ancestors, its title, who changed it last and the document — read
+ * only, or in the editor (FR-357, FR-358 — every member edits, FR-364). A trashed page, one I cannot read and an
+ * unknown id are all the same 404 panel (D-010), beside the tree of the workspace I can read — except while editing:
+ * then the editor stays with the draft, and its save shows the 404 notice with "copy my draft".
  */
 export function WikiPageScreen() {
   const { pageId = '' } = useParams();
@@ -36,10 +40,11 @@ function WikiPageView({ workspace, pageId }: { workspace: Workspace; pageId: str
   const page = useQuery(wikiPageQuery(workspace.id, pageId));
   const pages = useQuery(wikiPagesQuery(workspace.id));
   const breadcrumbs = useWikiBreadcrumbs(workspace, false);
+  const [editing, setEditing] = useState(false);
   const notFound = page.error instanceof ApiError && page.error.status === 404;
   usePageTitle(notFound ? tCommon('inaccessible.title') : (page.data?.title ?? t('title')));
 
-  if (notFound) {
+  if (notFound && !(editing && page.data)) {
     return <InaccessiblePanel />;
   }
   if (page.isPending) {
@@ -62,12 +67,23 @@ function WikiPageView({ workspace, pageId }: { workspace: Workspace; pageId: str
   return (
     <WikiHeader breadcrumbs={[...breadcrumbs, ...ancestors, { label: page.data.title }]} title={page.data.title}>
       <Stack gap="sm">
-        <Text size="sm" c="dimmed">
-          {t('page.updated', { name: page.data.updatedBy.displayName, time: dateTime(page.data.updatedAt) })}
-        </Text>
-        <Paper withBorder p="lg">
-          <Text>{t('page.contentPlaceholder')}</Text>
-        </Paper>
+        <Group justify="space-between" wrap="wrap">
+          <Text size="sm" c="dimmed">
+            {t('page.updated', { name: page.data.updatedBy.displayName, time: dateTime(page.data.updatedAt) })}
+          </Text>
+          {editing ? null : (
+            <Button size="xs" variant="default" onClick={() => setEditing(true)}>
+              {t('page.edit')}
+            </Button>
+          )}
+        </Group>
+        {editing ? (
+          <WikiEditor page={page.data} onClose={() => setEditing(false)} />
+        ) : (
+          <Paper withBorder p="lg">
+            <WikiContentView doc={page.data.doc} label={t('page.contentLabel', { title: page.data.title })} />
+          </Paper>
+        )}
       </Stack>
     </WikiHeader>
   );

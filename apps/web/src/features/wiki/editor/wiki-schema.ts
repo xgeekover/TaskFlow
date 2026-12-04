@@ -1,0 +1,225 @@
+import { Extension, type Extensions, type JSONContent, mergeAttributes } from '@tiptap/core';
+import { CodeBlock } from '@tiptap/extension-code-block';
+import { Image } from '@tiptap/extension-image';
+import { Link } from '@tiptap/extension-link';
+import { OrderedList } from '@tiptap/extension-list';
+import { Table, TableCell, TableHeader, TableKit } from '@tiptap/extension-table';
+import type { Node as PmNode } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { StarterKit } from '@tiptap/starter-kit';
+
+import { isAllowedHref, isAllowedImageSrc } from '../url-policy';
+
+import {
+  cellSpan,
+  codeLanguage,
+  imageText,
+  LINK_REL,
+  LINK_TARGET,
+  listStart,
+  listType,
+  MAX_COLSPAN,
+  MAX_ROWSPAN,
+} from './normalise';
+import { canAddRow, tableAtSelection, tableGrid } from './table-limits';
+
+/**
+ * The one TipTap schema of the wiki (ADR-013 §3.5, §3.10): the read view, the editor and the tests all build their
+ * editor from {@link wikiExtensions}, so what is rendered, what is typed and what the allowlist drift check serialises
+ * are the same schema. Its nodes, marks and attribute keys equal the §3.5 table — the drift test
+ * (`tests/features/wiki/editor/schema-drift.test.ts`) and the server round trip of its fixture
+ * (`WikiSchemaFixtureRoundTripTest`) prove it.
+ *
+ * Where TipTap 3.35.1 differs from the table, the schema is narrowed on the client (no server change):
+ * - Link has a fifth attribute `title`, table cells an `align` — both are left out of the schema.
+ * - TipTap's default attribute parse reads the HTML attribute of the same name and turns numeric strings into numbers.
+ *   Every attribute here has its own parse instead: link `target`/`rel`/`class` are fixed by the extension — never
+ *   read from HTML and always rendered with the fixed values; `language` is lower-cased or null; `alt`/`title` are
+ *   strings cut at 500 code points; `colwidth`/`width`/`height` are always null (no resizing); spans, `start` and
+ *   `type` are clamped into range.
+ * - A table never goes inside a table cell, at any depth (a cell's content leaves `table` out, and a filter refuses a
+ *   change that would nest one deeper, inside a quote or a list in a cell).
+ * - Images are blocks (TipTap's default `inline: false`); the server also accepts inline images, so the allowlist is
+ *   not narrowed (W6 review R1). An image renders its `src` only when the §3.7 rule allows it.
+ * - Rendering never changes `getJSON()`: the render guards above only decide the DOM, the stored attributes stay.
+ */
+
+/** A cell holds blocks other than a table (§3.5 "`table` 을 뺀 블록"). */
+const CELL_CONTENT = '(paragraph | heading | blockquote | bulletList | orderedList | codeBlock | horizontalRule | image)+';
+
+const NULL_ONLY = { default: null, parseHTML: () => null, renderHTML: () => ({}) };
+
+function cellAttributes() {
+  return {
+    colspan: { default: 1, parseHTML: (element: HTMLElement) => cellSpan(element.getAttribute('colspan'), MAX_COLSPAN) },
+    rowspan: { default: 1, parseHTML: (element: HTMLElement) => cellSpan(element.getAttribute('rowspan'), MAX_ROWSPAN) },
+    colwidth: NULL_ONLY,
+  };
+}
+
+/**
+ * TipTap's Tab in the last cell adds a row; here only while the table stays inside FR-355's limits (W10 review R6 —
+ * the same rule as the toolbar). At the limit Tab is left to the browser, as when no row can be added at all.
+ */
+const WikiTable = Table.extend({
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      Tab: () => {
+        if (this.editor.commands.goToNextCell()) {
+          return true;
+        }
+        const table = tableAtSelection(this.editor);
+        if (table === null || !canAddRow(tableGrid(table)) || !this.editor.can().addRowAfter()) {
+          return false;
+        }
+        return this.editor.chain().addRowAfter().goToNextCell().run();
+      },
+    };
+  },
+});
+
+const WikiTableCell = TableCell.extend({ content: CELL_CONTENT, addAttributes: cellAttributes });
+const WikiTableHeader = TableHeader.extend({ content: CELL_CONTENT, addAttributes: cellAttributes });
+
+/**
+ * `target`/`rel`/`class` are fixed both ways: never read from HTML, and always rendered as `_blank`, the `rel` and no
+ * class — whatever the stored mark says. The server accepts an explicit null `target`/`rel` (§3.5), and TipTap's
+ * `mergeAttributes` would let a stored null override the extension's `HTMLAttributes`, so a document written straight
+ * to the API could otherwise render a link without `rel` (AC-371, W10 review R3).
+ */
+const WikiLink = Link.extend({
+  addAttributes() {
+    return {
+      href: { default: null, parseHTML: (element: HTMLElement) => element.getAttribute('href') },
+      target: { default: LINK_TARGET, parseHTML: () => LINK_TARGET, renderHTML: () => ({ target: LINK_TARGET }) },
+      rel: { default: LINK_REL, parseHTML: () => LINK_REL, renderHTML: () => ({ rel: LINK_REL }) },
+      class: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+    };
+  },
+});
+
+const WikiImage = Image.extend({
+  addAttributes() {
+    return {
+      src: { default: null, parseHTML: (element: HTMLElement) => element.getAttribute('src') },
+      alt: { default: null, parseHTML: (element: HTMLElement) => imageText(element.getAttribute('alt')) },
+      title: { default: null, parseHTML: (element: HTMLElement) => imageText(element.getAttribute('title')) },
+      width: NULL_ONLY,
+      height: NULL_ONLY,
+    };
+  },
+  parseHTML() {
+    // Only wiki file previews (§3.7) — any other image is dropped by the parser, not stored.
+    return [{ tag: 'img[src]', getAttrs: (element: HTMLElement) => (isAllowedImageSrc(element.getAttribute('src')) ? null : false) }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const attributes = mergeAttributes(this.options.HTMLAttributes, HTMLAttributes);
+    if (isAllowedImageSrc(typeof attributes['src'] === 'string' ? attributes['src'] : null)) {
+      return ['img', attributes];
+    }
+    // Defence in depth (W10 review R4): a stored `src` the rule refuses (an outside tracker, another file's
+    // `/download`) is never loaded — the image stays an inert placeholder without `src`, its alt text kept.
+    const inert = Object.fromEntries(Object.entries(attributes).filter(([name]) => name !== 'src'));
+    return ['img', { ...inert, 'data-wiki-image-refused': '' }];
+  },
+});
+
+const WikiCodeBlock = CodeBlock.extend({
+  addAttributes() {
+    return {
+      language: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          const classes = [...(element.firstElementChild?.classList ?? []), ...element.classList];
+          const language = classes.find((name) => name.startsWith('language-'));
+          return codeLanguage(language?.slice('language-'.length));
+        },
+        rendered: false,
+      },
+    };
+  },
+});
+
+const WikiOrderedList = OrderedList.extend({
+  addAttributes() {
+    const parent = this.parent?.() as
+      | { type?: { parseHTML?: (element: HTMLElement) => unknown } }
+      | undefined;
+    return {
+      start: {
+        default: 1,
+        parseHTML: (element: HTMLElement) =>
+          element.hasAttribute('start') ? listStart(Number.parseInt(element.getAttribute('start') ?? '', 10)) : 1,
+      },
+      type: {
+        default: null,
+        // TipTap's own reading (the `type` attribute, else the list-style of the list or its first item), then the range.
+        parseHTML: (element: HTMLElement) => listType(parent?.type?.parseHTML?.(element) ?? element.getAttribute('type')),
+      },
+    };
+  },
+});
+
+/** True when a table sits anywhere inside another table. */
+export function hasNestedTable(node: PmNode, insideTable = false): boolean {
+  let found = false;
+  node.forEach((child) => {
+    if (found || child.isTextblock || child.isLeaf) {
+      return;
+    }
+    const isTable = child.type.name === 'table';
+    if (isTable && insideTable) {
+      found = true;
+      return;
+    }
+    found = hasNestedTable(child, insideTable || isTable);
+  });
+  return found;
+}
+
+const NoNestedTables = Extension.create({
+  name: 'wikiNoNestedTables',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('wikiNoNestedTables'),
+        filterTransaction: (transaction) => !transaction.docChanged || !hasNestedTable(transaction.doc),
+      }),
+    ];
+  },
+});
+
+/** The canonical empty document (W2 R1 — what the server writes on create and TipTap's empty `getJSON()`). */
+export const EMPTY_WIKI_DOC: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] };
+
+/** The wiki's extensions — shared by the read view, the editor and the tests. */
+export function wikiExtensions(): Extensions {
+  return [
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3, 4, 5, 6] },
+      link: false,
+      codeBlock: false,
+      orderedList: false,
+    }),
+    WikiOrderedList,
+    WikiCodeBlock,
+    WikiLink.configure({
+      openOnClick: false,
+      enableClickSelection: true,
+      autolink: true,
+      linkOnPaste: true,
+      defaultProtocol: 'https',
+      // http, https and mailto are linkify built-ins, so no custom protocol is registered: the rule is `isAllowedUri`.
+      protocols: [],
+      HTMLAttributes: { target: LINK_TARGET, rel: LINK_REL, class: null },
+      isAllowedUri: (url) => isAllowedHref(url),
+    }),
+    WikiImage.configure({ inline: false, allowBase64: false }),
+    WikiTable.configure({ resizable: false, allowTableNodeSelection: false }),
+    TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
+    WikiTableCell,
+    WikiTableHeader,
+    NoNestedTables,
+  ];
+}

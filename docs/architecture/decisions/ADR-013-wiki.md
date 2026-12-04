@@ -12,7 +12,7 @@
 **Accepted(사용자 결정 2026-11-24)** — 워크스페이스마다 위키 하나(TEAM·PERSONAL), 권장 기본값(구성원은 읽고 편집 · 휴지통과 복원 · 영구 삭제는 ADMIN 이상 · 휴지통 보내기는 만든 사람 또는 ADMIN 이상 · 명시적 저장 · 개정 이력은 나중 · 깊이 10·페이지 2,000), 본문 = 검증한 TipTap JSON, TipTap·`@tiptap/markdown` + `marked`(라이선스 MIT 는 미검증 — W10·W13 이 `npm view` 로 확인).
 **Accepted(계획 채택 — Queen, umbrella `T-20261124-085218-793a`)** — 모듈 배치(§3.1), 저장 구조(§3.2), 트리 잠금(§3.3), 본문 판독 방식(§3.6), 파일 배치(§3.8), 계약(§3.9).
 **구현 전** — 카드 W2~W14(구현 계획 §5H)가 차례로 들여온다. 구현한 카드가 §8 의 항목을 체크한다.
-**미검증** — TipTap·Markdown 패키지의 이름·버전·라이선스·React 19.3 peer 범위와 번들 크기(§3.10 — W10·W13 이 실측), 확장·옵션 이름(StarterKit·TableKit·Image·Link·`protocols`·`isAllowedUri`·`transformPastedHTML` 등 — 계획의 이름), §3.5 허용 목록 표(**PROVISIONAL** — W10 이 TipTap 을 고정하고 직렬화 테스트로 맞출 때까지), `@tiptap/markdown` 의 표·병합 셀 동작, 병합 셀이 있는 기존 표에 `prosemirror-tables` 가 붙여넣는 방식(W11·W13 이 시험으로 확인 — 계획과 다르면 사람에게), 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice 클립보드(W14 의 사람 수동 확인).
+**W10 확인** — TipTap 3.35.1 패키지 이름·버전·MIT·React 19.3 peer·위키 청크 크기(D-002·current-status), 확장·옵션 이름 StarterKit·TableKit·Image·Link·`protocols`·`isAllowedUri`(§3.5 "W10 확인"). **미검증** — Markdown 패키지의 이름·버전·라이선스·peer(W13), `transformPastedHTML` 등 W11·W13 의 확장·옵션 이름, ~~§3.5 허용 목록 표의 PROVISIONAL~~(W10 이 TipTap 3.35.1 로 확정 — §3.5), `@tiptap/markdown` 의 표·병합 셀 동작, 병합 셀이 있는 기존 표에 `prosemirror-tables` 가 붙여넣는 방식(W11·W13 이 시험으로 확인 — 계획과 다르면 사람에게), 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice 클립보드(W14 의 사람 수동 확인).
 
 ## 2. 문맥과 문제
 
@@ -78,7 +78,7 @@
 - 편집기 범위(FR-357): 문단, 제목 1~6, 굵게·기울임·밑줄·취소선·인라인 코드, 코드 블록(일반 텍스트), 인용, 글머리·번호 목록(중첩), 가로줄, 줄바꿈, 링크, 표(머리 행, 셀 병합·나누기), 위키 파일 이미지.
 - 허용 목록 규칙(어기면 400 `VALIDATION_FAILED`, 필드 경로 `doc…`): 아래 표의 유형·부모·내용·속성만 · 마크는 `text` 에만 · 알 수 없는 노드·마크·속성·키 거부 · 빈 `text` 거부 · 표 안의 표 거부 · 중복 키 거부. 노드 객체의 키는 `type`·`attrs`·`content`·`marks`(`text` 만)·`text`(`text` 만), 마크 객체의 키는 `type`·`attrs` 뿐이다. 속성이 없는 유형에 빈 `attrs` 객체가 오면 받을지는 W10 이 본 출력으로 정한다.
 
-**허용 목록 표 — PROVISIONAL.** 유형 이름과 속성은 계획 단계의 TipTap v3 기대값이다. W10 이 패키지를 고정하고 실제 `getJSON()` 출력을 보기 전에는 확정이 아니다. W6 은 이 표대로 서버 허용 목록을 만든다. W10 의 직렬화 테스트(아래)가 어긋남을 찾으면 Queen 이 이 표·서버·클라이언트 설정 중 무엇을 고칠지 정한다. "예상 — W10 확인" 은 TipTap 이 내보낼 것으로 보이지만 확인하지 않은 키다. **블록 용기** = `doc`·`blockquote`·`listItem`·`tableCell`·`tableHeader`.
+**허용 목록 표 — 확정(카드 W10, TipTap 3.35.1).** W6 이 이 표대로 서버 허용 목록을 만들었고, W10 이 TipTap 을 고정한 클라이언트 스키마의 노드·마크·속성 키 집합이 이 표와 같고(순서 포함) 실제 `getJSON()` 으로 만든 공유 픽스처를 서버 검증기가 거부 없이 같은 정규형으로 왕복함을 확인했다(아래 "어긋남 검사"). 서버 쪽 변경은 없다 — TipTap 이 표와 다른 곳은 아래 "W10 확인" 의 클라이언트 정규화로 맞췄다. 표에 남은 "예상" 표시는 W10 이 확인한 값이다. **블록 용기** = `doc`·`blockquote`·`listItem`·`tableCell`·`tableHeader`.
 
 | 노드 `type` | 그룹 | 내용(허용 자식) | 허용 부모 | 속성(형식 · 범위 · null) |
 |---|---|---|---|---|
@@ -92,19 +92,25 @@
 | `codeBlock` | 블록 | `text` 0개 이상, 마크 없음 | 블록 용기 | `language` 문자열 `[a-z0-9+#-]{0,32}` 또는 null |
 | `horizontalRule` | 블록 | 없음(잎) | 블록 용기 | 없음 |
 | `table` | 블록 | `tableRow` 1개 이상 | `doc`·`blockquote`·`listItem` — 셀 안은 안 된다 | 없음 |
-| `tableRow` | — | `tableCell`·`tableHeader` 1개 이상(예상 — W10 확인) | `table` | 없음 |
+| `tableRow` | — | `tableCell`·`tableHeader` 1개 이상(W10 확인 — TipTap 의 `(tableCell \| tableHeader)*` 에서 빈 행은 나오지 않는다) | `table` | 없음 |
 | `tableCell`·`tableHeader` | — | `table` 을 뺀 블록 1개 이상 | `tableRow` | `colspan` 정수 1~50, 필수 · `rowspan` 정수 1~500, 필수 · `colwidth` null 만(열 크기 조절을 끄므로 — 켜려면 이 표를 바꾸는 결정이 먼저) |
-| `image` | 인라인 또는 블록 — W10 이 TipTap Image 의 `inline` 설정으로 정한다 | 없음(잎) | 그룹에 맞는 부모 | `src` 문자열, 필수 — §3.7 · `alt` 문자열 ≤ 500 또는 null(클라이언트는 파일 이름으로 채운다) · `title` 문자열 ≤ 500 또는 null · `width`·`height` null 만(크기 조절 없음 — 예상, W10 확인) |
+| `image` | 블록(W10 — TipTap Image `inline: false`). 서버는 인라인도 받는다(좁히지 않음 — W6 리뷰 R1) | 없음(잎) | 그룹에 맞는 부모 | `src` 문자열, 필수 — §3.7 · `alt` 문자열 ≤ 500, 빈 문자열 또는 null(스키마는 셋 다 받는다. 화면에서는 필수 — 업로드 때 클라이언트가 파일 이름으로 채운다, R18) · `title` 문자열 ≤ 500 또는 null · `width`·`height` null 만(크기 조절 없음 — W10 확인) |
 | `hardBreak` | 인라인 | 없음(잎) | `paragraph`·`heading` | 없음 |
 | `text` | 인라인 | 문자열 `text` 1자 이상 | `paragraph`·`heading`·`codeBlock` | 없음 — `marks` 는 아래 표(`codeBlock` 안에서는 없음) |
 
 | 마크 `type` | 속성(형식 · 범위 · null) | 규칙 |
 |---|---|---|
 | `bold`·`italic`·`underline`·`strike` | 없음 | `text` 에만, 한 `text` 에 같은 마크는 한 번 |
-| `code` | 없음 | 다른 마크와 함께 쓰지 않는다(예상 — TipTap 의 `excludes`, W10 확인) |
-| `link` | `href` 문자열, 필수 — §3.7 · `target` null 또는 `"_blank"`(예상) · `rel` null 또는 정확히 `"noopener noreferrer nofollow"`(예상) · `class` null 만(예상) | 다른 값은 거부 |
+| `code` | 없음 | 다른 마크와 함께 쓰지 않는다(W10 확인 — TipTap Code 의 `excludes: "_"`) |
+| `link` | `href` 문자열, 필수 — §3.7 · `target` null 또는 `"_blank"` · `rel` null 또는 정확히 `"noopener noreferrer nofollow"` · `class` null 만(W10 확인 — 클라이언트는 늘 `_blank`·그 `rel`·null) | 다른 값은 거부 |
 
 - **W6 구현이 정한 것**(표가 비워 둔 자리 — W10 이 TipTap 출력으로 확인·조정): 노드·마크 객체의 **첫 키는 `type`**(스트리밍으로 자식을 부모 유형에 비추어 보려면 유형이 먼저다 — ProseMirror·TipTap `toJSON()` 은 늘 그렇다, 나머지 키는 순서 무관) · 속성이 없는 유형의 `attrs` 는 빈 객체여도 거부 · `image` 는 그룹이 정해질 때까지 블록 용기와 `paragraph`·`heading` 둘 다 받는다 · `orderedList.type` 은 null 또는 HTML `<ol type>` 의 `1`·`a`·`A`·`i`·`I`, `start` 는 생략 가능하지만 null 은 아니다 · 선택 속성이 빠지면 채우지 않는다. 정규형 = 공백 없음, 노드 키 `type`·`attrs`·`content`·`marks`·`text` 순, `attrs` 안은 이 표의 순서(받은 키만), 빈 `content`·`marks` 배열은 쓰지 않음, 마크 순서는 받은 그대로. 표의 열 수는 병합을 반영한 격자 폭이다(위 행의 `rowspan` 이 차지한 칸을 건너뛴다). alt·title·href·src 의 길이는 코드 포인트(R16), 짝 없는 서로게이트는 400.
+- **W10 확인(TipTap 3.35.1 의 실제 `getJSON()` — `apps/web/tests/features/wiki/editor/schema-drift.test.ts`)**: W6 이 정한 것 다섯 가지가 모두 맞다 — 노드·마크의 첫 키는 `type`, 키 순서는 `type`·`attrs`·`content`·`marks`·`text`(ProseMirror `toJSON`), 속성이 없는 유형에는 `attrs` 를 쓰지 않고 빈 `content`·`marks` 도 쓰지 않는다, `orderedList` 는 `start` 를 늘 쓰고(기본 1, null 없음) `type` 은 null 또는 `1 a A i I`, 이미지는 클라이언트에서 블록이다. 빈 편집기의 `getJSON()` 은 정규 빈 문서 `{"type":"doc","content":[{"type":"paragraph"}]}` 다(W2 R1). TipTap 이 표와 다른 곳은 **클라이언트 스키마**(`features/wiki/editor/wiki-schema.ts`)가 맞춘다 — 서버·허용 목록은 그대로:
+  - Link 마크에는 다섯째 속성 `title`(기본 null)이, `tableCell`·`tableHeader` 에는 `align` 이 있다 → 클라이언트 스키마에서 뺐다(표에 없는 키라 서버가 거부한다). 그래서 붙여넣은 `<a title>`·`<td align>` 의 값은 남지 않는다.
+  - TipTap 의 기본 속성 해석은 같은 이름의 HTML 속성을 읽고 숫자처럼 보이는 문자열을 숫자로 바꾼다(`fromString` — `<img alt="123">` 이 숫자 123). 그래서 **모든 속성에 명시적 `parseHTML`** 을 두었다: 링크 `target`·`rel`·`class` 는 HTML 에서 읽지 않고 `_blank`·`noopener noreferrer nofollow`·null 로 고정, `language` 는 `language-` 클래스를 소문자로(범위 밖이면 null — `language-JSON` → `json`, `language-c_cpp` → null), `alt`·`title` 은 문자열로 500 코드 포인트에서 자르고(짝 없는 서로게이트는 U+FFFD — R16), `colwidth`·`width`·`height` 는 늘 null(`<td colwidth>`·`<col width>`·`<img width>` — R15), `colspan` 1~50·`rowspan` 1~500·`start` 0 이상으로 자르고(`<ol start="-1">` → 0) `type` 은 값 목록 밖이면 null.
+  - 이미지 `src` 가 §3.7 을 지나지 않는 `<img>`(외부·`/download`·`data:`)와 href 가 §3.7 을 지나지 않는 링크는 해석에서 버린다(TipTap Link 의 `isAllowedUri` = `url-policy.ts`).
+  - 셀 안 표: 셀 내용 식이 `table` 을 빼고, 셀 안의 인용·목록 속에 표가 들어가게 하는 변경은 거래 필터가 거부한다.
+  - 속성 범위가 아닌 **문서 한도**(표 격자 50 열 등 — FR-355)는 정규화 대상이 아니다. 붙여넣기에서 넘는 표는 W11 의 한도 검사가 막는다.
 - **문서 한도**(FR-355): 노드 깊이 ≤ 32 — `doc` = 1 부터 `text` 까지 센다 · 문서당 노드 ≤ 100,000 · 표 하나 ≤ 500 행·≤ 50 열·≤ 10,000 셀 · href·src ≤ 2,048 자 · 요청 본문 ≤ 1 MiB 이고 저장되는 정규형 `doc` ≤ 1,048,576 UTF-8 바이트(§3.6).
 - **JSON 중첩 상한 = 67** — 노드 깊이 32 에서 끌어낸다: 감싼 요청 객체 `{version, doc}` 1단계, 노드 한 단계마다 노드 객체와 그 `content` 배열 2단계(깊이 *d* 의 노드 객체는 JSON 2*d* 단계 — 깊이 32 면 64), 가장 깊은 `text` 아래의 `marks` 배열·마크 객체·마크 `attrs` 객체 3단계 → 64 + 3. 노드 `attrs` 객체(65)는 그 안이다. 위키 전용 `StreamReadConstraints` 의 중첩 상한을 이 값으로 두되, Jackson 이 뿌리를 세는 방식에 맞추는 것은 W6 이 하고 경계(노드 깊이 32 통과 · 33 은 400)를 시험한다. 노드 깊이 판정은 검증기가 따로 세고, JSON 상한은 그것을 넘는 입력을 파서 단계에서 끊는 바깥 울타리다. 문자열 하나의 상한은 본문 상한(1 MiB)으로 충분하다 — 값 하나가 본문보다 길 수 없다(전역 64 Ki 문자열 상한은 쓰지 않는다).
 - **클라이언트 정규화(W10·W11·W13)**: 서버 허용 목록은 엄격한 그대로 둔다(D-124 — 범위 밖 값은 400, 서버가 고쳐 받아 주지 않는다). 그 대신 클라이언트 스키마가 붙여넣은 HTML·Markdown 을 해석할 때 **모든 속성을 이 표의 범위로 맞춘다**: 링크의 `rel`·`target`·`class` 는 확장이 고정하고 HTML 에서 읽지 않는다 · `codeBlock` 의 `language` 는 소문자로 바꾸고 `[a-z0-9+#-]{0,32}` 에 맞지 않으면 null · `image` 의 `alt`·`title` 은 500 자에서 자른다. TipTap 의 기본 속성 해석은 같은 이름의 HTML 속성을 읽으므로(계획의 이해 — 미검증, W10 확인) 이 정규화가 없으면 `<a rel="nofollow" target="_self">` 가 든 웹 페이지나 `JSON`·`c_cpp` 로 표시한 Markdown 펜스를 붙여넣은 보통 문서를 저장할 수 없다.

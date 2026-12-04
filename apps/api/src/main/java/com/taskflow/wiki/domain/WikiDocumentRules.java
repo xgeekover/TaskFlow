@@ -8,13 +8,13 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 위키 본문 허용 목록의 값 규칙과 문서 한도 (ADR-013 §3.5 PROVISIONAL 표·FR-355, D-124 — 카드 W6). 순수 판정 — 토큰을 읽는 스트리밍 검증기
+ * 위키 본문 허용 목록의 값 규칙과 문서 한도 (ADR-013 §3.5 표 — W10 확정·FR-355, D-124 — 카드 W6). 순수 판정 — 토큰을 읽는 스트리밍 검증기
  * ({@code wiki.infrastructure.content})가 값마다 부른다. 범위 밖 값은 고치지 않고 거부한다(실패하면 닫힘).
  *
  * <p>속성 값의 Java 표현(검증기가 JSON 토큰에서 만든다): JSON null → {@code null}, 문자열 → {@link String}, 정수 → {@link Long}(long 범위 밖은
  * {@link BigInteger}), 소수 → 그 밖의 {@link Number}, 불리언 → {@link Boolean}. 객체·배열 값은 검증기가 먼저 {@code INVALID_FORMAT} 으로 거부한다.
  *
- * <p>W6 이 정한 것(표가 "예상 — W10 확인" 으로 남긴 자리): {@code orderedList.type} 은 null 또는 HTML {@code <ol type>} 의 다섯 값
+ * <p>W6 이 정한 것(표가 "예상" 으로 남겼던 자리 — W10 이 TipTap 출력으로 확인): {@code orderedList.type} 은 null 또는 HTML {@code <ol type>} 의 다섯 값
  * {@code 1 a A i I} · {@code orderedList.start} 는 생략 가능하지만 null 은 아니다 · 선택 속성이 빠지면 채우지 않는다(정규형은 받은 키만).
  */
 public final class WikiDocumentRules {
@@ -37,7 +37,7 @@ public final class WikiDocumentRules {
     public static final int MAX_COLSPAN = 50;
     public static final int MAX_ROWSPAN = 500;
 
-    /** 링크 마크 {@code rel} 이 받는 유일한 값(예상 — W10 확인). */
+    /** 링크 마크 {@code rel} 이 받는 유일한 값(W10 확인 — 클라이언트는 늘 이 값을 쓰고, 읽기 보기는 저장된 값과 상관없이 이 값으로 그린다). */
     public static final String LINK_REL = "noopener noreferrer nofollow";
 
     private static final Pattern CODE_LANGUAGE = Pattern.compile("[a-z0-9+#-]{0,32}");

@@ -8,8 +8,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 위키 본문의 마크 유형 — ADR-013 §3.5 의 마크 표(PROVISIONAL). {@code text} 에만, 한 {@code text} 에 같은 마크는 한 번, {@code code} 는 다른
- * 마크와 함께 쓰지 않는다(TipTap {@code excludes} 예상 — W10 확인). 속성 값은 {@link WikiDocumentRules#checkMarkAttribute}.
+ * 위키 본문의 마크 유형 — ADR-013 §3.5 의 마크 표(확정 — W10). {@code text} 에만, 한 {@code text} 에 같은 마크는 한 번, {@code code} 는 다른
+ * 마크와 함께 쓰지 않는다(W10 확인 — TipTap Code 의 {@code excludes: "_"}). 속성 값은 {@link WikiDocumentRules#checkMarkAttribute}.
  */
 public enum WikiMarkType {
     BOLD("bold", List.of()),

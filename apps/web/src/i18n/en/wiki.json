@@ -84,7 +84,8 @@
   },
   "page": {
     "updated": "Last changed by {{name}} · {{time}}",
-    "contentPlaceholder": "Viewing and editing the content comes in a later step."
+    "edit": "Edit",
+    "contentLabel": "Content of '{{title}}'"
   },
   "trash": {
     "title": "Wiki trash",
@@ -111,5 +112,84 @@
     "purged": "Deleted '{{title}}' permanently.",
     "gone": "This entry was already handled. The list was reloaded.",
     "backToWiki": "Back to the wiki"
+  },
+  "editor": {
+    "label": "Page content",
+    "toolbar": {
+      "label": "Formatting",
+      "bold": "Bold",
+      "italic": "Italic",
+      "underline": "Underline",
+      "strike": "Strikethrough",
+      "code": "Inline code",
+      "paragraph": "Normal text",
+      "heading1": "Heading 1",
+      "heading2": "Heading 2",
+      "heading3": "Heading 3",
+      "bulletList": "Bulleted list",
+      "orderedList": "Numbered list",
+      "blockquote": "Quote",
+      "codeBlock": "Code block",
+      "horizontalRule": "Horizontal line",
+      "link": "Link",
+      "insertTable": "Insert table",
+      "addRowAfter": "Add row below",
+      "addColumnAfter": "Add column to the right",
+      "deleteRow": "Delete row",
+      "deleteColumn": "Delete column",
+      "mergeCells": "Merge cells",
+      "splitCell": "Split cell",
+      "toggleHeaderRow": "Header row on or off",
+      "deleteTable": "Delete table",
+      "undo": "Undo",
+      "redo": "Redo"
+    },
+    "save": "Save",
+    "close": "Close editor",
+    "saved": "Saved the page.",
+    "unsaved": "Unsaved changes. Save with the button or {{shortcut}}.",
+    "noChanges": "No unsaved changes.",
+    "copyDraft": "Copy my draft",
+    "copied": "Copied your draft to the clipboard as text.",
+    "copyFailed": "The draft could not be copied. Select the content and copy it yourself.",
+    "size": {
+      "label": "Size of the page",
+      "value": "{{used}} KB of {{max}} KB",
+      "warnTitle": "The page is nearly full",
+      "warn": "The page uses over 90% of its 1 MiB limit. Consider moving some content to a subpage.",
+      "overTitle": "The page is too large to save",
+      "over": "The page is over its 1 MiB limit, so it cannot be saved. Remove some content, or move it to a subpage, then save."
+    },
+    "limits": {
+      "title": "The page is over a wiki document limit, so it was not saved",
+      "body": "Lists and quotes can nest up to 32 levels, a table can have up to 500 rows, 50 columns and 10,000 cells, and a page up to 100,000 elements. Shorten the content or split it into subpages, then save again. Your draft is still in the editor."
+    },
+    "gone": {
+      "title": "This page can no longer be saved",
+      "body": "The page was moved to the trash or you no longer have access to it, so your changes were not saved. Copy your draft before you leave."
+    },
+    "conflict": {
+      "title": "Someone else saved this page first",
+      "body": "Your draft is still in the editor and nothing was saved. Load the latest version (your draft is dropped), copy your draft first, or keep editing.",
+      "keep": "Keep my draft",
+      "loadLatest": "Load latest",
+      "confirmTitle": "Load the latest version?",
+      "confirmBody": "Your unsaved draft is replaced by the latest saved version. Copy it first if you want to keep it."
+    },
+    "leave": {
+      "title": "Leave without saving?",
+      "body": "Your changes to this page are not saved and will be lost.",
+      "confirm": "Leave without saving"
+    },
+    "link": {
+      "title": "Link",
+      "address": "Address",
+      "hint": "http, https or mailto, or a path in this app starting with /.",
+      "invalid": "This address is not allowed. Use http, https or mailto, or a path starting with /.",
+      "tooLong": "An address can have at most 2,048 characters.",
+      "apply": "Apply",
+      "remove": "Remove link",
+      "cancel": "Cancel"
+    }
   }
 }
