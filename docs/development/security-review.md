@@ -1357,6 +1357,7 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
   - **GHSA-2rq8-3rm6-2w8f**(SSR 문서 렌더링 중 route-manifest 경로 확장 DoS): **해당 없음**. TaskFlow 웹은 `createBrowserRouter` + `RouterProvider`(`src/app/router/router.ts`·`src/main.tsx`)의 순수 SPA 이고 서버 렌더링이 없다 — nginx 가 정적 파일을 주고 API 는 Spring 이다. 취약 경로(React Router 서버의 SSR 문서 요청)가 존재하지 않는다.
   - **GHSA-qhgm-jj2j-75wj**(내장 turbo-stream 역직렬화기의 프로토타입 오염): **해당 없음(실질)**. turbo-stream 은 프레임워크 모드의 single-fetch(`.data` 응답)·SSR 수화 스트림을 풀 때 쓰인다. 이 앱에는 loader·action·`HydratedRouter`·서버 스트림이 없고(`src` 에 `loader:`·`useLoaderData`·`hydrateRoot`·`createStaticHandler` 0건 — grep), React Router 가 공격자가 만든 turbo-stream 을 받을 경로가 없다. 코드는 번들에 있을 수 있으나 도달하지 않는다(PLAUSIBLE-unreachable).
   - **권고**: 실제 위험은 낮지만 HIGH 표시가 감사 게이트에 남으므로, 다음 의존성 창에서 `react-router` 8.5.0 → **8.5.3**(같은 마이너의 패치) 고정 변경을 사용자에게 제안한다. 이 작업은 버전을 바꾸지 않았다.
+  - **조치됨(2026-12-06 — `T-20261206-081309-9b5d`, 사용자 승인)**: `apps/web/package.json` 의 `react-router` 를 **8.5.3** 으로 고정(`npm install --save-exact react-router@8.5.3` — D-002 표). 8.5.3 은 MIT, 의존성·peer 가 8.5.0 과 같아 lock 변경은 `node_modules/react-router` 한 항목(버전·resolved·integrity)과 루트 의존성 줄뿐이다. 그 뒤 `npm ls react-router` → 8.5.3 하나, `cd apps/web && npm audit --omit=dev` → **found 0 vulnerabilities**(exit 0) — **GHSA-2rq8-3rm6-2w8f·GHSA-qhgm-jj2j-75wj 둘 다 해소**. 같은 명령을 옛 lock(`263fb78`)에 돌리면 두 권고가 그대로 나온다(exit 1, 1 high — 대조 확인). 전체 `npm audit` 은 **8 vulnerabilities (7 moderate, 1 critical)** 로 high 가 빠졌고, 남은 critical `cross-spawn`·moderate `minimatch` 사슬은 아래와 같이 dev 전용(이번에 손대지 않음 — dev `npm audit fix` 는 승인 범위 밖).
 - 전체 `npm audit`(개발 포함, 정보) — exit 1, **9 vulnerabilities (7 moderate, 1 high, 1 critical)**: high 는 위 react-router. **critical `cross-spawn` 7.0.0–7.1.0**(설치 7.0.6, `dev`) — 개발 도구 사슬 안의 것으로 운영 번들에 없다; `npm audit fix` 로 고칠 수 있다(잠금 파일 변경 — 이 작업 범위 밖). **moderate 7** — `minimatch`(설치 10.2.6, `dev`) ← `@typescript-eslint/typescript-estree` 사슬(린트 도구, P8-16 과 같은 계열). 세 패키지의 잠금 버전은 위키 이전(`4d4bd99`)과 같다 — **모두 위키 작업 이전부터 있던 것**이고, critical 은 그 뒤 공개된 권고다.
 - Java: 이번에는 OSV 조회를 하지 않았다(위키는 새 Java 의존성을 들이지 않았다 — 좌표 변경 0 은 확인하지 않음, UNVERIFIED).
 
@@ -1370,5 +1371,5 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
 
 - 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice·Firefox/Safari 클립보드(사람의 확인 항목 — implementation-plan §5H W14).
 - 트리의 새 페이지·이름 바꾸기 입력 상태(treeitem 안의 입력·단추)는 axe 로 재지 않았다 — 입력 중에만 보이는 상태라 `label-content-name-mismatch`·`nested-interactive` 가 걸릴 수 있다(접근성, 보안 아님 — 후속 후보).
-- react-router 8.5.3 고정 변경(사용자 결정), dev 의존성 `npm audit fix`(사용자 결정).
+- ~~react-router 8.5.3 고정 변경(사용자 결정)~~ → 2026-12-06 조치됨(W14-4 "조치됨" — `npm audit --omit=dev` 0), dev 의존성 `npm audit fix`(사용자 결정 — 아직 열림).
 - Java 의존성 OSV 재조회(UNVERIFIED).

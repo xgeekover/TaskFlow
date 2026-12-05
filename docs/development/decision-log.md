@@ -51,7 +51,7 @@
 | react / react-dom | 19.3.1 | |
 | typescript | **6.0.3** | ⚠️ 7.0.2 가 latest 지만 typescript-eslint 8.72 의 peer 가 `<6.1.0` → 7 사용 금지 |
 | vite / @vitejs/plugin-react | 8.3.5 / 6.1.2 | |
-| react-router | **8.5.0** | v8 = v7 의 future flag 제거판. `RouterProvider` 는 `react-router/dom`, 나머지는 `react-router`. `react-router-dom` 패키지 없음 |
+| react-router | **8.5.3** (2026-12-06 — 8.5.0 에서 올림, 사용자 승인) | v8 = v7 의 future flag 제거판. `RouterProvider` 는 `react-router/dom`, 나머지는 `react-router`. `react-router-dom` 패키지 없음. **8.5.3 으로 올린 이유**: 8.5.0 의 `npm audit --omit=dev` HIGH 2건(GHSA-2rq8-3rm6-2w8f SSR route-manifest DoS · GHSA-qhgm-jj2j-75wj turbo-stream 프로토타입 오염 — 둘 다 이 SPA 에서 도달 불가였다, `security-review.md` W14-4)을 지우려고 같은 마이너의 패치로 고정. 8.5.3 도 **MIT**(`npm view`, 2026-12-06), peer `react`·`react-dom` `>=19.2.7`(19.3.1 과 충돌 없음), 의존성 `@remix-run/route-pattern ^0.22.1`·`cookie-es ^3.1.1` 은 8.5.0 과 같다 — lock 변경은 `react-router` 한 항목뿐, 고친 뒤 `npm audit --omit=dev` 0 |
 | @tanstack/react-query (+devtools) | 5.104.5 | |
 | react-hook-form / zod / @hookform/resolvers | 7.91.0 / 4.6.7 / 6.0.0 | |
 | i18next / react-i18next | 26.5.10 / 17.1.8 | |
