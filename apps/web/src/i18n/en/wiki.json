@@ -10,6 +10,7 @@
   "tree": {
     "label": "Wiki pages",
     "navLabel": "Wiki navigation",
+    "skipToPage": "Skip to page content",
     "hint": "Use the arrow keys to move around and Enter to open. Alt+Shift+arrow keys move the page, and Shift+F10 opens the page's actions menu.",
     "empty": "No pages yet.",
     "noMatches": "No page title matches.",
@@ -105,7 +106,7 @@
     "restoreFor": "Restore '{{title}}'",
     "restored": "Restored '{{title}}'.",
     "purge": "Delete permanently",
-    "purgeFor": "Delete '{{title}}' permanently",
+    "purgeFor": "Delete permanently: '{{title}}'",
     "purgeTitle": "Delete permanently?",
     "purgeBody_one": "The {{count}} page of '{{title}}' and its files are deleted for good. This cannot be undone.",
     "purgeBody_other": "The {{count}} pages of '{{title}}' and their files are deleted for good. This cannot be undone.",
@@ -202,6 +203,7 @@
     },
     "markdown": {
       "toggle": "Markdown source",
+      "discard": "Discard Markdown edits",
       "busy": "You can switch to Markdown once the uploads have finished.",
       "sourceLabel": "Page content (Markdown)",
       "hint": "You are editing the Markdown source. Going back to rich text or saving turns it into the document. Undo in this field works within the Markdown edit only; after going back to rich text, one undo reverts everything changed in Markdown.",
@@ -229,7 +231,7 @@
         "nestedTable": "There is a table inside a table, so this cannot become the document. Fix the Markdown and try again.",
         "invalid": "This Markdown cannot become the document. Fix the Markdown and try again.",
         "tooLarge": "The Markdown is larger than the save limit (1 MiB), so it was not turned into the document. Shorten it and try again.",
-        "tooDeep": "Lists or quotes are nested deeper than {{max}} levels, so this cannot become the document. Reduce the nesting and try again.",
+        "tooDeep": "Lists, quotes or HTML are nested too deeply, so this cannot become the document (lists and quotes go at most {{max}} levels deep, the whole document {{max}} levels — `>` and list-like lines in code count too unless the code is in a ``` fence at the start of a line). Reduce the nesting or put the code in a ``` fence at the start of a line. “Discard Markdown edits” goes back to the document as it was before.",
         "tooManyTags": "There are more than {{max}} HTML tags, so this was not turned into the document. Use less HTML, or put it in a code block (```), and try again."
       },
       "toggleHint": "Switches between the rich-text editor and the Markdown source of this page.",

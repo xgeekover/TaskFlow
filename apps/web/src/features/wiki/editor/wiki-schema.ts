@@ -96,6 +96,15 @@ const WikiTableHeader = TableHeader.extend({ content: CELL_CONTENT, addAttribute
  * `mergeAttributes` would let a stored null override the extension's `HTMLAttributes`, so a document written straight
  * to the API could otherwise render a link without `rel` (AC-371, W10 review R3).
  */
+/**
+ * An address without a scheme that starts with a host (`www.example.com/a`, `example.com`). linkify gives autolink and
+ * linkOnPaste the address as typed and they link it with the default protocol (`https://www.example.com`), so Link's
+ * `isAllowedUri` judges such an address as that link (W14 — W11 review I4: a typed or pasted `www.` address was never
+ * linked). An `<a href="www.…">` that Link's own parse rule now accepts is still dropped by the paste and Markdown
+ * re-normaliser (`normalisedSlice` applies `url-policy` to the href as written).
+ */
+const SCHEMELESS_HOST = /^(?![./\\])[^\s:/?#\\]+\.[^\s:/?#\\]+(?:[/?#]|$)/;
+
 const WikiLink = Link.extend({
   addAttributes() {
     return {
@@ -279,7 +288,8 @@ export function wikiExtensions(options: WikiExtensionOptions = {}): Extensions {
       // http, https and mailto are linkify built-ins, so no custom protocol is registered: the rule is `isAllowedUri`.
       protocols: [],
       HTMLAttributes: { target: LINK_TARGET, rel: LINK_REL, class: null },
-      isAllowedUri: (url) => isAllowedHref(url),
+      isAllowedUri: (url, context) =>
+        isAllowedHref(url) || (SCHEMELESS_HOST.test(url) && isAllowedHref(`${context.defaultProtocol}://${url}`)),
     }),
     WikiImage.configure({ inline: false, allowBase64: false }),
     WikiTable.configure({ resizable: false, allowTableNodeSelection: false }),

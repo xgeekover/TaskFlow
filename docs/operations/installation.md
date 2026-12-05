@@ -77,7 +77,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8088/healthz          
 
 ### 3.2 신규 DB 설치와 마이그레이션 확인
 
-빈 DB 볼륨으로 처음 뜨면 MariaDB 이미지가 데이터베이스·계정을 만들고, api 가 기동할 때 Flyway 가 V1~V9 를 적용한다(NFR-184). 별도 설치 명령은 없다.
+빈 DB 볼륨으로 처음 뜨면 MariaDB 이미지가 데이터베이스·계정을 만들고, api 가 기동할 때 Flyway 가 V1~V10 을 적용한다(NFR-184 — V10 은 위키 표, 카드 W3). 별도 설치 명령은 없다.
 
 ```bash
 docker compose logs --no-log-prefix api | grep -E 'Successfully applied|Started '

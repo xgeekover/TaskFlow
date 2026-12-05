@@ -16,7 +16,7 @@ import { getCurrentLanguage, i18n } from '@/i18n/i18n';
 import { formatNumber } from '@/lib/format';
 
 import { type WikiDocument, type WikiPage, useSaveWikiContent, wikiPageQuery } from '../api';
-import { transferredFiles, WikiUploadPlaceholders } from '../files/upload-placeholders';
+import { transferredFiles, UPLOAD_TARGETS_RESET, WikiUploadPlaceholders } from '../files/upload-placeholders';
 import { useWikiUploadFailureText } from '../files/upload-errors';
 import { MAX_FILES_PER_UPLOAD, useWikiFileUploads } from '../files/use-wiki-file-uploads';
 import { WikiPageFiles } from '../files/WikiPageFiles';
@@ -39,7 +39,7 @@ import {
   utf8Length,
 } from './markdown/wiki-markdown';
 import type { PasteRefusal } from './paste/wiki-paste';
-import { isApplePlatform, shortcutLabel } from './shortcuts';
+import { isApplePlatform, shortcutLabel, shortcutLetter } from './shortcuts';
 import { wikiExtensions } from './wiki-schema';
 import './wiki-content.css';
 
@@ -153,8 +153,9 @@ function announcePasteRefusal({ rows, columns, cells }: PasteRefusal): void {
  * - Edits typed while a save is on its way stay unsaved: a revision counter tells whether the saved document is still
  *   the one on screen (W10 review R1). The editor stays editable meanwhile.
  * - Mod+S and Mod+K work from the editor, its toolbar and the rest of the editing area down to the Save and Close
- *   buttons (W10 review N4), never from one of the dialogs (R12). Mod+Shift+S is TipTap's strikethrough, not a save
- *   (N1); a key something inside already handled (`defaultPrevented`) is left alone.
+ *   buttons (W10 review N4), never from one of the dialogs (R12) — on non-Latin layouts too, by the key code (R-C3-4).
+ *   Mod+Shift+S is TipTap's strikethrough, not a save (N1) — from the toolbar and the Save/Close row as well (R-C3-1);
+ *   a key something inside already handled (`defaultPrevented`) is left alone.
  * - Paste (W11): Excel/TSV and web tables become tables; a paste that would make a table cross FR-355's limits is
  *   refused, the page stays as it was, and a notification (`role="alert"`) says why and how large the table would be.
  * - Files (W12): dropped files go in where they were dropped (`posAtCoords`), pasted files and the toolbar's "Upload
@@ -196,6 +197,12 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
   const focusEditorNext = useRef(false);
   /** Bumped by every change of the document; a save remembers it to know whether it saved what is on screen. */
   const revision = useRef(0);
+  /**
+   * Whether the editor's document itself — not the Markdown view's text — differs from the saved version, and its own
+   * change counter: what "Discard Markdown edits" returns to (W14, W13 review F2).
+   */
+  const docDirty = useRef(false);
+  const docRevision = useRef(0);
   const meterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const shortcutScope = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -234,6 +241,8 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     },
     onUpdate: ({ editor: current }) => {
       revision.current += 1;
+      docRevision.current += 1;
+      docDirty.current = true;
       setDirty(true);
       clearTimeout(meterTimer.current);
       meterTimer.current = setTimeout(() => {
@@ -309,6 +318,7 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
       return; // the size notice says why; the server would answer 413
     }
     const savedRevision = revision.current;
+    const savedDocRevision = docRevision.current;
     setSaveError(null);
     save.mutate(
       { pageId: page.id, version: baseVersion, doc: doc as WikiDocument },
@@ -318,6 +328,9 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
           // Changes typed while the request was on its way are not in the saved document: they stay unsaved.
           if (revision.current === savedRevision) {
             setDirty(false);
+          }
+          if (docRevision.current === savedDocRevision) {
+            docDirty.current = false;
           }
           notifications.show({ message: t('editor.saved'), color: 'green' });
         },
@@ -373,9 +386,9 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) {
       return;
     }
-    // Mod+Shift+S is strikethrough (TipTap's Strike — ProseMirror has already applied it and prevented the default):
-    // neither that nor any other key an inner handler took is a save or a link (W10 review N1).
-    if (event.shiftKey || event.defaultPrevented) {
+    // A key an inner handler took is neither a save nor a link (W10 review N1) — in the editor that includes
+    // Mod+Shift+S, which ProseMirror has already struck through with (TipTap's Strike) and prevented.
+    if (event.defaultPrevented) {
       return;
     }
     // Behind the structure (the dialogs are outside the scope): React events bubble through portals, so a key pressed
@@ -383,7 +396,18 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     if (!(event.target instanceof Node) || !shortcutScope.current?.contains(event.target)) {
       return;
     }
-    const key = event.key.toLowerCase();
+    // On a non-Latin layout `key` is the layout's letter: the key code names S and K (R-C3-4).
+    const key = shortcutLetter(event.nativeEvent);
+    if (event.shiftKey) {
+      // Mod+Shift+S is strikethrough, never a save. From the toolbar or the Save/Close row ProseMirror never sees the
+      // key, so it strikes the editor's selection through here, and the browser does nothing with it (R-C3-1).
+      const mod = isApplePlatform() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (key === 's' && mod && mode === 'rich' && !editor.view.dom.contains(event.target)) {
+        event.preventDefault();
+        editor.chain().toggleStrike().run();
+      }
+      return;
+    }
     if (key === 's') {
       event.preventDefault();
       doSave();
@@ -441,6 +465,22 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     }
   };
 
+  /**
+   * "Discard Markdown edits" (W14, W13 review F2 — Queen decision): back to the rich-text document as the Markdown view
+   * found it, or as its last commit (a save from the view) left it — nothing of the text is converted or put in, so the
+   * document, its undo history and whether it is unsaved are what they were. The way out of a text that cannot become a
+   * document (a bound, code that trips `tooDeep`), also after the flattening warning, which otherwise forces a commit.
+   */
+  const discardMarkdown = () => {
+    clearTimeout(meterTimer.current);
+    baseline.current = null;
+    setMarkdownError(null);
+    setDirty(docDirty.current);
+    setBytes(requestBytes(baseVersion, editor.getJSON()));
+    focusEditorNext.current = true;
+    setMode('rich');
+  };
+
   const editMarkdown = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const text = event.currentTarget.value;
     setMarkdown(text);
@@ -483,10 +523,12 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
   const loadLatest = async () => {
     const latest = await queryClient.fetchQuery({ ...wikiPageQuery(page.workspaceId, page.id), staleTime: 0 });
     clearTimeout(meterTimer.current);
-    editor.commands.setContent(latest.doc, { emitUpdate: false });
+    // The only change that takes the uploads' places away: they were places in the dropped draft (W12 review R11).
+    editor.chain().setMeta(UPLOAD_TARGETS_RESET, true).setContent(latest.doc, { emitUpdate: false }).run();
     setBaseVersion(latest.version);
     setBytes(requestBytes(latest.version, latest.doc));
     setDirty(false);
+    docDirty.current = false;
     setConflict(false);
     setConfirmLatest(false); // the confirmation closes itself only on cancel (ConfirmDialog — W10 review R2)
     // The latest version is shown in rich text: a Markdown view of the dropped draft would no longer match it (W13).
@@ -513,14 +555,18 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
   /**
    * A file drop ProseMirror did not take — no document position under the pointer (the frame's padding, below the
    * last block) — goes in at the cursor rather than to the browser, which would open the file and leave the page (R9).
+   * It is the paste of the same transfer at the cursor (R14): ProseMirror reads its HTML as for any paste (the paste
+   * cleaner, the schema) and the editor's paste handler applies the files rule — the files go up unless the HTML holds
+   * content (Excel cells with a picture of them), which then goes in as that paste would, never the cells' picture.
    */
   const dropOutsideText = (event: DragEvent<HTMLDivElement>) => {
-    const files = Array.from(event.dataTransfer.files);
-    if (event.isDefaultPrevented() || files.length === 0) {
+    if (event.isDefaultPrevented() || event.dataTransfer.files.length === 0) {
       return;
     }
     event.preventDefault();
-    uploads.start(files, editor.state.selection.from);
+    const asPaste = new Event('paste', { cancelable: true });
+    Object.defineProperty(asPaste, 'clipboardData', { value: event.dataTransfer });
+    editor.view.pasteHTML(event.dataTransfer.getData('text/html'), asPaste as ClipboardEvent);
   };
 
   const close = () => {
@@ -555,6 +601,11 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
           >
             {t('editor.markdown.toggle')}
           </Button>
+          {mode === 'markdown' ? (
+            <Button size="compact-sm" variant="default" onClick={discardMarkdown}>
+              {t('editor.markdown.discard')}
+            </Button>
+          ) : null}
           {/* Always there, so a keyboard or screen-reader user hears why the toggle is unavailable (R5). */}
           <VisuallyHidden id={toggleHintId}>
             {t(uploads.busy ? 'editor.markdown.busy' : 'editor.markdown.toggleHint')}

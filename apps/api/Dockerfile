@@ -80,7 +80,7 @@ ENV SPRING_PROFILES_ACTIVE=prod
 EXPOSE 8090
 
 # /actuator/health(DB 포함 — D-033)가 UP 일 때만 성공. DOWN 은 503 이라 curl -f 가 실패하고, 본문의 UP 도 확인한다.
-# start-period 는 빈 DB 에 Flyway V1~V9 적용 + JVM 기동을 덮는다(실측은 P8-T14 진행 기록). 그동안은 start-interval 간격으로 확인한다.
+# start-period 는 빈 DB 에 Flyway V1~V10 적용 + JVM 기동을 덮는다(실측은 P8-T14 진행 기록). 그동안은 start-interval 간격으로 확인한다.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --start-interval=3s --retries=3 \
     CMD curl -fsS --max-time 4 "http://127.0.0.1:${SERVER_PORT:-8090}/actuator/health" | grep -q '"status":"UP"'
 

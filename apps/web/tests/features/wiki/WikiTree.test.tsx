@@ -139,8 +139,12 @@ describe('WikiTree — the APG tree view (FR-366, AC-368)', () => {
     expect(within(tree()).getAllByRole('treeitem').filter((element) => element.hasAttribute('aria-selected'))).toEqual([
       item('트리 보기'),
     ]);
-    // Children sit in role=group; one item is in the Tab order (the open page).
-    expect(within(item('설계')).getAllByRole('group')).toHaveLength(2);
+    // Children sit in role=group, beside their parent's treeitem (not inside it: a treeitem's visible text is its own
+    // title only — axe label-content-name-mismatch, W14); one item is in the Tab order (the open page).
+    expect(item('설계').querySelector('[role="group"]')).toBeNull();
+    expect(item('설계').closest('li')).toHaveAttribute('role', 'none');
+    expect(item('설계').textContent).toBe('설계');
+    expect(within(item('설계').closest('li')!).getAllByRole('group')).toHaveLength(2);
     expect(within(tree()).getAllByRole('treeitem').filter((element) => element.tabIndex === 0)).toEqual([item('트리 보기')]);
   });
 

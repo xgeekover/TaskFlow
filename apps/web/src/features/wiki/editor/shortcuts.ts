@@ -41,3 +41,19 @@ export function shortcutLabel(shortcut: Shortcut, apple: boolean): string {
   const ordered = APPLE_ORDER.filter((name) => modifiers.includes(name));
   return ordered.map((name) => APPLE_SYMBOLS[name] ?? name).join('') + key;
 }
+
+/** The Latin letters of the keys the editor's own shortcuts use, by `keyCode` (S, K). */
+const BASE_LETTERS: Record<number, string> = { 83: 's', 75: 'k' };
+
+/**
+ * The letter a shortcut key stands for, lower case (W10 review R-C3-4): `event.key`, unless that is not ASCII — a
+ * non-Latin layout (Korean ㄴ, Russian ы for the S key) — when the key's `keyCode` names the Latin letter instead, as
+ * `prosemirror-keymap` does for the editor's own bindings.
+ */
+export function shortcutLetter(event: { key: string; keyCode: number }): string {
+  const { key } = event;
+  if (key.length === 1 && key.charCodeAt(0) > 127) {
+    return BASE_LETTERS[event.keyCode] ?? key.toLowerCase();
+  }
+  return key.toLowerCase();
+}

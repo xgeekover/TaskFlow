@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ariaKeyShortcut, isApplePlatform, shortcutLabel } from '@/features/wiki/editor/shortcuts';
+import { ariaKeyShortcut, isApplePlatform, shortcutLabel, shortcutLetter } from '@/features/wiki/editor/shortcuts';
 
 /** Shortcuts in the platform's words (W10 review R7): `Mod` is ⌘/Meta on Apple platforms, Ctrl/Control elsewhere. */
 describe('editor shortcuts (R7)', () => {
@@ -30,5 +30,19 @@ describe('editor shortcuts (R7)', () => {
     expect(isApplePlatform({ platform: 'Win32' })).toBe(false);
     expect(isApplePlatform({ platform: 'Linux x86_64' })).toBe(false);
     expect(isApplePlatform({})).toBe(false);
+  });
+});
+
+describe('shortcut letters on any layout (W10 review R-C3-4)', () => {
+  it('goes by event.key when it is ASCII, else by the key code of S and K, as prosemirror-keymap does', () => {
+    expect(shortcutLetter({ key: 'S', keyCode: 83 })).toBe('s');
+    expect(shortcutLetter({ key: 'k', keyCode: 75 })).toBe('k');
+    expect(shortcutLetter({ key: 'ㄴ', keyCode: 83 })).toBe('s');
+    expect(shortcutLetter({ key: 'ы', keyCode: 83 })).toBe('s');
+    expect(shortcutLetter({ key: 'ㅏ', keyCode: 75 })).toBe('k');
+    // A Latin layout whose S key types another ASCII letter (Dvorak "o") keeps its letter — no false save.
+    expect(shortcutLetter({ key: 'o', keyCode: 83 })).toBe('o');
+    expect(shortcutLetter({ key: 'ㅇ', keyCode: 68 })).toBe('ㅇ');
+    expect(shortcutLetter({ key: 'Enter', keyCode: 13 })).toBe('enter');
   });
 });

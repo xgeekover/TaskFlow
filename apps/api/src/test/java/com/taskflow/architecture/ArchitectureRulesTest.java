@@ -22,6 +22,7 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
+import com.tngtech.archunit.junit.ArchTag;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
@@ -76,6 +77,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
  * {@code fromModule("shared")} 가 없다).
  */
 @AnalyzeClasses(packages = "com.taskflow", importOptions = ImportOption.DoNotIncludeTests.class)
+@ArchTag("AC-355") // the wiki module and its allowed dependencies (W3) — P-12 tag
 class ArchitectureRulesTest {
 
     static final String MODULES = "shared|identity|workspace|team|project|workflow|customfield"

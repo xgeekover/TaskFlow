@@ -1,7 +1,7 @@
 /*
- * The wiki page tree (FR-366). The focusable element is the whole `treeitem` (its group of children included, as in
- * the APG file-directory example), so the ring is drawn on its own row only. Colours are Mantine variables and the
- * app's scheme-aware focus token (`--tf-focus-ring`, providers/theme.ts), so the dark default (D-121) and the light
+ * The wiki page tree (FR-366). The focusable element is the `treeitem`, which wraps its row only — its group of
+ * children is a sibling in the `li` (APG navigation tree view, W14) — and the ring is drawn on the row. Colours are
+ * Mantine variables and the app's scheme-aware focus token (`--tf-focus-ring`, providers/theme.ts), so the dark default (D-121) and the light
  * scheme both work. The open page is marked by weight and an inline-start bar as well as the background (never by
  * colour alone).
  */
@@ -137,4 +137,10 @@
   z-index: 1000;
   max-width: 280px;
   pointer-events: none;
+}
+
+/* The wiki screen column takes the focus from the sidebar's skip link only while it has no h1 (loading — W8 review
+   N6); like the main region, it draws no ring around the whole screen. */
+.tf-wiki-screen[tabindex='-1']:focus {
+  outline: none;
 }

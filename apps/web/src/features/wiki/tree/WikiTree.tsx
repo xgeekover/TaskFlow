@@ -216,8 +216,12 @@ export function WikiTree({
         element.focus();
       }
     }
+    // The moved row takes it back only from the page or another row — never from an inline title input or a row's
+    // button the user went to meanwhile (W9 review N1).
+    const now = document.activeElement;
+    const mayTakeBack = now === null || now === document.body || (treeList.current?.contains(now) === true && now.getAttribute('role') === 'treeitem');
     const moved = keepFocus.current === null ? null : findItem(prefix, keepFocus.current);
-    if (moved && document.activeElement !== moved && mayTake) {
+    if (moved && now !== moved && mayTakeBack) {
       moved.focus();
     }
   });
@@ -311,10 +315,16 @@ export function WikiTree({
   };
 
   const startCreate = (parentId: string | null) => {
+    keepFocus.current = null; // the focus goes to the inline input now, not back to a moved row (N1)
     if (parentId !== null) {
       setOpen(parentId, true);
     }
     setDraft({ kind: 'create', parentId });
+  };
+
+  const startRename = (pageId: string, version: number) => {
+    keepFocus.current = null; // as in startCreate (N1)
+    setDraft({ kind: 'rename', pageId, version });
   };
 
   /** Ends the inline input and puts the focus on a row, or on the "New page" button when there is none (null). */
@@ -405,9 +415,16 @@ export function WikiTree({
         onError: (error) => {
           announce(moveError(error, page.title));
           if (!livePageIds().has(page.id)) {
-            // The page itself went to the trash meanwhile (404): the reloaded tree has no row for it.
+            // The page itself went to the trash meanwhile (404): the reloaded tree has no row for it. The nearest row
+            // takes the focus only while it is still the moved page's — not after the user went on (W9 review N2).
+            const focused = document.activeElement;
+            const stillOurs =
+              keepFocus.current === page.id &&
+              (focused === null || focused === document.body || treeList.current?.contains(focused) === true);
             keepFocus.current = null;
-            fallbackFocus(around)?.focus();
+            if (stillOurs) {
+              fallbackFocus(around)?.focus();
+            }
           }
         },
         onSettled: () => {
@@ -561,154 +578,159 @@ export function WikiTree({
       const titleId = `${treeItemId(prefix, page.id)}-title`;
       const dropZone = drag?.overId === page.id ? (drag.target ? (drag.zone ?? undefined) : 'none') : undefined;
       return (
-        <li
-          key={page.id}
-          id={treeItemId(prefix, page.id)}
-          role="treeitem"
-          aria-labelledby={titleId}
-          aria-level={item.level}
-          // A new page being typed among its siblings counts as one of them.
-          aria-setsize={item.setSize + (draftParentId === item.parentId ? 1 : 0)}
-          aria-posinset={item.posInSet}
-          // Expanded while its group is shown — also a page without children yet that shows a new page's draft.
-          aria-expanded={showGroup ? true : hasChildren ? false : undefined}
-          aria-current={page.id === currentPageId ? 'page' : undefined}
-          // The open page is the selected item (APG single selection that does not follow the focus); the others carry
-          // no aria-selected at all, so screen readers do not say "not selected" on every row next to aria-current.
-          aria-selected={page.id === currentPageId ? true : undefined}
-          tabIndex={page.id === tabbableId ? 0 : -1}
-          data-page-id={page.id}
-          className="tf-wiki-tree-item"
-          onFocus={(event) => {
-            if (event.target === event.currentTarget) {
-              releaseFocus(page.id);
-              setActiveId(page.id);
-            }
-          }}
-          onContextMenu={(event) => {
-            // A right-click (or the browser's own event for Shift+F10 and the context-menu key) opens the row's actions
-            // menu, not the browser's. In the rename input the browser's menu stays (paste …). Only the innermost
-            // treeitem handles it.
-            if ((event.target as HTMLElement).closest('input, textarea')) {
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            if (!renaming) {
-              openMenu(page.id);
-            }
-          }}
-        >
+        // The treeitem is the row only; its group of children is a sibling inside an `li` without a role (as in the
+        // APG navigation tree view): a treeitem named by its title must not hold its children's titles as visible
+        // text (axe label-content-name-mismatch, serious — found by the W14 E2E). The hierarchy is in `aria-level`,
+        // `aria-setsize` and `aria-posinset`; the group belongs to the tree or the group around it.
+        <li key={page.id} role="none" className="tf-wiki-tree-node">
           <div
-            // The keys are the treeitem's (the tree handles them); a click on the row is the pointer's Enter, and a
-            // mouse drag from it moves the page (`use-tree-drag` finds the drop row by `data-drop-page-id`).
-            role="presentation"
-            className="tf-wiki-tree-row"
-            data-current={page.id === currentPageId || undefined}
-            data-drop-page-id={page.id}
-            // Its children are shown right below it: the bottom of the row is above the first of them (a drop there).
-            data-drop-open={open || undefined}
-            data-drop={dropZone}
-            data-drag-source={drag?.subtree.has(page.id) || undefined}
-            style={{
-              paddingInlineStart: indent(item.level),
-              // Above the first child: the line starts where the children's rows do.
-              ...(dropZone === 'first' ? { '--tf-wiki-tree-drop-indent': indent(item.level + 1) } : {}),
-            }}
-            onPointerDown={(event) => {
-              releaseFocus(page.id);
-              if (!renaming) {
-                dragControl.press(event, page);
+            id={treeItemId(prefix, page.id)}
+            role="treeitem"
+            aria-labelledby={titleId}
+            aria-level={item.level}
+            // A new page being typed among its siblings counts as one of them.
+            aria-setsize={item.setSize + (draftParentId === item.parentId ? 1 : 0)}
+            aria-posinset={item.posInSet}
+            // Expanded while its group is shown — also a page without children yet that shows a new page's draft.
+            aria-expanded={showGroup ? true : hasChildren ? false : undefined}
+            aria-current={page.id === currentPageId ? 'page' : undefined}
+            // The open page is the selected item (APG single selection that does not follow the focus); the others carry
+            // no aria-selected at all, so screen readers do not say "not selected" on every row next to aria-current.
+            aria-selected={page.id === currentPageId ? true : undefined}
+            tabIndex={page.id === tabbableId ? 0 : -1}
+            data-page-id={page.id}
+            className="tf-wiki-tree-item"
+            onFocus={(event) => {
+              if (event.target === event.currentTarget) {
+                releaseFocus(page.id);
+                setActiveId(page.id);
               }
             }}
-            onPointerMove={dragControl.follow}
-            onPointerUp={dragControl.release}
-            onPointerCancel={dragControl.cancel}
-            onLostPointerCapture={dragControl.lose}
-            onClick={() => {
-              if (dragControl.takeClick()) {
+            onContextMenu={(event) => {
+              // A right-click (or the browser's own event for Shift+F10 and the context-menu key) opens the row's actions
+              // menu, not the browser's. In the rename input the browser's menu stays (paste …). Only the innermost
+              // treeitem handles it.
+              if ((event.target as HTMLElement).closest('input, textarea')) {
                 return;
               }
+              event.preventDefault();
+              event.stopPropagation();
               if (!renaming) {
-                setActiveId(page.id);
-                onOpen(page.id);
+                openMenu(page.id);
               }
             }}
           >
-            <span
-              className="tf-wiki-tree-toggle"
-              aria-hidden="true"
-              data-open={open || undefined}
-              onClick={(event) => {
-                if (hasChildren) {
-                  event.stopPropagation();
-                  setOpen(page.id, !open);
-                  focusItem(page.id);
+            <div
+              // The keys are the treeitem's (the tree handles them); a click on the row is the pointer's Enter, and a
+              // mouse drag from it moves the page (`use-tree-drag` finds the drop row by `data-drop-page-id`).
+              role="presentation"
+              className="tf-wiki-tree-row"
+              data-current={page.id === currentPageId || undefined}
+              data-drop-page-id={page.id}
+              // Its children are shown right below it: the bottom of the row is above the first of them (a drop there).
+              data-drop-open={open || undefined}
+              data-drop={dropZone}
+              data-drag-source={drag?.subtree.has(page.id) || undefined}
+              style={{
+                paddingInlineStart: indent(item.level),
+                // Above the first child: the line starts where the children's rows do.
+                ...(dropZone === 'first' ? { '--tf-wiki-tree-drop-indent': indent(item.level + 1) } : {}),
+              }}
+              onPointerDown={(event) => {
+                releaseFocus(page.id);
+                if (!renaming) {
+                  dragControl.press(event, page);
+                }
+              }}
+              onPointerMove={dragControl.follow}
+              onPointerUp={dragControl.release}
+              onPointerCancel={dragControl.cancel}
+              onLostPointerCapture={dragControl.lose}
+              onClick={() => {
+                if (dragControl.takeClick()) {
+                  return;
+                }
+                if (!renaming) {
+                  setActiveId(page.id);
+                  onOpen(page.id);
                 }
               }}
             >
-              {hasChildren ? <ChevronDownIcon size={14} /> : null}
-            </span>
-            <span id={titleId} className="tf-wiki-tree-title" hidden={renaming || undefined}>
-              {page.title}
-            </span>
-            {renameDraft ? (
-              <WikiTitleForm
-                label={t('form.rename', { title: page.title })}
-                initialTitle={page.title}
-                errorOverrides={{ VERSION_CONFLICT: 'wiki:form.conflict' }}
-                onCancel={() => endDraft(page.id)}
-                onSubmit={async (title) => {
-                  if (title === page.title) {
-                    endDraft(page.id);
-                    return;
-                  }
-                  try {
-                    const renamed = await rename.mutateAsync({ pageId: page.id, version: renameDraft.version, title });
-                    notifySuccess(t('form.renamed', { title: renamed.title }));
-                    endDraft(page.id);
-                  } catch (error) {
-                    if (isApiError(error, 'RESOURCE_NOT_FOUND')) {
-                      // The page went to the trash meanwhile; the reloaded tree no longer has its row and this input.
-                      notifyError(t('form.pageGone'));
-                      endDraft(firstLive(rowsAround(visible, page.id)));
-                      return;
-                    }
-                    // After a 409 the tree was reloaded (the mutation settles after the refetch): the next save is a
-                    // deliberate one over the version now on screen.
-                    const latest = queryClient
-                      .getQueryData(wikiPagesQuery(workspaceId).queryKey)
-                      ?.find((candidate) => candidate.id === page.id);
-                    if (latest) {
-                      setDraft({ kind: 'rename', pageId: page.id, version: latest.version });
-                    }
-                    throw error;
+              <span
+                className="tf-wiki-tree-toggle"
+                aria-hidden="true"
+                data-open={open || undefined}
+                onClick={(event) => {
+                  if (hasChildren) {
+                    event.stopPropagation();
+                    setOpen(page.id, !open);
+                    focusItem(page.id);
                   }
                 }}
-              />
-            ) : (
-              <ItemActions
-                page={page}
-                opened={menuFor === page.id}
-                onOpenRequest={() => openMenu(page.id)}
-                onClose={closeMenu}
               >
-                <Menu.Item data-autofocus onClick={() => runAction(() => startCreate(page.id))}>
-                  {t('actions.addChild')}
-                </Menu.Item>
-                <Menu.Item
-                  onClick={() => runAction(() => setDraft({ kind: 'rename', pageId: page.id, version: page.version }))}
+                {hasChildren ? <ChevronDownIcon size={14} /> : null}
+              </span>
+              <span id={titleId} className="tf-wiki-tree-title" hidden={renaming || undefined}>
+                {page.title}
+              </span>
+              {renameDraft ? (
+                <WikiTitleForm
+                  label={t('form.rename', { title: page.title })}
+                  initialTitle={page.title}
+                  errorOverrides={{ VERSION_CONFLICT: 'wiki:form.conflict' }}
+                  onCancel={() => endDraft(page.id)}
+                  onSubmit={async (title) => {
+                    if (title === page.title) {
+                      endDraft(page.id);
+                      return;
+                    }
+                    try {
+                      const renamed = await rename.mutateAsync({ pageId: page.id, version: renameDraft.version, title });
+                      notifySuccess(t('form.renamed', { title: renamed.title }));
+                      endDraft(page.id);
+                    } catch (error) {
+                      if (isApiError(error, 'RESOURCE_NOT_FOUND')) {
+                        // The page went to the trash meanwhile; the reloaded tree no longer has its row and this input.
+                        notifyError(t('form.pageGone'));
+                        endDraft(firstLive(rowsAround(visible, page.id)));
+                        return;
+                      }
+                      // After a 409 the tree was reloaded (the mutation settles after the refetch): the next save is a
+                      // deliberate one over the version now on screen.
+                      const latest = queryClient
+                        .getQueryData(wikiPagesQuery(workspaceId).queryKey)
+                        ?.find((candidate) => candidate.id === page.id);
+                      if (latest) {
+                        startRename(page.id, latest.version);
+                      }
+                      throw error;
+                    }
+                  }}
+                />
+              ) : (
+                <ItemActions
+                  page={page}
+                  opened={menuFor === page.id}
+                  onOpenRequest={() => openMenu(page.id)}
+                  onClose={closeMenu}
                 >
-                  {t('actions.rename')}
-                </Menu.Item>
-                <Menu.Item onClick={() => runAction(() => setMoving(page))}>{t('actions.move')}</Menu.Item>
-                {canTrash(page) ? (
-                  <Menu.Item onClick={() => runAction(() => startTrash(item))}>
-                    {t('actions.trash')}
+                  <Menu.Item data-autofocus onClick={() => runAction(() => startCreate(page.id))}>
+                    {t('actions.addChild')}
                   </Menu.Item>
-                ) : null}
-              </ItemActions>
-            )}
+                  <Menu.Item
+                    onClick={() => runAction(() => startRename(page.id, page.version))}
+                  >
+                    {t('actions.rename')}
+                  </Menu.Item>
+                  <Menu.Item onClick={() => runAction(() => setMoving(page))}>{t('actions.move')}</Menu.Item>
+                  {canTrash(page) ? (
+                    <Menu.Item onClick={() => runAction(() => startTrash(item))}>
+                      {t('actions.trash')}
+                    </Menu.Item>
+                  ) : null}
+                </ItemActions>
+              )}
+            </div>
           </div>
           {showGroup ? (
             <ul role="group" className="tf-wiki-tree-group">

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
  * 페이지(복합 FK — D-019), 휴지통 세 컬럼, 본문(JSON·1,048,576 바이트), 위키 파일의 V8 첨부 규칙, 그리고 영구 삭제가 잎부터 가능하다는 것.
  * V10 은 커밋하면 고칠 수 없으므로(NFR-231) 위키가 기대는 DB 규칙을 여기서 모두 고정한다.
  */
+@Tag("AC-354")
 class WikiSchemaMigrationTest extends ConstraintTestSupport {
 
     private static final String TS = Fixture.TS;

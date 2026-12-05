@@ -332,6 +332,48 @@ describe('wiki editor (W10, AC-370)', () => {
     expect(addColumn()).toHaveAttribute('aria-disabled', 'false');
   });
 
+  it('split cell is aria-disabled when the split would take the table over 10,000 cells (W10 review R-C3-3)', async () => {
+    setup();
+    const { editor } = await openEditor();
+    const splitCell = () => screen.getByRole('button', { name: '셀 나누기' });
+    const cell = (colspan: number, rowspan: number, text?: string): JSONContent => ({
+      type: 'tableCell',
+      attrs: { colspan, rowspan, colwidth: null },
+      content: [text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' }],
+    });
+    /** A merged cell of 50 columns × `rowspan` rows on top (its other rows hold no cell of their own), then a row of 50 cells. */
+    const merged = (rowspan: number): JSONContent => ({
+      type: 'doc',
+      content: [
+        {
+          type: 'table',
+          content: [
+            { type: 'tableRow', content: [cell(50, rowspan, '합친 칸')] },
+            ...Array.from({ length: rowspan - 1 }, () => ({ type: 'tableRow', content: [] })),
+            { type: 'tableRow', content: Array.from({ length: 50 }, () => cell(1, 1)) },
+          ],
+        },
+      ],
+    });
+
+    // 51 cells; splitting the 50 × 200 cell makes 51 + 9,999 = 10,050 — over the limit, while the table is small.
+    act(() => {
+      editor.commands.setContent(merged(200));
+    });
+    cursorInFirstCell(editor);
+    await waitFor(() => expect(splitCell()).toHaveAttribute('aria-disabled', 'true'));
+    const before = editor.getJSON();
+    await userEvent.click(splitCell());
+    expect(editor.getJSON()).toEqual(before);
+
+    // 50 × 199: 51 + 9,949 = 10,000 — at the limit, so it may split.
+    act(() => {
+      editor.commands.setContent(merged(199));
+    });
+    cursorInFirstCell(editor);
+    await waitFor(() => expect(splitCell()).toHaveAttribute('aria-disabled', 'false'));
+  });
+
   it('a 400 for a document limit shows its own message; another 400 keeps the generic one (R6)', async () => {
     const { api } = setup();
     let field = 'doc.content[0].content[0].content[0]';
@@ -531,8 +573,16 @@ describe('wiki editor (W10, AC-370)', () => {
     expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: 'text', marks: [{ type: 'strike' }], text: '지울 글' }]);
     // Meta+Shift+S is no binding here, so nothing inside takes it — still no save.
     fireEvent.keyDown(textbox, { key: 's', code: 'KeyS', keyCode: 83, metaKey: true, shiftKey: true });
-    // Neither from the toolbar, where ProseMirror never sees the key.
-    fireEvent.keyDown(screen.getByRole('button', { name: 'S 취소선' }), { key: 'S', code: 'KeyS', keyCode: 83, ctrlKey: true, shiftKey: true });
+    // From the toolbar or the Save/Close row, where ProseMirror never sees the key, it strikes the editor's selection
+    // through (here: off, then on again) and the browser gets nothing (W10 review R-C3-1) — still no save.
+    const strike = screen.getByRole('button', { name: 'S 취소선' });
+    expect(fireEvent.keyDown(strike, { key: 'S', code: 'KeyS', keyCode: 83, ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: 'text', text: '지울 글' }]);
+    const close = screen.getByRole('button', { name: '편집 닫기' });
+    expect(fireEvent.keyDown(close, { key: 'S', code: 'KeyS', keyCode: 83, ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: 'text', marks: [{ type: 'strike' }], text: '지울 글' }]);
+    // Meta is not the Mod on this platform: ⇧⊞S from the toolbar does nothing.
+    expect(fireEvent.keyDown(strike, { key: 'S', code: 'KeyS', keyCode: 83, metaKey: true, shiftKey: true })).toBe(true);
     // A Mod+S that a handler inside the editor already took (defaultPrevented) is left to that handler.
     textbox.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
     fireEvent.keyDown(textbox, { key: 's', ctrlKey: true });
@@ -547,6 +597,30 @@ describe('wiki editor (W10, AC-370)', () => {
     expect(saves(api)[0]?.doc.content?.[0]?.content?.[0]?.marks).toEqual([{ type: 'strike' }]);
     await settle();
     expect(saves(api)).toHaveLength(1);
+  });
+
+  it('on a non-Latin layout the key code names the letter: Mod+S saves, Mod+K links, Mod+Shift+S strikes (R-C3-4)', async () => {
+    const { api } = setup();
+    const { editor, textbox } = await openEditor();
+    typed(editor, '한글 글');
+    act(() => {
+      editor.commands.selectAll();
+    });
+    // The Korean 2-set layout reports ㅏ for the K key and ㄴ for S; a Russian one ы for S.
+    expect(fireEvent.keyDown(textbox, { key: 'ㅏ', code: 'KeyK', keyCode: 75, ctrlKey: true })).toBe(false);
+    const dialog = await screen.findByRole('dialog', { name: '링크' });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(dialog).not.toBeInTheDocument();
+
+    const strike = screen.getByRole('button', { name: 'S 취소선' });
+    expect(fireEvent.keyDown(strike, { key: 'ㄴ', code: 'KeyS', keyCode: 83, ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(editor.getJSON().content?.[0]?.content?.[0]?.marks).toEqual([{ type: 'strike' }]);
+
+    expect(fireEvent.keyDown(textbox, { key: 'ы', code: 'KeyS', keyCode: 83, ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(saves(api)).toHaveLength(1));
+    // Another non-Latin letter on a key the editor does not use is nothing.
+    expect(fireEvent.keyDown(textbox, { key: 'ㅇ', code: 'KeyD', keyCode: 68, ctrlKey: true })).toBe(true);
   });
 
   it('a 409 refreshes the page without remounting the editor; dropping the draft then shows the latest (R10)', async () => {

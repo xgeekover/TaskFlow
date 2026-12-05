@@ -3,6 +3,7 @@
  * their signature and the name's extension (ADR-008 §3.4, D-050), never the part's Content-Type — and of kinds it
  * refuses. Built here instead of checked in, so the flows say exactly what they upload.
  */
+import { readFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
 
 /** A file as a file chooser or a multipart part carries it (Playwright `FilePayload`). */
@@ -93,5 +94,24 @@ export function svgFile(name: string): SampleFile {
     name,
     mimeType: 'image/svg+xml',
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="8" height="8"/></svg>\n'),
+  };
+}
+
+/** Two clipboard flavours of one copy, as a paste event carries them (`text/html` and `text/plain`). */
+export interface ClipboardFlavours {
+  html: string;
+  text: string;
+}
+
+/**
+ * The Excel range of the unit tests (tests/features/wiki/editor/paste/fixtures — README there): Excel's own `text/html`
+ * with a `colspan=2` header, a `rowspan=2` cell and a `colspan=2` total, and the TSV `text/plain` of the same cells.
+ * Read from there so the E2E pastes exactly what the unit tests pin (AC-372, AC-375).
+ */
+export function excelClipboard(): ClipboardFlavours {
+  const fixtures = new URL('../../tests/features/wiki/editor/paste/fixtures/', import.meta.url);
+  return {
+    html: readFileSync(new URL('excel-range.html', fixtures), 'utf8'),
+    text: readFileSync(new URL('excel-range.txt', fixtures), 'utf8'),
   };
 }

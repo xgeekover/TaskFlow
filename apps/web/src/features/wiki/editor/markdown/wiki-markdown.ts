@@ -1,6 +1,6 @@
 import { type AnyExtension, type Extensions, flattenExtensions, getSchema, type JSONContent, Mark, Node } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
-import { type ParseRule, type Schema, Slice, type TagParseRule } from '@tiptap/pm/model';
+import { type Node as PmNode, type ParseRule, type Schema, Slice, type TagParseRule } from '@tiptap/pm/model';
 
 import { isAllowedHref, isAllowedImageSrc } from '../../url-policy';
 import { MAX_REQUEST_BYTES } from '../document-size';
@@ -35,10 +35,12 @@ import { hasNestedTable, wikiExtensions } from '../wiki-schema';
  *   `\` and `"`; a link or image address with a space, `<`, `>` or an unbalanced parenthesis is written so that it reads
  *   back whole. A hard line break inside a heading cannot be written at all: it is a loss ({@link markdownLosses}) and is
  *   flattened to a space.
- * - **Bounds** (R3, {@link checkMarkdownBounds}): before anything is parsed, a text larger than the 1 MiB save limit, a
- *   list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} and more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags
- *   are refused with a {@link MarkdownConversionError} — `marked` recurses per nesting level and `@tiptap/markdown`
- *   scans the rest of a paragraph for every unclosed inline HTML tag (ADR-013 §3.10a known limitations).
+ * - **Bounds** (R3, {@link checkMarkdownBounds}): before the document is built, a text larger than the 1 MiB save
+ *   limit, a list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} (both before `marked` reads the text) and
+ *   more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags (counted in `marked`'s own tokens — W14, W13 review F1) are
+ *   refused with a {@link MarkdownConversionError} — `marked` recurses per nesting level and `@tiptap/markdown` scans
+ *   the rest of a paragraph for every unclosed inline HTML tag (ADR-013 §3.10a known limitations). A converted document
+ *   deeper than FR-355's 32 node levels (nesting written in HTML) is refused too (F5).
  */
 
 /** What GitHub-flavoured Markdown cannot hold, counted per kind (each count is a number of nodes or marks). */
@@ -75,12 +77,17 @@ export const MARKDOWN_LOSS_KINDS: readonly MarkdownLossKind[] = [
 export const MAX_MARKDOWN_NESTING = 32;
 
 /**
- * The most HTML tags (`<name`, `</name`) a Markdown text may hold outside fenced code blocks. `@tiptap/markdown` 3.35.1
- * scans the rest of the paragraph for the closing tag of every inline opening tag and parses every inline tag in a
- * detached document of its own, so the cost grows with tags × paragraph length; at 500 even 500 unclosed tags in one
- * paragraph convert in well under a second, while a page with an HTML table of a few hundred cells still converts.
+ * The most HTML tags a Markdown text may hold, as `marked` reads it: every inline HTML token (a tag, a comment) counts
+ * one, an HTML block counts its tags (`<name`, `</name`); code — fenced, indented or a code span — holds none.
+ * `@tiptap/markdown` 3.35.1 scans the rest of the paragraph for the closing tag of every inline opening tag and parses
+ * every inline tag in a detached document of its own, so the cost grows with tags × paragraph length. 500 lets a page
+ * with an HTML table of a few hundred cells convert and keeps the worst case — 500 unclosed tags in one long paragraph
+ * — to about a second in jsdom (measured in the tests; the bound is a count, not a time).
  */
 export const MAX_MARKDOWN_HTML_TAGS = 500;
+
+/** FR-355's ProseMirror node depth limit (`doc` = 1 down to `text`): a deeper document can never be saved. */
+export const MAX_DOCUMENT_DEPTH = 32;
 
 export type MarkdownConversionFailure = 'nestedTable' | 'invalid' | 'tooLarge' | 'tooDeep' | 'tooManyTags';
 
@@ -612,43 +619,118 @@ function lineNesting(line: string): number {
   return quotes + markers === 0 ? 0 : quotes + markers + Math.floor(measured / 2);
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// `[^\n]*`, not `.*`: a line separator (U+2028) is an ordinary character to `marked`, so an info string may hold one.
+const FENCE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
 const HTML_TAG = /<\/?[A-Za-z]/g;
+/** A line that might open an HTML block, also inside quotes or list items: its first character after them is `<`. */
+const HTML_BLOCK_START = /^(?:[ \t>]|[-+*][ \t]|\d{1,9}[.)][ \t])*</;
+
+/** True when `line` closes a fence opened with `marker` — `marked` 17's rule: up to 3 spaces, the marker, then only `~`, `` ` `` and spaces. */
+function closesFence(line: string, marker: string): boolean {
+  const rest = line.replace(/^ {0,3}/, '');
+  return rest.startsWith(marker) && /^[~`]* *$/.test(rest.slice(marker.length));
+}
+
+/** The text as `marked` splits it into lines: it reads a lone CR and a CRLF as a line break too. */
+function markdownLines(markdown: string): string[] {
+  return markdown.replace(/\r\n?/g, '\n').split('\n');
+}
 
 /**
- * The cheap, linear checks before a Markdown text is parsed (W13 review R3) — throws {@link MarkdownConversionError}:
+ * The cheap, linear checks before `marked` reads a Markdown text (W13 review R3) — throws {@link MarkdownConversionError}:
  * - `tooLarge`: the text alone is larger than a save may be (1 MiB);
- * - `tooDeep`: a list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} (an upper bound, {@link lineNesting} —
- *   also inside code, which this check does not parse);
- * - `tooManyTags`: more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags outside fenced code blocks that start at the
- *   line start (code spans and indented fences are counted — the bound leaves room for them).
+ * - `tooDeep`: a list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} (an upper bound, {@link lineNesting}).
+ *   Lines inside a fenced code block are skipped only where this check follows the fences exactly as `marked` does
+ *   (W14, W13 review F2): a fence opened at the very start of a line, outside every container, before any line that
+ *   might open an HTML block (where a fence line is just text) and after no fence the check could not follow; it
+ *   closes by `marked`'s own rule. Every other line is measured, code or not — the bound stays sound.
  */
-export function checkMarkdownBounds(markdown: string): void {
+function checkMarkdownLines(markdown: string): void {
   if (markdownTooLarge(markdown)) {
     throw new MarkdownConversionError('tooLarge');
   }
-  let tags = 0;
-  let fence: string | null = null;
-  for (const line of markdown.split('\n')) {
-    if (lineNesting(line) > MAX_MARKDOWN_NESTING) {
-      throw new MarkdownConversionError('tooDeep');
-    }
-    const match = FENCE.exec(line);
-    if (fence !== null) {
-      if (match && match[1]![0] === fence[0] && match[1]!.length >= fence.length && match[2]!.trim() === '') {
+  /** The open fence's marker, and whether its lines are surely code for `marked`. */
+  let fence: { marker: string; code: boolean } | null = null;
+  /** Once a fence or an HTML block may be read differently by `marked`, no later fence is trusted. */
+  let followed = true;
+  for (const line of markdownLines(markdown)) {
+    if (fence?.code) {
+      if (closesFence(line, fence.marker)) {
         fence = null;
       }
       continue;
     }
-    if (match && !(match[1]![0] === '`' && match[2]!.includes('`'))) {
-      fence = match[1]!;
+    if (lineNesting(line) > MAX_MARKDOWN_NESTING) {
+      throw new MarkdownConversionError('tooDeep');
+    }
+    if (fence !== null) {
+      if (closesFence(line, fence.marker)) {
+        fence = null;
+      }
       continue;
     }
-    tags += line.match(HTML_TAG)?.length ?? 0;
-    if (tags > MAX_MARKDOWN_HTML_TAGS) {
-      throw new MarkdownConversionError('tooManyTags');
+    if (HTML_BLOCK_START.test(line)) {
+      followed = false;
+    }
+    const match = FENCE.exec(line);
+    if (match && !(match[1]![0] === '`' && match[2]!.includes('`'))) {
+      const code: boolean = followed && line.startsWith(match[1]!);
+      followed = code;
+      fence = { marker: match[1]!, code };
     }
   }
+}
+
+/** The HTML tags of a text as `marked` reads it ({@link MAX_MARKDOWN_HTML_TAGS}): one per inline HTML token, the tags of each HTML block. */
+function htmlTagCount(tokens: readonly unknown[]): number {
+  let tags = 0;
+  const stack: unknown[] = [...tokens];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (Array.isArray(item)) {
+      stack.push(...(item as unknown[]));
+      continue;
+    }
+    if (typeof item !== 'object' || item === null) {
+      continue;
+    }
+    const token = item as { type?: unknown; block?: unknown; raw?: unknown; tokens?: unknown; items?: unknown; header?: unknown; rows?: unknown };
+    if (token.type === 'html') {
+      tags += token.block === true && typeof token.raw === 'string' ? (token.raw.match(HTML_TAG)?.length ?? 0) : 1;
+    }
+    for (const children of [token.tokens, token.items, token.header, token.rows]) {
+      if (Array.isArray(children)) {
+        stack.push(children);
+      }
+    }
+  }
+  return tags;
+}
+
+/**
+ * The bounds of a Markdown text before it becomes a document — throws {@link MarkdownConversionError}: the line checks
+ * first (`tooLarge`, `tooDeep` — before `marked` reads anything), then `tooManyTags` when `marked`'s tokens of the text
+ * hold more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags. Counting `marked`'s tokens — linear, and the tokenizer
+ * `@tiptap/markdown` itself uses — leaves no way past the count: an earlier line-based count skipped what it took for a
+ * fence, and a fence line inside an HTML block is not one (W13 review F1).
+ */
+export function checkMarkdownBounds(markdown: string): void {
+  checkMarkdownLines(markdown);
+  if (htmlTagCount(markdownParser().instance.lexer(markdown)) > MAX_MARKDOWN_HTML_TAGS) {
+    throw new MarkdownConversionError('tooManyTags');
+  }
+}
+
+/** The ProseMirror node depth of a document, `doc` = 1 down to `text` (FR-355). */
+function documentDepth(doc: PmNode): number {
+  let deepest = 0;
+  const stack: [PmNode, number][] = [[doc, 1]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop()!;
+    deepest = Math.max(deepest, depth);
+    node.forEach((child) => stack.push([child, depth + 1]));
+  }
+  return deepest;
 }
 
 /**
@@ -670,6 +752,9 @@ export function markdownToDoc(markdown: string, target: Schema = wikiSchema()): 
       throw new MarkdownConversionError('invalid');
     }
     doc.check();
+    if (documentDepth(doc) > MAX_DOCUMENT_DEPTH) {
+      throw new MarkdownConversionError('tooDeep'); // nesting written in HTML (W13 review F5)
+    }
     if (hasNestedTable(doc)) {
       throw new MarkdownConversionError('nestedTable');
     }

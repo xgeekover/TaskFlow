@@ -7,8 +7,8 @@
 
 | 파일 | 내용 |
 |---|---|
-| `representative-seed.sql` | 시드 생성기 — Flyway V1~V9 를 적용한 빈 DB 에서 한 번(약 6~10초) |
-| `representative-seed-check.sql` | 표 34개의 행 수와 `CHECKSUM TABLE` — 같은 기준 날짜로 두 번 적재해 결과가 같은지(결정성) 본다 |
+| `representative-seed.sql` | 시드 생성기 — Flyway V1~V10 을 적용한 빈 DB 에서 한 번(약 6~10초) |
+| `representative-seed-check.sql` | 표 36개(위키 카드 W3 부터 `wiki_pages`·`wiki_files` 포함 — 시드는 비워 둔다)의 행 수와 `CHECKSUM TABLE` — 같은 기준 날짜로 두 번 적재해 결과가 같은지(결정성) 본다 |
 
 ## 무엇이 들어가나
 
@@ -64,7 +64,7 @@ CREATE DATABASE taskflow_seed CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_c
 GRANT ALL PRIVILEGES ON taskflow_seed.* TO 'taskflow'@'%';
 SQL
 
-# 2. 마이그레이션 — 그 DB 를 가리켜 앱을 한 번 띄운다. Flyway 가 V1~V9 를 적용하고 "Started TaskflowApplication" 이 나오면 Ctrl-C.
+# 2. 마이그레이션 — 그 DB 를 가리켜 앱을 한 번 띄운다. Flyway 가 V1~V10 을 적용하고 "Started TaskflowApplication" 이 나오면 Ctrl-C.
 #    (마감 작업을 꺼 둔다 — 빈 DB 에 할 일은 없지만 시드 중에 돌지 않게. 포트는 개발 서버와 겹치지 않게)
 (cd apps/api && TASKFLOW_DB_NAME=taskflow_seed TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED=false SERVER_PORT=8095 \
   ./gradlew bootRun)
@@ -98,5 +98,5 @@ docker compose exec -T mariadb sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSW
 
 `RepresentativeScalePerformanceTest` 는 Testcontainers 싱글턴 컨테이너에 새 DB `taskflow_representative` 를 만들어 Flyway → 이 파일(JDBC 한
 연결, `@seed_today = 2026-10-25`)을 적재하고, 앱 시계를 시드의 "지금"(2026-10-25T03:00:00Z)에서 흐르게 해 잰다 — 실행 날짜와 무관하게 같은
-분포·같은 검사합. 마지막에 두 번째 DB 에 다시 적재해 표 34개의 행 수·검사합이 같은지 확인하고 지운다. 결과는
+분포·같은 검사합. 마지막에 두 번째 DB 에 다시 적재해 표 36개의 행 수·검사합이 같은지 확인하고 지운다. 결과는
 `apps/api/build/reports/performance/RepresentativeScalePerformanceTest.md`(·`-plans.md` — 실행 계획).

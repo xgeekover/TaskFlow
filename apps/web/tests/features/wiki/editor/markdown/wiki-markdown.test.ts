@@ -305,8 +305,13 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
 
   it('list or quote nesting deeper than 32 is refused at once — never a RangeError — and 32 levels convert', () => {
     const list = (depth: number, indent: string) => Array.from({ length: depth }, (_, i) => `${indent.repeat(i)}- x`).join('\n');
-    expect(failure(() => markdownToDoc(list(MAX_MARKDOWN_NESTING, '  ')))).toBe('converted');
-    expect(failure(() => markdownToDoc(list(16, '    ')))).toBe('converted');
+    // 32 levels pass the check before parsing; the document they make is deeper than FR-355's 32 node levels (each list
+    // level is a list and an item), so it is refused once converted (W13 review F5). 14 levels make 31 node levels.
+    expect(() => checkMarkdownBounds(list(MAX_MARKDOWN_NESTING, '  '))).not.toThrow();
+    expect(failure(() => markdownToDoc(list(MAX_MARKDOWN_NESTING, '  ')))).toBe('tooDeep');
+    expect(failure(() => markdownToDoc(list(14, '  ')))).toBe('converted');
+    expect(failure(() => markdownToDoc(list(14, '    ')))).toBe('converted');
+    expect(failure(() => markdownToDoc(list(15, '  ')))).toBe('tooDeep');
     const deep = [
       list(MAX_MARKDOWN_NESTING + 1, '  '),
       list(600, '  '), // a RangeError in marked before the bound (review probe)
@@ -325,12 +330,66 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     within(1000, () => expect(failure(() => markdownToDoc('x <b>'.repeat(4096)))).toBe('tooManyTags'));
     expect(failure(() => markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS + 1)))).toBe('tooManyTags');
     // The worst case at the bound (every tag unclosed, one paragraph — @tiptap/markdown scans the rest for each) stays
-    // bounded; the budget is generous for a loaded CI machine (about 0.7 s measured in jsdom).
-    within(15_000, () => expect(markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS)).doc.content).toHaveLength(1));
+    // bounded; the budget leaves room for a loaded machine (about 0.7 s measured in jsdom — W13 review F3: 15 s → 5 s).
+    within(5_000, () => expect(markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS)).doc.content).toHaveLength(1));
     // HTML in a fenced code block is code, not tags: realistic Markdown keeps working.
     const fenced = `\`\`\`html\n${'<div><b>x</b></div>\n'.repeat(500)}\`\`\`\n\n~~~\n${'<i>y</i>\n'.repeat(300)}~~~\n\n끝`;
     expect(() => checkMarkdownBounds(fenced)).not.toThrow();
     expect(markdownToDoc(fenced).doc.content?.map((node) => node.type)).toEqual(['codeBlock', 'codeBlock', 'paragraph']);
+  });
+
+  it('F1: a fence line inside an HTML block does not hide the tags after it — they are counted from marked\'s tokens', () => {
+    const tail = 'x <b>'.repeat(4096);
+    const probes = [
+      `<!--\n\`\`\`\n-->\n${tail}`, // an HTML comment holding a fence line (review probe)
+      `<div>\n\`\`\`\n</div>\n\n${tail}`, // an HTML block holding one
+      `> <div>\n> \`\`\`\n\n${tail}`, // inside a quote
+    ];
+    for (const markdown of probes) {
+      within(1000, () => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags'));
+    }
+    // Code holds no tags however it is written: a code span, an indented block, a fence in a list item.
+    const code = [`\`${'<b>'.repeat(600)}\``, `    ${'<i>'.repeat(600)}`, `- item\n\n  \`\`\`\n  ${'<u>'.repeat(600)}\n  \`\`\``];
+    for (const markdown of code) {
+      expect(() => checkMarkdownBounds(markdown)).not.toThrow();
+    }
+    // Comments and tags in an HTML block count; 500 still convert.
+    expect(failure(() => markdownToDoc(`<div>\n${'<span>a</span>'.repeat(251)}\n</div>`))).toBe('tooManyTags');
+    expect(failure(() => markdownToDoc(`a ${'<!-- c -->'.repeat(MAX_MARKDOWN_HTML_TAGS + 1)}`))).toBe('tooManyTags');
+    expect(failure(() => markdownToDoc(`<div>\n${'<span>a</span>'.repeat(249)}\n</div>`))).toBe('converted');
+  });
+
+  it('F2: lines inside a fence the check follows exactly are not measured; any other fence still is — the bound stays sound', () => {
+    const yaml = Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- k${i}:`).join('\n');
+    const quoted = '> '.repeat(40) + 'quoted';
+    // Realistic code — YAML 40 levels deep, a `>` run — in a fence at the line start converts.
+    expect(failure(() => markdownToDoc(`\`\`\`yaml\n${yaml}\n\`\`\`\n\n끝`))).toBe('converted');
+    expect(failure(() => markdownToDoc(`~~~\n${quoted}\n~~~`))).toBe('converted');
+    // A fence line at the line start ends a list item and opens a fence of its own — to marked too: 300,000 `>` there are
+    // code, read at once.
+    within(1000, () => expect(failure(() => markdownToDoc(`- \`\`\`\n\`\`\`\n${'>'.repeat(300_000)} x\n\`\`\``))).toBe('converted'));
+    // marked's own closing rule: "```~" closes, so what follows is measured again.
+    expect(failure(() => markdownToDoc(`\`\`\`\na\n\`\`\`~\n${quoted}`))).toBe('tooDeep');
+    // Fences the check cannot follow exactly keep the line check (a fence line may be text to marked there):
+    const unfollowed = [
+      `   \`\`\`\n${quoted}\n\`\`\``, // indented: it may sit in a list item that ends before the closing line
+      `<!--\n\`\`\`\n-->\n\`\`\`\n${quoted}\n\`\`\``, // after a line that may open an HTML block
+      `\`\`\`\u2028\n\`\`\`\n${quoted}\n\`\`\``, // U+2028 in an info string is a fence to marked
+    ];
+    within(1000, () => expect(unfollowed.map((markdown) => failure(() => markdownToDoc(markdown)))).toEqual(unfollowed.map(() => 'tooDeep')));
+    // marked reads a lone CR as a line break: a deep quote after one is measured too.
+    within(1000, () => expect(failure(() => markdownToDoc(`x\r${'>'.repeat(300_000)} x`))).toBe('tooDeep'));
+    within(1000, () => expect(failure(() => markdownToDoc(`x\r\n${'> '.repeat(MAX_MARKDOWN_NESTING + 1)}x`))).toBe('tooDeep'));
+  });
+
+  it('F5: nesting written in HTML deeper than FR-355\'s 32 node levels is refused as tooDeep; 32 levels convert', () => {
+    const quotes = (n: number) => `${'<blockquote>'.repeat(n)}x${'</blockquote>'.repeat(n)}`;
+    expect(failure(() => markdownToDoc(quotes(40)))).toBe('tooDeep');
+    // doc, 29 quotes, a paragraph and its text: 32 levels — one more quote is 33.
+    expect(failure(() => markdownToDoc(quotes(29)))).toBe('converted');
+    expect(failure(() => markdownToDoc(quotes(30)))).toBe('tooDeep');
+    // The Markdown way to the same depth was already refused before parsing.
+    expect(failure(() => markdownToDoc(`${'> '.repeat(40)}x`))).toBe('tooDeep');
   });
 
   it('R6: every failure on the way becomes MarkdownConversionError("invalid") — a parser RangeError too', () => {

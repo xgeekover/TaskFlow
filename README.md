@@ -10,7 +10,7 @@
 
 > **상태: Phase 7(통합 대시보드) 완료** — 인증·워크스페이스(Phase 2), 프로젝트·Task(Phase 3), 워크플로·사용자 정의 필드(Phase 4),
 > 업무 뷰(리스트·칸반·간트·의존성·마일스톤 — Phase 5), 댓글·첨부·활동 이력·알림(Phase 6)에 더해 통합 대시보드(내 담당 업무 수·지연·마감 임박,
-> 프로젝트 진행률 — 120초 폴링), 내 업무 화면, 프로젝트 대시보드(상태별·담당자별)가 동작한다(API 오퍼레이션 104개 — Phase 2~7 의 89개 `implemented`, 위키 15개 `planned`).
+> 프로젝트 진행률 — 120초 폴링), 내 업무 화면, 프로젝트 대시보드(상태별·담당자별)가 동작한다(API 오퍼레이션 104개 모두 `implemented` — Phase 2~7 의 89개와 Phase 9 위키 15개).
 > 다음은 Phase 8(안정화·배포 준비). 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
 > 아래 명령에는 상태를 붙였다. **검증됨** 은 이 저장소에서 실제로 실행해 확인한 명령이고(날짜는 각 행),
 > 그렇지 않은 명령은 실행되는 것처럼 읽지 말 것.
@@ -78,7 +78,7 @@ cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값�
 | 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트·응답 스키마 검증 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 2138개 통과(2026-11-07, Phase 7 — 보안 부정 테스트·실패 주입 원자성·N+1 SQL 수·JSON 타입 엄격 검사·잠금 결정적 검증 포함. 성능 테스트는 기본 빌드에서 빠진다) |
 | 성능 기록(NFR-122·123 — CI 게이트 아님) | `cd apps/api && ./gradlew perfTest` | **검증됨** — 19개 통과(2026-11-07, 대표 규모 시드 Task 2만 — 대시보드 p95 ≤ 13 ms, 활성 2,000 Task 보드 p95 33 ms·타임라인 53 ms) |
 | 테스트만 | `./gradlew test` | **검증됨** |
-| 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V9 적용, http://localhost:8090/actuator/health → `UP`(db 포함) |
+| 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V10 적용, http://localhost:8090/actuator/health → `UP`(db 포함) |
 | 실행(compose 없이, Testcontainers 로 DB 자동 기동) | `./gradlew bootTestRun` | 검증됨(P1-T01 작업자 실행) |
 
 - 전역 `gradle` 이 아니라 래퍼 `./gradlew` 만 쓴다. Java 21 은 Gradle toolchain 이 내려받는다(`JAVA_HOME` 은 17 이어도 된다).
@@ -106,7 +106,7 @@ docker compose --profile fullstack up -d --wait --build      # → http://localh
 docker compose --profile fullstack rm --stop --force -v web api fullstack-db fullstack-db-tls   # 풀스택만 내린다 (검증됨)
 ```
 
-- 검증: 신규 설치(V1~V9)·풀스택 E2E 30/30(P8-T15, Queen main `832bd2a`, 2026-11-09 — D-101), 복구 리허설(P8-T17 — 1차 2026-11-09, 고친 명령으로 2차 2026-11-10: 백업 파일 0600·세션 데이터 제외, 복원 후 행 수·다이제스트·첨부 해시 같음).
+- 검증: 신규 설치(V1~V9 — 그때. V10 은 위키 카드 W3 부터 Testcontainers 마이그레이션 테스트·E2E 의 `taskflow_e2e` 재생성으로 매번 적용)·풀스택 E2E 30/30(P8-T15, Queen main `832bd2a`, 2026-11-09 — D-101), 복구 리허설(P8-T17 — 1차 2026-11-09, 고친 명령으로 2차 2026-11-10: 백업 파일 0600·세션 데이터 제외, 복원 후 행 수·다이제스트·첨부 해시 같음).
 - ⚠ 풀스택을 내릴 때 `docker compose down` 을 쓰지 않는다 — 개발 `mariadb`·`mailpit` 컨테이너까지 지운다. ⚠ git worktree 에서는 서비스 이름을 적는다(`… up -d --wait --build fullstack-db api web`) —
   그냥 `up` 하면 개발 mariadb 컨테이너가 다시 만들어진다([`docs/development/testing-strategy.md`](docs/development/testing-strategy.md) §3.4.1).
 - 설치·운영·백업/복구: [`docs/operations/installation.md`](docs/operations/installation.md) · [`operations.md`](docs/operations/operations.md) · [`backup-recovery.md`](docs/operations/backup-recovery.md).

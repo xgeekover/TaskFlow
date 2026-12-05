@@ -8,7 +8,7 @@
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
 > D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
 > 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9) · 갱신: 카드 W2(2026-11-24 — 위키 15 오퍼레이션·오류 코드 둘, D-123~D-127·ADR-013 —
-> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19)
+> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량)
 
 ## 0. 한눈에
 
@@ -20,11 +20,12 @@
 | 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | Phase 2~7 의 89개와 위키 9개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4)는 `x-taskflow-status: implemented`, 나머지 위키 6개(W6 본문 1·W7 파일 5)는 `planned` — 구현한 카드가 자기 오퍼레이션만 바꾼다(구현 계획 §5H, D-127) |
+| 구현 상태 | **104개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127). `planned` 0(W14 확인 — `WikiContractPhaseTest`) |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키) | 합계 |
 |---|---|---|---|---|---|---|---|---|
 | 오퍼레이션 수 | 16 | 26 | 13 | 14 | 16 | 4 | 15 | 104 |
+| 그중 `implemented` | 16 | 26 | 13 | 14 | 16 | 4 | 15(W4·W5·W6·W7 — W14 확인) | 104 |
 
 ## 1. 인증·세션·CSRF
 
@@ -161,7 +162,7 @@
     URL 과 같은 본문·헤더, 쿠키 없음, 세션을 읽지 않음 — P8-T07, D-095). 예외: 경로의 퍼센트 이스케이프 문법 오류(`%`·`%ZZ`)·요청 줄 문법 오류(리터럴 `\`·`{`·비
     ASCII 바이트)·8 KB 를 넘는 요청 줄은 컨테이너의 400 이다(problem 형식이 아니다).
   - **409 와 422 사이**: 위 일반 순서는 상태 충돌(409)과 도메인 규칙(422) 사이 순서를 정하지 않는다. 위키 `replaceWikiPageContent` 는 낡은 `version` 의
-    409 `VERSION_CONFLICT` 가 무효 파일 참조의 422 `WIKI_FILE_REFERENCE_INVALID` 보다 **먼저**다(ADR-013 §3.6 — Phase 9 계획, 카드 W6 이 테스트로 고정).
+    409 `VERSION_CONFLICT` 가 무효 파일 참조의 422 `WIKI_FILE_REFERENCE_INVALID` 보다 **먼저**다(ADR-013 §3.6 — 카드 W6 이 `WikiContentIntegrationTest` 로 고정).
     이 오퍼레이션은 전역 JSON 변환기 대신 상한 있는 스트리밍 판독(1 MiB)을 쓰지만 판정은 요청 형식(415 → 413 → 400) → 리소스 접근(404) → 409 → 422 다.
 
 ## 3. 404 / 403 정책 (D-010·D-013)
@@ -264,8 +265,8 @@
 | 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
 | 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
 | 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
-| 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — Phase 9 계획 |
-| 위키 페이지 깊이 | 10(루트 = 1) | 결과 트리에서 가장 깊은 페이지의 깊이(옮기는 하위 트리 포함) | `createWikiPage`, `moveWikiPage`(복원은 거부하지 않고 원래 부모 대신 루트로 — FR-354) | (트리 모양) | D-123(FR-355) — Phase 9 계획 |
+| 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — 카드 W4 |
+| 위키 페이지 깊이 | 10(루트 = 1) | 결과 트리에서 가장 깊은 페이지의 깊이(옮기는 하위 트리 포함) | `createWikiPage`, `moveWikiPage`(복원은 거부하지 않고 원래 부모 대신 루트로 — FR-354) | (트리 모양) | D-123(FR-355) — 카드 W4 |
 | 페이지당 위키 파일 | 100 | 그 페이지의 삭제되지 않은 위키 파일 | `uploadWikiPageFile` | `listWikiPageFiles` | D-123(FR-355) — 카드 W7 |
 | 타임라인 의존성 간선 | 5,000 | 한 응답에 담는 간선 — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순으로(`warnings` 는 담긴 간선에서만 계산) | (거부 없음 — **응답 상한**, `truncated`) | `getTimeline`(`Timeline.dependencies`·`warnings`) | D-069 |
 
@@ -416,11 +417,11 @@
   "변경됨"만 남긴다(D-044).
 
 ## 12. 확장 필드
-- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 위키 6개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개와 위키 9개). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
+- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 0개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개와 위키 15개, W14 확인). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
   ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
   같은 변경에서 `implemented` 로 바꾼다.
 - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키 15개(tag `wiki`,
-  D-127 — 구현 계획 §5H 의 카드가 차례로 구현한다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
+  D-127 — 구현 계획 §5H 의 카드 W4~W7 이 구현했다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
   (예: `listTasks` 의 필터·정렬은 Phase 5, Task 의 `customFieldValues` 는 Phase 4).
 
 ## 13. 계약 검증 방법
@@ -668,7 +669,7 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 (예외 번호 E-2·E-3 은 D-049·계약 설명에서 쓰는 이름 그대로 둔다.)
 
 위키 `moveWikiPage` 에서 자기 자신을 부모로 지정하는 것(`parentId` = 경로의 `pageId` — 요청만으로 판정된다)도 E-3 과 같은 이유로 422 `WIKI_MOVE_INVALID` 다 —
-같은 규칙의 다른 경우(자손 아래로)와 한 코드(D-127, Phase 9 계획).
+같은 규칙의 다른 경우(자손 아래로)와 한 코드(D-127 — 카드 W4 구현).
 
 ### 17.4 결정 로그 밖에서 정한 계약 규칙
 D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유자 불변식, 워크스페이스 보관 범위 밖, 상태 카테고리 불변, 활성 필드 50,
@@ -732,7 +733,8 @@ D-039·D-041·D-044~D-049 로 대부분 확정됐다(Task 보관 권한, 소유�
 tag `wiki` 의 15 오퍼레이션은 모두 `x-taskflow-status: planned`·`x-taskflow-phase: 9` 로 들어왔다(카드 W2). 구현한 카드(W4 — 트리 5 · W5 — 휴지통 4 ·
 W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이션만 `implemented` 로 바꾼다 — W4 의 다섯(`listWikiPages`·`createWikiPage`·`getWikiPage`·
 `updateWikiPage`·`moveWikiPage`)과 W5 의 넷(`trashWikiPage`·`listWikiTrash`·`restoreWikiPage`·`purgeWikiPage`)은 `implemented`(W5 카드 글의 "3
-오퍼레이션"은 셈 실수 — 5 + 4 + 1 + 5 = 15). 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
+오퍼레이션"은 셈 실수 — 5 + 4 + 1 + 5 = 15). W6 의 하나(`replaceWikiPageContent`)와 W7 의 다섯(`listWikiPageFiles`·`uploadWikiPageFile`·
+`downloadWikiFile`·`previewWikiFile`·`deleteWikiFile`)도 `implemented` — **15개 모두 구현**(W14 확인, `WikiContractPhaseTest` 가 단계 9·`implemented` 를 고정). 아래는 계약 설명에 흩어진 규칙의 요약이고, 다르면 계약이 정본이다.
 
 **권한**(FR-364 — D-123 역할 표, 워크스페이스 역할 D-013):
 

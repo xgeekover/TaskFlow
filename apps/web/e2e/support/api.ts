@@ -543,3 +543,65 @@ export async function accessibleProjects(request: APIRequestContext): Promise<Pr
   return (await apiGet<components['schemas']['ProjectPage']>(request, '/projects?size=100')).items;
 }
 
+
+// ── Phase 9: wiki (tag `wiki` — ADR-013) ─────────────────────────────────────────────────────────────────────────
+
+export type WikiPageSummary = components['schemas']['WikiPageSummary'];
+export type WikiPage = components['schemas']['WikiPage'];
+export type WikiDocument = components['schemas']['WikiDocument'];
+export type WikiTrashEntry = components['schemas']['WikiTrashEntry'];
+export type WikiFile = components['schemas']['WikiFile'];
+
+/** A page of the workspace's wiki: at the root or under `parentId`, last among its siblings (contract `createWikiPage`). */
+export async function createWikiPage(
+  request: APIRequestContext,
+  workspaceId: string,
+  body: components['schemas']['CreateWikiPageRequest'],
+): Promise<WikiPage> {
+  return apiPost<WikiPage>(request, `/workspaces/${workspaceId}/wiki/pages`, body, 201);
+}
+
+/** Every live page of the workspace's wiki, flat: parents first, then `position` (contract `listWikiPages`). */
+export async function wikiPages(request: APIRequestContext, workspaceId: string): Promise<WikiPageSummary[]> {
+  return (await apiGet<components['schemas']['WikiPageList']>(request, `/workspaces/${workspaceId}/wiki/pages`)).items;
+}
+
+/** One page with its stored (canonical) document (contract `getWikiPage`). */
+export async function getWikiPage(request: APIRequestContext, pageId: string): Promise<WikiPage> {
+  return apiGet<WikiPage>(request, `/wiki/pages/${pageId}`);
+}
+
+/** Saves a whole document over the page's current version (contract `replaceWikiPageContent`). */
+export async function replaceWikiPageContent(
+  request: APIRequestContext,
+  pageId: string,
+  doc: WikiDocument,
+): Promise<WikiPage> {
+  const { version } = await getWikiPage(request, pageId);
+  return expectWrite<WikiPage>(request, 'PUT', `/wiki/pages/${pageId}/content`, { version, doc }, 200);
+}
+
+/** The roots of the workspace's trashed groups, latest first (contract `listWikiTrash`). */
+export async function wikiTrash(request: APIRequestContext, workspaceId: string): Promise<WikiTrashEntry[]> {
+  return (await apiGet<components['schemas']['WikiTrashList']>(request, `/workspaces/${workspaceId}/wiki/trash`)).items;
+}
+
+/** A file uploaded to a page (contract `uploadWikiPageFile` — multipart `file`, the CSRF token in the header only). */
+export async function uploadWikiFile(request: APIRequestContext, pageId: string, file: UploadPart): Promise<WikiFile> {
+  const path = `/wiki/pages/${pageId}/files`;
+  const response = await upload(request, path, file);
+  if (response.status() !== 201) {
+    throw await failure(response, `POST ${path} (multipart)`, 201);
+  }
+  return (await response.json()) as WikiFile;
+}
+
+/** The page's live files, newest first (contract `listWikiPageFiles`). */
+export async function wikiPageFiles(request: APIRequestContext, pageId: string): Promise<WikiFile[]> {
+  return (await apiGet<components['schemas']['WikiFileList']>(request, `/wiki/pages/${pageId}/files`)).items;
+}
+
+/** The bytes endpoints of a wiki file, as the page's links and images use them (same origin, the session's cookie). */
+export function wikiFileBytesPath(fileId: string, kind: 'preview' | 'download'): string {
+  return `${API}/wiki/files/${fileId}/${kind}`;
+}

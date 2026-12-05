@@ -5082,7 +5082,7 @@ components:
         | `PROJECT_OWNER_NOT_MANAGER` | 422 | 프로젝트 소유자는 항상 명시적 MANAGER 다(D-019b) — MANAGER 가 아닌 사람에게 소유권을 넘기거나, 현재 소유자를 강등·제거하려 함(먼저 소유권 이전). 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 보장한다 | `updateProject`, `updateProjectMember`, `removeProjectMember`, `removeWorkspaceMember` |
         | `PERSONAL_WORKSPACE_RESTRICTED` | 422 | PERSONAL 워크스페이스(와 그 프로젝트)에서 허용되지 않는 동작 — 구성원 추가·역할 변경·제거, 팀 생성(D-013) | 워크스페이스·프로젝트 구성원, `createTeam`, `addProjectMembersFromTeam` |
         | `TEAM_NOT_IN_WORKSPACE` | 422 | 팀이 없거나 프로젝트의 워크스페이스에 속하지 않음 | `createProject`, `updateProject`, `addProjectMembersFromTeam` |
-        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
+        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355), 그리고 워크스페이스 첨부 저장 용량 할당량(D-092 — Task·댓글 첨부와 위키 파일 바이트의 합). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
         | `INVALID_STATUS` | 422 | 지정한 상태가 이 프로젝트의 **활성** 상태가 아님(없음·다른 프로젝트·보관됨 — D-015·D-019) | Task 생성·수정·상태 변경, `archiveWorkflowStatus`(대체 상태), `replaceWorkflowTransitions` |
         | `INVALID_DEFAULT_STATUS` | 422 | 기본 상태 규칙 위반 — 저장된 DONE/CANCELLED 상태를 기본으로 지정, 기본 상태 보관(D-015). 생성 요청 안의 `isDefault=true` + DONE/CANCELLED 조합은 `VALIDATION_FAILED`(D-048 A-16 ①) | `updateWorkflowStatus`, `archiveWorkflowStatus` |
         | `STATUS_REPLACEMENT_REQUIRED` | 422 | 보관되지 않은 Task 가 남은 상태를 대체 상태 없이 보관하려 함(D-015) | `archiveWorkflowStatus` |
@@ -7802,8 +7802,8 @@ components:
         다시 써서 저장한다. 어기면 저장하지 않고 400 `VALIDATION_FAILED`(필드 경로 `doc…`, 예 `doc.content[3].attrs.level`)이다 — 서버는 범위 밖
         값을 고쳐 받지 않는다(실패하면 닫힘). 응답의 문서는 저장된 정규형 그대로다.
 
-        **허용 목록은 ADR-013 §3.5 의 표가 정본이고 PROVISIONAL 이다** — 카드 W10 이 TipTap 을 고정하고 직렬화 시험으로 맞춘 뒤 확정한다(그때 이
-        설명도 함께 고친다). 아래는 그 표와 D-124 의 요약이고, 다르면 ADR-013 §3.5·§3.7 이 우선한다. 노드마다 허용 부모·내용·속성(형식·범위·null)은
+        **허용 목록은 ADR-013 §3.5 의 표가 정본이다** — 카드 W10 이 TipTap 을 고정하고 직렬화 시험(공유 어긋남 픽스처)으로 맞춰 확정했다.
+        아래는 그 표와 D-124 의 요약이고, 다르면 ADR-013 §3.5·§3.7 이 우선한다. 노드마다 허용 부모·내용·속성(형식·범위·null)은
         그 표에만 있다.
         - 노드 `type`: `doc`·`paragraph`·`heading`·`blockquote`·`bulletList`·`orderedList`·`listItem`·`codeBlock`·`horizontalRule`·`table`·
           `tableRow`·`tableCell`·`tableHeader`·`image`·`hardBreak`·`text`.
@@ -7834,7 +7834,7 @@ components:
     WikiNode:
       type: object
       description: |
-        `WikiDocument` 안의 노드 하나(재귀). 유형마다 쓸 수 있는 키·속성·자식은 ADR-013 §3.5 의 표(PROVISIONAL)이고 서버가 검증한다 — 이
+        `WikiDocument` 안의 노드 하나(재귀). 유형마다 쓸 수 있는 키·속성·자식은 ADR-013 §3.5 의 표이고 서버가 검증한다 — 이
         스키마는 모양만 적는다.
       additionalProperties: false
       required: [type]
@@ -7863,7 +7863,7 @@ components:
           description: '`text` 노드에만 — 1자 이상.'
     WikiMark:
       type: object
-      description: '`text` 노드의 마크 하나 — 유형과 속성은 ADR-013 §3.5 의 마크 표(PROVISIONAL, 예 `link` 의 `href`·`target`·`rel`·`class`).'
+      description: '`text` 노드의 마크 하나 — 유형과 속성은 ADR-013 §3.5 의 마크 표(예 `link` 의 `href`·`target`·`rel`·`class`).'
       additionalProperties: false
       required: [type]
       properties:

@@ -556,6 +556,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-11 | 지연 업무 대시보드 확인 | 7 | — | ko | AC-265 (AC-246, AC-262, AC-264, AC-266) | `e2e-11-overdue-dashboard.spec.ts` (있음 — P7-T04) |
 | E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 (구현됨 — P6-T05, AC-227) | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
 | E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 (AC-327, AC-328) | `e2e-13-english-main-flow.spec.ts` (있음 — P8-T13) |
+| E2E-15 | 위키 — 3단계 트리·키보드와 끌기 이동·Markdown 입력 규칙 편집·저장·Excel 붙여넣기·업로드·끌어 놓기·휴지통·비구성원 404 (v1.0 뒤 — 원본 §12 밖) | 9 (W14) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-375 (AC-356, AC-360, AC-368, AC-369, AC-370, AC-372, AC-373) | `e2e-15-wiki.spec.ts` (있음 — W14) |
 
 Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다. 필수 13 밖의 Phase 6 흐름: `e2e-notifications.spec.ts` (SCR-16 알림 — 배정 → 배지 → 목록 → Task, 답글 알림, ko — §5.4 끝). 필수 13 밖의 흐름 (D-121, 2026-11-23): `e2e-14-theme.spec.ts` (E2E-14 색 스킴 — ko·en 두 프로젝트, 4 테스트: 기본 다크와 메뉴 다크 / 라이트 / 시스템, 적용·유지 (새로고침·두 번째 페이지·로그아웃 뒤 로그인)·시스템 (`emulateMedia` 실시간)·API 로 보내지 않음, 깜박임 없음 (모듈을 잡아 둔 채 `<html>`), 키보드와 포커스 링) 과 `p8-viewports.spec.ts` 의 좁은 헤더 테스트 (320×568·360×740·576 px — Q1 = B). 전체 E2E 는 이로써 **143** (ko 71 + en 72 — 2026-11-23 실행, 모두 통과). D-122 (2026-11-24 — 브랜드 마크) 는 테스트를 더하지 않고 기존 단계에 단언만 더했다: E2E-14 가 로그인 화면과 로그인 뒤 헤더의 `TaskFlow` 링크 안 마크 셋째 막대의 계산된 `fill` 을 다크 `rgb(116, 143, 252)`·라이트 `rgb(66, 99, 235)` 로 확인하고 (`--tf-brand` — jsdom 은 `var()` 를 풀지 못한다), `p8-keyboard.spec.ts` K-1 의 인증 화면 Tab 순서는 건너뛰기 → 언어 → 테마 → TaskFlow → 필드로 바뀌었다 (배치 1 — 컨트롤 줄 아래 브랜드 덩어리). 전체는 그대로 **143**.
 
@@ -662,6 +663,45 @@ DEF-20261124-01 (2026-11-24, W5 `T-20261124-155503-c3da` 주기 2 — 테스트 
 - 흐름 (ko, 2026-11-02 구현): 알림 없음 — 헤더 `알림` (숫자 없음)·"새 알림이 없습니다"·"모두 읽음으로 표시" 비활성, 미읽음 0 → A 가 B 를 담당자로 (`updateTask`) → B 대시보드 (마운트 시 조회 — 폴링 60초라 이동·새로고침으로 확인) → 헤더 `알림 (읽지 않은 알림 1개)`, 보이는 숫자 "1"; API 1건 `TASK_ASSIGNED`·미읽음·`actor` = A·Task·프로젝트 요약·`commentId` null, **A 에게는 0건** (행위자 제외 — AC-283) → 헤더 링크 → 목록 1항목: `notification:type.TASK_ASSIGNED` 문구 링크·"읽지 않음"·"프로젝트: …"·시각 (계정 시간대)·"읽음으로 표시: …" → A 가 그 알림 ID 로 읽음 처리 → 404 `RESOURCE_NOT_FOUND`, B 의 것은 미읽음 그대로 (AC-288) → 링크 클릭 → `POST …/read` 204 → `/tasks/{id}` → 헤더 `알림`·API 읽음·`readAt`·미읽음 0 → B 가 화면에서 댓글 → A 가 그 댓글에 답글 (API) → 새로고침 → 헤더 1개 → API 최신순 [`COMMENT_REPLIED` 미읽음 (`commentId` = 답글), `TASK_ASSIGNED` 읽음] **딱 2건** — 답글은 B 의 Task 에 단 댓글이기도 하지만 `TASK_COMMENTED` 는 생기지 않는다 (한 사건에 수신자당 하나·`COMMENT_REPLIED` 우선 — AC-284), A 는 여전히 0건 → 목록 2항목 순서·읽음 표시 → "읽지 않은 알림만 보기" → 주소 `?unreadOnly=true`·1항목, 새로고침에도 체크·1항목 → "모두 읽음으로 표시" → `POST /notifications/read-all` 204·"모든 알림을 읽음으로 표시했습니다."·"읽지 않은 알림이 없습니다."·헤더 `알림`·버튼 비활성, API 미읽음 0·전부 읽음 → "모든 알림 보기" → 주소에서 빠지고 2항목.
 - axe 3화면 (알림 없음·미읽음 1·모두 읽음 뒤). 가드: §13.7 GB-4.
 - 언어: ko.
+
+### 5.5 위키 (Phase 9 — 카드 W1~W14) AC → 테스트 위치·태그 (P-12)
+
+v1.0 뒤 첫 기능(ADR-013, D-123~D-127). 검증 수준이 API·DB·UNIT·UI·E2E·CONTRACT 인 위키 AC 는 모두 태그된 테스트가 있다(JUnit `@Tag("AC-nnn")` — ArchUnit 은 `@ArchTag`, Vitest 는 `describe`/`it` 이름의 `AC-nnn`, Playwright 는 `tag: ['@AC-nnn']`). AC-352(문서)·AC-376(게이트)·AC-377(문서)은 태그 대상이 아니고 문서 grep 과 팩토리 게이트 기록으로 검증한다. 대조: 2026-12-05 W14 — 테스트 소스 grep(아래 표), 태그 없는 위키 AC 0.
+
+| AC | 수준 | 태그된 테스트 |
+|---|---|---|
+| AC-353 | CONTRACT | `WikiContractPhaseTest`(W14 — 태그 wiki 15개 = 단계 9·`implemented`), 구현 매핑 대조는 `ContractDriftTest` |
+| AC-354 | DB | `WikiSchemaMigrationTest` |
+| AC-355 | UNIT | `ArchitectureRulesTest`(`@ArchTag` — wiki 모듈 허용 목록) |
+| AC-356 | API | `WikiPageAccessIntegrationTest`·`WikiTrashAccessIntegrationTest` · E2E-15 |
+| AC-357 | API | `WikiPageTreeIntegrationTest` |
+| AC-358 | API | `WikiPageMoveIntegrationTest`·`WikiPageLockIntegrationTest` |
+| AC-359 | API | `WikiPageTreeIntegrationTest` |
+| AC-360 | API | `WikiTrashIntegrationTest` · E2E-15 |
+| AC-361 | API | `WikiTrashAccessIntegrationTest`·`WikiContentIntegrationTest`·`WikiContentBodyTest`·`StreamingWikiDocumentCodecTest` |
+| AC-362 | API | `WikiContentIntegrationTest`·`StreamingWikiDocumentCodecTest` |
+| AC-363 | API | `StreamingWikiDocumentCodecTest`·`WikiLinkPolicyTest` · 웹 `url-policy.test.ts` |
+| AC-364 | API | `WikiContentIntegrationTest`·`StreamingWikiDocumentCodecTest` |
+| AC-365 | API | `WikiFileUploadHttpIntegrationTest`·`WikiFileApiIntegrationTest`·`WikiFileLimitIntegrationTest`·`WriteRateLimitIntegrationTest` |
+| AC-366 | API | `AttachmentOrphanCleanupIntegrationTest` |
+| AC-367 | API | `WikiFilePurgeIntegrationTest` |
+| AC-368 | UI | `WikiTree.test.tsx`·`WikiPages.test.tsx` · E2E-15 |
+| AC-369 | UI | `WikiTreeMove.test.tsx` · E2E-15 |
+| AC-370 | UI | `WikiEditor.test.tsx` · E2E-15 |
+| AC-371 | UNIT | `no-html-rendering.test.ts`·`schema-drift.test.ts`·`url-policy.test.ts`·`WikiEditor.test.tsx` · `WikiSchemaFixtureRoundTripTest` |
+| AC-372 | UNIT | `clean-html.test.ts`·`tsv.test.ts`·`wiki-paste.test.ts`·`schema-drift.test.ts`·`WikiEditor.test.tsx` · E2E-15 |
+| AC-373 | UI | `WikiFiles.test.tsx` · E2E-15 |
+| AC-374 | UNIT | `wiki-markdown.test.ts`·`WikiEditorMarkdown.test.tsx`·`schema-drift.test.ts` |
+| AC-375 | E2E | `e2e-15-wiki.spec.ts`(ko·en 각 2 테스트) |
+
+#### E2E-15 위키 (W14)
+- 트리: 팀 워크스페이스 소유자가 트리 안에서 "새 페이지"·"하위 페이지 추가" 로 3단계를 만들고(`aria-level` 1·2·3 + API 의 `parentId`), Alt+Shift+↑·↓·→ 로 형제 앞·뒤·앞 형제 아래로 옮기고(각 이동은 요청 200 과 트리 다시 읽기를 기다린다 — 이전 이동이 끝나기 전 키는 "아직 저장 중" 으로 거부된다), 마우스 끌기로 행 가운데(= 안)에 놓는다. 이동마다 API 로 다시 읽는다.
+- 비구성원이 페이지 주소를 열면 "찾을 수 없거나 권한 없음" 화면(API 404 — D-010), 제목이 보이지 않는다.
+- 자식이 있는 페이지를 휴지통으로(확인 대화상자의 "아래 1개" 문구) → 휴지통 화면 → 복원 → 원래 부모 아래.
+- 편집기: 구성원이 소유자가 만든 페이지를 편집(FR-364) — `## `·`- `·`**…**` 입력 규칙, `www.` 주소 autolink(`https://…` 로 저장 — 서버가 받는다), Mod+Shift+S 는 취소선이고 저장하지 않으며 Mod+S 가 저장(W10 주기 2 N1), 도구 모음 "파일 올리기" → PDF 링크가 200·`Content-Disposition: attachment`·같은 바이트, PNG 끌어 놓기 → 이미지 노드(미리보기 `src`, 실제로 디코드됨), 합성 paste 이벤트(text/html = 단위 테스트의 Excel 픽스처 + TSV text/plain) → 병합 셀 표(`colspan=2` 둘·`rowspan=2` 하나). 저장된 정규형 문서를 API 로 읽어 모두 확인하고 보기 화면에서 다시 본다.
+- axe serious/critical 0: 트리(위키 홈)·휴지통·페이지 보기·편집기(표·이미지·링크가 든 상태).
+- 환경 메모: Playwright `Desktop Chrome` 은 Windows 사용자 에이전트를 보내지만 `navigator.platform` 은 호스트 값(Mac 에서 `MacIntel`)이라 TipTap 의 Mod(⌘)와 편집기의 표시·단축키(Ctrl)가 어긋난다. 이 spec 은 `navigator.platform` 을 `Win32` 로 맞춰 에뮬레이트한 기기를 일관되게 한다(실제 브라우저는 스스로 일관).
+- 사람 확인으로 남긴 것: 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice·Firefox/Safari 클립보드.
 
 ## 6. 보안 부정 테스트 매트릭스
 
@@ -2281,3 +2321,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-11-14 | **Phase 8 9차 (D-105)**: §11 DEF 표 — DEF-20261110-01·DEF-20261113-03·05 "해결"·점검표 칸, §13.9 실행 기록 (P8-FIX-F1), K-7 한 바퀴 · Queen: DEF-20261114-01 행 신규, 2026-11-14 문단 (긴 E2E `test.slow()` 규칙·재실행 기록) | frontend-engineer · Queen |
 | 2026-11-23 | **D-121 색 스킴**: §5.3 E2E-14 (`e2e-14-theme.spec.ts`)·좁은 헤더 테스트, §11 두 색 스킴 (ko = 다크·en = 라이트, 두 스킴 대비 오라클), p8-keyboard K-1 탭 순서에 테마 단추, p8-viewports 헤더 대상 (576 px 미만 언어 선택 없음 + 테마 단추) | developer |
 | 2026-11-24 | **D-122 브랜드 마크**: §5.3 E2E-14 에 마크 셋째 막대의 계산된 색 (`--tf-brand`) 단언, p8-keyboard K-1 인증 화면 Tab 순서 (언어 → 테마 → TaskFlow), E2E 수 143 그대로 · 단위: `tests/components/BrandMark.test.tsx`·`tests/app/auth-layout.test.tsx`·`tests/app/favicon.test.ts` 신규, `theme.test.tsx` 에 `--tf-brand`·로그인 배경 위 이름·태그라인 쌍 | developer |
+| 2026-12-05 | **위키 W14 (AC-375~377)**: §5.3 E2E-15 행 (`e2e-15-wiki.spec.ts` — ko·en 각 2, E2E 수 143 → 147 (ko 73 + en 74 — 2026-12-06 `CI=1 npm run e2e` 147 통과)), §5.5 위키 AC → 테스트 위치·태그 표 (P-12 — 태그 없는 위키 AC 0; 새 태그 AC-353 `WikiContractPhaseTest`·AC-354 `WikiSchemaMigrationTest`·AC-355 `ArchitectureRulesTest` `@ArchTag`), E2E-15 상세 (Playwright Desktop Chrome 의 `navigator.platform` 맞춤 메모) · 단위: `tests/features/wiki/wiki-labels.test.ts` 신규 (label in name), `WikiTree.test.tsx` 트리 구조 단언 (treeitem = 행) | developer |

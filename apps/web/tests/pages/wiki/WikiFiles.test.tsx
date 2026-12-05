@@ -402,16 +402,25 @@ describe('while files go up (W12 review R1–R6, R9)', () => {
     expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: 'text', text: '앞 ' }, linked('문서.pdf', 101), { type: 'text', text: ' Z' }]);
   });
 
-  it('only a whole-document replace (load the latest) loses the place: the stored file is not inserted, and the editor says so', async () => {
-    const { uploads } = setup();
+  it('only "load the latest" loses the place: the stored file is not inserted, and the editor says so (R11)', async () => {
+    const { wiki, uploads } = setup();
     const editor = await openEditor();
+    act(() => {
+      editor.view.dispatch(editor.state.tr.insertText('내 초안 ', 1));
+    });
+    const latest: JSONContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '새 판' }] }] };
+    wiki.docs.set(DESIGN.id, latest);
+    wiki.bump('설계');
+    await userEvent.click(screen.getByRole('button', { name: '저장' }));
+    const conflict = await screen.findByRole('dialog', { name: '다른 사람이 먼저 이 페이지를 저장했습니다' });
     uploads.hold();
     drop(editor, { files: [pdf()] }, 2);
-    const latest: JSONContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '새 판' }] }] };
+    await waitFor(() => expect(uploads.requests).toHaveLength(1));
 
-    act(() => {
-      editor.commands.setContent(latest, { emitUpdate: false });
-    });
+    await userEvent.click(within(conflict).getByRole('button', { name: '최신 불러오기' }));
+    const confirm = await screen.findByRole('dialog', { name: '최신 판을 불러올까요?' });
+    await userEvent.click(within(confirm).getByRole('button', { name: '최신 불러오기' }));
+    await waitFor(() => expect(editor.getJSON()).toEqual(latest));
     expect(placeholder(editor)).toBeNull();
 
     await act(() => uploads.release());
@@ -420,6 +429,87 @@ describe('while files go up (W12 review R1–R6, R9)', () => {
     expect(screen.queryByText(/올리지 못했습니다/)).not.toBeInTheDocument();
     const list = await within(panel()).findByRole('list', { name: '이 페이지의 파일' });
     expect(await within(list).findByRole('link', { name: '문서.pdf' })).toBeInTheDocument();
+  });
+
+  it('Ctrl+A then Delete while a file goes up keeps the place: the file goes into what is left (R11)', async () => {
+    const { uploads } = setup();
+    const editor = await openEditor();
+    uploads.hold();
+    drop(editor, { files: [pdf()] }, 2);
+
+    act(() => {
+      editor.commands.selectAll();
+    });
+    fireEvent.keyDown(editor.view.dom, { key: 'Delete' });
+    expect(editor.getText()).toBe('');
+    expect(placeholder(editor)).not.toBeNull();
+
+    await act(() => uploads.release());
+    await uploadsDone(editor, uploads, 1);
+    expect(editor.getJSON()).toEqual({ type: 'doc', content: [{ type: 'paragraph', content: [linked('문서.pdf', 101)] }] });
+    expect(screen.queryByText(/본문에 넣지 못했습니다/)).not.toBeInTheDocument();
+  });
+
+  it('Ctrl+A then a paste over everything while a file goes up keeps the place too (R11)', async () => {
+    const { uploads } = setup();
+    const editor = await openEditor();
+    uploads.hold();
+    drop(editor, { files: [pdf()] }, 2);
+
+    act(() => {
+      editor.commands.selectAll();
+    });
+    paste(editor, { text: '붙인 글' });
+    expect(editor.getText()).toBe('붙인 글');
+
+    await act(() => uploads.release());
+    await uploadsDone(editor, uploads, 1);
+    expect(editor.getText()).toContain('문서.pdf');
+    expect(screen.queryByText(/본문에 넣지 못했습니다/)).not.toBeInTheDocument();
+  });
+
+  it('two pastes at the end of a paragraph while the first goes up land in their order: A before B (R12)', async () => {
+    const { uploads } = setup();
+    const editor = await openEditor();
+    act(() => {
+      editor.commands.setTextSelection(3);
+    });
+    uploads.hold();
+    paste(editor, { files: [png('가.png')] });
+    paste(editor, { files: [png('나.png')] });
+
+    await act(() => uploads.release());
+    await uploadsDone(editor, uploads, 2);
+    const image = (id: number, alt: string): JSONContent => ({
+      type: 'image',
+      attrs: { src: wikiPreviewUrl(wikiFileId(id)), alt, title: null, width: null, height: null },
+    });
+    // Each image goes after what is there; TipTap's trailing paragraph follows the last block that is not one.
+    expect(editor.getJSON().content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: '앞뒤' }] },
+      image(101, '가.png'),
+      { type: 'paragraph' },
+      image(102, '나.png'),
+      { type: 'paragraph' },
+    ]);
+  });
+
+  it('two links into a code block, one action after the other, keep their order too (R12)', async () => {
+    const { wiki, uploads } = setup();
+    const code: JSONContent = { type: 'codeBlock', attrs: { language: null }, content: [{ type: 'text', text: 'let a' }] };
+    wiki.docs.set(DESIGN.id, { type: 'doc', content: [code] });
+    const editor = await openEditor();
+    uploads.hold();
+    drop(editor, { files: [pdf('가.pdf')] }, 3);
+    drop(editor, { files: [pdf('나.pdf')] }, 3);
+
+    await act(() => uploads.release());
+    await uploadsDone(editor, uploads, 2);
+    expect(editor.getJSON().content).toEqual([
+      code,
+      { type: 'paragraph', content: [linked('가.pdf', 101), { type: 'text', text: ' ' }, linked('나.pdf', 102)] },
+      { type: 'paragraph' }, // TipTap's trailing paragraph after the code block, there from the start
+    ]);
   });
 
   it('an insert that fails after the upload says "not inserted", not "could not be uploaded" — and the next upload still runs (R6)', async () => {
@@ -565,6 +655,36 @@ describe('while files go up (W12 review R1–R6, R9)', () => {
 
     await uploadsDone(editor, uploads, 1);
     expect(editor.getJSON().content?.[0]?.content).toEqual([linked('문서.pdf', 101), { type: 'text', text: ' 앞뒤' }]);
+  });
+
+  it('Excel cells dropped on the frame padding (HTML that holds content beside a picture): no upload — pasted at the cursor (R14)', async () => {
+    const { uploads } = setup();
+    const editor = await openEditor();
+    const frame = editor.view.dom.closest('.tf-wiki-editor-frame') as HTMLElement;
+    const excel = (html: string) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      const flavours: Record<string, string> = { 'text/html': html, 'text/plain': 'x\ty\n' };
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files: [png('image.png')], types: ['text/html', 'text/plain', 'Files'], getData: (type: string) => flavours[type] ?? '', items: [] },
+      });
+      frame.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    act(() => {
+      editor.commands.setTextSelection(3);
+    });
+    // Kept from the browser, which would open the picture and leave the page; the cells go in as their paste would.
+    expect(excel('<table><tr><td>x</td><td>y</td></tr></table>')).toBe(true);
+    await act(async () => {});
+    expect(uploads.requests).toHaveLength(0);
+    expect(placeholder(editor)).toBeNull();
+    expect(editor.getJSON().content?.map((node) => node.type)).toContain('table');
+    expect(editor.getText()).toContain('앞뒤');
+
+    // HTML that holds nothing the schema keeps (an outside image) does not stop the file.
+    expect(excel('<img src="https://example.com/a.png">')).toBe(true);
+    await uploadsDone(editor, uploads, 1);
   });
 
   it('a file dropped on the text where ProseMirror finds no position goes in at the cursor, once (R9)', async () => {

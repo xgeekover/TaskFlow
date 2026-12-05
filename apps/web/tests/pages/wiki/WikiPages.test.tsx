@@ -57,6 +57,46 @@ describe('wiki screens (W8)', () => {
     expect(screen.getByText(/마지막 수정: 김철수/)).toBeInTheDocument();
   });
 
+  it('the sidebar starts with "skip to page content": it puts the focus on the page h1, as a page change does (W8 review N6)', async () => {
+    setup();
+    renderRoute(`${BASE}/pages/${SCREENS.id}`);
+    const title = await screen.findByRole('heading', { level: 1, name: '화면' });
+    const sidebar = screen.getByRole('navigation', { name: '위키 탐색' });
+    await within(sidebar).findByRole('tree', { name: '위키 페이지' });
+    const skip = within(sidebar).getByRole('link', { name: '페이지 본문으로 건너뛰기' });
+    // The sidebar's first stop for Tab, before the tree and its buttons; hidden until focused (the app's skip-link style).
+    expect(skip).toHaveClass('skip-link');
+    const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>('a[href], button, input, [tabindex]')).filter((element) => element.tabIndex >= 0);
+    expect(focusable[0]).toBe(skip);
+    act(() => {
+      within(sidebar).getByRole('button', { name: '새 페이지' }).focus();
+    });
+    await userEvent.click(skip);
+    expect(title).toHaveFocus();
+    // The URL is the router's: the link does not add a hash.
+    expect(window.location.hash).toBe('');
+  });
+
+  it('"skip to page content" goes to the screen column while the screen has no h1 yet (W8 review N6)', async () => {
+    const { api } = setup();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.on('GET', '/wiki/pages/:pageId', async () => {
+      await held;
+      return json(SCREENS);
+    });
+    renderRoute(`${BASE}/pages/${SCREENS.id}`);
+    const sidebar = await screen.findByRole('navigation', { name: '위키 탐색' });
+    await userEvent.click(within(sidebar).getByRole('link', { name: '페이지 본문으로 건너뛰기' }));
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    const column = document.activeElement as HTMLElement;
+    expect(column).toHaveClass('tf-wiki-screen');
+    expect(sidebar.contains(column)).toBe(false);
+    release();
+  });
+
   it('a trashed or unknown page is the "not found or no access" panel (D-010), beside the tree of the workspace', async () => {
     setup();
     renderRoute(`${BASE}/pages/${wikiPageId(999)}`);

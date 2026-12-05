@@ -1,7 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/core';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { changeLanguage } from '@/i18n/i18n';
 
@@ -16,8 +16,21 @@ import { renderRoute } from '../../test-utils';
  * save; ⌘S saves. ProseMirror's keymap decides what `Mod` is when its module loads, so the platform is set before any
  * import of this file (jsdom's `navigator.platform` is empty — the other editor tests run as a non-Apple platform).
  */
-vi.hoisted(() => {
+const ownPlatform = vi.hoisted(() => {
+  const own = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
   Object.defineProperty(window.navigator, 'platform', { configurable: true, value: 'MacIntel' });
+  return own;
+});
+
+// Put the platform back (W10 review R-C3-2): Vitest gives each test file its own environment today, but a run that
+// shares one (`isolate: false`, a pool change) must not leave every later editor test on a Mac. Deleting the own
+// property brings back jsdom's getter (an empty platform).
+afterAll(() => {
+  if (ownPlatform) {
+    Object.defineProperty(window.navigator, 'platform', ownPlatform);
+  } else {
+    Reflect.deleteProperty(window.navigator, 'platform');
+  }
 });
 
 const DESIGN = wikiPage({ id: wikiPageId(1), title: '설계', version: 3 });
@@ -69,5 +82,20 @@ describe('wiki editor on an Apple platform (W10 N1)', () => {
     fireEvent.keyDown(textbox, { key: 's', code: 'KeyS', keyCode: 83, metaKey: true });
     await waitFor(() => expect(saves(api)).toHaveLength(1));
     expect(saves(api)[0]?.doc.content?.[0]?.content?.[0]?.marks).toEqual([{ type: 'strike' }]);
+
+    // From the toolbar ⇧⌘S strikes too (R-C3-1) — ⌘ is the Mod here, so ⇧⌃S does nothing there.
+    const strike = screen.getByRole('button', { name: 'S 취소선' });
+    expect(fireEvent.keyDown(strike, { key: 's', code: 'KeyS', keyCode: 83, ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(editor.getJSON().content?.[0]?.content?.[0]?.marks).toEqual([{ type: 'strike' }]);
+    expect(fireEvent.keyDown(strike, { key: 'S', code: 'KeyS', keyCode: 83, metaKey: true, shiftKey: true })).toBe(false);
+    expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: 'text', text: '지울 글' }]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(saves(api)).toHaveLength(1);
+  });
+
+  it('the platform is a Mac only while this file runs (R-C3-2)', () => {
+    expect(window.navigator.platform).toBe('MacIntel');
   });
 });

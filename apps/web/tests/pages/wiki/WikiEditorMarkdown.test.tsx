@@ -318,8 +318,66 @@ describe('wiki editor — Markdown view (W13, AC-374)', () => {
     expect(screen.getByText(/HTML 태그가 500개를 넘어 문서로 바꾸지 않았습니다/).closest('[role="alert"]')).not.toBeNull();
     editSource(Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- 항목`).join('\n'));
     await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
-    expect(source()).toHaveAccessibleDescription(expect.stringContaining('목록·인용이 32단계보다 깊게 중첩되어'));
+    expect(source()).toHaveAccessibleDescription(expect.stringContaining('목록·인용·HTML 중첩이 너무 깊어 문서로 바꿀 수 없습니다(목록·인용은 32단계'));
+    // It says that code counts too, and how to leave (W13 review F2).
+    expect(source()).toHaveAccessibleDescription(expect.stringContaining('코드 블록 안의'));
+    expect(source()).toHaveAccessibleDescription(expect.stringContaining("'Markdown 편집 취소'"));
     expect(editor.getJSON()).toEqual(before);
+  });
+
+  it('code that trips tooDeep after the flattening warning: "Markdown 편집 취소" leaves without committing — the same document, undo and saved state (F2)', async () => {
+    const { api } = setup();
+    const editor = await openEditor();
+    // A merged cell (the warning) and a code block in a quote whose lines look like a quote 40 deep: in a quote its fence
+    // is not at the line start, so the check before parsing measures those lines.
+    const deepCode = `${'&gt; '.repeat(40)}x`;
+    load(editor, `${MERGED_TABLE}<blockquote><pre><code>${deepCode}</code></pre></blockquote>`);
+    const before = editor.getJSON();
+    const depth = undoDepth(editor.state) as number;
+    expect(screen.getByText('저장하지 않은 변경이 없습니다.')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
+    const warning = await screen.findByRole('dialog', { name: FLATTEN_TITLE });
+    await userEvent.click(within(warning).getByRole('button', { name: '단순하게 바꾸고 Markdown 열기' }));
+    await waitFor(() => expect(source()).toHaveFocus());
+    // The flattened text must be committed to go back — and it cannot be.
+    await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
+    expect(source()).toHaveAccessibleDescription(expect.stringContaining('코드 블록 안의'));
+    expect(screen.getByRole('textbox', { name: SOURCE })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Markdown 편집 취소' }));
+    expect(screen.queryByRole('textbox', { name: SOURCE })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: TOGGLE })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '페이지 본문' })).toHaveFocus());
+    expect(editor.getJSON()).toEqual(before);
+    expect(JSON.stringify(editor.getJSON())).toContain('"colspan":2');
+    expect(undoDepth(editor.state) as number).toBe(depth);
+    expect(screen.getByText('저장하지 않은 변경이 없습니다.')).toBeInTheDocument();
+    expect(saves(api)).toHaveLength(0);
+  });
+
+  it('"Markdown 편집 취소" drops what was typed in the view; an unsaved rich-text edit stays unsaved, undo goes on from it (F2)', async () => {
+    setup();
+    const editor = await openEditor();
+    type(editor, '서식 글');
+    await waitFor(() => expect(screen.getByText(/저장하지 않은 변경이 있습니다/)).toBeInTheDocument());
+    const before = editor.getJSON();
+    const depth = undoDepth(editor.state) as number;
+
+    await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
+    editSource('# 버릴 제목\n\n버릴 글');
+    await userEvent.click(screen.getByRole('button', { name: 'Markdown 편집 취소' }));
+
+    expect(editor.getJSON()).toEqual(before);
+    expect(undoDepth(editor.state) as number).toBe(depth);
+    expect(screen.getByText(/저장하지 않은 변경이 있습니다/)).toBeInTheDocument();
+    act(() => {
+      editor.commands.undo();
+    });
+    expect(editor.getText()).not.toContain('서식 글');
+    // Opening the view again starts from the document, not from the dropped text.
+    await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
+    expect(source().value).not.toContain('버릴');
   });
 
   it('while files upload the toggle is aria-disabled but focusable, and its description says why (R5)', async () => {

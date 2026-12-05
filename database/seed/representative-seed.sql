@@ -4,7 +4,7 @@
 -- 무엇: 사용자 100 · TEAM 워크스페이스 10 (+ 가입이 만드는 PERSONAL 100) · TEAM 프로젝트 50 (+ 개인 기본 프로젝트 100)
 --       · Task 20,000 · 댓글 약 40,000 · 첨부 메타데이터 약 5,000 · 사용자 정의 필드 프로젝트당 10개 · 값 약 100,000
 --       · 알림 약 50,000. 행 수는 실행 끝의 요약과 README 의 표.
--- 어디에: Flyway V1~V9 를 적용한 "비어 있는 별도 DB" 에만. 개발 DB(taskflow)·E2E DB(taskflow_e2e)·데이터가 있는 DB 에는
+-- 어디에: Flyway V1~V10 을 적용한 "비어 있는 별도 DB" 에만. 개발 DB(taskflow)·E2E DB(taskflow_e2e)·데이터가 있는 DB 에는
 --       맨 앞의 가드가 오류로 멈춘다(자동 적재 없음 — README).
 -- 결정성: 난수를 쓰지 않는다. 모든 값은 행 번호와 CRC32 해시(seed_hash)에서 나오고, 날짜는 기준 날짜 @seed_today 에서만
 --       나온다 — 같은 @seed_today 로 두 번 적재하면 행 수와 CHECKSUM TABLE 이 같다(representative-seed-check.sql).

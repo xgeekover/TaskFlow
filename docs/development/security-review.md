@@ -1317,3 +1317,58 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
 |---|---|---|
 | P8-S-02 (LOW) 느린 연결 | ✅ nginx `client_header_timeout 10s`·`client_body_timeout 15s`·IP 당 `limit_conn 256`(→ 429 `RATE_LIMITED`·`Retry-After: 1`), 본문 버퍼링 유지 | 작업자 측정(nginx 만 — 느린 머리 10.0 s·느린 본문 15.0 s 에 끊김, 256 + 1 → 429) · Queen 풀스택 E2E 133 에서 429 줄 0 / 18,329. 남은 것: IP 당 열린 연결 수 상한 없음 |
 | P8-S-06 (LOW) nginx 자체 오류 HTML·헤더 없음 | ✅ `/api/` 의 nginx 자체 400·494·413·429·502·503·504 → 계약 `Problem` 의 problem+json(502~504 `INTERNAL_ERROR` — 사용자 결정, `instance` 고정 `"/api/"`, `traceId` = `$request_id` — 접근 로그 줄 끝에도) + 정적 보안 헤더, 입력 반사 없음 | 작업자 측정(전후 대조) · 리뷰 c2·c3 가 여섯 본문을 계약 스키마로 대조 · Queen 풀스택에서 `%ZZ` → 400 problem·헤더 3종·추적 ID 가 로그에 1 줄. 남은 것: 414 HTML, 503 은 재지 않음 |
+
+---
+
+# Phase 9 (W14) — 위키 보안 검토 (반증형, AC-376)
+
+> 작성: developer (W14 phase B, 작업 T-20261205-184519-c962) · 2026-12-05 · 방식: `.claude/skills/taskflow-security-review` — 가설을 세우고 기존 테스트·E2E·코드 읽기로 반증한다.
+> 근거 결정: D-010(404), D-012a(CSRF 헤더 전용), D-025·D-050(파일), D-123~D-127(위키), ADR-013 §3.5~§3.10a.
+> 대상: 기준 `31b8df9`(W13) + W14 작업 트리(phase A 코드 후속 + phase B). 서버 프로덕션 코드는 고치지 않았다(고칠 결함이 없었다).
+
+## W14-1. 범위
+
+위키 오퍼레이션 15개(`listWikiPages`·`createWikiPage`·`getWikiPage`·`updateWikiPage`·`replaceWikiPageContent`·`moveWikiPage`·`trashWikiPage`·`listWikiTrash`·`restoreWikiPage`·`purgeWikiPage`·`listWikiPageFiles`·`uploadWikiPageFile`·`downloadWikiFile`·`previewWikiFile`·`deleteWikiFile`)와 웹의 위키 화면(트리·보기·편집기·Markdown 원문·붙여넣기·업로드·휴지통). 권한: 워크스페이스 구성원은 읽기·쓰기(FR-364), 휴지통 복원은 옮긴 사람 또는 ADMIN 이상, 영구 삭제는 ADMIN 이상, 비구성원은 무엇이든 404(D-010).
+
+## W14-2. 영역별 가설·증거·판정
+
+| # | 영역 | 반증 가설 | 증거(실행한 것·읽은 것) | 판정 |
+|---|---|---|---|---|
+| 1 | XSS 벡터 | 저장된 문서나 클라이언트 렌더링을 거쳐 앱 오리진에서 스크립트가 돈다 | 서버는 허용 목록 밖 노드·마크·속성·키를 400 으로 거부하고 정규형으로 다시 쓴다(`StreamingWikiDocumentCodecTest`·`WikiContentIntegrationTest`·`WikiSchemaFixtureRoundTripTest`, 공유 어긋남 픽스처 sha1 `14ad6803dd61b66bf860269374d4227a8d8b396c` 그대로). 웹은 문서를 ProseMirror DOM 직렬화로만 그린다 — `apps/web/src` 에 `innerHTML`·`dangerouslySetInnerHTML`·`insertAdjacentHTML`·`DOMParser`·`outerHTML` 0건(2026-12-05 grep), 걸림 테스트 `tests/features/wiki/no-html-rendering.test.ts` 녹색(phase A 의 R14 첫 구현이 DOMParser 를 쓰자 이 테스트가 거부해 `view.pasteHTML` 로 바꿨다 — 가드가 실제로 동작함). 외부 링크 `rel="noopener noreferrer nofollow"`·`target` 은 확장이 고정(AC-371) | 반증 실패 — 결함 없음 |
+| 2 | 링크 스킴 | `javascript:`·`data:`·`vbscript:`·`//host`·역슬래시·제어 문자 링크가 저장되거나, 스킴 없는 주소가 서버가 거부하는 모양으로 저장된다 | 서버 `WikiLinkPolicy`(http·https·mailto·`/` 상대 경로만, `\`·제어·공백 문자 거부, 2,048 코드 포인트 — `WikiLinkPolicyTest`), 웹 `url-policy`(같은 벡터 — 공유 픽스처). phase A 의 `www.` 규칙(TipTap Link `isAllowedUri` 가 스킴 없는 호스트를 `https://…` 로 판정 — `wiki-schema.ts`)을 다시 확인: autolink·linkOnPaste 는 linkify 의 `href`(기본 프로토콜을 붙인 값)를 저장한다 — 단위 `wiki-paste.test.ts`("a typed or pasted www. address becomes an https link") 와 **E2E-15 가 실제 브라우저에서 `www.example.com/docs` 를 입력 → 링크 `href` = `https://www.example.com/docs` → 저장 200 → 저장된 정규형 문서의 href 가 같은 값**(서버 `WikiLinkPolicy` 가 받았다). 붙여넣은 HTML 의 `<a href="www.…">` 는 `normalisedSlice` 가 버린다(단위 테스트). 손으로 쓴 요청이 맨 `www.…` 를 보내면 서버가 400(실패하면 닫힘). 붙여넣기·autolink 의 `javascript:`·`data:` 는 링크가 되지 않는다(phase A I4 테스트) | 반증 실패 — 결함 없음. 공유 픽스처 추가 불필요 |
+| 3 | 붙여넣은 HTML | Office/웹 HTML 의 `style`·`class`·이벤트 속성·알 수 없는 태그가 문서에 남는다 | `cleanPastedHtml`(주석·`<style>`·Office 네임스페이스·`class`·`style` 제거) → 스키마 파싱(허용 속성만, 범위 안) — `clean-html.test.ts`·`pasted-attributes.test.ts`·`wiki-paste.test.ts`(AC-372). E2E-15 가 합성 paste 이벤트(실제 Excel 형식 픽스처의 text/html + TSV)로 병합 셀 표를 만들고 저장 → 서버가 거부 없이 정규형으로 받았다 | 반증 실패 — 결함 없음 |
+| 4 | 파일 참조 | 다른 워크스페이스·지운·없는 파일, 또는 임의 경로를 이미지 `src`·링크로 넣는다 | 이미지 `src` 는 `/api/v1/wiki/files/{uuid}/preview` 한 모양만, 파일 링크는 `…/download`(서버 `checkImageSrc`·`checkHref`). 다른 워크스페이스·없는 파일 참조 → 422 `WIKI_FILE_REFERENCE_INVALID`, 409 가 422 보다 먼저(`WikiContentIntegrationTest` — AC-364) | 반증 실패 — 결함 없음 |
+| 5 | 권한 | 비구성원이 ID 로 페이지·트리·휴지통·파일을 읽는다, MEMBER 가 영구 삭제한다 | `WikiPageAccessIntegrationTest`·`WikiTrashAccessIntegrationTest`(AC-356·AC-361 — 무작위 UUID 와 같은 404 본문, MEMBER 영구 삭제 403·ADMIN 204, 가드 깨뜨려 보기는 W5 기록), `WikiFileApiIntegrationTest`(파일 바이트도 권한 검사). **E2E-15**: 비구성원이 페이지 주소를 열면 "찾을 수 없거나 권한 없음" 화면(API 404), 제목이 화면에 없다 | 반증 실패 — 결함 없음 |
+| 6 | 업로드 | multipart `_csrf` 필드로 CSRF 우회, 형식 위조(`.png` 이름의 HTML/SVG/PDF), 경로 탐색 파일명, 크기·개수 경계, 미리보기로 스크립트 실행 | `WikiFileUploadHttpIntegrationTest`(CSRF 헤더 전용·20 MB 정확히 허용·+1 바이트 413·바이트 판별 415·`../`·RTLO 정규화 — AC-365), `WikiFileLimitIntegrationTest`(101번째 422, 99 에서 경쟁), 미리보기 `X-Content-Type-Options: nosniff`·`Content-Security-Policy: sandbox; default-src 'none'`·내려받기 `Content-Disposition: attachment`(`WikiFileApiIntegrationTest:90·248-249`). **E2E-15**: 도구 모음 단추로 올린 PDF 의 링크가 200·`Content-Disposition: attachment;`·올린 바이트 그대로 | 반증 실패 — 결함 없음 |
+| 7 | 고아 정리 | 위키 파일 blob 을 고아로 보고 지우거나, 지운 행의 blob 이 남는다 | `AttachmentOrphanCleanupIntegrationTest`·`OrphanFileCleanupServiceTest`(`ActiveStorageKeys.hasAnyRow()` 가 `wiki_files` 를 센다 — AC-366), `WikiFilePurgeIntegrationTest`(행 삭제 뒤 커밋 후 blob 삭제, 롤백이면 둘 다 남음 — AC-367) | 반증 실패 — 결함 없음 |
+| 8 | Markdown 이 만든 HTML | Markdown 원문의 HTML 블록·링크가 스키마를 우회한다, 거대한 입력이 탭을 멈춘다 | marked 의 출력은 같은 스키마 파싱으로만 문서가 된다(innerHTML 없음 — 걸림 테스트), 허용되지 않은 링크·이미지는 버리고 알린다(AC-374), 태그 500 개 한도는 marked 토큰으로 센다(phase A F1 — 펜스 어긋남 우회 닫힘), 중첩 32 단계 초과는 tooDeep(F5). 알려진 남은 것: marked 의 인라인 구분자 이차 시간(ADR-013 §3.10a ② — 입력한 사용자 자신의 탭만, 서버 영향 없음) | 반증 실패 — 보안 결함 없음(가용성 메모는 ADR 에 기록) |
+
+## W14-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치 | 재현·증거 | 권고 | 소유 |
+|---|---|---|---|---|---|---|
+| — | — | — | — | 위키 영역에서 새 CRITICAL·HIGH·MEDIUM·LOW 결함 없음 | — | — |
+
+**위키의 열린 CRITICAL/HIGH 0**(AC-376). E2E 가 찾은 두 결함은 보안이 아니라 접근성(axe serious)이며 이 작업에서 고쳤다: ① 부모 트리 항목의 `label-content-name-mismatch`(treeitem 이 자식 제목까지 보이는 글자로 품음 → treeitem 을 행으로 옮김, `WikiTree.tsx`) ② 영어 휴지통 "Delete permanently" 단추 이름 불일치(`en/wiki.json` `trash.purgeFor`). 둘 다 테스트(`WikiTree.test.tsx` 구조 단언, `wiki-labels.test.ts`)가 옛 코드에서 빨강이다.
+
+## W14-4. 의존성 (2026-12-05 실행)
+
+- `cd apps/web && npm audit --omit=dev` — exit 1, **1 high**: `react-router` 8.0.0–8.5.0(설치 8.5.0, 운영 의존성), 수정 8.5.3(`npm audit fix --force` — 고정 버전 밖이라 사용자 승인 필요, CLAUDE.md §1). 이 잠금 파일의 8.5.0 은 위키 이전(`4d4bd99` W1 시점)과 같다 — 위키가 들인 것이 아니라 새로 공개된 권고다(W10 때 0).
+  - **GHSA-2rq8-3rm6-2w8f**(SSR 문서 렌더링 중 route-manifest 경로 확장 DoS): **해당 없음**. TaskFlow 웹은 `createBrowserRouter` + `RouterProvider`(`src/app/router/router.ts`·`src/main.tsx`)의 순수 SPA 이고 서버 렌더링이 없다 — nginx 가 정적 파일을 주고 API 는 Spring 이다. 취약 경로(React Router 서버의 SSR 문서 요청)가 존재하지 않는다.
+  - **GHSA-qhgm-jj2j-75wj**(내장 turbo-stream 역직렬화기의 프로토타입 오염): **해당 없음(실질)**. turbo-stream 은 프레임워크 모드의 single-fetch(`.data` 응답)·SSR 수화 스트림을 풀 때 쓰인다. 이 앱에는 loader·action·`HydratedRouter`·서버 스트림이 없고(`src` 에 `loader:`·`useLoaderData`·`hydrateRoot`·`createStaticHandler` 0건 — grep), React Router 가 공격자가 만든 turbo-stream 을 받을 경로가 없다. 코드는 번들에 있을 수 있으나 도달하지 않는다(PLAUSIBLE-unreachable).
+  - **권고**: 실제 위험은 낮지만 HIGH 표시가 감사 게이트에 남으므로, 다음 의존성 창에서 `react-router` 8.5.0 → **8.5.3**(같은 마이너의 패치) 고정 변경을 사용자에게 제안한다. 이 작업은 버전을 바꾸지 않았다.
+- 전체 `npm audit`(개발 포함, 정보) — exit 1, **9 vulnerabilities (7 moderate, 1 high, 1 critical)**: high 는 위 react-router. **critical `cross-spawn` 7.0.0–7.1.0**(설치 7.0.6, `dev`) — 개발 도구 사슬 안의 것으로 운영 번들에 없다; `npm audit fix` 로 고칠 수 있다(잠금 파일 변경 — 이 작업 범위 밖). **moderate 7** — `minimatch`(설치 10.2.6, `dev`) ← `@typescript-eslint/typescript-estree` 사슬(린트 도구, P8-16 과 같은 계열). 세 패키지의 잠금 버전은 위키 이전(`4d4bd99`)과 같다 — **모두 위키 작업 이전부터 있던 것**이고, critical 은 그 뒤 공개된 권고다.
+- Java: 이번에는 OSV 조회를 하지 않았다(위키는 새 Java 의존성을 들이지 않았다 — 좌표 변경 0 은 확인하지 않음, UNVERIFIED).
+
+## W14-5. 작성·실행한 테스트
+
+- `apps/web/e2e/e2e-15-wiki.spec.ts`(새로 — ko·en 각 2 테스트): 비구성원 404 화면, 업로드 링크 200·`attachment`·바이트 동일, www. 링크 저장 왕복, 붙여넣은 Excel HTML 저장, axe(트리·보기·편집기·휴지통) serious/critical 0.
+- 가드 깨뜨려 보기: 두 접근성 수정의 테스트는 옛 코드에서 실패함을 확인했다(트리 구조 단언은 옛 `li` 구조에서 그룹을 찾아 실패, 레이블 테스트는 옛 문구 "Delete '…' permanently" 에서 실패).
+- 새 백엔드 보안 테스트는 쓰지 않았다 — 위 8 영역 모두 기존 위키 통합 테스트가 부정 경로를 덮고 있다.
+
+## W14-6. 검증하지 못한 범위·남은 위험
+
+- 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice·Firefox/Safari 클립보드(사람의 확인 항목 — implementation-plan §5H W14).
+- 트리의 새 페이지·이름 바꾸기 입력 상태(treeitem 안의 입력·단추)는 axe 로 재지 않았다 — 입력 중에만 보이는 상태라 `label-content-name-mismatch`·`nested-interactive` 가 걸릴 수 있다(접근성, 보안 아님 — 후속 후보).
+- react-router 8.5.3 고정 변경(사용자 결정), dev 의존성 `npm audit fix`(사용자 결정).
+- Java 의존성 OSV 재조회(UNVERIFIED).

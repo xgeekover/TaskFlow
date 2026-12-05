@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core';
 import type { Node as PmNode, Schema, Slice } from '@tiptap/pm/model';
 import { type EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
-import { insertPoint, ReplaceAroundStep, ReplaceStep } from '@tiptap/pm/transform';
+import { insertPoint } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 
 import { imageText } from '../editor/normalise';
@@ -15,12 +15,19 @@ import { type WikiFile, wikiFileDownloadUrl, wikiFilePreviewUrl } from './api';
  * moves it and never loses it (W12 review R1: a widget decoration mapped on its own is dropped when the character
  * beside it is deleted). The placeholder the user sees is a widget drawn from that position. Neither is a node — the
  * document (`getJSON()`, the saved page) holds nothing of it. Each file that arrives is inserted at the position, which
- * then moves on to just after what was inserted, so the files keep their order. Only a change that replaces the whole
- * document (`setContent` — "load the latest") loses the position: the files still arriving are not inserted, and the
- * editor says so.
+ * then moves on to just after what was inserted, so the files keep their order. Only "load the latest" loses the
+ * position — its transaction carries {@link UPLOAD_TARGETS_RESET} (W14, W12 review R11): the files still arriving are
+ * not inserted, and the editor says so. Every other change is mapped, a whole-document one too (Ctrl+A, then Delete,
+ * Backspace or a paste): the position collapses onto what is left there and the file still goes in.
  */
 
 const placeholderKey = new PluginKey<PlaceholderState>('wikiUploadPlaceholders');
+
+/**
+ * The transaction meta (value `true`) of the one change that takes the uploads' positions away: "load the latest"
+ * replaces the draft with another version, so a file meant for a place in the draft has no place there (W12 review R11).
+ */
+export const UPLOAD_TARGETS_RESET = 'wikiUploadTargetsReset';
 
 interface Target {
   /** The position in the current document, or null once a whole-document replace took it away. */
@@ -40,17 +47,6 @@ type PlaceholderAction =
 
 const EMPTY: PlaceholderState = { targets: new Map(), decorations: DecorationSet.empty };
 
-/** True when a step of the transaction replaced the whole document it applied to (`setContent`). */
-function replacesWholeDocument(transaction: Transaction): boolean {
-  return transaction.steps.some((step, index) => {
-    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) {
-      return false;
-    }
-    const before = transaction.docs[index];
-    return before !== undefined && step.from === 0 && step.to === before.content.size;
-  });
-}
-
 function clamp(pos: number, doc: PmNode): number {
   return Math.max(0, Math.min(pos, doc.content.size));
 }
@@ -65,17 +61,30 @@ function draw(doc: PmNode, targets: ReadonlyMap<string, Target>): DecorationSet 
 
 function nextState(transaction: Transaction, state: PlaceholderState): PlaceholderState {
   let targets = state.targets;
+  const action = transaction.getMeta(placeholderKey) as PlaceholderAction | undefined;
   if (transaction.docChanged && targets.size > 0) {
-    const lost = replacesWholeDocument(transaction);
+    const lost = transaction.getMeta(UPLOAD_TARGETS_RESET) === true;
+    // The insert of a file moves its action's position on (`move`). Actions queued for the same spot go along with it
+    // (W12 review R12): an image at a block's edge or a link out of a code block goes in beside the block, not at the
+    // spot itself, so a later action left there would land before the earlier one.
+    const moved = action && 'move' in action ? action.move : null;
+    const movedFrom = moved === null ? null : (targets.get(moved.id)?.pos ?? null);
     const mapped = new Map<string, Target>();
     for (const [id, { pos, element }] of targets) {
-      // assoc 1: text typed at the position goes before it, so what arrives keeps its order. A deleted range around
-      // the position collapses onto it — mapping never loses a position, only a whole-document replace does.
-      mapped.set(id, { element, pos: lost || pos === null ? null : clamp(transaction.mapping.map(pos, 1), transaction.doc) });
+      let next: number | null;
+      if (lost || pos === null) {
+        next = null;
+      } else if (moved !== null && movedFrom !== null && id !== moved.id && pos === movedFrom) {
+        next = clamp(moved.pos, transaction.doc);
+      } else {
+        // assoc 1: text typed at the position goes before it, so what arrives keeps its order. A deleted range around
+        // the position — the whole document too — collapses onto it: mapping never loses a position (R11).
+        next = clamp(transaction.mapping.map(pos, 1), transaction.doc);
+      }
+      mapped.set(id, { element, pos: next });
     }
     targets = mapped;
   }
-  const action = transaction.getMeta(placeholderKey) as PlaceholderAction | undefined;
   if (action) {
     const changed = new Map(targets);
     if ('add' in action) {
@@ -111,7 +120,7 @@ export const WikiUploadPlaceholders = Extension.create({
   },
 });
 
-/** The upload's position now, or null when a whole-document replace took it away (or it was never added). */
+/** The upload's position now, or null when "load the latest" took it away (or it was never added). */
 export function placeholderPosition(state: EditorState, id: string): number | null {
   return placeholderKey.getState(state)?.targets.get(id)?.pos ?? null;
 }
@@ -155,6 +164,16 @@ function wordAt(doc: PmNode, pos: number, side: 'before' | 'after'): boolean {
   return char !== '' && !/\s/.test(char);
 }
 
+/** The position inside an empty text block (a paragraph) right before or after a position between blocks, or null. */
+function emptyTextblockBeside($pos: ReturnType<PmNode['resolve']>): number | null {
+  const before = $pos.nodeBefore;
+  if (before?.isTextblock && before.content.size === 0) {
+    return $pos.pos - 1;
+  }
+  const after = $pos.nodeAfter;
+  return after?.isTextblock && after.content.size === 0 ? $pos.pos + 1 : null;
+}
+
 /**
  * Inserts the uploaded file's content at the upload's position in one transaction, which also moves the position to
  * just after what was inserted (where the next file of the action goes), and returns it with that position.
@@ -180,6 +199,9 @@ export function insertUploaded(state: EditorState, id: string, pos: number, cont
       at = $pos.after();
       back = 1; // inside the new paragraph, right after the link
     }
+  } else if (content.isInline && !$pos.parent.isTextblock && emptyTextblockBeside($pos) !== null) {
+    // Between blocks, right beside an empty paragraph — what Ctrl+A and Delete leave (R11): the link goes into it.
+    at = emptyTextblockBeside($pos) ?? pos;
   } else if (content.isInline) {
     const spaceBefore = wordAt(state.doc, pos, 'before');
     const spaceAfter = wordAt(state.doc, pos, 'after');

@@ -8,8 +8,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import type { PasteRefusal } from '@/features/wiki/editor/paste/wiki-paste';
 import { wikiExtensions } from '@/features/wiki/editor/wiki-schema';
+import { isAllowedHref } from '@/features/wiki/url-policy';
 
-import { installProseMirrorDomStubs } from '../../../../support/prosemirror-dom';
+import { cursorAtEnd, installProseMirrorDomStubs, typeInto } from '../../../../support/prosemirror-dom';
 import {
   type ClipboardFlavours,
   drop,
@@ -561,6 +562,115 @@ describe("wiki paste — the tables ProseMirror's own paste and drop change (W11
     expect(drop(narrow, { html: openRow(3, '4 4 []') }, positionOf(narrow, 'a') + 1)).toBe(true);
     expect(tables(narrow.getJSON())[0]?.map((row) => row.length)).toEqual([5, 5]);
     expect(refusals).toEqual([]);
+  });
+});
+
+describe('wiki paste — two tables joined by a paste over a selection (W11 review c3 I2)', () => {
+  /** A one-column table of `rows` rows whose cells read `name1` … `nameN`. */
+  const column = (name: string, rows: number) =>
+    `<table><tbody>${Array.from({ length: rows }, (_, row) => `<tr><td><p>${name}${row + 1}</p></td></tr>`).join('')}</tbody></table>`;
+
+  /** Selects from inside the last cell of table A to inside the first cell of table B (across the paragraph between). */
+  function selectAcross(editor: Editor, rows: number): void {
+    const from = positionOf(editor, `a${rows}`) + 1;
+    const to = positionOf(editor, 'b1') + 1;
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)));
+  }
+
+  it('300 + 300 rows: the paste would merge them into 599 rows — refused, the document unchanged', () => {
+    const editor = editorWith(`${column('a', 300)}<p>between</p>${column('b', 300)}`);
+    selectAcross(editor, 300);
+    expectRefused(editor, { text: 'x' }, { rows: 599, columns: 1, cells: 599 });
+    expect(findAll(editor.getJSON(), 'table')).toHaveLength(2);
+  });
+
+  it('200 + 200 rows: the merged table of 399 rows is inside the limits — the paste goes in', () => {
+    const editor = editorWith(`${column('a', 200)}<p>between</p>${column('b', 200)}`);
+    selectAcross(editor, 200);
+    expect(paste(editor, { text: 'x' })).toBe(true);
+    expect(refusals).toEqual([]);
+    const merged = findAll(editor.getJSON(), 'table');
+    expect(merged).toHaveLength(1);
+    expect(findAll(editor.getJSON(), 'tableRow')).toHaveLength(399);
+    // The cell where the selection started keeps its "a", gets the "x" and the rest of b1 ("1").
+    expect(JSON.stringify(editor.getJSON())).toContain('"ax1"');
+  });
+
+  it('a move-drag of text across a full table (500 rows) passes: the table is untouched and stays inside the limits', () => {
+    const tall = `<table><tbody>${'<tr><td><p>t</p></td></tr>'.repeat(500)}</tbody></table>`;
+    const editor = editorWith(`<p>drag me</p>${tall}<p>target</p>`);
+    const from = positionOf(editor, 'drag me');
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, from + 4)));
+    // ProseMirror's own drag of the selection, as a move (not a copy): the source goes, the slice lands at the target.
+    (editor.view as unknown as { dragging: { slice: unknown; move: boolean } }).dragging = {
+      slice: editor.state.selection.content(),
+      move: true,
+    };
+    expect(drop(editor, { text: 'drag', html: '<p>drag</p>' }, positionOf(editor, 'target') + 6)).toBe(true);
+    expect(refusals).toEqual([]);
+    const paragraphs = findAll(editor.getJSON(), 'paragraph');
+    expect(paragraphs[0]?.content).toEqual([{ type: 'text', text: ' me' }]);
+    expect(paragraphs.at(-1)?.content).toEqual([{ type: 'text', text: 'targetdrag' }]);
+    expect(findAll(editor.getJSON(), 'tableRow')).toHaveLength(500);
+  });
+});
+
+describe("TipTap Link's linkOnPaste and autolink never make a refused link (W11 review c2 I4)", () => {
+  /** Every link mark of the document with its text. */
+  function links(editor: Editor): { href: unknown; text: string | undefined }[] {
+    const found: { href: unknown; text: string | undefined }[] = [];
+    walk(editor.getJSON(), (node) => {
+      for (const mark of node.marks ?? []) {
+        if (mark.type === 'link') {
+          found.push({ href: mark.attrs?.['href'], text: node.text });
+        }
+      }
+    });
+    return found;
+  }
+
+  function typed(text: string): Editor {
+    const editor = editorWith('<p></p>');
+    cursorAtEnd(editor);
+    typeInto(editor, text);
+    return editor;
+  }
+
+  it('a javascript: URL pasted over a selection makes no link; an https one does', () => {
+    for (const address of ['javascript:alert(1)', 'JavaScript:alert(document.cookie)', 'javascript://example.com/%0Aalert(1)', 'data:text/html,<b>x</b>']) {
+      const editor = editorWith('<p>클릭</p>');
+      editor.commands.selectAll();
+      expect(paste(editor, { text: address })).toBe(true);
+      expect(links(editor).filter((link) => !isAllowedHref(link.href as string)), address).toEqual([]);
+      expect(JSON.stringify(editor.getJSON()), address).not.toMatch(/"href":"(?:javascript|data):/i);
+    }
+    const allowed = editorWith('<p>클릭</p>');
+    allowed.commands.selectAll();
+    expect(paste(allowed, { text: 'https://example.com/a' })).toBe(true);
+    expect(links(allowed)).toEqual([{ href: 'https://example.com/a', text: '클릭' }]);
+  });
+
+  it('a typed javascript: "autolink" makes no link, whatever linkify finds in it', () => {
+    for (const text of ['javascript:alert(1) ', 'javascript://example.com/%0Aalert(1) ', 'vbscript:msgbox(1) ']) {
+      const editor = typed(text);
+      expect(links(editor).filter((link) => !isAllowedHref(link.href as string)), text).toEqual([]);
+      expect(JSON.stringify(editor.getJSON()), text).not.toMatch(/"href":"(?:java|vb)script:/i);
+    }
+  });
+
+  it('a typed or pasted www. address becomes an https link — allowed', () => {
+    const editor = typed('www.example.com ');
+    expect(links(editor)).toEqual([{ href: 'https://www.example.com', text: 'www.example.com' }]);
+    expect(isAllowedHref('https://www.example.com')).toBe(true);
+    const pastedOver = editorWith('<p>사이트</p>');
+    pastedOver.commands.selectAll();
+    expect(paste(pastedOver, { text: 'www.example.org' })).toBe(true);
+    expect(links(pastedOver)).toEqual([{ href: 'https://www.example.org', text: '사이트' }]);
+    // HTML whose href is a bare www. address (no scheme) is still dropped by the paste's url-policy check: its text stays.
+    const html = editorWith('<p></p>');
+    expect(paste(html, { html: '<p><a href="www.example.net">사이트</a></p>', text: '사이트' })).toBe(true);
+    expect(links(html)).toEqual([]);
+    expect(html.getText()).toBe('사이트');
   });
 });
 

@@ -1,6 +1,6 @@
 import { Anchor, Box, Flex, Paper, Skeleton, Stack, Title, VisuallyHidden } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, type Ref, useEffect, useRef } from 'react';
+import { type ReactNode, type Ref, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 
@@ -48,7 +48,9 @@ interface Departure {
 /**
  * The tree panel first, as a navigation landmark on the left (a wiki sidebar, like the main navigation), then the screen
  * column; on narrow screens the panel sits above the screen. A page change still starts at the new screen's title: the
- * focus goes to its h1 (route focus — NFR-083, NFR-232), and the landmark lets a screen reader user skip the tree.
+ * focus goes to its h1 (route focus — NFR-083, NFR-232), and the landmark lets a screen reader user skip the tree. A
+ * keyboard user skips it with the panel's first link, "skip to page content" (visible while focused — W8 review N6):
+ * it puts the focus where a page change would, the screen's h1 — or the screen column while it has none (loading).
  */
 function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; currentPageId: string | null }) {
   const { t } = useTranslation('wiki');
@@ -59,6 +61,8 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
   const queryClient = useQueryClient();
   const pages = useQuery(wikiPagesQuery(workspace.id));
   const departure = useRef<Departure | null>(null);
+  const screenId = useId();
+  const screenColumn = useRef<HTMLDivElement>(null);
   // Where the screen is now — a trash that settles later reads it from here, not from the render that started it.
   const location = useRef({ currentPageId, pathname });
   useEffect(() => {
@@ -125,6 +129,18 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
         style={{ flexShrink: 0 }}
       >
         <Stack gap="sm">
+          <a
+            className="skip-link"
+            href={`#${screenId}`}
+            onClick={(event) => {
+              // The focus moves; the URL stays (the router owns it).
+              event.preventDefault();
+              const column = screenColumn.current;
+              (column?.querySelector<HTMLElement>('h1') ?? column)?.focus();
+            }}
+          >
+            {t('tree.skipToPage')}
+          </a>
           {pages.isPending ? (
             <Stack gap="xs" role="status">
               <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
@@ -154,7 +170,7 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
           </Anchor>
         </Stack>
       </Paper>
-      <Box style={{ flex: 1, minWidth: 0 }} w="100%">
+      <Box id={screenId} ref={screenColumn} tabIndex={-1} className="tf-wiki-screen" style={{ flex: 1, minWidth: 0 }} w="100%">
         <Outlet context={context} />
       </Box>
     </Flex>

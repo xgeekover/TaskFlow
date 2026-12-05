@@ -279,7 +279,7 @@ describe('moving pages by keyboard — Alt+Shift+arrows (FR-366, AC-369)', () =>
     await user.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}');
     await waitFor(() =>
       expect(liveRegion()).toHaveTextContent(
-        "페이지 깊이는 10단계까지라 '온보딩' 페이지를 옮길 수 없습니다. 원래 자리로 되돌리고 트리를 새로 불러왔습니다.",
+        "페이지 깊이는 10단계까지라 '온보딩' 페이지를 그 자리로 옮길 수 없습니다. 원래 자리로 되돌리고 트리를 새로 불러왔습니다.",
       ),
     );
     expect(outline()).toEqual(['1:설계', '1:회의록', '1:온보딩']);
@@ -379,6 +379,77 @@ describe('moving pages by keyboard — Alt+Shift+arrows (FR-366, AC-369)', () =>
     expect(outline()).toEqual(['1:설계', '1:회의록', '1:온보딩']);
     await act(async () => {});
     expect(item('설계')).toHaveFocus();
+  });
+
+  it('opening "New page" while a move is on its way: the reload leaves the focus in the title input (W9 review N1)', async () => {
+    const { user, api } = await openWiki();
+    const gate = deferred();
+    api.on('POST', MOVE, async () => {
+      await gate.promise;
+      return problem(422, 'WIKI_MOVE_INVALID');
+    });
+    focus(item('회의록'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+
+    await user.click(screen.getByRole('button', { name: '새 페이지' }));
+    const input = await screen.findByRole('textbox', { name: '새 페이지 제목' });
+    await waitFor(() => expect(input).toHaveFocus());
+    gate.release();
+
+    // The rollback and the reload re-render the tree; the input keeps the focus.
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('원래 자리로 되돌리고 트리를 새로 불러왔습니다.'));
+    expect(outline()).toContain('1:회의록');
+    await act(async () => {});
+    expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toHaveFocus();
+  });
+
+  it('renaming the moved page by keyboard while its move is on its way: the reload leaves the focus in the rename input (W9 review N1)', async () => {
+    const { user, api } = await openWiki();
+    const gate = deferred();
+    api.on('POST', MOVE, async () => {
+      await gate.promise;
+      return problem(422, 'WIKI_MOVE_INVALID');
+    });
+    focus(item('회의록'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+
+    // Its menu by keyboard (Shift+F10) on the moved row itself — no press on another row gives the focus back.
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await user.click(await screen.findByRole('menuitem', { name: '이름 바꾸기' }));
+    const input = await screen.findByRole('textbox', { name: "'회의록'의 새 제목" });
+    await waitFor(() => expect(input).toHaveFocus());
+    gate.release();
+
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('원래 자리로 되돌리고 트리를 새로 불러왔습니다.'));
+    await act(async () => {});
+    expect(screen.getByRole('textbox', { name: "'회의록'의 새 제목" })).toHaveFocus();
+  });
+
+  it('a page trashed meanwhile (404) after the user went elsewhere: the focus stays where the user put it (W9 review N2)', async () => {
+    const { user, api, wiki } = await openWiki();
+    const gate = deferred();
+    api.on('POST', MOVE, async () => {
+      await gate.promise;
+      wiki.pages = wiki.pages.filter((page) => page.id !== MINUTES.id);
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    });
+    focus(item('회의록'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+
+    // The user goes to the search box (without typing) while the move is on its way.
+    const search = screen.getByRole('searchbox', { name: '제목으로 좁히기' });
+    focus(search);
+    gate.release();
+
+    await waitFor(() =>
+      expect(liveRegion()).toHaveTextContent("'회의록' 페이지나 새 상위 페이지가 휴지통으로 갔거나 없어졌습니다. 트리를 새로 불러왔습니다."),
+    );
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '회의록' })).not.toBeInTheDocument());
+    await act(async () => {});
+    expect(search).toHaveFocus();
   });
 
   it('says where a page went in a live region of its own: the filter\'s match count stays on screen (review R8)', async () => {

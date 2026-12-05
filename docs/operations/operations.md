@@ -183,7 +183,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 남고 `flyway_schema_history` 만 옛 버전으로 돌아가 다음 기동이 어긋난다. 복원 전에 대상의 테이블 수가 0 인지 확인한다(backup-recovery §3.2 ④).
 
 - 기록: 다시 빌드한 이미지로 기존 DB(복원본)에 기동 → `Successfully validated 9 migrations` · `No migration necessary`(backup-recovery §3.2 ⑧). **새 마이그레이션이 있는 업그레이드와
-  5 의 되돌리기 전체는 미검증**(이 base 에는 V1~V9 뿐 — 다음 마이그레이션이 생기면 그 카드에서 백업 → 업그레이드 → 빈 DB 복원 되돌리기를 함께 잰다).
+  5 의 되돌리기 전체는 미검증**(v1.0 base 에는 V1~V9 뿐이었다 — 위키 V10(카드 W3)이 생겼으므로 다음 릴리스 점검에서 백업 → 업그레이드(V9 → V10) → 빈 DB 복원 되돌리기를 함께 잰다).
   되돌리기의 부분 — 비어 있지 않은 대상을 `DROP`/`CREATE DATABASE` 로 비우고 다시 복원하는 것 — 의 실행 기록은 backup-recovery §3.3(일회용 대상).
 - MariaDB 이미지 버전을 올리면 `MARIADB_AUTO_UPGRADE=1` 이 기존 볼륨에 `mariadb-upgrade` 를 돌린다(compose 주석) — **미검증**.
 - api 는 한 번에 하나만 띄운다(아래 "단일 인스턴스"). 무중단 배포는 없다 — 업그레이드 동안 서비스가 잠깐 멈춘다(재생성 → healthy 까지 실측 약 7 s).
