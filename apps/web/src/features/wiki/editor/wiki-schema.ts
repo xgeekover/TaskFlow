@@ -8,6 +8,8 @@ import type { Node as PmNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 
+import { i18n } from '@/i18n/i18n';
+
 import { isAllowedHref, isAllowedImageSrc } from '../url-policy';
 
 import {
@@ -120,16 +122,61 @@ const WikiImage = Image.extend({
     return [{ tag: 'img[src]', getAttrs: (element: HTMLElement) => (isAllowedImageSrc(element.getAttribute('src')) ? null : false) }];
   },
   renderHTML({ HTMLAttributes }) {
-    const attributes = mergeAttributes(this.options.HTMLAttributes, HTMLAttributes);
-    if (isAllowedImageSrc(typeof attributes['src'] === 'string' ? attributes['src'] : null)) {
-      return ['img', attributes];
-    }
-    // Defence in depth (W10 review R4): a stored `src` the rule refuses (an outside tracker, another file's
-    // `/download`) is never loaded — the image stays an inert placeholder without `src`, its alt text kept.
-    const inert = Object.fromEntries(Object.entries(attributes).filter(([name]) => name !== 'src'));
-    return ['img', { ...inert, 'data-wiki-image-refused': '' }];
+    return ['img', imageAttributes(mergeAttributes(this.options.HTMLAttributes, HTMLAttributes))];
+  },
+  // The page draws images through this view (the read view and the editor); `renderHTML` above still serialises them
+  // (copy, drag). A preview that does not load — the file was deleted (404, ADR-013 §3.7 "죽은 링크"), or is not an
+  // image the server previews — gives way to the image's alt text instead of a broken image (card W12).
+  addNodeView() {
+    return ({ HTMLAttributes }) => {
+      const dom = document.createElement('div');
+      dom.className = 'tf-wiki-image';
+      const attributes = imageAttributes(mergeAttributes(this.options.HTMLAttributes, HTMLAttributes));
+      const image = document.createElement('img');
+      for (const [name, value] of Object.entries(attributes)) {
+        if (typeof value === 'string' || typeof value === 'number') {
+          image.setAttribute(name, String(value));
+        }
+      }
+      image.addEventListener('error', () => image.replaceWith(missingImage(attributes['alt'])), { once: true });
+      dom.append(image);
+      // The swap is the view's own business: ProseMirror must not read it back as an edit.
+      return { dom, ignoreMutation: () => true };
+    };
   },
 });
+
+/**
+ * The attributes an `<img>` of the page gets. Defence in depth (W10 review R4): a stored `src` the rule refuses (an
+ * outside tracker, another file's `/download`) is never loaded — the image stays an inert placeholder without `src`,
+ * its alt text kept.
+ */
+function imageAttributes(attributes: Record<string, unknown>): Record<string, unknown> {
+  if (isAllowedImageSrc(typeof attributes['src'] === 'string' ? attributes['src'] : null)) {
+    return attributes;
+  }
+  const inert = Object.fromEntries(Object.entries(attributes).filter(([name]) => name !== 'src'));
+  return { ...inert, 'data-wiki-image-refused': '' };
+}
+
+/**
+ * What stands in for an image whose preview did not load: its alt text, or a generic notice when it has none. To
+ * assistive technology it is still an image, named as one that is not available (W12 review R7) — not plain text
+ * that hides that something is missing.
+ */
+function missingImage(alt: unknown): HTMLElement {
+  const text = document.createElement('span');
+  text.className = 'tf-wiki-image-missing';
+  text.setAttribute('data-wiki-image-missing', '');
+  const named = typeof alt === 'string' && alt.trim() !== '';
+  text.textContent = named ? alt : i18n.t('wiki:files.imageMissing');
+  text.setAttribute('role', 'img');
+  text.setAttribute(
+    'aria-label',
+    named ? i18n.t('wiki:files.imageMissingNamed', { name: alt }) : i18n.t('wiki:files.imageMissing'),
+  );
+  return text;
+}
 
 /**
  * TipTap's code block also brings a paste handler for VS Code's clipboard that stores the editor's `mode` as the

@@ -132,6 +132,7 @@
       "codeBlock": "Code block",
       "horizontalRule": "Horizontal line",
       "link": "Link",
+      "upload": "Upload files",
       "insertTable": "Insert table",
       "addRowAfter": "Add row below",
       "addColumnAfter": "Add column to the right",
@@ -183,7 +184,10 @@
     "leave": {
       "title": "Leave without saving?",
       "body": "Your changes to this page are not saved and will be lost.",
-      "confirm": "Leave without saving"
+      "confirm": "Leave without saving",
+      "uploadingTitle": "Cancel the uploads and leave?",
+      "uploadingConfirm": "Cancel uploads and leave",
+      "uploading": "Some files are still uploading. Leaving cancels those uploads, and files not added yet will not be added to the page."
     },
     "link": {
       "title": "Link",
@@ -194,6 +198,42 @@
       "apply": "Apply",
       "remove": "Remove link",
       "cancel": "Cancel"
+    }
+  },
+  "files": {
+    "title": "Files",
+    "loading": "Loading the files",
+    "empty": "No files have been uploaded to this page. While editing, drop or paste files, or use \"Upload files\".",
+    "listLabel": "Files of this page",
+    "imageMissing": "The image could not be loaded",
+    "imageMissingNamed": "Image not available: {{name}}",
+    "upload": {
+      "inputLabel": "Choose files to upload to the page",
+      "placeholder": "Uploading {{name}} ({{percent}})",
+      "waiting": "Waiting to upload {{name}}",
+      "status": "Uploading file {{index}} of {{total}}: {{fileName}}",
+      "tooMany_one": "Up to {{max}} files can be uploaded at once, so {{count}} file was not uploaded.",
+      "tooMany_other": "Up to {{max}} files can be uploaded at once, so {{count}} files were not uploaded.",
+      "notInserted": "'{{name}}' was uploaded but could not be added to the page. It is in the file list below.",
+      "dismissFor": "Dismiss: {{name}}",
+      "added_one": "{{count}} file added to the page.",
+      "added_other": "{{count}} files added to the page."
+    },
+    "errors": {
+      "limit": "A page can have up to {{wikiPageFilesMax}} files, and a workspace's storage for attachments (shared with task attachments) is limited too. One of the two has been reached.",
+      "pageGone": "The page was moved to the trash or you no longer have access to it."
+    },
+    "delete": {
+      "button": "Delete {{name}}",
+      "confirm": "Delete",
+      "title": "Delete file",
+      "body": "'{{name}}' will be deleted. This cannot be undone.",
+      "deadLinks": "Links and images in the page that point to this file stay, but they will stop working (dead links).",
+      "references_one": "{{count}} place in the page points to this file now.",
+      "references_other": "{{count}} places in the page point to this file now.",
+      "noReferences": "Nothing in the page points to this file now.",
+      "done": "Deleted '{{name}}'",
+      "gone": "'{{name}}' had already been deleted"
     }
   }
 }

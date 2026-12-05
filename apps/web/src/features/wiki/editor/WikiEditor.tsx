@@ -3,17 +3,22 @@ import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker } from 'react-router';
 
 import { ApiError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import type { WorkspaceRole } from '@/features/workspaces/api';
 import { getCurrentLanguage, i18n } from '@/i18n/i18n';
 import { formatNumber } from '@/lib/format';
 
 import { type WikiDocument, type WikiPage, useSaveWikiContent, wikiPageQuery } from '../api';
+import { transferredFiles, WikiUploadPlaceholders } from '../files/upload-placeholders';
+import { useWikiUploadFailureText } from '../files/upload-errors';
+import { MAX_FILES_PER_UPLOAD, useWikiFileUploads } from '../files/use-wiki-file-uploads';
+import { WikiPageFiles } from '../files/WikiPageFiles';
 
 import { MAX_REQUEST_BYTES, requestBytes, sizeLevel } from './document-size';
 import { EditorToolbar } from './EditorToolbar';
@@ -25,6 +30,8 @@ import './wiki-content.css';
 
 interface WikiEditorProps {
   page: WikiPage;
+  /** My role in the page's workspace — the file panel offers "Delete" by it. */
+  role: WorkspaceRole;
   /** Back to the read view (after a save, or when the user closes the editor without changes). */
   onClose: () => void;
 }
@@ -96,7 +103,8 @@ function announcePasteRefusal({ rows, columns, cells }: PasteRefusal): void {
  * - 409: the conflict dialog opens and the draft stays in the editor — keep editing, load the latest (after a
  *   confirmation, which drops the draft) or copy the draft. Nothing is ever overwritten silently.
  * - 404 on save (the page went to the trash meanwhile): a notice with a copy button; the draft stays.
- * - Unsaved changes: leaving inside the app asks first (router blocker), closing the tab too (`beforeunload`).
+ * - Unsaved changes, or files still uploading (W12 review R2): leaving inside the app asks first (router blocker),
+ *   closing the tab too (`beforeunload`), and so does "Close"; leaving cancels the uploads still running.
  * - Size: the UTF-8 bytes of the request body are measured (after a pause in typing, and exactly before each save);
  *   from 90% a warning, above 1 MiB the save is blocked. A 400 for a document limit gets its own message.
  * - Edits typed while a save is on its way stay unsaved: a revision counter tells whether the saved document is still
@@ -106,10 +114,19 @@ function announcePasteRefusal({ rows, columns, cells }: PasteRefusal): void {
  *   (N1); a key something inside already handled (`defaultPrevented`) is left alone.
  * - Paste (W11): Excel/TSV and web tables become tables; a paste that would make a table cross FR-355's limits is
  *   refused, the page stays as it was, and a notification (`role="alert"`) says why and how large the table would be.
+ * - Files (W12): dropped files go in where they were dropped (`posAtCoords`), pasted files and the toolbar's "Upload
+ *   files" at the cursor — up to 10 per action, one after another, each behind a placeholder that is a decoration (not
+ *   in the document). A raster image becomes an image (preview `src`, the file name as `alt`), anything else a download
+ *   link named after the file. A refused upload inserts nothing and says why. These handlers are view props, so they
+ *   run before the paste plugin's: a paste or drop without files is left to it (W11) untouched. A file dropped where
+ *   ProseMirror finds no position (the frame's padding) goes in at the cursor instead of being opened by the browser
+ *   (R9). The polite status line says which file is going up, then how many went in (R7). The page's file panel sits
+ *   below the editor and counts the draft's references to a file it deletes.
  */
-export function WikiEditor({ page, onClose }: WikiEditorProps) {
+export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
   const { t } = useTranslation('wiki');
   const { t: tCommon } = useTranslation();
+  const { t: tApiErrors } = useTranslation('apiErrors');
   const queryClient = useQueryClient();
   const save = useSaveWikiContent(page.workspaceId);
   const [baseVersion, setBaseVersion] = useState(page.version);
@@ -125,9 +142,12 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
   const revision = useRef(0);
   const meterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const shortcutScope = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  /** The upload starter of the latest render — the editor's props are made once and call it through this ref. */
+  const startUploads = useRef<(files: readonly File[], pos: number) => void>(() => undefined);
 
   const editor = useEditor({
-    extensions: wikiExtensions({ onPasteRefused: announcePasteRefusal }),
+    extensions: [...wikiExtensions({ onPasteRefused: announcePasteRefusal }), WikiUploadPlaceholders],
     content: page.doc,
     injectCSS: false,
     shouldRerenderOnTransaction: false,
@@ -137,6 +157,23 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': t('editor.label'),
+      },
+      handleDrop: (view, event, slice) => {
+        const files = transferredFiles(event.dataTransfer, slice);
+        if (files.length === 0) {
+          return false;
+        }
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        startUploads.current(files, at?.pos ?? view.state.selection.from);
+        return true;
+      },
+      handlePaste: (view, event, slice) => {
+        const files = transferredFiles(event.clipboardData, slice);
+        if (files.length === 0) {
+          return false;
+        }
+        startUploads.current(files, view.state.selection.from);
+        return true;
       },
     },
     onUpdate: ({ editor: current }) => {
@@ -155,6 +192,12 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
     const timer = meterTimer;
     return () => clearTimeout(timer.current);
   }, []);
+
+  const uploads = useWikiFileUploads(editor, page);
+  const uploadFailureText = useWikiUploadFailureText();
+  useEffect(() => {
+    startUploads.current = uploads.start;
+  }, [uploads.start]);
 
   const level = sizeLevel(bytes);
 
@@ -195,13 +238,18 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
     );
   }, [editor, save, baseVersion, page.id, t]);
 
+  /** Leaving now would lose something: unsaved changes, or files still uploading (cancelled on leaving — R2). */
+  const guarded = dirty || uploads.busy;
+  /** Nothing unsaved, only uploads running: the leave confirmation is about cancelling them. */
+  const uploadsOnly = uploads.busy && !dirty;
+
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      dirty && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search),
+      guarded && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search),
   );
 
   useEffect(() => {
-    if (!dirty) {
+    if (!guarded) {
       return undefined;
     }
     const warn = (event: BeforeUnloadEvent) => {
@@ -210,7 +258,7 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [guarded]);
 
   if (!editor) {
     return null;
@@ -259,8 +307,35 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
     setConfirmLatest(false); // the confirmation closes itself only on cancel (ConfirmDialog — W10 review R2)
   };
 
+  const pickFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    // The same file can be picked again right away (the input only reports a change).
+    event.currentTarget.value = '';
+    uploads.start(files, editor.state.selection.from);
+  };
+
+  /** Files dragged over the frame may be dropped there (else the browser would open a file dropped on its padding). */
+  const allowFileDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (Array.from(event.dataTransfer.types).includes('Files')) {
+      event.preventDefault();
+    }
+  };
+
+  /**
+   * A file drop ProseMirror did not take — no document position under the pointer (the frame's padding, below the
+   * last block) — goes in at the cursor rather than to the browser, which would open the file and leave the page (R9).
+   */
+  const dropOutsideText = (event: DragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer.files);
+    if (event.isDefaultPrevented() || files.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    uploads.start(files, editor.state.selection.from);
+  };
+
   const close = () => {
-    if (dirty) {
+    if (guarded) {
       setConfirmClose(true);
     } else {
       onClose();
@@ -272,8 +347,52 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
       {/* The shortcut scope: the whole editing area down to the Save and Close buttons (N4). The dialogs below are
           React children of the outer Stack only, so their keys never reach onKeyDown (R12). */}
       <Stack gap="sm" ref={shortcutScope} onKeyDown={onKeyDown}>
-        <EditorToolbar editor={editor} onLink={() => setLinkOpen(true)} />
-        <div className="tf-wiki-editor-frame">
+        <EditorToolbar editor={editor} onLink={() => setLinkOpen(true)} onUpload={() => fileInput.current?.click()} />
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          tabIndex={-1}
+          aria-label={t('files.upload.inputLabel')}
+          onChange={pickFiles}
+        />
+        <Text size="sm" c="dimmed" aria-live="polite">
+          {uploads.current ? t('files.upload.status', { ...uploads.current }) : uploads.announcement}
+        </Text>
+        {uploads.skipped > 0 ? (
+          <Alert
+            color="yellow"
+            role="alert"
+            withCloseButton
+            onClose={uploads.dismissSkipped}
+            closeButtonLabel={tCommon('actions.close')}
+          >
+            {t('files.upload.tooMany', { max: MAX_FILES_PER_UPLOAD, count: uploads.skipped })}
+          </Alert>
+        ) : null}
+        {uploads.failures.map((item) => {
+          const { message, traceId } = uploadFailureText(item.failure, item.fileName);
+          return (
+            <Alert
+              key={item.id}
+              color="red"
+              role="alert"
+              withCloseButton
+              onClose={() => uploads.dismiss(item.id)}
+              closeButtonLabel={t('files.upload.dismissFor', { name: item.fileName })}
+            >
+              <Text size="sm">{message}</Text>
+              {traceId ? (
+                <Text size="xs" c="dimmed">
+                  {tApiErrors('traceId', { traceId })}
+                </Text>
+              ) : null}
+            </Alert>
+          );
+        })}
+        {/* Only a drop target for files (R9): the editing itself is the textbox inside. */}
+        <div className="tf-wiki-editor-frame" onDragOver={allowFileDrop} onDrop={dropOutsideText}>
           <EditorContent editor={editor} />
         </div>
         <Stack gap={4}>
@@ -333,6 +452,13 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
         </Group>
       </Stack>
 
+      <WikiPageFiles
+        workspaceId={page.workspaceId}
+        pageId={page.id}
+        role={role}
+        currentDoc={() => editor.getJSON()}
+      />
+
       <LinkDialog editor={editor} opened={linkOpen} onClose={() => setLinkOpen(false)} />
 
       <Modal
@@ -374,8 +500,8 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
       <ConfirmDialog
         opened={blocker.state === 'blocked' || confirmClose}
         targetKey={`leave-${page.id}`}
-        title={t('editor.leave.title')}
-        confirmLabel={t('editor.leave.confirm')}
+        title={t(uploadsOnly ? 'editor.leave.uploadingTitle' : 'editor.leave.title')}
+        confirmLabel={t(uploadsOnly ? 'editor.leave.uploadingConfirm' : 'editor.leave.confirm')}
         danger
         onConfirm={() => {
           setDirty(false);
@@ -394,7 +520,10 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
           setConfirmClose(false);
         }}
       >
-        <Text>{t('editor.leave.body')}</Text>
+        <Stack gap="xs">
+          {uploadsOnly ? null : <Text>{t('editor.leave.body')}</Text>}
+          {uploads.busy ? <Text>{t('editor.leave.uploading')}</Text> : null}
+        </Stack>
       </ConfirmDialog>
     </Stack>
   );

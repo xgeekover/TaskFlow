@@ -12,6 +12,7 @@ import { useFormatters } from '@/features/account/use-formatters';
 import { wikiPageQuery, wikiPagesQuery } from '@/features/wiki/api';
 import { WikiContentView } from '@/features/wiki/editor/WikiContentView';
 import { WikiEditor } from '@/features/wiki/editor/WikiEditor';
+import { WikiPageFiles } from '@/features/wiki/files/WikiPageFiles';
 import { wikiPagePath } from '@/features/wiki/paths';
 import { ancestorIds } from '@/features/wiki/tree/build-tree';
 import type { Workspace } from '@/features/workspaces/api';
@@ -25,7 +26,8 @@ import { WikiHeader } from './WikiLayout';
  * One wiki page (FR-356): breadcrumbs through its ancestors, its title, who changed it last and the document — read
  * only, or in the editor (FR-357, FR-358 — every member edits, FR-364). A trashed page, one I cannot read and an
  * unknown id are all the same 404 panel (D-010), beside the tree of the workspace I can read — except while editing:
- * then the editor stays with the draft, and its save shows the 404 notice with "copy my draft".
+ * then the editor stays with the draft, and its save shows the 404 notice with "copy my draft". The page's files
+ * (W12) are listed below the document — in the editor too, which also takes uploads.
  */
 export function WikiPageScreen() {
   const { pageId = '' } = useParams();
@@ -58,6 +60,7 @@ function WikiPageView({ workspace, pageId }: { workspace: Workspace; pageId: str
     return <Navigate replace to={wikiPagePath(page.data.workspaceId, page.data.id)} />;
   }
 
+  const { doc } = page.data;
   const titles = new Map((pages.data ?? []).map((summary) => [summary.id, summary.title]));
   const ancestors = ancestorIds(pages.data ?? [], page.data.id).flatMap((id) => {
     const title = titles.get(id);
@@ -78,11 +81,19 @@ function WikiPageView({ workspace, pageId }: { workspace: Workspace; pageId: str
           )}
         </Group>
         {editing ? (
-          <WikiEditor page={page.data} onClose={() => setEditing(false)} />
+          <WikiEditor page={page.data} role={workspace.myRole} onClose={() => setEditing(false)} />
         ) : (
-          <Paper withBorder p="lg">
-            <WikiContentView doc={page.data.doc} label={t('page.contentLabel', { title: page.data.title })} />
-          </Paper>
+          <>
+            <Paper withBorder p="lg">
+              <WikiContentView doc={page.data.doc} label={t('page.contentLabel', { title: page.data.title })} />
+            </Paper>
+            <WikiPageFiles
+              workspaceId={workspace.id}
+              pageId={page.data.id}
+              role={workspace.myRole}
+              currentDoc={() => doc}
+            />
+          </>
         )}
       </Stack>
     </WikiHeader>

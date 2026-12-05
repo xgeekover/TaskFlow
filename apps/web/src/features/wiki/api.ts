@@ -25,6 +25,8 @@ export const wikiKeys = {
   pages: (workspaceId: string) => [...wikiKeys.workspace(workspaceId), 'pages'] as const,
   trash: (workspaceId: string) => [...wikiKeys.workspace(workspaceId), 'trash'] as const,
   page: (workspaceId: string, pageId: string) => [...wikiKeys.workspace(workspaceId), 'page', pageId] as const,
+  /** A page's files (`listWikiPageFiles`) — under the page, so the page's own refreshes and forgetting reach them. */
+  files: (workspaceId: string, pageId: string) => [...wikiKeys.page(workspaceId, pageId), 'files'] as const,
 };
 
 /**

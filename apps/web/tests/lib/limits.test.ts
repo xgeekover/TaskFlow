@@ -354,6 +354,11 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     contract.components.schemas['WikiPageTitle']?.maxLength,
     stated(operation('createWikiPage').description, /앞뒤 공백을 걷은 뒤 1~(\d+)자/),
   ],
+  wikiPageFilesMax: () => [
+    stated(operation('uploadWikiPageFile').description, /페이지의 살아 있는 파일 ([\d,]+)개/),
+    stated(operation('listWikiPageFiles').description, /페이지당 살아 있는 파일은 최대 ([\d,]+)개/),
+    property('WikiFileList', 'items').maxItems,
+  ],
 };
 
 describe('paging the replies of a thread matches contracts/openapi.yaml (D-080)', () => {

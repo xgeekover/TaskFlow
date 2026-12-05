@@ -90,6 +90,26 @@
   height: auto;
 }
 
+/* An image whose preview did not load (a deleted file — 404): its alt text instead of a broken image (W12). */
+.tf-wiki-content .tf-wiki-image-missing {
+  display: inline-block;
+  padding: 0.25rem 0.5rem;
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mantine-color-text);
+}
+
+/* Where an upload will land while it goes up (a decoration — never in the document, W12). */
+.tf-wiki-content .tf-wiki-upload-placeholder {
+  display: inline-block;
+  padding: 0 0.375rem;
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mantine-color-text);
+  font-size: var(--mantine-font-size-sm);
+  user-select: none;
+}
+
 .tf-wiki-content table {
   border-collapse: collapse;
   table-layout: fixed;

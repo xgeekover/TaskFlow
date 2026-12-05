@@ -7,6 +7,8 @@ type WikiPageSummary = components['schemas']['WikiPageSummary'];
 type WikiPage = components['schemas']['WikiPage'];
 type WikiTrashEntry = components['schemas']['WikiTrashEntry'];
 type UserSummary = components['schemas']['UserSummary'];
+type WikiFile = components['schemas']['WikiFile'];
+type WorkspaceRole = components['schemas']['WorkspaceRole'];
 
 export const ME: UserSummary = { id: USER.id, displayName: USER.displayName };
 export const OTHER: UserSummary = { id: OTHER_MEMBER_ID, displayName: '김철수' };
@@ -14,6 +16,35 @@ export const OTHER: UserSummary = { id: OTHER_MEMBER_ID, displayName: '김철수
 /** A wiki page id of the form `0192f5d0-0000-7000-8000-000000009xxx`, from a short number. */
 export function wikiPageId(n: number): string {
   return `0192f5d0-0000-7000-8000-${String(9000 + n).padStart(12, '0')}`;
+}
+
+/** A wiki file id of the form `0192f5d0-0000-7000-8000-000000007xxx` (lowercase — what the §3.7 rule takes). */
+export function wikiFileId(n: number): string {
+  return `0192f5d0-0000-7000-8000-${String(7000 + n).padStart(12, '0')}`;
+}
+
+/** `/api/v1/wiki/files/{id}/preview` — an image `src` (§3.7). */
+export function wikiPreviewUrl(fileId: string): string {
+  return `/api/v1/wiki/files/${fileId}/preview`;
+}
+
+/** `/api/v1/wiki/files/{id}/download` — a link `href` (§3.7). */
+export function wikiDownloadUrl(fileId: string): string {
+  return `/api/v1/wiki/files/${fileId}/download`;
+}
+
+const RASTER_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+/** A page's file in the contract's shape (uploaded by me unless overridden). */
+export function wikiFile(overrides: Partial<WikiFile> & Pick<WikiFile, 'id' | 'pageId' | 'fileName'>): WikiFile {
+  return {
+    contentType: 'application/pdf',
+    sizeBytes: 2048,
+    previewable: false,
+    uploadedBy: ME,
+    createdAt: '2026-11-20T04:00:00Z',
+    ...overrides,
+  };
 }
 
 /** A page of the tree in the contract's shape (created by me unless overridden). */
@@ -38,6 +69,10 @@ export interface FakeWiki {
   bump(title: string): void;
   /** The stored documents by page id (the canonical empty document when absent). */
   docs: Map<string, unknown>;
+  /** The live files of every page (`uploadWikiPageFile` adds, `deleteWikiFile` removes). */
+  files: WikiFile[];
+  /** Upload answers by file name — a refusal (415, 413, 422…) instead of storing the file. */
+  refuseUpload: Map<string, Response>;
 }
 
 /** A trash entry as the contract has it (without the fake's own bookkeeping). */
@@ -63,7 +98,11 @@ export function installWiki(
   api: FakeApi,
   workspaceId: string,
   initial: WikiPageSummary[],
-  { trash = [] }: { trash?: FakeWiki['trash'] } = {},
+  {
+    trash = [],
+    files = [],
+    role = 'MEMBER',
+  }: { trash?: FakeWiki['trash']; files?: WikiFile[]; role?: WorkspaceRole } = {},
 ): FakeWiki {
   const wiki: FakeWiki = {
     pages: initial.map((page) => ({ ...page })),
@@ -80,8 +119,11 @@ export function installWiki(
       page.version += 1;
     },
     docs: new Map(),
+    files: files.map((file) => ({ ...file })),
+    refuseUpload: new Map(),
   };
   let created = 100;
+  let uploaded = 100;
   const siblings = (parentId: string | null) =>
     sorted(wiki.pages.filter((page) => page.parentId === parentId));
   const renumber = (parentId: string | null) =>
@@ -225,6 +267,59 @@ export function installWiki(
       return problem(404, 'RESOURCE_NOT_FOUND');
     }
     wiki.trash.splice(index, 1);
+    return noContent();
+  });
+  // The page's files (contract `listWikiPageFiles`, `uploadWikiPageFile`, `deleteWikiFile`): a live page only (404),
+  // the newest first, at most 100 per page (422 `LIMIT_EXCEEDED`), previewable for raster types; deleting is for the
+  // uploader or ADMIN/OWNER (403 `ACCESS_DENIED`), an unknown or deleted file is 404.
+  const live = (pageId: string | undefined) => wiki.pages.some((page) => page.id === pageId);
+  api.on('GET', '/wiki/pages/:pageId/files', (_call, { pageId }) =>
+    live(pageId)
+      ? json({
+          items: wiki.files
+            .filter((file) => file.pageId === pageId)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)),
+        })
+      : problem(404, 'RESOURCE_NOT_FOUND'),
+  );
+  api.on('POST', '/wiki/pages/:pageId/files', (call, { pageId }) => {
+    const part = call.body instanceof FormData ? call.body.get('file') : null;
+    if (!(part instanceof File)) {
+      return problem(400, 'VALIDATION_FAILED', { fieldErrors: [{ field: 'file', code: 'REQUIRED', message: 'required' }] });
+    }
+    if (pageId === undefined || !live(pageId)) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    const refusal = wiki.refuseUpload.get(part.name);
+    if (refusal) {
+      return refusal.clone();
+    }
+    if (wiki.files.filter((file) => file.pageId === pageId).length >= 100) {
+      return problem(422, 'LIMIT_EXCEEDED');
+    }
+    uploaded += 1;
+    const contentType = part.type || 'application/octet-stream';
+    const file = wikiFile({
+      id: wikiFileId(uploaded),
+      pageId,
+      fileName: part.name,
+      contentType,
+      sizeBytes: Math.max(1, part.size),
+      previewable: RASTER_TYPES.has(contentType),
+      createdAt: new Date(Date.UTC(2026, 10, 21, 0, 0, uploaded)).toISOString(),
+    });
+    wiki.files.push(file);
+    return json(file, 201);
+  });
+  api.on('DELETE', '/wiki/files/:fileId', (_call, { fileId }) => {
+    const file = wiki.files.find((candidate) => candidate.id === fileId);
+    if (!file || !live(file.pageId)) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    if (file.uploadedBy.id !== ME.id && role === 'MEMBER') {
+      return problem(403, 'ACCESS_DENIED');
+    }
+    wiki.files = wiki.files.filter((candidate) => candidate.id !== fileId);
     return noContent();
   });
   return wiki;

@@ -69,6 +69,7 @@ const ITEMS: ToolbarItem[] = [
   { key: 'codeBlock', text: '{ }', shortcut: 'Mod+Alt+C', group: 2, run: (e) => e.chain().focus().toggleCodeBlock().run(), active: (e) => e.isActive('codeBlock') },
   { key: 'horizontalRule', text: '―', group: 2, run: (e) => e.chain().focus().setHorizontalRule().run() },
   { key: 'link', text: '🔗', shortcut: 'Mod+K', group: 3, run: () => undefined, active: (e) => e.isActive('link') },
+  { key: 'upload', text: '📎', group: 3, run: () => undefined },
   { key: 'insertTable', text: '⊞', group: 4, run: (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), enabled: (e) => !inTable(e) },
   { key: 'addRowAfter', text: '+R', group: 4, run: (e) => e.chain().focus().addRowAfter().run(), enabled: rowFits },
   { key: 'addColumnAfter', text: '+C', group: 4, run: (e) => e.chain().focus().addColumnAfter().run(), enabled: columnFits },
@@ -89,9 +90,10 @@ const TEXT_LABEL = /[\p{L}\p{N}]/u;
  * Home/End go to the first/last; every button has an accessible name that contains its visible text, says its key
  * binding (`aria-keyshortcuts`, and the tooltip as Ctrl/⌘), and the formatting ones say whether they are on
  * (`aria-pressed`). An unavailable button stays focusable (`aria-disabled`) and looks disabled (`data-disabled`).
- * Buttons keep the editor's selection (no focus on mouse down).
+ * Buttons keep the editor's selection (no focus on mouse down). "Upload files" opens the file chooser; what is chosen
+ * goes in at the cursor (card W12).
  */
-export function EditorToolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
+export function EditorToolbar({ editor, onLink, onUpload }: { editor: Editor; onLink: () => void; onUpload: () => void }) {
   const { t } = useTranslation('wiki');
   const apple = isApplePlatform();
   const [focusIndex, setFocusIndex] = useState(0);
@@ -154,6 +156,8 @@ export function EditorToolbar({ editor, onLink }: { editor: Editor; onLink: () =
               }
               if (item.key === 'link') {
                 onLink();
+              } else if (item.key === 'upload') {
+                onUpload();
               } else {
                 item.run(editor);
               }

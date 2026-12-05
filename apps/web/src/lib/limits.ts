@@ -109,6 +109,8 @@ export const LIMITS = {
   commentAttachmentsMax: 10,
   /** `WikiPageTitle` (create and rename): 1–200 code points after trimming (FR-350). */
   wikiPageTitleMax: 200,
+  /** Live files of one wiki page (FR-355 — `uploadWikiPageFile` 422 `LIMIT_EXCEEDED` beyond, `WikiFileList` maxItems). */
+  wikiPageFilesMax: 100,
 } as const;
 
 /**

@@ -1,6 +1,7 @@
 import type { WorkspaceRole } from '@/features/workspaces/api';
 
 import type { WikiPageSummary, WikiTrashEntry } from './api';
+import type { WikiFile } from './files/api';
 
 /**
  * Who may do what in the wiki (FR-364 — workspace roles, D-013). Every member reads the tree, the pages and the trash
@@ -26,4 +27,9 @@ export function canRestoreWikiTrash(entry: Pick<WikiTrashEntry, 'deletedBy'>, me
 /** Purging a trashed group for good: ADMIN/OWNER only. */
 export function canPurgeWikiTrash(role: WorkspaceRole): boolean {
   return isManager(role);
+}
+
+/** Deleting a page's file: whoever uploaded it, or ADMIN/OWNER (ADR-013 §3.4 — another MEMBER is 403). */
+export function canDeleteWikiFile(file: Pick<WikiFile, 'uploadedBy'>, meId: string, role: WorkspaceRole): boolean {
+  return file.uploadedBy.id === meId || isManager(role);
 }

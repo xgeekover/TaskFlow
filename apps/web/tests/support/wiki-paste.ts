@@ -11,6 +11,8 @@ export interface ClipboardFlavours {
   text?: string;
   /** Any other flavour by its type — VS Code's `vscode-editor-data`, for one. */
   other?: Record<string, string>;
+  /** Files on the clipboard or dragged in (screenshots, files from the desktop — W12). */
+  files?: File[];
 }
 
 function dataTransfer(clipboard: ClipboardFlavours) {
@@ -21,8 +23,11 @@ function dataTransfer(clipboard: ClipboardFlavours) {
   };
   return {
     getData: (type: string) => flavours[type] ?? '',
-    types: Object.keys(flavours).filter((type) => flavours[type] !== ''),
-    files: [],
+    types: [
+      ...Object.keys(flavours).filter((type) => flavours[type] !== ''),
+      ...((clipboard.files ?? []).length > 0 ? ['Files'] : []),
+    ],
+    files: clipboard.files ?? [],
     items: [],
   };
 }
