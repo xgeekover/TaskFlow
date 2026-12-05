@@ -7,7 +7,7 @@ import { CellSelection, cellAround, TableMap } from '@tiptap/pm/tables';
  * grid at most 50 columns wide (merged cells counted by their span) and at most 10,000 cell nodes. The toolbar does
  * not offer "add row" / "add column" / "split cell" — nor does Tab in the last cell add a row — when the result would
  * cross one of them (W10 review R6, N3), so a save is not refused with a 400 for a table the editor itself grew.
- * Pasted tables are W11's limit check.
+ * A paste that would make a table cross one of them is refused (W11 — `paste/wiki-paste.ts`).
  */
 export const MAX_TABLE_ROWS = 500;
 export const MAX_TABLE_COLUMNS = 50;
@@ -27,6 +27,11 @@ export function tableGrid(table: PmNode): TableGrid {
     cells += row.childCount;
   });
   return { rows: table.childCount, columns: map.width, cells };
+}
+
+/** True when a table of this size is inside all three limits. */
+export function fitsTableLimits(grid: TableGrid): boolean {
+  return grid.rows <= MAX_TABLE_ROWS && grid.columns <= MAX_TABLE_COLUMNS && grid.cells <= MAX_TABLE_CELLS;
 }
 
 /** One more row adds at most one cell per grid column. */

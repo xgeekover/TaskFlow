@@ -164,6 +164,10 @@
       "title": "The page is over a wiki document limit, so it was not saved",
       "body": "Lists and quotes can nest up to 32 levels, a table can have up to 500 rows, 50 columns and 10,000 cells, and a page up to 100,000 elements. Shorten the content or split it into subpages, then save again. Your draft is still in the editor."
     },
+    "paste": {
+      "refusedTitle": "The table is too large, so nothing was pasted",
+      "refused": "The paste would make a table of {{rows}} rows, {{columns}} columns and {{cells}} cells. A table can have up to 500 rows, 50 columns and 10,000 cells. The page was not changed."
+    },
     "gone": {
       "title": "This page can no longer be saved",
       "body": "The page was moved to the trash or you no longer have access to it, so your changes were not saved. Copy your draft before you leave."

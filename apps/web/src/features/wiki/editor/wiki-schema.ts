@@ -21,6 +21,7 @@ import {
   MAX_COLSPAN,
   MAX_ROWSPAN,
 } from './normalise';
+import { type PasteRefusal, WikiPaste } from './paste/wiki-paste';
 import { canAddRow, tableAtSelection, tableGrid } from './table-limits';
 
 /**
@@ -42,6 +43,11 @@ import { canAddRow, tableAtSelection, tableGrid } from './table-limits';
  * - Images are blocks (TipTap's default `inline: false`); the server also accepts inline images, so the allowlist is
  *   not narrowed (W6 review R1). An image renders its `src` only when the §3.7 rule allows it.
  * - Rendering never changes `getJSON()`: the render guards above only decide the DOM, the stored attributes stay.
+ * - Paste (W11, `paste/wiki-paste.ts`): pasted HTML is cleaned before this schema reads it, every pasted or dropped
+ *   node and mark goes through the §3.5 attribute rules again (`normalise.ts` `nodeAttributes`/`markAttributes` — the
+ *   value rules of the parse rules below), a TSV paste becomes a table, a paste into a table goes through
+ *   `prosemirror-tables`, and a paste or drop over FR-355's table limits is refused. The paste extension adds no node,
+ *   mark or attribute.
  */
 
 /** A cell holds blocks other than a table (§3.5 "`table` 을 뺀 블록"). */
@@ -125,7 +131,15 @@ const WikiImage = Image.extend({
   },
 });
 
+/**
+ * TipTap's code block also brings a paste handler for VS Code's clipboard that stores the editor's `mode` as the
+ * `language` without the §3.5 rule (`"EVIL lang"`, `vue_html`): it is left out, and the wiki paste plugin makes that
+ * code block itself with the language normalised (W11 review R3/R4 — `paste/wiki-paste.ts`).
+ */
 const WikiCodeBlock = CodeBlock.extend({
+  addProseMirrorPlugins() {
+    return [];
+  },
   addAttributes() {
     return {
       language: {
@@ -193,8 +207,13 @@ const NoNestedTables = Extension.create({
 /** The canonical empty document (W2 R1 — what the server writes on create and TipTap's empty `getJSON()`). */
 export const EMPTY_WIKI_DOC: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] };
 
+export interface WikiExtensionOptions {
+  /** Called when a paste is refused for FR-355's table limits (the document is unchanged) — the editor announces it. */
+  onPasteRefused?: (refusal: PasteRefusal) => void;
+}
+
 /** The wiki's extensions — shared by the read view, the editor and the tests. */
-export function wikiExtensions(): Extensions {
+export function wikiExtensions(options: WikiExtensionOptions = {}): Extensions {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
@@ -221,5 +240,6 @@ export function wikiExtensions(): Extensions {
     WikiTableCell,
     WikiTableHeader,
     NoNestedTables,
+    WikiPaste.configure({ onRefused: options.onPasteRefused ?? null }),
   ];
 }

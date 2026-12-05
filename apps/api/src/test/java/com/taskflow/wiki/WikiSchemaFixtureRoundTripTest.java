@@ -70,7 +70,7 @@ class WikiSchemaFixtureRoundTripTest {
         fixture().get("documents").forEach(entry -> names.add(entry.get("name").asString()));
         assertThat(names).contains("empty-editor", "every-node-and-mark-from-html", "table-from-commands",
                 "normalised-link-rel-target-class", "normalised-code-block-language", "normalised-image-alt-title",
-                "normalised-value-ranges-r15");
+                "normalised-value-ranges-r15", "pasted-excel-html", "pasted-excel-tsv", "pasted-web-page-link");
         String rich = MAPPER.writeValueAsString(fixture().get("documents").get(1).get("doc"));
         assertThat(save(rich).fileIds()).containsExactlyInAnyOrder(FILE_A, FILE_B);
         assertThat(MAPPER.writeValueAsString(fixture().get("documents").get(0).get("doc")))

@@ -10,12 +10,15 @@ import { useBlocker } from 'react-router';
 import { ApiError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { getCurrentLanguage, i18n } from '@/i18n/i18n';
+import { formatNumber } from '@/lib/format';
 
 import { type WikiDocument, type WikiPage, useSaveWikiContent, wikiPageQuery } from '../api';
 
 import { MAX_REQUEST_BYTES, requestBytes, sizeLevel } from './document-size';
 import { EditorToolbar } from './EditorToolbar';
 import { LinkDialog } from './LinkDialog';
+import type { PasteRefusal } from './paste/wiki-paste';
 import { isApplePlatform, shortcutLabel } from './shortcuts';
 import { wikiExtensions } from './wiki-schema';
 import './wiki-content.css';
@@ -70,6 +73,23 @@ async function copyDraft(editor: Editor): Promise<boolean> {
 }
 
 /**
+ * The notice for a paste refused for the table limits (W11). The editor's extensions are made once, so the text is
+ * looked up when the paste happens — in the language of that moment.
+ */
+function announcePasteRefusal({ rows, columns, cells }: PasteRefusal): void {
+  const language = getCurrentLanguage();
+  notifications.show({
+    color: 'red',
+    title: i18n.t('wiki:editor.paste.refusedTitle'),
+    message: i18n.t('wiki:editor.paste.refused', {
+      rows: formatNumber(rows, language),
+      columns: formatNumber(columns, language),
+      cells: formatNumber(cells, language),
+    }),
+  });
+}
+
+/**
  * The wiki page editor (FR-357, FR-358, ADR-013 §3.10): the shared TipTap schema with its Markdown input rules, the
  * toolbar, tables, the link dialog and an explicit save (the button or Mod+S — no autosave) that sends the page
  * `version` the edit started from.
@@ -84,6 +104,8 @@ async function copyDraft(editor: Editor): Promise<boolean> {
  * - Mod+S and Mod+K work from the editor, its toolbar and the rest of the editing area down to the Save and Close
  *   buttons (W10 review N4), never from one of the dialogs (R12). Mod+Shift+S is TipTap's strikethrough, not a save
  *   (N1); a key something inside already handled (`defaultPrevented`) is left alone.
+ * - Paste (W11): Excel/TSV and web tables become tables; a paste that would make a table cross FR-355's limits is
+ *   refused, the page stays as it was, and a notification (`role="alert"`) says why and how large the table would be.
  */
 export function WikiEditor({ page, onClose }: WikiEditorProps) {
   const { t } = useTranslation('wiki');
@@ -105,7 +127,7 @@ export function WikiEditor({ page, onClose }: WikiEditorProps) {
   const shortcutScope = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
-    extensions: wikiExtensions(),
+    extensions: wikiExtensions({ onPasteRefused: announcePasteRefusal }),
     content: page.doc,
     injectCSS: false,
     shouldRerenderOnTransaction: false,

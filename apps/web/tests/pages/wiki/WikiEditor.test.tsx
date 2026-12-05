@@ -11,6 +11,7 @@ import { installFakeApi, json, problem } from '../../support/fake-api';
 import { PERSONAL_WORKSPACE, TEAM_WORKSPACE_ID, teamWorkspace } from '../../support/fixtures';
 import { installWiki, wikiPage, wikiPageId } from '../../support/fake-wiki';
 import { cursorAtEnd, installProseMirrorDomStubs, typeInto } from '../../support/prosemirror-dom';
+import { paste, tsv } from '../../support/wiki-paste';
 import { renderRoute } from '../../test-utils';
 
 /**
@@ -22,7 +23,9 @@ import { renderRoute } from '../../test-utils';
  * names and shortcuts (R7), the page refresh after a 409 (R10) and shortcuts only from the editor (R12). Cycle 3:
  * Mod+Shift+S strikes through without saving (N1), the limit message only for the real limit errors (N2), Mod+S from
  * the Save/Close row (N4) and the meter test on fake timers (N5). The Apple-platform ⇧⌘S case is in
- * WikiEditor.apple.test.tsx (ProseMirror's keymap decides what `Mod` is when its module loads).
+ * WikiEditor.apple.test.tsx (ProseMirror's keymap decides what `Mod` is when its module loads). W11 (AC-372): a paste
+ * over the table limits is refused with a notice in the editor; the paste paths themselves are unit-tested in
+ * tests/features/wiki/editor/paste/.
  */
 const BASE = `/workspaces/${TEAM_WORKSPACE_ID}/wiki`;
 const DESIGN = wikiPage({ id: wikiPageId(1), title: '설계', version: 3 });
@@ -591,6 +594,35 @@ describe('wiki editor (W10, AC-370)', () => {
     expect(editor.getJSON().content?.[0]?.content?.[0]?.marks).toEqual([
       { type: 'link', attrs: { href: 'https://example.com/x', target: '_blank', rel: 'noopener noreferrer nofollow', class: null } },
     ]);
+  });
+});
+
+describe('wiki editor paste (W11, AC-372)', () => {
+  it('pastes Excel/TSV cells as a table, and refuses one over the limits with a notice, the page unchanged', async () => {
+    setup();
+    const { editor } = await openEditor();
+    const before = editor.getJSON();
+    let taken = false;
+    act(() => {
+      taken = paste(editor, { text: tsv(201, 50) });
+    });
+    expect(taken).toBe(true);
+    const notice = await screen.findByRole('alert');
+    expect(within(notice).getByText('표가 너무 커서 붙여넣지 않았습니다')).toBeInTheDocument();
+    expect(
+      within(notice).getByText(
+        '붙여넣으면 표가 201 행·50 열·10,050 셀이 됩니다. 표 하나는 500 행·50 열·10,000 셀까지입니다. 페이지는 바뀌지 않았습니다.',
+      ),
+    ).toBeInTheDocument();
+    expect(editor.getJSON()).toEqual(before);
+    expect(screen.getByText('저장하지 않은 변경이 없습니다.')).toBeInTheDocument();
+
+    act(() => {
+      taken = paste(editor, { text: 'a\tb\r\nc\td\r\n' });
+    });
+    expect(taken).toBe(true);
+    expect(editor.getJSON().content?.some((node) => node.type === 'table')).toBe(true);
+    expect(await screen.findByText(/저장하지 않은 변경이 있습니다/)).toBeInTheDocument();
   });
 });
 
