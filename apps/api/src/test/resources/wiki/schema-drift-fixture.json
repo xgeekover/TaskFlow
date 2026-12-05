@@ -1641,6 +1641,118 @@
           }
         ]
       }
+    },
+    {
+      "name": "markdown-fences-links-image",
+      "doc": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 1
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Markdown 에서 온 문서"
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": {
+              "language": "json"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"a\": 1}"
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": {
+              "language": null
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "int a = 0;"
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": {
+              "language": "ts"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "const a: number = 1;"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "href": "https://example.com/md?x=1",
+                      "target": "_blank",
+                      "rel": "noopener noreferrer nofollow",
+                      "class": null
+                    }
+                  }
+                ],
+                "text": "외부 링크"
+              },
+              {
+                "type": "text",
+                "text": " 와 "
+              },
+              {
+                "type": "text",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "href": "/api/v1/wiki/files/0192a3b4-c5d6-7e8f-9a0b-1c2d3e4f5a6b/download",
+                      "target": "_blank",
+                      "rel": "noopener noreferrer nofollow",
+                      "class": null
+                    }
+                  }
+                ],
+                "text": "파일 링크"
+              },
+              {
+                "type": "text",
+                "text": " 와 나쁜 링크"
+              }
+            ]
+          },
+          {
+            "type": "image",
+            "attrs": {
+              "src": "/api/v1/wiki/files/0192a3b4-c5d6-7e8f-9a0b-1c2d3e4f5a6c/preview",
+              "alt": "위키 그림",
+              "title": "그림 제목",
+              "width": null,
+              "height": null
+            }
+          },
+          {
+            "type": "paragraph"
+          }
+        ]
+      }
     }
   ]
 }

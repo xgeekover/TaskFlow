@@ -147,7 +147,8 @@
     "unsaved": "저장하지 않은 변경이 있습니다. 저장 단추나 {{shortcut}} 로 저장하세요.",
     "noChanges": "저장하지 않은 변경이 없습니다.",
     "copyDraft": "내 초안 복사",
-    "copied": "초안을 텍스트로 클립보드에 복사했습니다.",
+    "copied": "초안을 Markdown 으로 클립보드에 복사했습니다.",
+    "copiedText": "초안을 텍스트로 클립보드에 복사했습니다.",
     "copyFailed": "초안을 복사하지 못했습니다. 본문을 선택해 직접 복사하세요.",
     "size": {
       "label": "페이지 크기",
@@ -194,6 +195,34 @@
       "apply": "적용",
       "remove": "링크 제거",
       "cancel": "취소"
+    },
+    "markdown": {
+      "toggle": "Markdown 원문",
+      "busy": "파일 올리기가 끝나면 Markdown 으로 바꿀 수 있습니다.",
+      "sourceLabel": "페이지 본문 (Markdown)",
+      "hint": "Markdown 원문을 편집하고 있습니다. 서식으로 돌아가거나 저장하면 문서로 바뀝니다. 이 입력란의 되돌리기는 Markdown 편집 안에서만 동작하고, 서식으로 돌아간 뒤 한 번 되돌리면 Markdown 에서 바꾼 것 전체가 취소됩니다.",
+      "flatten": {
+        "title": "Markdown 이 담지 못하는 서식이 있습니다",
+        "body": "Markdown 으로 바꾸면 아래 서식이 단순해집니다. 서식으로 돌아온 뒤 한 번 되돌리면 원래대로 돌아옵니다.",
+        "mergedCells_other": "병합된 셀 {{count}}개 — 나뉘고, 내용은 첫 칸에 남습니다.",
+        "underline_other": "밑줄 {{count}}곳 — 사라집니다.",
+        "listStyle_other": "글자·로마 숫자 번호이거나 0 에서 시작하는 번호 목록 {{count}}개 — 1 부터의 숫자 번호가 됩니다.",
+        "cellContent_other": "여러 블록(목록·코드·인용 등)이 든 셀 {{count}}개 — 줄바꿈으로 이은 글이 됩니다.",
+        "headerLayout_other": "머리글이 첫 행이 아닌 표 {{count}}개 — 첫 행만 머리글이 됩니다(머리글이 없으면 빈 머리글 행이 생깁니다).",
+        "confirm": "단순하게 바꾸고 Markdown 열기",
+        "headingBreak_other": "제목 안의 줄바꿈 {{count}}개 — 빈칸이 됩니다(Markdown 제목은 한 줄입니다)."
+      },
+      "refused_other": "허용되지 않는 주소의 링크·그림 {{count}}개를 뺐습니다. 링크의 글은 남겼습니다.",
+      "dismiss": "안내 닫기",
+      "error": {
+        "nestedTable": "표 안에 표가 있어 문서로 바꿀 수 없습니다. Markdown 을 고친 뒤 다시 시도하세요.",
+        "invalid": "이 Markdown 을 문서로 바꿀 수 없습니다. Markdown 을 고친 뒤 다시 시도하세요.",
+        "tooLarge": "Markdown 원문이 저장 한도(1 MiB)보다 커서 문서로 바꾸지 않았습니다. 줄인 뒤 다시 시도하세요.",
+        "tooDeep": "목록·인용이 {{max}}단계보다 깊게 중첩되어 문서로 바꿀 수 없습니다. 중첩을 줄인 뒤 다시 시도하세요.",
+        "tooManyTags": "HTML 태그가 {{max}}개를 넘어 문서로 바꾸지 않았습니다. HTML 을 줄이거나 코드 블록(```)으로 감싼 뒤 다시 시도하세요."
+      },
+      "toggleHint": "서식 편집기와 이 페이지의 Markdown 원문 사이를 오갑니다.",
+      "openFailed": "이 문서를 Markdown 으로 바꾸지 못했습니다. 서식 편집기에서 계속 편집할 수 있습니다."
     }
   },
   "files": {

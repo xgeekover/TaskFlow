@@ -165,3 +165,10 @@
 .tf-wiki-content .ProseMirror-hideselection *::selection {
   background: transparent;
 }
+
+/* The Markdown view's source field (card W13): monospace, tabs as wide as the code blocks'. */
+.tf-wiki-markdown-source {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-sm);
+  tab-size: 4;
+}

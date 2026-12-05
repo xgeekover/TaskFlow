@@ -151,7 +151,8 @@
     "unsaved": "Unsaved changes. Save with the button or {{shortcut}}.",
     "noChanges": "No unsaved changes.",
     "copyDraft": "Copy my draft",
-    "copied": "Copied your draft to the clipboard as text.",
+    "copied": "Copied your draft to the clipboard as Markdown.",
+    "copiedText": "Copied your draft to the clipboard as text.",
     "copyFailed": "The draft could not be copied. Select the content and copy it yourself.",
     "size": {
       "label": "Size of the page",
@@ -198,6 +199,41 @@
       "apply": "Apply",
       "remove": "Remove link",
       "cancel": "Cancel"
+    },
+    "markdown": {
+      "toggle": "Markdown source",
+      "busy": "You can switch to Markdown once the uploads have finished.",
+      "sourceLabel": "Page content (Markdown)",
+      "hint": "You are editing the Markdown source. Going back to rich text or saving turns it into the document. Undo in this field works within the Markdown edit only; after going back to rich text, one undo reverts everything changed in Markdown.",
+      "flatten": {
+        "title": "Markdown cannot hold some of this formatting",
+        "body": "Switching to Markdown simplifies the formatting below. One undo after going back to rich text restores it.",
+        "mergedCells_one": "{{count}} merged cell — split; its content stays in the first cell.",
+        "mergedCells_other": "{{count}} merged cells — split; their content stays in the first cell.",
+        "underline_one": "{{count}} underline — removed.",
+        "underline_other": "{{count}} underlines — removed.",
+        "listStyle_one": "{{count}} numbered list with letters, Roman numerals or a start at 0 — numbered 1, 2, 3 instead.",
+        "listStyle_other": "{{count}} numbered lists with letters, Roman numerals or a start at 0 — numbered 1, 2, 3 instead.",
+        "cellContent_one": "{{count}} cell with several blocks (lists, code, quotes…) — becomes text joined by line breaks.",
+        "cellContent_other": "{{count}} cells with several blocks (lists, code, quotes…) — become text joined by line breaks.",
+        "headerLayout_one": "{{count}} table whose header is not its first row — only the first row is a header (an empty header row is added when there is none).",
+        "headerLayout_other": "{{count}} tables whose header is not their first row — only the first row is a header (an empty header row is added when there is none).",
+        "confirm": "Flatten and open Markdown",
+        "headingBreak_one": "{{count}} line break in a heading — becomes a space (a Markdown heading is one line).",
+        "headingBreak_other": "{{count}} line breaks in headings — become spaces (a Markdown heading is one line)."
+      },
+      "refused_one": "Removed {{count}} link or image whose address is not allowed. Link text was kept.",
+      "refused_other": "Removed {{count}} links or images whose address is not allowed. Link text was kept.",
+      "dismiss": "Dismiss notice",
+      "error": {
+        "nestedTable": "There is a table inside a table, so this cannot become the document. Fix the Markdown and try again.",
+        "invalid": "This Markdown cannot become the document. Fix the Markdown and try again.",
+        "tooLarge": "The Markdown is larger than the save limit (1 MiB), so it was not turned into the document. Shorten it and try again.",
+        "tooDeep": "Lists or quotes are nested deeper than {{max}} levels, so this cannot become the document. Reduce the nesting and try again.",
+        "tooManyTags": "There are more than {{max}} HTML tags, so this was not turned into the document. Use less HTML, or put it in a code block (```), and try again."
+      },
+      "toggleHint": "Switches between the rich-text editor and the Markdown source of this page.",
+      "openFailed": "This page could not be turned into Markdown. You can keep editing in rich text."
     }
   },
   "files": {

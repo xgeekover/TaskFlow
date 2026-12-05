@@ -1,9 +1,10 @@
-import { Alert, Button, Group, Modal, Progress, Stack, Text } from '@mantine/core';
+import { Alert, Box, Button, Group, List, Modal, Progress, Stack, Text, Textarea, VisuallyHidden } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Editor } from '@tiptap/core';
+import type { JSONContent } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { type ChangeEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useBlocker } from 'react-router';
 
@@ -23,6 +24,20 @@ import { WikiPageFiles } from '../files/WikiPageFiles';
 import { MAX_REQUEST_BYTES, requestBytes, sizeLevel } from './document-size';
 import { EditorToolbar } from './EditorToolbar';
 import { LinkDialog } from './LinkDialog';
+import { replaceDocument } from './markdown/replace-document';
+import {
+  docToMarkdown,
+  hasMarkdownLosses,
+  MARKDOWN_LOSS_KINDS,
+  MAX_MARKDOWN_HTML_TAGS,
+  MAX_MARKDOWN_NESTING,
+  MarkdownConversionError,
+  type MarkdownLosses,
+  markdownLosses,
+  markdownToDoc,
+  markdownTooLarge,
+  utf8Length,
+} from './markdown/wiki-markdown';
 import type { PasteRefusal } from './paste/wiki-paste';
 import { isApplePlatform, shortcutLabel } from './shortcuts';
 import { wikiExtensions } from './wiki-schema';
@@ -69,14 +84,42 @@ function isDocumentLimitError(error: unknown): boolean {
   );
 }
 
-/** The draft as plain text for the clipboard (the conflict dialog and the 404 notice — FR-358 "내 초안 복사"). */
-async function copyDraft(editor: Editor): Promise<boolean> {
+/**
+ * The draft for the clipboard (the conflict dialog and the 404 notice — FR-358 "내 초안 복사"): as Markdown since W13
+ * (the Markdown view's text as it stands, or the rich text converted), and as plain text when the conversion fails.
+ * Resolves to what was copied, or null when the clipboard refused.
+ */
+async function copyDraft(markdown: () => string, plainText: () => string): Promise<'markdown' | 'text' | null> {
+  let text: string;
+  let kind: 'markdown' | 'text';
   try {
-    await navigator.clipboard.writeText(editor.getText({ blockSeparator: '\n\n' }));
-    return true;
+    text = markdown();
+    kind = 'markdown';
   } catch {
-    return false;
+    text = plainText();
+    kind = 'text';
   }
+  try {
+    await navigator.clipboard.writeText(text);
+    return kind;
+  } catch {
+    return null;
+  }
+}
+
+/** The bound a Markdown conversion error names (`{{max}}` in its text). */
+const MARKDOWN_ERROR_MAX: Partial<Record<MarkdownConversionError['reason'], number>> = {
+  tooDeep: MAX_MARKDOWN_NESTING,
+  tooManyTags: MAX_MARKDOWN_HTML_TAGS,
+};
+
+/** What the editor is showing: the rich-text editor, or the Markdown source of the page (card W13). */
+type EditorMode = 'rich' | 'markdown';
+
+/** The Markdown text the view was opened (or last committed) with, and whether opening it flattened the document. */
+interface MarkdownBaseline {
+  text: string;
+  flattened: boolean;
 }
 
 /**
@@ -138,6 +181,19 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
   const [gone, setGone] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [mode, setMode] = useState<EditorMode>('rich');
+  /** The Markdown view's text (card W13) — the document itself stays in the editor until the text is committed. */
+  const [markdown, setMarkdown] = useState('');
+  /** What GFM cannot hold, while the flattening warning asks before the Markdown view opens. */
+  const [flattenPrompt, setFlattenPrompt] = useState<MarkdownLosses | null>(null);
+  const [markdownError, setMarkdownError] = useState<MarkdownConversionError['reason'] | null>(null);
+  /** Links and images the last Markdown conversion left out (`url-policy` refused their address). */
+  const [refused, setRefused] = useState(0);
+  const baseline = useRef<MarkdownBaseline | null>(null);
+  const toggleHintId = useId();
+  const source = useRef<HTMLTextAreaElement>(null);
+  /** Set when the Markdown view closes, so the focus goes back to the rich-text editor. */
+  const focusEditorNext = useRef(false);
   /** Bumped by every change of the document; a save remembers it to know whether it saved what is on screen. */
   const revision = useRef(0);
   const meterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -201,8 +257,48 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
 
   const level = sizeLevel(bytes);
 
+  /**
+   * The Markdown view's text into the editor (closing the view, or saving from it — W13): converted, brought into the
+   * §3.5 ranges and put in as one undo step of its own. Nothing happens while the text is still the one the view opened
+   * with and opening it flattened nothing. False when the text cannot become a document: the view stays and says why.
+   */
+  const commitMarkdown = useCallback((): boolean => {
+    if (!editor) {
+      return false;
+    }
+    const base = baseline.current;
+    if (base !== null && base.text === markdown && !base.flattened) {
+      return true;
+    }
+    let converted;
+    try {
+      converted = markdownToDoc(markdown, editor.schema);
+    } catch (error) {
+      const reason = error instanceof MarkdownConversionError ? error.reason : 'invalid';
+      if (reason === 'tooLarge') {
+        // Not converted at all (W13 review R3): the size block shows the text's own size, which is already over.
+        clearTimeout(meterTimer.current);
+        setBytes(utf8Length(markdown));
+      }
+      setMarkdownError(reason);
+      return false;
+    }
+    if (!replaceDocument(editor, converted.doc)) {
+      setMarkdownError('nestedTable');
+      return false;
+    }
+    baseline.current = { text: markdown, flattened: false };
+    setMarkdownError(null);
+    setRefused(converted.refused);
+    return true;
+  }, [editor, markdown]);
+
   const doSave = useCallback(() => {
     if (!editor || save.isPending) {
+      return;
+    }
+    // In the Markdown view the text becomes the document first; the save below is the same as from rich text.
+    if (mode === 'markdown' && !commitMarkdown()) {
       return;
     }
     clearTimeout(meterTimer.current);
@@ -236,7 +332,7 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
         },
       },
     );
-  }, [editor, save, baseVersion, page.id, t]);
+  }, [editor, save, baseVersion, page.id, t, mode, commitMarkdown]);
 
   /** Leaving now would lose something: unsaved changes, or files still uploading (cancelled on leaving — R2). */
   const guarded = dirty || uploads.busy;
@@ -260,6 +356,15 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [guarded]);
 
+  useEffect(() => {
+    if (mode === 'markdown') {
+      source.current?.focus();
+    } else if (focusEditorNext.current) {
+      focusEditorNext.current = false;
+      editor?.commands.focus();
+    }
+  }, [mode, editor]);
+
   if (!editor) {
     return null;
   }
@@ -282,18 +387,97 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     if (key === 's') {
       event.preventDefault();
       doSave();
-    } else if (key === 'k') {
+    } else if (key === 'k' && mode === 'rich') {
       event.preventDefault();
       setLinkOpen(true);
     }
   };
 
   const copy = async () => {
-    const copied = await copyDraft(editor);
+    const copied = await copyDraft(
+      () => (mode === 'markdown' ? markdown : docToMarkdown(editor.getJSON())),
+      () => editor.getText({ blockSeparator: '\n\n' }),
+    );
     notifications.show({
-      message: t(copied ? 'editor.copied' : 'editor.copyFailed'),
+      message: t(copied === 'markdown' ? 'editor.copied' : copied === 'text' ? 'editor.copiedText' : 'editor.copyFailed'),
       color: copied ? 'green' : 'red',
     });
+  };
+
+  /** Opens the Markdown view on the document as it is (after the flattening warning, when it had to ask — W13). */
+  const openMarkdown = (flattening: boolean) => {
+    let text: string;
+    try {
+      text = docToMarkdown(editor.getJSON());
+    } catch {
+      // The rich text stays as it is, and so does the view (W13 review R6).
+      notifications.show({ color: 'red', message: t('editor.markdown.openFailed') });
+      return;
+    }
+    baseline.current = { text, flattened: flattening };
+    setMarkdown(text);
+    setMarkdownError(null);
+    setRefused(0);
+    setMode('markdown');
+  };
+
+  const toggleMode = () => {
+    // Announced as unavailable (aria-disabled) but still focusable, so its reason can be read (W13 review R5).
+    if (uploads.busy) {
+      return;
+    }
+    if (mode === 'markdown') {
+      if (commitMarkdown()) {
+        focusEditorNext.current = true;
+        setMode('rich');
+      }
+      return;
+    }
+    const losses = markdownLosses(editor.getJSON());
+    if (hasMarkdownLosses(losses)) {
+      setFlattenPrompt(losses);
+    } else {
+      openMarkdown(false);
+    }
+  };
+
+  const editMarkdown = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const text = event.currentTarget.value;
+    setMarkdown(text);
+    revision.current += 1;
+    setDirty(true);
+    clearTimeout(meterTimer.current);
+    meterTimer.current = setTimeout(() => {
+      // A text already larger than a save may be is not converted at all: its own size shows the block (R3).
+      if (markdownTooLarge(text)) {
+        setBytes(utf8Length(text));
+        return;
+      }
+      try {
+        setBytes(requestBytes(baseVersion, markdownToDoc(text).doc));
+      } catch {
+        // A text that cannot become a document is reported when it is committed.
+      }
+    }, SIZE_METER_DELAY_MS);
+  };
+
+  /** Files are uploaded in rich text only; one dropped on the Markdown field must not be opened by the browser. */
+  const refuseFileDrop = (event: DragEvent<HTMLTextAreaElement>) => {
+    if (Array.from(event.dataTransfer.types).includes('Files')) {
+      event.preventDefault();
+    }
+  };
+
+  /** The draft the file panel counts references in: the Markdown view's text when it can be converted. */
+  const currentDoc = (): JSONContent => {
+    if (mode === 'markdown') {
+      try {
+        return markdownToDoc(markdown).doc;
+      } catch {
+        // fall back to the editor's document
+      }
+    }
+    return editor.getJSON();
   };
 
   const loadLatest = async () => {
@@ -305,6 +489,11 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
     setDirty(false);
     setConflict(false);
     setConfirmLatest(false); // the confirmation closes itself only on cancel (ConfirmDialog — W10 review R2)
+    // The latest version is shown in rich text: a Markdown view of the dropped draft would no longer match it (W13).
+    baseline.current = null;
+    setMarkdownError(null);
+    setRefused(0);
+    setMode('rich');
   };
 
   const pickFiles = (event: ChangeEvent<HTMLInputElement>) => {
@@ -347,7 +536,30 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
       {/* The shortcut scope: the whole editing area down to the Save and Close buttons (N4). The dialogs below are
           React children of the outer Stack only, so their keys never reach onKeyDown (R12). */}
       <Stack gap="sm" ref={shortcutScope} onKeyDown={onKeyDown}>
-        <EditorToolbar editor={editor} onLink={() => setLinkOpen(true)} onUpload={() => fileInput.current?.click()} />
+        <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
+          <Box flex={1} miw={0}>
+            {mode === 'rich' ? (
+              <EditorToolbar editor={editor} onLink={() => setLinkOpen(true)} onUpload={() => fileInput.current?.click()} />
+            ) : null}
+          </Box>
+          {/* Not a toolbar item: it stays while the Markdown view hides the formatting toolbar. */}
+          <Button
+            size="compact-sm"
+            variant={mode === 'markdown' ? 'filled' : 'default'}
+            aria-pressed={mode === 'markdown'}
+            aria-disabled={uploads.busy || undefined}
+            data-disabled={uploads.busy || undefined}
+            aria-describedby={toggleHintId}
+            title={uploads.busy ? t('editor.markdown.busy') : undefined}
+            onClick={toggleMode}
+          >
+            {t('editor.markdown.toggle')}
+          </Button>
+          {/* Always there, so a keyboard or screen-reader user hears why the toggle is unavailable (R5). */}
+          <VisuallyHidden id={toggleHintId}>
+            {t(uploads.busy ? 'editor.markdown.busy' : 'editor.markdown.toggleHint')}
+          </VisuallyHidden>
+        </Group>
         <input
           ref={fileInput}
           type="file"
@@ -392,9 +604,49 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
           );
         })}
         {/* Only a drop target for files (R9): the editing itself is the textbox inside. */}
-        <div className="tf-wiki-editor-frame" onDragOver={allowFileDrop} onDrop={dropOutsideText}>
+        <div
+          className="tf-wiki-editor-frame"
+          style={mode === 'markdown' ? { display: 'none' } : undefined}
+          onDragOver={allowFileDrop}
+          onDrop={dropOutsideText}
+        >
           <EditorContent editor={editor} />
         </div>
+        {mode === 'markdown' ? (
+          <Textarea
+            ref={source}
+            label={t('editor.markdown.sourceLabel')}
+            description={t('editor.markdown.hint')}
+            value={markdown}
+            onChange={editMarkdown}
+            onDragOver={refuseFileDrop}
+            onDrop={refuseFileDrop}
+            // The reason is the field's error, linked to it (aria-describedby) and announced once (role="alert") — R5.
+            error={
+              markdownError === null ? undefined : (
+                <span role="alert">
+                  {t(`editor.markdown.error.${markdownError}`, { max: MARKDOWN_ERROR_MAX[markdownError] })}
+                </span>
+              )
+            }
+            rows={20}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            classNames={{ input: 'tf-wiki-markdown-source' }}
+          />
+        ) : null}
+        {refused > 0 ? (
+          <Alert
+            color="yellow"
+            role="alert"
+            withCloseButton
+            onClose={() => setRefused(0)}
+            closeButtonLabel={t('editor.markdown.dismiss')}
+          >
+            {t('editor.markdown.refused', { count: refused })}
+          </Alert>
+        ) : null}
         <Stack gap={4}>
           <Progress
             value={Math.min(100, (bytes / MAX_REQUEST_BYTES) * 100)}
@@ -456,7 +708,7 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
         workspaceId={page.workspaceId}
         pageId={page.id}
         role={role}
-        currentDoc={() => editor.getJSON()}
+        currentDoc={currentDoc}
       />
 
       <LinkDialog editor={editor} opened={linkOpen} onClose={() => setLinkOpen(false)} />
@@ -483,6 +735,33 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
           </Group>
         </Stack>
       </Modal>
+
+      <ConfirmDialog
+        opened={flattenPrompt !== null}
+        targetKey={`flatten-${page.id}`}
+        title={t('editor.markdown.flatten.title')}
+        confirmLabel={t('editor.markdown.flatten.confirm')}
+        danger
+        onConfirm={() => {
+          // Rendered at once, so the dialog can hand the focus to the Markdown field.
+          flushSync(() => {
+            setFlattenPrompt(null);
+            openMarkdown(true);
+          });
+          return Promise.resolve();
+        }}
+        onClose={() => setFlattenPrompt(null)}
+        focusAfterSuccess={() => source.current}
+      >
+        <Stack gap="xs">
+          <Text>{t('editor.markdown.flatten.body')}</Text>
+          <List size="sm">
+            {MARKDOWN_LOSS_KINDS.filter((kind) => (flattenPrompt?.[kind] ?? 0) > 0).map((kind) => (
+              <List.Item key={kind}>{t(`editor.markdown.flatten.${kind}`, { count: flattenPrompt?.[kind] ?? 0 })}</List.Item>
+            ))}
+          </List>
+        </Stack>
+      </ConfirmDialog>
 
       <ConfirmDialog
         opened={confirmLatest}
