@@ -24,6 +24,7 @@ import com.taskflow.task.domain.Priority;
 import com.taskflow.task.presentation.rest.TaskRequests.ChangeTaskScheduleRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.ChangeTaskStatusRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.CreateTaskRequest;
+import com.taskflow.task.presentation.rest.TaskRequests.MoveTaskRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.ReplaceTaskParticipantsRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.UpdateTaskRequest;
 import com.taskflow.task.presentation.rest.TaskRequests.VersionRequest;
@@ -60,7 +61,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Task (계약 {@code listTasks}·{@code createTask}·{@code getTask}·{@code updateTask}·{@code changeTaskStatus}·
- * {@code changeTaskSchedule}·{@code archiveTask}·{@code restoreTask}·{@code replaceTaskParticipants}). Task 삭제 오퍼레이션은 없다
+ * {@code changeTaskSchedule}·{@code moveTask}·{@code archiveTask}·{@code restoreTask}·{@code replaceTaskParticipants}). Task 삭제 오퍼레이션은 없다
  * (보관·복원만 — AC-053: {@code DELETE /tasks/{id}} 는 405). 보드·타임라인은 {@link TaskViewController}, 의존성은
  * {@link TaskDependencyController}.
  *
@@ -172,6 +173,17 @@ public class TaskController {
             @Valid @RequestBody VersionRequest body, HttpServletRequest request) {
         return TaskResponse.from(tasks.restore(Actors.require(actor).userId(), taskId, body.version(),
                 RequestOrigins.of(request)));
+    }
+
+    /**
+     * 이동(부모 바꾸기 + 순서 바꾸기 — D-131) — MEMBER 이상, 세 속성 모두 필수({@code parentTaskId}·{@code afterTaskId} 는 null 가능 —
+     * 최상위·맨 앞). 같은 자리면 200·version 그대로.
+     */
+    @PostMapping("/tasks/{taskId}/move")
+    TaskResponse moveTask(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable UUID taskId,
+            @Valid @RequestBody MoveTaskRequest body) {
+        return TaskResponse.from(tasks.move(Actors.require(actor).userId(), taskId, body.version(), body.parentTaskId(),
+                body.afterTaskId()));
     }
 
     /** 참여자 전체 교체(멱등) — MEMBER 이상, {@code version} 필수. */

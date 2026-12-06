@@ -22,6 +22,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,12 +30,10 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.assertj.core.api.SoftAssertions;
@@ -352,31 +351,48 @@ class TaskHierarchyConcurrencyIntegrationTest extends IntegrationTest {
         ApiResponse randomOnUpdate = world.pmember1().browser().patch(taskPath(mine),
                 Map.of("version", 0, "parentTaskId", UUID.randomUUID().toString())).expectProblem(422, "INVALID_PARENT_TASK");
 
-        ApiResponse foreignOnCreate;
-        ApiResponse foreignOnUpdate;
-        boolean createFinished;
-        boolean updateFinished;
+        ApiResponse randomParentOnMove = world.pmember1().browser().post(taskPath(mine) + "/move",
+                TaskMoveIntegrationTest.body(0, UUID.randomUUID().toString(), null)).expectProblem(422, "INVALID_PARENT_TASK");
+        ApiResponse randomAfterOnMove = world.pmember1().browser().post(taskPath(mine) + "/move",
+                TaskMoveIntegrationTest.body(0, null, UUID.randomUUID().toString())).expectProblem(422, "INVALID_PARENT_TASK");
+
+        Map<String, Callable<ApiResponse>> requests = new LinkedHashMap<>();
+        requests.put("생성", () -> world.pmember1().browser().post(tasksPath(world.p1()),
+                Map.of("title", "외부 부모", "parentTaskId", foreign)));
+        requests.put("부모 변경", () -> world.pmember1().browser().patch(taskPath(mine),
+                Map.of("version", 0, "parentTaskId", foreign)));
+        requests.put("이동 parentTaskId", () -> world.pmember1().browser().post(taskPath(mine) + "/move",
+                TaskMoveIntegrationTest.body(0, foreign, null)));
+        requests.put("이동 afterTaskId", () -> world.pmember1().browser().post(taskPath(mine) + "/move",
+                TaskMoveIntegrationTest.body(0, null, foreign)));
+        Map<String, ApiResponse> responses = new LinkedHashMap<>();
+        Map<String, Long> lockWaits = new LinkedHashMap<>();
+        Map<String, Boolean> finished = new LinkedHashMap<>();
         try (Blocker blocker = Blocker.lockTasks(dataSource, foreign)) {
-            Future<ApiResponse> create = pool.submit(() -> world.pmember1().browser().post(tasksPath(world.p1()),
-                    Map.of("title", "외부 부모", "parentTaskId", foreign)));
-            createFinished = finishesWithin(create, 15);
-            Future<ApiResponse> update = pool.submit(() -> world.pmember1().browser().patch(taskPath(mine),
-                    Map.of("version", 0, "parentTaskId", foreign)));
-            updateFinished = finishesWithin(update, 15);
+            Map<String, Future<ApiResponse>> futures = new LinkedHashMap<>();
+            for (Map.Entry<String, Callable<ApiResponse>> request : requests.entrySet()) {
+                Future<ApiResponse> future = pool.submit(request.getValue());
+                lockWaits.put(request.getKey(), maxLockWaitsUntilDone(future, 15));
+                finished.put(request.getKey(), future.isDone());
+                futures.put(request.getKey(), future);
+            }
             blocker.release();
-            foreignOnCreate = create.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            foreignOnUpdate = update.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            for (Map.Entry<String, Future<ApiResponse>> future : futures.entrySet()) {
+                responses.put(future.getKey(), future.getValue().get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            }
         }
 
+        Map<String, ApiResponse> randoms = Map.of("생성", randomOnCreate, "부모 변경", randomOnUpdate,
+                "이동 parentTaskId", randomParentOnMove, "이동 afterTaskId", randomAfterOnMove);
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(createFinished).as("생성은 남의 행 잠금을 기다리지 않는다").isTrue();
-        softly.assertThat(updateFinished).as("부모 변경은 남의 행 잠금을 기다리지 않는다").isTrue();
-        softly.assertThat(foreignOnCreate.status()).as(foreignOnCreate.body()).isEqualTo(422);
-        softly.assertThat(foreignOnCreate.problemWithoutTraceAndInstance()).as("생성 — 무작위 UUID 와 같은 본문")
-                .isEqualTo(randomOnCreate.problemWithoutTraceAndInstance());
-        softly.assertThat(foreignOnUpdate.status()).as(foreignOnUpdate.body()).isEqualTo(422);
-        softly.assertThat(foreignOnUpdate.problemWithoutTraceAndInstance()).as("부모 변경 — 무작위 UUID 와 같은 본문")
-                .isEqualTo(randomOnUpdate.problemWithoutTraceAndInstance());
+        for (Map.Entry<String, ApiResponse> entry : responses.entrySet()) {
+            String label = entry.getKey();
+            softly.assertThat(finished.get(label)).as("%s 는 남의 행 잠금을 기다리지 않는다", label).isTrue();
+            softly.assertThat(lockWaits.get(label)).as("%s — 도는 동안 LockWaits 0(WBS-04 리뷰 R1)", label).isZero();
+            softly.assertThat(entry.getValue().status()).as("%s — %s", label, entry.getValue().body()).isEqualTo(422);
+            softly.assertThat(entry.getValue().problemWithoutTraceAndInstance()).as("%s — 무작위 UUID 와 같은 본문", label)
+                    .isEqualTo(randoms.get(label).problemWithoutTraceAndInstance());
+        }
         softly.assertAll();
         assertThat(TaskApi.get(world.pmember1(), mine).jsonMap()).containsEntry("parentTaskId", null)
                 .containsEntry("version", 0);
@@ -406,14 +422,18 @@ class TaskHierarchyConcurrencyIntegrationTest extends IntegrationTest {
         return responses;
     }
 
-    private static boolean finishesWithin(Future<ApiResponse> response, long seconds)
-            throws InterruptedException, ExecutionException {
-        try {
-            response.get(seconds, TimeUnit.SECONDS);
-            return true;
-        } catch (TimeoutException waiting) {
-            return false;
+    /**
+     * 요청이 끝날 때까지(최대 {@code seconds}) 50 ms 마다 잠금 대기 수({@link LockWaits#current})를 보고 가장 큰 값을 돌려준다 — 다른
+     * 테스트는 이 클래스와 동시에 돌지 않으므로 0 이 아니면 이 요청이 기다린 것이다.
+     */
+    private static long maxLockWaitsUntilDone(Future<ApiResponse> response, long seconds) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        long max = 0;
+        while (!response.isDone() && System.nanoTime() < deadline) {
+            max = Math.max(max, LockWaits.current());
+            Thread.sleep(50);
         }
+        return Math.max(max, response.isDone() ? 0 : LockWaits.current());
     }
 
     /** 깊이(0 = 최상위) — 부모 사슬의 길이(순환이면 실패). */

@@ -82,6 +82,25 @@ public interface TaskRepository {
     OptionalLong maxWbsPosition(UUID projectId, UUID parentTaskId);
 
     /**
+     * 형제 묶음({@code parentTaskId} null = 최상위, <b>보관 포함</b> — D-130)에서 ({@code wbs_position}, {@code id}) 순으로
+     * {@code after} 바로 뒤 형제({@code after} 가 null 이면 첫 형제). {@code excludedId}(옮기는 Task)는 묶음에서 뺀다. 없으면 비어 있다.
+     * 잠그지 않는다({@code moveTask} 는 {@code projects} 행 배타 잠금 아래라 묶음이 얼어 있다 — D-133).
+     */
+    Optional<SiblingRow> nextSibling(UUID projectId, UUID parentTaskId, SiblingRow after, UUID excludedId);
+
+    /**
+     * 같은 형제 묶음에서 ({@code wbs_position}, {@code id}) 순으로 {@code of} 바로 앞의 <b>보관되지 않은</b> 형제 — {@code moveTask} 의 "같은
+     * 자리" 판정(D-131 — 보이는 순서). 없으면(보이는 형제 가운데 맨 앞) 비어 있다. 잠그지 않는다.
+     */
+    Optional<UUID> previousActiveSibling(UUID projectId, UUID parentTaskId, SiblingRow of);
+
+    /**
+     * 형제 묶음 전체({@code excludedId} 빼고, 보관 포함)를 ({@code wbs_position}, {@code id}) 순서 그대로 65,536 × 순위(1부터)로 다시
+     * 매긴다 — {@code wbs_position} 만(version·{@code updated_at}·활동 없음 — D-130). 한 문장. 바꾼 행 수.
+     */
+    int renumberWbsPositions(UUID projectId, UUID parentTaskId, UUID excludedId);
+
+    /**
      * 그 상태의 <b>보관되지 않은</b> Task ID — {@code id} 오름차순, 잠그지 않는다(상태 보관의 일괄 이동 대상 — D-046: 보관된 Task 는
      * 원래 상태를 유지한다). 잠금은 이 목록으로 {@link #lockByIds} 를 부른다(기본 키 범위만 잠근다 — ADR-011 §3.4 ④).
      */
@@ -151,6 +170,10 @@ public interface TaskRepository {
 
     /** 한 단계 연쇄가 잠그기 전에 읽는 자식 행 — 상태는 복원이 상태 행을 Task 행보다 먼저 공유 잠금하는 데 쓴다. */
     record ChildRow(UUID id, UUID parentTaskId, UUID statusId) {
+    }
+
+    /** 형제 순서의 열쇠 — ({@code wbs_position}, {@code id}). */
+    record SiblingRow(UUID id, long wbsPosition) {
     }
 
     /** 하위 트리 걷기의 한 행 — {@link #findChildNodes}. */

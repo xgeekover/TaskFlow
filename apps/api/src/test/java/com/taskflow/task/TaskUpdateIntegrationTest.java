@@ -389,7 +389,14 @@ class TaskUpdateIntegrationTest extends IntegrationTest {
                 .param("at", LocalDateTime.of(2026, 10, 25, 0, 0)).param("id", UUID.fromString(cancelled)).update();
         world.pmember1().browser().patch(taskPath(t1), Map.of("statusId", cancelled, "version", 0))
                 .expectProblem(422, "INVALID_STATUS");
-        assertThat(TaskApi.version(world.pmember1(), t1)).isZero();
+        // 자기 자신을 부모로 주는 경우는 트리 규칙(순환)이 잡으므로 판정 순서 "상태 422 → 부모 422" 가 그대로다(WBS-04 리뷰 R4 —
+        // WBS-05 리뷰 R3). 대조: 상태가 맞으면 부모 422
+        world.pmember1().browser().patch(taskPath(t1), Map.of("statusId", cancelled, "parentTaskId", t1, "version", 0))
+                .expectProblem(422, "INVALID_STATUS");
+        world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", t1, "version", 0))
+                .expectProblem(422, "INVALID_PARENT_TASK");
+        assertThat(TaskApi.get(world.pmember1(), t1).jsonMap()).containsEntry("version", 0)
+                .containsEntry("parentTaskId", null);
     }
 
     /**

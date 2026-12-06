@@ -5,6 +5,7 @@ import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.OptionalLong;
 
 /**
  * Task 규칙 — 상한(D-047·D-049·D-128 트리 깊이·자손), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011·D-069), 완료 시각(D-015),
@@ -127,8 +128,40 @@ public final class TaskPolicies {
     /**
      * 형제 묶음 맨 뒤에 놓을 {@code wbs_position} — 같은 부모(최상위는 부모 없음)의 형제를 <b>보관된 것까지</b> 센 최댓값(없으면 null)
      * 다음(D-130 — 생성과 {@code updateTask} 의 부모 변경).
+     *
+     * <p>범위({@link #MAX_WBS_POSITION})는 보지 않는다 — 앱이 쓰는 값은 65,536 의 배수이거나({@code nextWbsPosition}·다시 매기기)
+     * {@link #wbsPositionBetween} 이 범위 안에서 고른 값이라, 한 묶음의 최댓값이 상한의 65,536 안으로 오려면 맨 뒤 놓기가 약 2^37 번
+     * 필요하다(실제로 닿지 않는다 — WBS-05 리뷰 R6). 그래도 넘으면 DB CHECK {@code ck_tasks__wbs_position_range} 가 막는다(조용히 저장되지
+     * 않는다).
      */
     public static long nextWbsPosition(Long siblingMax) {
         return siblingMax == null ? WBS_POSITION_STEP : Math.addExact(siblingMax, WBS_POSITION_STEP);
+    }
+
+    /** {@code wbs_position} 범위 — DB CHECK {@code ck_tasks__wbs_position_range}(±2^53−1, JSON 정밀도 — D-130)와 같다. */
+    public static final long MAX_WBS_POSITION = (1L << 53) - 1;
+
+    /**
+     * {@code moveTask} 가 놓을 {@code wbs_position} — 형제 묶음(보관 포함, 옮기는 Task 빼고 — D-130)에서 (wbs_position, id) 순으로 바로
+     * 앞 형제({@code previous})와 바로 뒤 형제({@code next}) 사이. 둘 다 없으면(빈 묶음) 65,536, 앞이 없으면(맨 앞) 첫 형제 − 65,536, 뒤가
+     * 없으면(맨 뒤) 마지막 형제 + 65,536, 둘 다 있으면 가운데 값(내림). 둘 사이에 정수가 없거나(간격 0·1 — 같은 값 포함) 범위를 벗어나면
+     * 비어 있다 — 호출자가 그 형제 묶음 전체를 65,536 × 순위로 다시 매기고 새 이웃 값으로 다시 부른다(그때는 늘 자리가 있다).
+     */
+    public static OptionalLong wbsPositionBetween(Long previous, Long next) {
+        if (previous == null && next == null) {
+            return OptionalLong.of(WBS_POSITION_STEP);
+        }
+        if (previous == null) {
+            return next - WBS_POSITION_STEP >= -MAX_WBS_POSITION ? OptionalLong.of(next - WBS_POSITION_STEP)
+                    : OptionalLong.empty();
+        }
+        if (next == null) {
+            return previous + WBS_POSITION_STEP <= MAX_WBS_POSITION ? OptionalLong.of(previous + WBS_POSITION_STEP)
+                    : OptionalLong.empty();
+        }
+        if (next < previous) {
+            throw new IllegalArgumentException("형제 순서가 거꾸로다: " + previous + " > " + next);
+        }
+        return next - previous >= 2 ? OptionalLong.of(previous + (next - previous) / 2) : OptionalLong.empty();
     }
 }

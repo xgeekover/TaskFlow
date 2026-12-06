@@ -37,6 +37,19 @@ public final class LockWaits {
     }
 
     /**
+     * 지금 잠금을 기다리는 트랜잭션 수(한 번 본다) — "기다리지 않는다"를 단언하는 테스트가 요청이 도는 동안 0 인지 본다(WBS-04 리뷰 R1).
+     */
+    public static long current() throws SQLException {
+        MariaDBContainer container = MariaDbTestContainer.started();
+        try (Connection root = DriverManager.getConnection(MariaDbTestContainer.serverUrl(), "root", container.getPassword());
+             PreparedStatement waiting = root.prepareStatement(COUNT_WAITING);
+             ResultSet rs = waiting.executeQuery()) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    /**
      * 잠금을 기다리는 트랜잭션이 {@code count} 개 이상이 될 때까지 기다린다.
      *
      * @param expectation 실패 메시지에 넣을 기대(무엇이 무엇을 기다려야 하는가)

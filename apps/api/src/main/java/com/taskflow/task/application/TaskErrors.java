@@ -2,6 +2,9 @@ package com.taskflow.task.application;
 
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.shared.domain.FieldErrorCode;
+import com.taskflow.shared.domain.FieldViolation;
+import java.util.List;
 
 /**
  * task 의 도메인 예외 — 오류 코드는 계약 {@code ErrorCode} 표, {@code detail} 은 고정 문장이다(요청 값·내부 정보를 넣지 않는다).
@@ -26,6 +29,16 @@ final class TaskErrors {
 
     static DomainException invalidParent() {
         return new DomainException(ErrorCode.INVALID_PARENT_TASK, ErrorCode.INVALID_PARENT_TASK.defaultDetail());
+    }
+
+    /**
+     * {@code moveTask} 의 {@code afterTaskId} 가 대상 부모의 보관되지 않은 자식이 아니다 — 없는·다른 프로젝트 ID(소속 사전 판정, 무작위
+     * UUID 와 같은 본문)·다른 부모의 자식·보관됨·옮기는 Task 자신(D-131 — README §17.3 E-3). 위치 {@code afterTaskId}.
+     */
+    static DomainException invalidAfterTask() {
+        return new DomainException(ErrorCode.INVALID_PARENT_TASK, ErrorCode.INVALID_PARENT_TASK.defaultDetail(),
+                List.of(new FieldViolation("afterTaskId", FieldErrorCode.INVALID_VALUE,
+                        "afterTaskId must be an active child of the target parent.")));
     }
 
     static DomainException parentArchived() {

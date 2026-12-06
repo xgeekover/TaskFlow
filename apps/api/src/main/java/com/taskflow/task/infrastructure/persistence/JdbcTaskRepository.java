@@ -5,6 +5,7 @@ import com.taskflow.task.application.TaskViews.UserRef;
 import com.taskflow.task.application.port.TaskRepository;
 import com.taskflow.task.domain.Priority;
 import com.taskflow.task.domain.Task;
+import com.taskflow.task.domain.TaskPolicies;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -203,6 +204,64 @@ public class JdbcTaskRepository implements TaskRepository {
         }
         List<Long> max = statement.query((rs, rowNum) -> rs.getObject(1, Long.class)).list();
         return max.isEmpty() || max.getFirst() == null ? OptionalLong.empty() : OptionalLong.of(max.getFirst());
+    }
+
+    /**
+     * 형제 순서 인덱스 — {@code ix_tasks__project_id_parent_task_id_wbs_position}(보조 인덱스 끝에 기본 키가 붙어 ({@code project_id},
+     * {@code parent_task_id}, {@code wbs_position}, {@code id}) 순서). (프로젝트, 부모) 점 범위 안을 인덱스 순서로 읽어 정렬 없이 첫 행에서
+     * 멈춘다 — 최상위 묶음이 수천 행이어도 몇 행만 읽는다(D-130 고정 규칙 — {@code FORCE INDEX}, perfTest 계획 가드).
+     */
+    static final String SIBLING_INDEX = "FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)";
+
+    private static String siblingGroup(UUID parentTaskId) {
+        return parentTaskId == null ? "parent_task_id IS NULL" : "parent_task_id = :parentId";
+    }
+
+    private static JdbcClient.StatementSpec bindGroup(JdbcClient.StatementSpec statement, UUID projectId, UUID parentTaskId) {
+        statement = statement.param("projectId", projectId);
+        return parentTaskId == null ? statement : statement.param("parentId", parentTaskId);
+    }
+
+    @Override
+    public Optional<SiblingRow> nextSibling(UUID projectId, UUID parentTaskId, SiblingRow after, UUID excludedId) {
+        String range = after == null ? ""
+                : " AND (wbs_position > :afterPosition OR (wbs_position = :afterPosition AND id > :afterId))";
+        JdbcClient.StatementSpec statement = bindGroup(jdbc.sql("SELECT id, wbs_position FROM tasks " + SIBLING_INDEX
+                        + " WHERE project_id = :projectId AND " + siblingGroup(parentTaskId) + range
+                        + " AND id <> :excludedId ORDER BY wbs_position, id LIMIT 1"), projectId, parentTaskId)
+                .param("excludedId", excludedId);
+        if (after != null) {
+            statement = statement.param("afterPosition", after.wbsPosition()).param("afterId", after.id());
+        }
+        return statement.query((rs, rowNum) -> new SiblingRow(JdbcValues.getUuid(rs, "id"), rs.getLong("wbs_position")))
+                .optional();
+    }
+
+    @Override
+    public Optional<UUID> previousActiveSibling(UUID projectId, UUID parentTaskId, SiblingRow of) {
+        return bindGroup(jdbc.sql("SELECT id FROM tasks " + SIBLING_INDEX + " WHERE project_id = :projectId AND "
+                        + siblingGroup(parentTaskId) + " AND archived_at IS NULL"
+                        + " AND (wbs_position < :position OR (wbs_position = :position AND id < :id))"
+                        + " ORDER BY wbs_position DESC, id DESC LIMIT 1"), projectId, parentTaskId)
+                .param("position", of.wbsPosition())
+                .param("id", of.id())
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
+                .optional();
+    }
+
+    /**
+     * 형제 묶음 다시 매기기 — V11 의 채움과 같은 모양(순위를 매긴 파생 표와 기본 키로 잇는 UPDATE 한 문장). 파생 표는 형제 순서 인덱스의
+     * (프로젝트, 부모) 범위만 읽는다({@link #SIBLING_INDEX}). 최상위 묶음은 상한이 없다(D-130 — 수용, NFR-238 기록).
+     */
+    @Override
+    public int renumberWbsPositions(UUID projectId, UUID parentTaskId, UUID excludedId) {
+        return bindGroup(jdbc.sql("UPDATE tasks t JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY wbs_position, id) AS sibling_rank"
+                        + " FROM tasks " + SIBLING_INDEX + " WHERE project_id = :projectId AND " + siblingGroup(parentTaskId)
+                        + " AND id <> :excludedId) ranked ON ranked.id = t.id"
+                        + " SET t.wbs_position = ranked.sibling_rank * " + TaskPolicies.WBS_POSITION_STEP
+                        + " WHERE t.project_id = :projectId"), projectId, parentTaskId)
+                .param("excludedId", excludedId)
+                .update();
     }
 
     /** {@code ix_tasks__project_id_archived_at_status_id_position} 접두로 보관되지 않은 그 상태의 Task 만 읽는다(잠그지 않음). */

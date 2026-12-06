@@ -77,6 +77,30 @@ class TaskDomainTest {
     }
 
     @Test
+    void moveTaskPlacesBetweenNeighboursOrAsksForARenumber() {
+        // D-130 (WBS-05): 빈 묶음 65,536 · 맨 앞 = 첫 형제 − 65,536 · 맨 뒤 = 마지막 + 65,536 · 가운데 값(내림)
+        assertThat(TaskPolicies.wbsPositionBetween(null, null)).hasValue(65_536L);
+        assertThat(TaskPolicies.wbsPositionBetween(null, 65_536L)).hasValue(0L);
+        assertThat(TaskPolicies.wbsPositionBetween(null, -65_536L)).hasValue(-131_072L);
+        assertThat(TaskPolicies.wbsPositionBetween(3 * 65_536L, null)).hasValue(4 * 65_536L);
+        assertThat(TaskPolicies.wbsPositionBetween(65_536L, 131_072L)).hasValue(98_304L);
+        assertThat(TaskPolicies.wbsPositionBetween(10L, 13L)).as("내림").hasValue(11L);
+        assertThat(TaskPolicies.wbsPositionBetween(-13L, -10L)).as("음수도 내림 쪽 — 앞 + 간격/2").hasValue(-12L);
+        assertThat(TaskPolicies.wbsPositionBetween(10L, 12L)).hasValue(11L);
+        // 간격 0·1(같은 값 포함) → 다시 매기기
+        assertThat(TaskPolicies.wbsPositionBetween(10L, 11L)).isEmpty();
+        assertThat(TaskPolicies.wbsPositionBetween(10L, 10L)).isEmpty();
+        // 범위(±2^53−1) 끝 → 다시 매기기(CHECK 를 넘지 않는다)
+        long max = TaskPolicies.MAX_WBS_POSITION;
+        assertThat(max).isEqualTo(9_007_199_254_740_991L);
+        assertThat(TaskPolicies.wbsPositionBetween(max - 65_536L, null)).hasValue(max);
+        assertThat(TaskPolicies.wbsPositionBetween(max - 65_535L, null)).isEmpty();
+        assertThat(TaskPolicies.wbsPositionBetween(null, -max + 65_536L)).hasValue(-max);
+        assertThat(TaskPolicies.wbsPositionBetween(null, -max + 65_535L)).isEmpty();
+        assertThatThrownBy(() -> TaskPolicies.wbsPositionBetween(11L, 10L)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void priorityRankFollowsTheContractOrder() {
         assertThat(Arrays.stream(Priority.values()).map(Priority::rank)).containsExactly(0, 1, 2, 3, 4);
         assertThat(Priority.DEFAULT).isEqualTo(Priority.NONE);

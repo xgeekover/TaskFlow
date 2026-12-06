@@ -60,7 +60,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       연쇄 — 부모 변경은 보관이 쥔 {@code projects} 공유 잠금 뒤에서 Task 행을 하나도 쥐지 않고 기다린다.</li>
  *   <li>하위 Task 복원의 상태 행 공유 잠금 → Task 행 순서.</li>
  *   <li>(WBS-03 — D-133) 옮겨져 조상 {@code id} 가 자손보다 큰 쌍의 마일스톤 연결 ↔ 조상의 보관 연쇄(AC-381(c) — 깊이 단계마다 한 문장),
- *       옮겨진 4단계 사슬의 보관 연쇄 ∥ 잎 일정 변경 ∥ 마일스톤 연결 50회(AC-381(b) — 배리어 경쟁).</li>
+ *       옮겨진 4단계 사슬의 보관 연쇄 ∥ 잎 일정 변경 ∥ 마일스톤 연결 50회(AC-381(b) — 배리어 경쟁). WBS-05 가 같은 경쟁에
+ *       {@code moveTask}(부모 바꾸기·묶음 전체 다시 매기기를 회마다 번갈아)를 더했다.</li>
  *   <li>(WBS-03 리뷰 R1 — D-133) 하위 X 를 {@code id} 가 더 큰 최상위 Q 아래로 옮기기 ∥ 마일스톤 연결 {Q, X} — 부모 변경도 (깊이,
  *       {@code id}) 순.</li>
  * </ul>
@@ -75,6 +76,10 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     private static final int RACE_ROUNDS = 50;
     /** 경쟁의 출발 간격 단위(ms). */
     private static final long RACE_STAGGER_MS = 3;
+    /** 형제 순서 간격(D-130) — 다시 매기면 형제가 65,536 × 순위가 된다. */
+    private static final long WBS_STEP = 65_536L;
+    /** 다시 매기기 회에 a 의 두 형제를 SQL 로 맞춰 두는 같은 {@code wbs_position}(둘 사이에 정수가 없다). */
+    private static final long EQUAL_POSITION = 7;
 
     @Autowired
     MockMvc mockMvc;
@@ -95,7 +100,7 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
     @BeforeEach
     void startPool() {
-        pool = Executors.newFixedThreadPool(3);
+        pool = Executors.newFixedThreadPool(4); // AC-381(b) 경쟁의 요청 넷이 배리어에 함께 닿게
     }
 
     @AfterEach
@@ -392,10 +397,16 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * AC-381(b) (WBS-03 경로 — WBS-06·WBS-05 가 집계 사슬·{@code moveTask} 를 더한다): 옮겨진 4단계 사슬 root(0) → a(1) → mid(2) →
-     * leaf(3)(SQL 픽스처 — {@code id} 순서는 leaf &lt; mid &lt; root &lt; a, 조상보다 작은 자손)에서 root 의 보관 연쇄 ∥ leaf 의 일정 변경 ∥
-     * 마일스톤 연결 {root, mid, leaf}(세 깊이) 를 배리어로 동시에, 50회. 매회 500·1213 이 없다: 보관은 늘 200(모든 자손이 함께), 일정
-     * 변경·연결은 보관보다 먼저면 200, 뒤면 409 {@code TASK_ARCHIVED}. 연결이 200 이면 세 Task 가 모두 연결돼 있고 409 면 하나도 없다.
+     * AC-381(b) (WBS-03 연쇄 경로 + WBS-05 {@code moveTask} — WBS-06 이 집계 사슬을 더한다, D-133): 옮겨진 4단계 사슬 root(0) → a(1) →
+     * mid(2) → leaf(3)(SQL 픽스처 — {@code id} 순서는 leaf &lt; mid &lt; root &lt; a, 조상보다 작은 자손)에서 root 의 보관 연쇄 ∥ leaf 의
+     * 일정 변경 ∥ 마일스톤 연결 {root, mid, leaf}(세 깊이) ∥ mid 의 {@code moveTask} 를 배리어로 동시에, 50회. 이동은 회마다 번갈아 —
+     * 짝수 회는 부모 바꾸기(mid 를 다른 최상위 Task O 아래로 — 옛 사슬 root·a, 새 사슬 O), 홀수 회는 묶음 전체 다시 매기기를 일으키는
+     * 순서 바꾸기(a 아래 형제 s1·s2 를 SQL 로 같은 값에 두고 mid 를 그 둘 사이로 — a 의 자식 묶음을 한 문장으로 다시 매긴다, D-130).
+     * 매회 500·1213 이 없다: 보관은 늘 200, 일정 변경·연결은 보관보다 먼저면 200, 뒤면 409 {@code TASK_ARCHIVED}, 이동은 200 이거나 409
+     * {@code TASK_ARCHIVED}·{@code VERSION_CONFLICT}. 연결이 200 이면 세 Task 가 모두 연결돼 있고 409 면 하나도 없다. 보관 연쇄는 보관
+     * 시점의 자손을 모두 함께 보관한다 — 부모 바꾸기가 먼저(200)였으면 a 만(mid·leaf 는 O 아래에서 보관되지 않으므로 일정 변경은 200),
+     * 아니면 a·mid·leaf(다시 매기기 회는 s1·s2 도). 다시 매기기가 200 이면 s1·s2 가 65,536·131,072 이고 mid 는 그 가운데, 409 면 둘 다
+     * 같은 값 그대로.
      */
     @Test
     @Tag("AC-381")
@@ -417,16 +428,21 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
             schedule.put("version", 0);
             schedule.put("startDate", "2026-12-01");
             schedule.put("dueDate", "2026-12-05");
+            RaceMove move = raceMove(round, a);
 
-            List<ApiResponse> responses = race(round,
+            // 출발 간격 회전은 round / 2 — 회마다 번갈아 드는 두 이동이 각각 네 출발 자리를 모두 돈다
+            List<ApiResponse> responses = race(round / 2,
                     () -> world.manager1().browser().post(taskPath(root) + "/archive", Map.of("version", 0)),
                     () -> world.pmember1().browser().patch(TaskApi.schedulePath(leaf), schedule),
                     () -> world.owner1().browser().post(MilestoneApi.tasksPath(milestone),
-                            Map.of("taskIds", List.of(root, mid, leaf))));
+                            Map.of("taskIds", List.of(root, mid, leaf))),
+                    () -> world.admin1().browser().post(TaskMoveIntegrationTest.movePath(mid),
+                            TaskMoveIntegrationTest.body(0, move.parentTaskId(), move.low())));
 
             ApiResponse archived = responses.get(0);
             ApiResponse scheduled = responses.get(1);
             ApiResponse linked = responses.get(2);
+            ApiResponse moved = responses.get(3);
             SoftAssertions softly = new SoftAssertions();
             softly.assertThat(responses).extracting(ApiResponse::status).as("라운드 %d — 500·1213 없음: %s", round,
                     bodies(responses)).allMatch(status -> status < 500);
@@ -438,18 +454,93 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
                     softly.assertThat(response.code()).as("라운드 %d — %s", round, response.body()).isEqualTo("TASK_ARCHIVED");
                 }
             }
+            softly.assertThat(moved.status()).as("라운드 %d 이동(%s) — %s", round, move.label(), moved.body()).isIn(200, 409);
+            if (moved.status() == 409) {
+                softly.assertThat(moved.code()).as("라운드 %d 이동 — %s", round, moved.body())
+                        .isIn("TASK_ARCHIVED", "VERSION_CONFLICT");
+            }
             softly.assertAll();
             long linkedRows = jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE task_id IN (:ids)")
                     .param("ids", List.of(UUID.fromString(root), UUID.fromString(mid), UUID.fromString(leaf)))
                     .query(Long.class).single();
             assertThat(linkedRows).as("라운드 %d — 연결은 전부 아니면 없음", round).isEqualTo(linked.status() == 200 ? 3 : 0);
-            assertThat(jdbc.sql("""
-                    SELECT COUNT(*) FROM tasks WHERE id IN (:ids) AND archived_at IS NOT NULL AND archived_via_parent = 1
-                    """).param("ids", List.of(UUID.fromString(a), UUID.fromString(mid), UUID.fromString(leaf)))
-                    .query(Long.class).single()).as("라운드 %d — 모든 자손이 함께 보관", round).isEqualTo(3);
-            outcomes.merge("일정 " + scheduled.status() + " · 연결 " + linked.status(), 1, Integer::sum);
+
+            boolean movedAway = move.reparent() && moved.status() == 200; // 부모 바꾸기가 보관보다 먼저 커밋됐다
+            List<String> cascaded = new ArrayList<>(movedAway ? List.of(a) : List.of(a, mid, leaf));
+            if (!move.reparent()) {
+                cascaded.addAll(List.of(move.low(), move.high()));
+            }
+            assertThat(countTasks("archived_at IS NOT NULL AND archived_via_parent = 1", cascaded))
+                    .as("라운드 %d — 보관 시점의 모든 자손이 함께 보관(%s %d)", round, move.label(), moved.status())
+                    .isEqualTo(cascaded.size());
+            if (move.reparent()) {
+                assertThat(parentOf(mid)).as("라운드 %d — 부모 바꾸기 %d", round, moved.status())
+                        .isEqualTo(movedAway ? move.parentTaskId() : a);
+            }
+            if (movedAway) {
+                assertThat(countTasks("archived_at IS NULL", List.of(mid, leaf)))
+                        .as("라운드 %d — O 아래로 먼저 옮겨진 mid·leaf 는 보관되지 않는다", round).isEqualTo(2);
+                assertThat(scheduled.status()).as("라운드 %d — 보관되지 않은 leaf 의 일정 — %s", round, scheduled.body())
+                        .isEqualTo(200);
+            }
+            if (!move.reparent()) {
+                List<Long> expected = moved.status() == 200
+                        ? List.of(WBS_STEP, 2 * WBS_STEP, WBS_STEP + WBS_STEP / 2)
+                        : List.of(EQUAL_POSITION, EQUAL_POSITION, WBS_STEP);
+                assertThat(List.of(wbsPosition(move.low()), wbsPosition(move.high()), wbsPosition(mid)))
+                        .as("라운드 %d — 다시 매기기 %d: (low, high, mid)", round, moved.status()).isEqualTo(expected);
+            }
+            outcomes.merge(move.label() + " " + outcome(moved) + " · 일정 " + scheduled.status() + " · 연결 "
+                    + linked.status(), 1, Integer::sum);
         }
         System.out.println("AC-381(b) 경쟁 결과(" + RACE_ROUNDS + "회): " + outcomes); // 어느 쪽이 먼저였는지의 분포 — 기록용
+    }
+
+    /**
+     * AC-381(b) 경쟁의 이동 — 부모 바꾸기({@code parentTaskId} = 새 최상위 O, {@code afterTaskId} null) 또는 같은 값 두 형제
+     * {@code low}·{@code high}((wbs_position, id) 순) 사이로({@code parentTaskId} = a, {@code afterTaskId} = low).
+     */
+    private record RaceMove(boolean reparent, String parentTaskId, String low, String high) {
+
+        String label() {
+            return reparent ? "부모 바꾸기" : "다시 매기기";
+        }
+    }
+
+    /**
+     * 짝수 회: 새 최상위 O 를 만든다. 홀수 회: a 아래 형제 둘을 만들어 SQL 로 같은 {@code wbs_position} 에 둔다 — mid(a 아래 첫 자식,
+     * 65,536)는 그 둘 뒤가 되고, low 뒤로 옮기면 사이에 정수가 없어 a 의 자식 묶음(mid 빼고) 전체를 다시 매긴다.
+     */
+    private RaceMove raceMove(int round, String a) {
+        if (round % 2 == 0) {
+            return new RaceMove(true, createTask(world.pmember1(), world.p1(), "새 부모 O " + round), null, null);
+        }
+        String s1 = createSubtask(world.pmember1(), world.p1(), a, "형제 1 " + round);
+        String s2 = createSubtask(world.pmember1(), world.p1(), a, "형제 2 " + round);
+        jdbc.sql("UPDATE tasks SET wbs_position = :w WHERE id IN (:ids)").param("w", EQUAL_POSITION)
+                .param("ids", List.of(UUID.fromString(s1), UUID.fromString(s2))).update();
+        boolean s1First = TaskTreeFixture.idBefore(jdbc, s1, s2);
+        return new RaceMove(false, a, s1First ? s1 : s2, s1First ? s2 : s1);
+    }
+
+    private static String outcome(ApiResponse response) {
+        return response.status() == 409 ? "409 " + response.code() : String.valueOf(response.status());
+    }
+
+    private long countTasks(String condition, List<String> taskIds) {
+        return jdbc.sql("SELECT COUNT(*) FROM tasks WHERE id IN (:ids) AND " + condition)
+                .param("ids", taskIds.stream().map(UUID::fromString).toList()).query(Long.class).single();
+    }
+
+    private String parentOf(String taskId) {
+        UUID parent = jdbc.sql("SELECT parent_task_id FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
+                .query((rs, rowNum) -> rs.getObject(1, UUID.class)).list().getFirst();
+        return parent == null ? null : parent.toString();
+    }
+
+    private long wbsPosition(String taskId) {
+        return jdbc.sql("SELECT wbs_position FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
+                .query(Long.class).single();
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────

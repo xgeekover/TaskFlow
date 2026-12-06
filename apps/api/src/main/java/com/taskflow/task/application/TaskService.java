@@ -26,6 +26,7 @@ import com.taskflow.task.application.port.TaskRepository;
 import com.taskflow.task.application.port.TaskRepository.ChildRow;
 import com.taskflow.task.application.port.TaskRepository.ChildScope;
 import com.taskflow.task.application.port.TaskRepository.NodeRow;
+import com.taskflow.task.application.port.TaskRepository.SiblingRow;
 import com.taskflow.task.application.port.TaskRepository.StatusSnapshot;
 import com.taskflow.task.application.port.TaskRepository.StatusTarget;
 import com.taskflow.task.domain.DependencyGraph;
@@ -49,6 +50,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
@@ -91,6 +93,10 @@ import org.springframework.transaction.annotation.Transactional;
  *       두 이동의 순환 경쟁(a → b 아래 ∥ c → d 아래, b 는 c 의 자식·d 는 a 의 자식)도, 최대 깊이에서의 자식 생성 ∥ 그 부모를 깊게 하는
  *       이동도 차례로 판정된다(AC-381(a)). WBS-03 까지의 자기·새 부모 (깊이, {@code id}) 두 행 잠금({@code lockByDepth})과 그 사전 판정
  *       (잠금 순서로 막던 P3-S-01·WBS-03 R1 교착)은 배타 잠금이 대신한다.</li>
+ *   <li>이동({@code moveTask} — D-131·D-133 ⓐ, {@link #move}): 부모 변경과 같은 사전 판정 뒤 {@code projects} 행 {@code FOR UPDATE} →
+ *       자기 행 하나 → (자리가 없어 다시 매길 때만) 대상 형제 묶음 <b>전체</b>(보관 포함·자기 빼고 — 최상위 묶음이면 상한 없이 수천 행일
+ *       수 있다)를 UPDATE 한 문장으로({@code wbs_position} 만 — {@code version}·활동 그대로, D-130). 그 행 잠금도 배타 잠금 아래라 다른
+ *       Task 쓰기(모두 같은 행을 공유 잠금한다)와 겹치지 않는다. 부모가 바뀌든 순서만 바뀌든 같다.</li>
  *   <li>생성: 새 부모가 그 프로젝트의 Task 인지 잠그기 전에 잠그지 않는 읽기로 보고(요청의 ID 를 그대로 잠그면 다른 워크스페이스 Task 의
  *       행 잠금을 기다린다 — D-069 P5-S-02 와 같은 오라클), 사슬 뿌리 → … → 새 부모를 단계마다 한 행 잠근다
  *       ({@link TaskHierarchyLocks#lockChain} — 뿌리 행이 같은 트리 아래 생성끼리 자손 한도를 직렬화). 필드 수정·참여자 교체·보관(연쇄
@@ -258,7 +264,7 @@ public class TaskService {
         boolean parentChanges = change.parentSent() && !Objects.equals(change.parentTaskId(), snapshot.parentTaskId());
         UUID newParentId = parentChanges ? change.parentTaskId() : null;
         if (parentChanges) {
-            lockForShapeChange(actorId, projectId, snapshot, change.version(), newParentId);
+            lockForShapeChange(actorId, projectId, snapshot, change.version(), newParentId, null);
         }
         projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
         requireWritableTask(snapshot, change.version());
@@ -340,6 +346,97 @@ public class TaskService {
     public TaskDetailView changeSchedule(UUID actorId, UUID taskId, long version, LocalDate startDate,
             LocalDate dueDate) {
         return update(actorId, taskId, TaskChange.schedule(version, startDate, dueDate));
+    }
+
+    // ── 이동 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * 이동 — 계약 {@code moveTask}(D-131): 부모 바꾸기와 순서 바꾸기를 한 번에 하고 하위 트리가 함께 간다(자손 행은 바뀌지 않는다).
+     * MEMBER 이상, {@code version} 필수. 옮긴 Task 는 {@code afterTaskId} 바로 뒤({@code null} 이면 형제 맨 앞)에 놓인다.
+     *
+     * <p>판정 순서(D-131 정본 — README §16.4): 404 → 403 → {@code parentTaskId}·{@code afterTaskId} 소속 사전 판정 422(잠그지 않음) →
+     * {@code projects} 행 {@code FOR UPDATE} → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → 409 {@code VERSION_CONFLICT} →
+     * 트리 규칙: 422 {@code INVALID_PARENT_TASK}(자기 자신·순환·깊이, 그다음 대상 부모의 보관되지 않은 자식이 아니거나 {@code taskId}
+     * 자신인 {@code afterTaskId} — 위치 {@code afterTaskId}) → (부모가 바뀔 때만) 409 {@code PARENT_ARCHIVED} → 422
+     * {@code LIMIT_EXCEEDED}(자식 200, 다른 뿌리로 들어갈 때 자손 1,999) → 422 {@code INVALID_PARENT_TASK}(새 조상–하위 트리 의존성) →
+     * 같은 자리(같은 부모이고 {@code afterTaskId} = 보관되지 않은 바로 앞 형제, 맨 앞이면 null)면 아무것도 하지 않는다(200, version
+     * 그대로 — D-055). 부모가 그대로면 트리 규칙은 {@code afterTaskId} 만 본다(모양이 그대로다).
+     *
+     * <p>자리(D-130): 형제는 보관 포함·옮기는 Task 빼고 ({@code wbs_position}, {@code id}) 순 — {@code afterTaskId} 와 다음 형제의 가운데
+     * 값(내림), 마지막 형제 뒤는 최댓값 + 65,536, 맨 앞은 첫 형제 − 65,536(형제 없으면 65,536). 정수가 없으면 그 형제 묶음 전체를 다시
+     * 매긴 뒤 놓는다. 부모가 바뀌면 활동 {@code UPDATED}/{@code PARENT_TASK}·version+1, 순서만이면 version+1 이고 활동 없음.
+     *
+     * <p>잠금: {@link #lockForShapeChange}({@code projects} 행 {@code FOR UPDATE} — D-133 ⓐ) → 자기 행 하나 → 다시 매길 때만 대상 형제
+     * 묶음 전체(보관 포함·자기 빼고, 최상위면 상한 없음)를 UPDATE 한 문장으로({@code wbs_position} 만 — 다른 형제의 {@code version}·활동은
+     * 그대로). 클래스 설명 "잠금" 의 이동 항목.
+     */
+    @Transactional
+    public TaskDetailView move(UUID actorId, UUID taskId, long version, UUID parentTaskId, UUID afterTaskId) {
+        UUID projectId = locate(actorId, taskId);
+        Task snapshot = tasks.findById(taskId).orElseThrow(TaskErrors::notFound); // 잠그지 않음 — 사전 판정용
+        lockForShapeChange(actorId, projectId, snapshot, version, parentTaskId, afterTaskId);
+        projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
+        requireWritableTask(current, version);
+
+        boolean parentChanges = !Objects.equals(parentTaskId, current.parentTaskId());
+        List<UUID> newChain = parentChanges ? requireShapeForParentChange(projectId, current, parentTaskId) : List.of();
+        SiblingRow previous = afterTaskId == null ? null : requireAfterTask(projectId, current, parentTaskId, afterTaskId);
+        if (parentChanges) {
+            requireRoomForParentChange(projectId, current, parentTaskId, newChain);
+        } else if (Objects.equals(afterTaskId, tasks.previousActiveSibling(projectId, parentTaskId,
+                new SiblingRow(current.id(), current.wbsPosition())).orElse(null))) {
+            return assembler.detail(actorId, taskId); // 같은 자리 — version·updatedAt 유지, 활동 이력 없음(D-055)
+        }
+
+        Task moved = current.withParent(parentTaskId, wbsSlot(projectId, parentTaskId, previous, taskId));
+        Instant now = clock.instant();
+        if (!tasks.update(moved, current.version(), now)) {
+            throw conflictAfterLock(taskId);
+        }
+        if (parentChanges) {
+            recordUpdates(current, moved, List.of(), actorId, now); // PARENT_TASK 하나(wbs_position 은 활동이 아니다)
+        }
+        return assembler.detail(actorId, taskId);
+    }
+
+    /**
+     * {@code afterTaskId} 판정 — 옮기는 Task 자신이 아니고, 대상 부모({@code parentTaskId} null = 최상위)의 보관되지 않은 자식이어야 한다
+     * (아니면 422 {@code INVALID_PARENT_TASK}, 위치 {@code afterTaskId}). 배타 잠금 아래라 잠그지 않고 읽는다.
+     *
+     * @return 그 형제의 순서 열쇠
+     */
+    private SiblingRow requireAfterTask(UUID projectId, Task moving, UUID parentTaskId, UUID afterTaskId) {
+        if (afterTaskId.equals(moving.id())) {
+            throw TaskErrors.invalidAfterTask(); // 자기 자신 뒤 — 요청만으로 판정되지만 422(승인된 예외 E-3)
+        }
+        Task after = tasks.findById(afterTaskId).filter(task -> task.projectId().equals(projectId))
+                .orElseThrow(TaskErrors::invalidAfterTask);
+        if (after.archived() || !Objects.equals(after.parentTaskId(), parentTaskId)) {
+            throw TaskErrors.invalidAfterTask();
+        }
+        return new SiblingRow(after.id(), after.wbsPosition());
+    }
+
+    /**
+     * 옮긴 Task 의 {@code wbs_position}(D-130) — {@code previous} 바로 뒤({@code null} 이면 맨 앞). 다음 형제를 한 문장으로 읽고
+     * ({@link TaskPolicies#wbsPositionBetween}), 자리가 없으면 그 형제 묶음을 다시 매긴 뒤 새 값으로 다시 구한다.
+     */
+    private long wbsSlot(UUID projectId, UUID parentTaskId, SiblingRow previous, UUID movingId) {
+        OptionalLong slot = between(previous, tasks.nextSibling(projectId, parentTaskId, previous, movingId));
+        if (slot.isPresent()) {
+            return slot.getAsLong();
+        }
+        tasks.renumberWbsPositions(projectId, parentTaskId, movingId);
+        SiblingRow renumbered = previous == null ? null
+                : new SiblingRow(previous.id(), tasks.findById(previous.id()).orElseThrow().wbsPosition());
+        return between(renumbered, tasks.nextSibling(projectId, parentTaskId, renumbered, movingId))
+                .orElseThrow(() -> new IllegalStateException("다시 매긴 형제 묶음에 자리가 없다: " + movingId));
+    }
+
+    private static OptionalLong between(SiblingRow previous, Optional<SiblingRow> next) {
+        return TaskPolicies.wbsPositionBetween(previous == null ? null : previous.wbsPosition(),
+                next.map(SiblingRow::wbsPosition).orElse(null));
     }
 
     // ── 보관·복원 ──────────────────────────────────────────────────────────────────
@@ -536,46 +633,76 @@ public class TaskService {
     }
 
     /**
-     * 모양 변경({@code parentTaskId} 변경)의 잠금 앞 판정과 첫 잠금(D-133 ⓐ). 순서는 D-131 의 판정 순서(정본 — {@code moveTask} 와
-     * 같다): 역할 403(잠금 전에 — VIEWER 가 프로젝트 행 배타 잠금을 잡지 못하게) → <b>새 부모 소속 사전 판정 422</b>(없는·다른 프로젝트
-     * ID — 무작위 UUID 와 같은 본문, 어느 잠금보다도 앞 — D-133. 그래서 낡은 {@code version} + 다른 프로젝트 부모는 409 가 아니라 422) →
-     * 보관된 프로젝트 409 → 보관된 Task 409 → {@code version} 409 → 자기 자신 422(트리 규칙의 첫 항목 — E-3) → <b>{@code projects} 행
-     * {@code FOR UPDATE}</b>. 409·자기 자신 판정은 잠그지 않은 값으로 미리 하는 사전 판정이다(실패할 요청이 배타 잠금을 잡지 않게 — 잠근
-     * 뒤 같은 순서로 다시 판정하므로 보이는 우선순위는 D-131 그대로). 이어지는 {@code requireWritable} 의 공유 잠금은 이 배타 잠금
-     * 안에서 얻는다(배타를 먼저 — 공유를 쥔 둘이 배타로 올리면 교착, D-062).
+     * 모양 변경({@code updateTask} 의 {@code parentTaskId} 변경·{@code moveTask})의 잠금 앞 판정과 첫 잠금(D-133 ⓐ). 순서는 D-131 의 판정
+     * 순서(정본): 역할 403(잠금 전에 — VIEWER 가 프로젝트 행 배타 잠금을 잡지 못하게) → <b>{@code parentTaskId}·{@code afterTaskId} 소속
+     * 사전 판정 422</b>(없는·다른 프로젝트 ID — 무작위 UUID 와 같은 본문, 한 문장으로 어느 잠금보다도 앞 — D-133. 그래서 낡은
+     * {@code version} + 다른 프로젝트 부모는 409 가 아니라 422) → 보관된 프로젝트 409 → 보관된 Task 409 → {@code version} 409 →
+     * <b>{@code projects} 행 {@code FOR UPDATE}</b>. 409 판정은 잠그지 않은 값으로 미리 하는 사전 판정이다(실패할 요청이 배타 잠금을 잡지
+     * 않게 — 잠근 뒤 같은 순서로 다시 판정하므로 보이는 우선순위는 D-131 그대로). 자기 자신을 부모로 주는 경우는 여기서 보지 않는다 — 트리
+     * 규칙의 순환 판정({@link TaskHierarchy#isCycle} — 새 부모의 사슬이 자기를 담는다)이 같은 422 로 잡는다(WBS-04 리뷰 R4: 그래서 수정의
+     * 판정 순서 "상태 422 → 부모 422" 가 자기 자신에도 그대로다). 이어지는 {@code requireWritable} 의 공유 잠금은 이 배타 잠금 안에서
+     * 얻는다(배타를 먼저 — 공유를 쥔 둘이 배타로 올리면 교착, D-062).
      */
-    private void lockForShapeChange(UUID actorId, UUID projectId, Task snapshot, long version, UUID newParentId) {
+    private void lockForShapeChange(UUID actorId, UUID projectId, Task snapshot, long version, UUID newParentId,
+            UUID afterTaskId) {
         ProjectAccess access = projectAccess.requireRole(actorId, projectId, ProjectRole.MEMBER);
-        if (newParentId != null) {
-            requireInProject(projectId, newParentId);
+        Set<UUID> referenced = nonNull(newParentId, afterTaskId);
+        if (!referenced.isEmpty()) {
+            Set<UUID> inProject = tasks.idsInProject(projectId, referenced);
+            if (newParentId != null && !inProject.contains(newParentId)) {
+                throw TaskErrors.invalidParent();
+            }
+            if (afterTaskId != null && !inProject.contains(afterTaskId)) {
+                throw TaskErrors.invalidAfterTask();
+            }
         }
         if (access.archived()) {
             throw new DomainException(ErrorCode.PROJECT_ARCHIVED, ErrorCode.PROJECT_ARCHIVED.defaultDetail());
         }
         requireWritableTask(snapshot, version);
-        if (newParentId != null && newParentId.equals(snapshot.id())) {
-            throw TaskErrors.invalidParent(); // 자기 자신 — 요청만으로 판정되지만 422(승인된 예외 E-3)
-        }
         projectAccess.lockForUpdate(projectId);
     }
 
     /**
      * 부모 변경의 트리 규칙 — {@code projects} 행 배타 잠금 아래(트리가 얼어 있다 — 새 부모·사슬·하위 트리를 잠그지 않고 읽는다). 순서
      * (D-131): 순환 422 → 깊이 422 → 보관된 새 부모 409 → 자식 200 422 → 자손 1,999 422(다른 뿌리의 트리로 들어갈 때만 — D-128) → 새
-     * 조상–하위 트리 의존성 422. 최상위로 옮기면({@code newParentId} null) 볼 것이 없다(깊이는 줄고, 다른 뿌리에 자손을 더하지 않고, 새
-     * 조상이 없다).
+     * 조상–하위 트리 의존성 422. {@code moveTask} 는 둘 사이에 {@code afterTaskId} 판정(422)을 끼운다 — 그래서 둘로 나눴다.
      */
     private void requireTreeRulesForParentChange(UUID projectId, Task moving, UUID newParentId) {
+        List<UUID> newChain = requireShapeForParentChange(projectId, moving, newParentId);
+        requireRoomForParentChange(projectId, moving, newParentId, newChain);
+    }
+
+    /**
+     * 모양 규칙 — 순환(자기 자신·자기 자손 아래) 422 → 깊이(새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4, 보관된 자손 포함) 422
+     * {@code INVALID_PARENT_TASK}. 최상위로 옮기면({@code newParentId} null) 볼 것이 없다(깊이는 준다).
+     *
+     * @return 새 부모의 사슬(뿌리 → 새 부모, 최상위로 옮기면 빈 목록)
+     */
+    private List<UUID> requireShapeForParentChange(UUID projectId, Task moving, UUID newParentId) {
         if (newParentId == null) {
-            return;
+            return List.of();
         }
         List<UUID> newChain = hierarchy.ancestorIds(projectId, newParentId);
         if (newChain.isEmpty() || TaskHierarchy.isCycle(moving.id(), newChain)) {
             throw TaskErrors.invalidParent();
         }
-        Subtree subtree = subtree(projectId, moving.id());
-        if (!TaskHierarchy.fitsDepth(newChain, subtree.height())) {
+        // 들어갈 수 있는 높이보다 한 단계만 더 내려가 본다 — 그보다 높으면 어차피 422(WBS-04 리뷰 R3: 큰 하위 트리를 끝까지 걷지 않는다)
+        int fittingHeight = Math.max(-1, TaskHierarchy.DEEPEST - newChain.size());
+        if (!TaskHierarchy.fitsDepth(newChain, subtreeHeight(projectId, moving.id(), fittingHeight + 1))) {
             throw TaskErrors.invalidParent();
+        }
+        return newChain;
+    }
+
+    /**
+     * 자리 규칙 — 보관된 새 부모 409 {@code PARENT_ARCHIVED} → 자식 200(보관 포함) 422 → 자손 1,999 422({@code LIMIT_EXCEEDED} — 하위
+     * 트리가 다른 뿌리의 트리로 들어갈 때만, 같은 뿌리 안·최상위로는 보지 않는다 — D-128) → 새 조상–하위 트리 의존성 422
+     * {@code INVALID_PARENT_TASK}(D-131). 최상위로 옮기면 볼 것이 없다(다른 뿌리에 자손을 더하지 않고, 새 조상이 없다).
+     */
+    private void requireRoomForParentChange(UUID projectId, Task moving, UUID newParentId, List<UUID> newChain) {
+        if (newParentId == null) {
+            return;
         }
         Task newParent = tasks.findById(newParentId).orElseThrow(TaskErrors::invalidParent);
         if (newParent.archived()) {
@@ -585,55 +712,81 @@ public class TaskService {
             throw TaskErrors.subtaskLimitExceeded();
         }
         List<UUID> currentChain = hierarchy.ancestorIds(projectId, moving.parentTaskId());
+        // 들어오는 보관되지 않은 행은 보관되지 않은 자식만 따라 센다(보관된 Task 아래는 모두 보관됐다 — WBS-04 리뷰 R3)
         if (TaskHierarchy.entersAnotherRoot(moving.id(), currentChain, newChain)
                 && !TaskHierarchy.fitsDescendantLimit(activeDescendantCount(projectId, newChain.getFirst()),
-                        subtree.activeRows())) {
+                        activeDescendantCount(projectId, moving.id()) + 1)) {
             throw TaskErrors.descendantLimitExceeded();
         }
         Set<UUID> newAncestors = TaskHierarchy.newAncestors(currentChain, newChain);
-        for (DependencyGraph.Edge edge : dependencies.edgesTouching(projectId, newAncestors)) {
+        if (newAncestors.isEmpty()) {
+            return;
+        }
+        List<DependencyGraph.Edge> edges = dependencies.edgesTouching(projectId, newAncestors);
+        Set<UUID> others = new HashSet<>();
+        for (DependencyGraph.Edge edge : edges) {
+            others.add(edge.predecessorId());
+            others.add(edge.successorId());
+        }
+        others.removeAll(newAncestors);
+        Set<UUID> inSubtree = withinSubtree(projectId, moving.id(), others);
+        for (DependencyGraph.Edge edge : edges) {
             if (TaskHierarchy.linksNewAncestorToSubtree(edge.predecessorId(), edge.successorId(), newAncestors,
-                    subtree.ids())) {
+                    inSubtree)) {
                 throw TaskErrors.invalidParent(); // 이동하면 조상–자손이 되는 의존성(D-131)
             }
         }
     }
 
     /**
-     * 옮기는 하위 트리 — {@code rootId}(보관되지 않음 — 보관된 Task 는 고칠 수 없다)와 그 아래 전부(보관 포함). 단계마다 한 문장
-     * ({@code findChildNodes}, D-130 — 깊이 5 라 많아야 4 단계).
-     *
-     * @param ids        하위 트리의 Task 전부(자기 포함)
-     * @param height     자기 아래 단계 수(보관된 자손 포함 — 복원하면 돌아오므로 5단계 안에 있어야 한다)
-     * @param activeRows 보관되지 않은 행(자기 포함) — 다른 뿌리로 들어갈 때의 자손 한도 계수
+     * 옮기는 Task 아래 단계 수(보관된 자손 포함 — 복원하면 돌아오는 행이라 5단계 안에 있어야 한다). 단계마다 한 문장
+     * ({@code findChildNodes}), {@code cap} 단계까지만 내려간다 — 더 높으면 {@code cap} 을 돌려준다(호출자는 그 값으로 깊이 422 를 낸다).
      */
-    private record Subtree(Set<UUID> ids, int height, int activeRows) {
-    }
-
-    private Subtree subtree(UUID projectId, UUID rootId) {
-        Set<UUID> ids = new LinkedHashSet<>();
-        ids.add(rootId);
+    private int subtreeHeight(UUID projectId, UUID rootId, int cap) {
         int height = 0;
-        int activeRows = 1;
         List<UUID> level = List.of(rootId);
-        for (int depth = 0; !level.isEmpty(); depth++) {
-            requireCascadeDepth(depth, rootId);
-            List<NodeRow> children = tasks.findChildNodes(projectId, level);
+        while (height < cap) {
+            requireCascadeDepth(height, rootId);
+            List<UUID> children = tasks.findChildNodes(projectId, level).stream().map(NodeRow::id).toList();
             if (children.isEmpty()) {
                 break;
             }
             height++;
-            for (NodeRow child : children) {
-                if (!ids.add(child.id())) {
-                    throw new IllegalStateException("하위 트리에 순환이 있다: " + rootId);
-                }
-                if (!child.archived()) {
-                    activeRows++;
-                }
-            }
-            level = children.stream().map(NodeRow::id).toList();
+            level = children;
         }
-        return new Subtree(ids, height, activeRows);
+        return height;
+    }
+
+    /**
+     * {@code candidates} 가운데 {@code rootId} 의 하위 트리(자기 포함)에 든 Task — 후보들의 부모 사슬을 한꺼번에 단계마다 한 문장으로
+     * 올라가며({@code parentIds}) {@code rootId} 에 닿는지 본다. 깊이 5 라 많아야 4 단계다. 의존성 규칙이 하위 트리 전체의 ID 를 모으지
+     * 않게 한다(WBS-04 리뷰 R3 — 간선 끝점만 본다).
+     */
+    private Set<UUID> withinSubtree(UUID projectId, UUID rootId, Set<UUID> candidates) {
+        Set<UUID> inside = new HashSet<>();
+        Map<UUID, UUID> cursor = new HashMap<>(); // 후보 → 지금 올라와 있는 조상
+        for (UUID candidate : candidates) {
+            if (candidate.equals(rootId)) {
+                inside.add(candidate);
+            } else {
+                cursor.put(candidate, candidate);
+            }
+        }
+        for (int step = 0; !cursor.isEmpty(); step++) {
+            requireCascadeDepth(step, rootId);
+            Map<UUID, UUID> parents = tasks.parentIds(projectId, new HashSet<>(cursor.values()));
+            Map<UUID, UUID> next = new HashMap<>();
+            cursor.forEach((candidate, node) -> {
+                UUID parent = parents.get(node);
+                if (rootId.equals(parent)) {
+                    inside.add(candidate);
+                } else if (parent != null) {
+                    next.put(candidate, parent);
+                }
+            });
+            cursor = next;
+        }
+        return inside;
     }
 
     /**

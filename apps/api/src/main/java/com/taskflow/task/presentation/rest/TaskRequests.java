@@ -373,6 +373,48 @@ final class TaskRequests {
     }
 
     /**
+     * 계약 {@code MoveTaskRequest} — 세 속성 모두 필수이고 {@code parentTaskId}·{@code afterTaskId} 는 nullable({@code null} = 최상위·맨
+     * 앞, D-131). 보내지 않으면 400 {@code REQUIRED}(그 속성 경로) — 보냈는지는 {@link Sent} 상자로 가린다({@link ChangeTaskScheduleRequest}
+     * 와 같다). 생략을 "그대로"로 읽지 않는다 — 생략된 부모를 최상위로 읽으면 실수로 트리를 바꾼다.
+     */
+    static final class MoveTaskRequest {
+
+        @NotNull
+        @Min(0)
+        private Long version;
+
+        @NotNull
+        private Sent<UUID> parentTaskId;
+
+        @NotNull
+        private Sent<UUID> afterTaskId;
+
+        public void setVersion(Long version) {
+            this.version = version;
+        }
+
+        public void setParentTaskId(UUID parentTaskId) {
+            this.parentTaskId = new Sent<>(parentTaskId);
+        }
+
+        public void setAfterTaskId(UUID afterTaskId) {
+            this.afterTaskId = new Sent<>(afterTaskId);
+        }
+
+        long version() {
+            return version;
+        }
+
+        UUID parentTaskId() {
+            return parentTaskId.value();
+        }
+
+        UUID afterTaskId() {
+            return afterTaskId.value();
+        }
+    }
+
+    /**
      * 계약 {@code AddTaskDependencyRequest} — {@code predecessorTaskId} 필수, {@code type} 은 생략하면 {@code FINISH_TO_START}(nullable
      * 이 아니라 명시적 null 은 400). {@code version} 은 받지 않는다(증분 연산 — README §5, 보내면 {@code UNKNOWN_FIELD}).
      */
