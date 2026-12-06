@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.FailureTrigger;
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.TaskTreeFixture;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
@@ -45,10 +46,14 @@ import org.springframework.test.web.servlet.MockMvc;
  *       워크스페이스 멤버십 삭제</td><td>감사 {@code WORKSPACE_MEMBER_REMOVED} INSERT</td></tr>
  *   <tr><td>VIEWER 강등({@code updateProjectMember})</td><td>역할 UPDATE, 담당 해제(보관 Task 포함)·version·이력</td>
  *       <td>감사 {@code PROJECT_MEMBER_ROLE_CHANGED} INSERT</td></tr>
- *   <tr><td>{@code archiveTask}(하위 셋)</td><td>부모 보관·이력, 앞의 하위 둘 보관·이력</td>
- *       <td>마지막 하위({@code id} 순 — 잠금 순서) 보관 UPDATE</td></tr>
- *   <tr><td>{@code restoreTask}(하위 셋)</td><td>부모 복원·이력, 앞의 하위 둘 복원·이력</td>
- *       <td>마지막 하위 복원 UPDATE</td></tr>
+ *   <tr><td>{@code archiveTask}(하위 셋)</td><td>부모 보관·이력(하위 단계는 묶음 UPDATE 한 문장 — WBS-03)</td>
+ *       <td>그 묶음 UPDATE 의 마지막 하위({@code id} 순 — 잠금 순서) 행</td></tr>
+ *   <tr><td>{@code restoreTask}(하위 셋)</td><td>부모 복원·이력</td>
+ *       <td>하위 묶음 복원 UPDATE 의 마지막 하위 행</td></tr>
+ *   <tr><td>{@code archiveTask}(5단계 트리 — WBS-03)</td><td>뿌리 보관·이력, 1·2단계의 묶음 UPDATE·묶음 활동 INSERT</td>
+ *       <td>3단계 묶음 UPDATE(그 단계의 한 행)</td></tr>
+ *   <tr><td>{@code restoreTask}(5단계 트리 — WBS-03)</td><td>뿌리 복원·이력, 1단계 묶음 UPDATE·활동, 2단계 묶음 UPDATE</td>
+ *       <td>2단계 묶음 활동 INSERT</td></tr>
  *   <tr><td>{@code updateTask}(세 항목)</td><td>Task UPDATE, 앞 항목 이력 둘</td>
  *       <td>마지막 활동 이력({@code DUE_DATE}) INSERT</td></tr>
  * </table>
@@ -235,6 +240,61 @@ class TaskAtomicityIntegrationTest extends IntegrationTest {
     }
 
     /**
+     * {@code archiveTask} 의 깊은 연쇄(WBS-03 — D-128): 사슬 root → a → b → c → d(+ a 아래 형제 a2, c 아래 형제 c2 — SQL 픽스처)에서 3단계
+     * 묶음 UPDATE(c·c2 한 문장) 를 c 행에서 실패시킨다 — 그 전에 root UPDATE·활동, 1단계(a·a2)·2단계(b) 의 묶음 UPDATE 와 묶음 활동
+     * INSERT 가 끝났다. 500, 모든 행의 보관 표시·version·updatedAt·활동 이력·감사가 요청 전과 같다(같은 트랜잭션 — NFR-024). 대조군:
+     * 트리거 없이 같은 요청이 여섯 자손을 모두 보관.
+     */
+    @Test
+    @Tag("NFR-024")
+    @Tag("NFR-162")
+    void archivingRollsBackEveryLevelWhenTheCascadeFailsInTheMiddle() {
+        ProjectWorld world = ProjectWorld.create(api, "e17deep");
+        RegisteredUser actor = world.pmember1();
+        Map<String, String> tree = deepTree(actor, world.p1());
+        List<String> family = List.copyOf(tree.values());
+        List<String> descendants = family.subList(1, family.size());
+        Map<String, Object> before = taskState(family);
+
+        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE UPDATE", "tasks",
+                "NEW.id = '" + tree.get("c") + "' AND OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL")) {
+            trigger.assertConcealedFailure(TaskApi.archive(actor, tree.get("root")));
+        }
+        assertThat(taskState(family)).as("부분 반영 없음 — 앞 단계의 묶음 UPDATE·활동 INSERT 까지").isEqualTo(before);
+
+        TaskApi.archive(actor, tree.get("root")).expectStatus(200);
+        assertThat(count("SELECT COUNT(*) FROM tasks WHERE id IN (:x) AND archived_at IS NOT NULL AND archived_via_parent = :u",
+                ids(descendants), true)).as("대조군: 모든 단계의 자손이 함께 보관").isEqualTo(descendants.size());
+    }
+
+    /**
+     * {@code restoreTask} 의 깊은 연쇄: 같은 트리를 보관한 뒤 복원하며 2단계(b)의 묶음 활동 INSERT 를 실패시킨다 — 2단계 묶음 UPDATE 는 이미
+     * 끝났다(같은 단계의 UPDATE 와 활동이 함께 되돌려지는지 — NFR-162). 500, 모든 행이 보관된 채 version·활동·감사 그대로. 대조군: 트리거
+     * 없이 모두 복원.
+     */
+    @Test
+    @Tag("NFR-024")
+    @Tag("NFR-162")
+    void restoringRollsBackEveryLevelWhenALevelsActivityInsertFails() {
+        ProjectWorld world = ProjectWorld.create(api, "e17deeprest");
+        RegisteredUser actor = world.pmember1();
+        Map<String, String> tree = deepTree(actor, world.p1());
+        List<String> family = List.copyOf(tree.values());
+        TaskApi.archive(actor, tree.get("root")).expectStatus(200);
+        Map<String, Object> before = taskState(family);
+
+        try (FailureTrigger trigger = FailureTrigger.arm(jdbc, "BEFORE INSERT", "task_activities",
+                "NEW.task_id = '" + tree.get("b") + "' AND NEW.type = 'RESTORED'")) {
+            trigger.assertConcealedFailure(TaskApi.restore(actor, tree.get("root")));
+        }
+        assertThat(taskState(family)).as("부분 반영 없음 — 같은 단계의 묶음 UPDATE 까지").isEqualTo(before);
+
+        TaskApi.restore(actor, tree.get("root")).expectStatus(200);
+        assertThat(count("SELECT COUNT(*) FROM tasks WHERE id IN (:x) AND archived_at IS NULL AND archived_via_parent = :u",
+                ids(family), false)).as("대조군: 모두 복원").isEqualTo(family.size());
+    }
+
+    /**
      * {@code updateTask}: 제목·우선순위·마감일을 한 번에 — 활동 이력은 항목 순서(TITLE → PRIORITY → DUE_DATE)로 INSERT 되고 마지막
      * {@code DUE_DATE} INSERT 실패 → 500, Task 의 값·version·updatedAt 과 앞의 이력 둘이 모두 되돌려진다(NFR-162 의 반대 방향 — 이력이
      * 실패하면 원 변경도 없다).
@@ -288,6 +348,25 @@ class TaskAtomicityIntegrationTest extends IntegrationTest {
                  WHERE tp.task_id = :x AND tp.user_id = :u AND t.archived_at IS NOT NULL
                 """, UUID.fromString(archivedParticipating), person.id())).as("전제: 보관된 Task 의 참여").isEqualTo(1);
         return List.of(assigned, participating, both, archivedAssigned, archivedParticipating);
+    }
+
+    /**
+     * 5단계 트리(이름 → ID, 뿌리 먼저): root → {a, a2}, a → b → {c, c2}, c → d. root·a·a2 는 API, 나머지는 SQL 픽스처(앱 규칙은 WBS-04 전
+     * 깊이 1 — V11 은 막지 않는다).
+     */
+    private Map<String, String> deepTree(RegisteredUser actor, String projectId) {
+        Map<String, String> tree = new LinkedHashMap<>();
+        tree.put("root", createTask(actor, projectId, "root"));
+        tree.put("a", createSubtask(actor, projectId, tree.get("root"), "a"));
+        tree.put("a2", createSubtask(actor, projectId, tree.get("root"), "a2"));
+        for (String name : List.of("b", "c", "c2", "d")) {
+            tree.put(name, createTask(actor, projectId, name));
+        }
+        TaskTreeFixture.reparent(jdbc, tree.get("b"), tree.get("a"));
+        TaskTreeFixture.reparent(jdbc, tree.get("c"), tree.get("b"));
+        TaskTreeFixture.reparent(jdbc, tree.get("c2"), tree.get("b"));
+        TaskTreeFixture.reparent(jdbc, tree.get("d"), tree.get("c"));
+        return tree;
     }
 
     private static List<String> family(String parent, List<String> children, String other) {

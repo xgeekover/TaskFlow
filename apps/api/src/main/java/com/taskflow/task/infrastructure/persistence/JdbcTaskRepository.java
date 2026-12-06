@@ -25,8 +25,10 @@ import org.springframework.stereotype.Repository;
  * {@code tasks}·{@code task_participants} JDBC 어댑터 (스키마 명세 §2.16·§2.17). 쓰기는 이 두 테이블만 한다(W1). 활동 이력 스냅샷에
  * 필요한 사용자 이름·상태 이름은 하위 모듈 테이블({@code users}·{@code workflow_statuses})을 읽기만 한다(overview §3.4 R1).
  *
- * <p>잠금은 {@code SELECT … FOR UPDATE}(행 배타 잠금) — 여러 행이면 {@code ORDER BY id} 로 같은 순서로 잠근다. 하위 Task 와 형제 묶음은
- * {@code (project_id, parent_task_id)} 로 찾는다 — 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_wbs_position}, V11)의 앞부분.
+ * <p>잠금은 {@code SELECT … FOR UPDATE}(행 배타 잠금) — 여러 행이면 기본 키 범위를 {@code ORDER BY id} 로 같은 순서로 잠근다(한
+ * 문장에 한 깊이 — D-133). 하위 Task 와 형제 묶음은 {@code (project_id, parent_task_id)} 로 찾는다 — 부모 FK 인덱스
+ * ({@code ix_tasks__project_id_parent_task_id_wbs_position}, V11)의 앞부분. 연쇄의 자식은 잠그지 않고 찾은 뒤 기본 키로 잠근다
+ * ({@link #findChildRows} → {@link #lockByIds}).
  */
 @Repository
 public class JdbcTaskRepository implements TaskRepository {
@@ -105,29 +107,40 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
-    public List<Task> findChildren(UUID projectId, UUID parentTaskId, ChildScope scope) {
-        return jdbc.sql("SELECT " + COLUMNS + childrenWhere(scope) + " ORDER BY created_at, id")
+    public Map<UUID, UUID> parentIds(UUID projectId, Collection<UUID> taskIds) {
+        Map<UUID, UUID> parents = new HashMap<>();
+        if (taskIds.isEmpty()) {
+            return parents;
+        }
+        jdbc.sql("SELECT id, parent_task_id FROM tasks WHERE project_id = :projectId AND id IN (:ids)")
                 .param("projectId", projectId)
-                .param("parentId", parentTaskId)
-                .query((rs, rowNum) -> map(rs))
-                .list();
+                .param("ids", List.copyOf(taskIds))
+                .query((ResultSet rs) -> {
+                    parents.put(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_task_id"));
+                });
+        return parents;
     }
 
+    /**
+     * 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_wbs_position})의 (프로젝트, 부모) 점 범위들 — 잠그지 않는 일관 읽기라
+     * 다른 트랜잭션이 쥔 행 잠금을 기다리지 않는다(잠금은 호출자가 이 ID 로 기본 키 범위만 — ADR-011 §3.4 ④).
+     */
     @Override
-    public List<Task> lockChildren(UUID projectId, UUID parentTaskId, ChildScope scope) {
-        return jdbc.sql("SELECT " + COLUMNS + childrenWhere(scope) + " ORDER BY id FOR UPDATE")
-                .param("projectId", projectId)
-                .param("parentId", parentTaskId)
-                .query((rs, rowNum) -> map(rs))
-                .list();
-    }
-
-    private static String childrenWhere(ChildScope scope) {
-        String base = " FROM tasks WHERE project_id = :projectId AND parent_task_id = :parentId";
-        return switch (scope) {
-            case ACTIVE -> base + " AND archived_at IS NULL";
-            case ARCHIVED_VIA_PARENT -> base + " AND archived_at IS NOT NULL AND archived_via_parent = 1";
+    public List<ChildRow> findChildRows(UUID projectId, Collection<UUID> parentTaskIds, ChildScope scope) {
+        if (parentTaskIds.isEmpty()) {
+            return List.of();
+        }
+        String filter = switch (scope) {
+            case ACTIVE -> " AND archived_at IS NULL";
+            case ARCHIVED_VIA_PARENT -> " AND archived_at IS NOT NULL AND archived_via_parent = 1";
         };
+        return jdbc.sql("SELECT id, parent_task_id, status_id FROM tasks"
+                        + " WHERE project_id = :projectId AND parent_task_id IN (:parentIds)" + filter + " ORDER BY id")
+                .param("projectId", projectId)
+                .param("parentIds", List.copyOf(parentTaskIds))
+                .query((rs, rowNum) -> new ChildRow(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_task_id"),
+                        JdbcValues.getUuid(rs, "status_id")))
+                .list();
     }
 
     @Override
@@ -252,6 +265,72 @@ public class JdbcTaskRepository implements TaskRepository {
                 .param("id", task.id())
                 .param("version", expectedVersion)
                 .update() == 1;
+    }
+
+    @Override
+    public int archiveViaParent(UUID projectId, Collection<UUID> taskIds, UUID archivedBy, Instant at) {
+        if (taskIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                UPDATE tasks
+                   SET archived_at = :at, archived_by = :archivedBy, archived_via_parent = 1,
+                       version = version + 1, updated_at = :at
+                 WHERE project_id = :projectId AND id IN (:ids) AND archived_at IS NULL
+                """)
+                .param("at", JdbcValues.utc(at))
+                .param("archivedBy", archivedBy)
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .update();
+    }
+
+    /**
+     * 옮길 행이 있으면 같은 문장의 {@code CASE} 로 상태·위치·{@code completed_at} 을 바꾼다. ⚠ MariaDB 의 단일 테이블 UPDATE 는 SET 을
+     * 왼쪽부터 평가하고 뒤의 식이 앞에서 바꾼 값을 본다 — 옛 카테고리를 읽는 {@code completed_at} 을 {@code status_category} 보다 먼저
+     * 쓴다({@code SIMULTANEOUS_ASSIGNMENT} 모드여도 결과가 같다).
+     */
+    @Override
+    public int restoreViaParent(UUID projectId, Collection<UUID> taskIds, StatusTarget fallback,
+            Map<UUID, Long> fallbackPositions, Instant at) {
+        if (taskIds.isEmpty()) {
+            return 0;
+        }
+        StringBuilder set = new StringBuilder();
+        Map<String, Object> params = new HashMap<>();
+        if (!fallbackPositions.isEmpty()) {
+            if (fallback == null) {
+                throw new IllegalArgumentException("옮길 행이 있는데 옮길 상태가 없다");
+            }
+            String completedAt = fallback.category() == StatusCategory.DONE
+                    ? "CASE WHEN status_category = 'DONE' AND completed_at IS NOT NULL THEN completed_at ELSE :at END"
+                    : "NULL";
+            set.append("completed_at = CASE WHEN id IN (:moved) THEN ").append(completedAt).append(" ELSE completed_at END,\n");
+            set.append("position = CASE id");
+            int index = 0;
+            for (Map.Entry<UUID, Long> moved : fallbackPositions.entrySet()) {
+                set.append(" WHEN :movedId").append(index).append(" THEN :movedPosition").append(index);
+                params.put("movedId" + index, moved.getKey());
+                params.put("movedPosition" + index, moved.getValue());
+                index++;
+            }
+            set.append(" ELSE position END,\n");
+            set.append("status_id = CASE WHEN id IN (:moved) THEN :fallbackStatusId ELSE status_id END,\n");
+            set.append("status_category = CASE WHEN id IN (:moved) THEN :fallbackCategory ELSE status_category END,\n");
+            params.put("moved", List.copyOf(fallbackPositions.keySet()));
+            params.put("fallbackStatusId", fallback.id());
+            params.put("fallbackCategory", fallback.category().name());
+        }
+        return jdbc.sql("UPDATE tasks SET " + set + """
+                       archived_at = NULL, archived_by = NULL, archived_via_parent = 0,
+                       version = version + 1, updated_at = :at
+                 WHERE project_id = :projectId AND id IN (:ids) AND archived_at IS NOT NULL AND archived_via_parent = 1
+                """)
+                .params(params)
+                .param("at", JdbcValues.utc(at))
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .update();
     }
 
     @Override

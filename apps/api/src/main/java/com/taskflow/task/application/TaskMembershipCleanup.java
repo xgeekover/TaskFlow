@@ -41,7 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
  * </ul>
  * 보관된 Task 를 바꾸는 이 시스템 경로는 {@code TASK_ARCHIVED} 검사의 예외다(스키마 명세 §2.16 비고). 발행자가 프로젝트 행을
  * {@code FOR UPDATE} 로 쥐고 있어(모든 Task 쓰기는 그 행을 공유 잠금한다) 바꾸는 Task 행에 경쟁이 없다 — 그래도 Task 행은
- * {@code id} 오름차순으로 잠근 뒤 바꾼다.
+ * {@code id} 오름차순으로 잠근 뒤 바꾼다. 여러 깊이의 Task 를 한 문장({@code lockByIds})에 담아도 되는 것도 같은 이유다(D-133 면제 —
+ * 호출자 표는 {@code TaskHierarchyLocks}).
  *
  * <p>담당 해제마다 {@link TaskAssigneeChanged}({@code newAssigneeId = null}, 행위자 = 연쇄를 일으킨 사람)를 발행한다 — 담당자가 바뀐
  * 모든 쓰기에서 같은 사실을 알리게(P6-T03). 새 담당자가 없으므로 알림은 생기지 않는다(notification 리스너가 거른다).

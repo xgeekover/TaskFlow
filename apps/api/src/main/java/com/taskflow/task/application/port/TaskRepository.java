@@ -14,8 +14,9 @@ import java.util.UUID;
 
 /**
  * {@code tasks}·{@code task_participants} 영속성 포트 — 쓰기와 쓰기에 필요한 잠금·조회. 잠금은 {@code SELECT … FOR UPDATE} 이고
- * 호출자 트랜잭션이 끝날 때까지 남는다(잠금 순서: projects → 상태 행 → Task 행. Task 끼리는 보관·복원 연쇄가 부모 → 하위, 부모 변경은
- * 자기·새 부모를 {@link #lockByIds} 한 문장으로, 여러 개면 {@code id} 오름차순 — ADR-011 §3.4, 경로별 표는 {@code TaskService}).
+ * 호출자 트랜잭션이 끝날 때까지 남는다(잠금 순서: projects → 상태 행 → Task 행. Task 끼리는 (깊이, {@code id}) 순 — 사슬·연쇄는 조상 →
+ * 자손 단계마다 한 문장, 여러 행 잠금은 깊이 단계마다 {@link #lockByIds} 한 문장(D-133 — ADR-011 §3.4 WBS 부록). 단계를 나누는 일은
+ * {@code TaskHierarchyLocks} 가 하고, 경로별 표는 {@code TaskService}).
  */
 public interface TaskRepository {
 
@@ -38,14 +39,28 @@ public interface TaskRepository {
     /**
      * 그 프로젝트의 Task 행들을 {@code id} 오름차순으로 {@code FOR UPDATE} — 한 문장이 그 기본 키들만 오름차순으로 읽으며 잠그므로 잠그는
      * 순서도 {@code id} 오름차순이고, 같은 프로젝트의 다른 행은 건드리지 않는다. 없는 ID 는 빠진다.
+     *
+     * <p>⚠ 넘긴 순서와 상관없이 기본 키 순으로 잠근다 — <b>한 번에 한 깊이의 행만</b> 넘긴다(D-133). 옮겨져 조상 {@code id} 가 자손보다
+     * 큰 쌍을 한 목록에 담으면 자손을 먼저 잠가 조상 → 자손 경로(사슬·연쇄)와 엇갈린다. 여러 깊이의 행은
+     * {@code TaskHierarchyLocks.lockByDepth} 가 깊이 단계마다 이 메서드를 부른다. 그 밖의 호출자는 한 행이거나 {@code projects} 행 배타
+     * 잠금 아래다(면제 목록은 {@code TaskHierarchyLocks}).
      */
     List<Task> lockByIds(UUID projectId, Collection<UUID> taskIds);
 
-    /** 하위 Task(잠그지 않음) — {@code createdAt} → {@code id} 순. */
-    List<Task> findChildren(UUID projectId, UUID parentTaskId, ChildScope scope);
+    /**
+     * 부모 링크(잠그지 않는 일관 읽기 — 다른 트랜잭션의 행 잠금을 기다리지 않는다): {@code taskIds} 중 그 프로젝트의 Task 마다
+     * {@code id} → {@code parent_task_id}(최상위면 값이 null). 없는 ID·다른 프로젝트의 ID 는 빠진다. 깊이·사슬을 잠그기 전에 구하는 데
+     * 쓴다(깊이는 저장하지 않는다 — D-128).
+     */
+    Map<UUID, UUID> parentIds(UUID projectId, Collection<UUID> taskIds);
 
-    /** 하위 Task 를 {@code id} 오름차순으로 {@code FOR UPDATE} — 부모 행을 먼저 잠근 뒤에 부른다. */
-    List<Task> lockChildren(UUID projectId, UUID parentTaskId, ChildScope scope);
+    /**
+     * 한 단계의 자식(잠그지 않는 일관 읽기): 부모가 {@code parentTaskIds} 중 하나이고 {@code scope} 에 드는 Task 의 (id, 부모, 상태) —
+     * {@code id} 오름차순. 연쇄가 다음 단계에서 잠글 행을 고르는 데 쓴다(잠금은 이 ID 로 {@link #lockByIds} — 기본 키 범위, ADR-011
+     * §3.4 ④). 부모들을 이미 잠갔으면 그 아래로 새로 들어오는 자식은 없다(생성·부모 변경·복원은 부모 행을 잠근다) — 결과는 잠근 뒤
+     * 걸러야 할 상위 집합이다.
+     */
+    List<ChildRow> findChildRows(UUID projectId, Collection<UUID> parentTaskIds, ChildScope scope);
 
     /** 그 부모의 하위 Task 수 — <b>보관된 것 포함</b>(D-049 상한의 계수 기준). */
     int countChildren(UUID projectId, UUID parentTaskId);
@@ -71,6 +86,25 @@ public interface TaskRepository {
      * 행 전체를 {@code task} 의 값으로 바꾸고 {@code version} 을 1 올린다 — {@code WHERE id = ? AND version = ?}(D-009). 0행이면 false.
      */
     boolean update(Task task, long expectedVersion, Instant updatedAt);
+
+    /**
+     * 연쇄 보관 한 단계 — 묶음 UPDATE 한 문장: 그 프로젝트의 {@code taskIds} 중 보관되지 않은 행에 {@code archived_at}·
+     * {@code archived_by}·{@code archived_via_parent = 1}, {@code version} +1, {@code updated_at}(D-128 — 행마다 version+1). 호출자가 행을
+     * 잠갔다. 바꾼 행 수를 돌려준다.
+     */
+    int archiveViaParent(UUID projectId, Collection<UUID> taskIds, UUID archivedBy, Instant at);
+
+    /**
+     * 연쇄 복원 한 단계 — 묶음 UPDATE 한 문장: 그 프로젝트의 {@code taskIds} 중 부모 경유로 보관된 행의 보관 표시를 지우고
+     * {@code version} +1, {@code updated_at}. {@code fallbackPositions} 에 든 행(상태가 그사이 보관된 Task — D-046)은 같은 문장에서
+     * {@code fallback} 상태의 그 위치로 옮기고 {@code completed_at} 을 새 카테고리에 맞춘다({@code TaskPolicies.completedAt} 과 같은
+     * 규칙). 호출자가 행을 잠갔다. 바꾼 행 수를 돌려준다.
+     *
+     * @param fallback          옮길 상태(옮길 행이 없으면 null)
+     * @param fallbackPositions 옮길 행 → 새 열 안 위치(비어 있을 수 있다)
+     */
+    int restoreViaParent(UUID projectId, Collection<UUID> taskIds, StatusTarget fallback,
+            Map<UUID, Long> fallbackPositions, Instant at);
 
     /** 그 사람이 담당자인 Task(보관 포함) — {@code id} 오름차순. 구성원 정리용(D-019a). */
     List<UUID> taskIdsAssignedTo(UUID projectId, UUID userId);
@@ -106,6 +140,14 @@ public interface TaskRepository {
         ACTIVE,
         /** 부모 경유로 보관된 하위 Task({@code archived_via_parent = 1}) — 부모 복원 때 함께 복원할 대상. */
         ARCHIVED_VIA_PARENT
+    }
+
+    /** 한 단계 연쇄가 잠그기 전에 읽는 자식 행 — 상태는 복원이 상태 행을 Task 행보다 먼저 공유 잠금하는 데 쓴다. */
+    record ChildRow(UUID id, UUID parentTaskId, UUID statusId) {
+    }
+
+    /** 옮겨 갈 상태(복원의 기본 상태 대체 — D-046). */
+    record StatusTarget(UUID id, StatusCategory category) {
     }
 
     /** 상태의 표시 정보와 보관 여부. */

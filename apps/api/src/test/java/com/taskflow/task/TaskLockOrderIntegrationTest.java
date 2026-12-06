@@ -7,7 +7,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.LockWaits;
+import com.taskflow.support.TaskTreeFixture;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
@@ -22,7 +24,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,6 +40,7 @@ import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +60,10 @@ import org.springframework.test.web.servlet.MockMvc;
  *   <li>새 부모 지정 ↔ 그 부모의 보관 연쇄. 하위를 다른 부모로 옮기기 ↔ 이전 부모의 보관 연쇄(잠금 집합 = 자기 + 새 부모).</li>
  *   <li>"자기의 하위를 부모로"(잘못된 요청) ↔ 자기의 보관 연쇄 — 새 부모 사전 판정.</li>
  *   <li>하위 Task 복원의 상태 행 공유 잠금 → Task 행 순서.</li>
+ *   <li>(WBS-03 — D-133) 옮겨져 조상 {@code id} 가 자손보다 큰 쌍의 마일스톤 연결 ↔ 조상의 보관 연쇄(AC-381(c) — 깊이 단계마다 한 문장),
+ *       옮겨진 4단계 사슬의 보관 연쇄 ∥ 잎 일정 변경 ∥ 마일스톤 연결 50회(AC-381(b) — 배리어 경쟁).</li>
+ *   <li>(WBS-03 리뷰 R1 — D-133) 하위 X 를 {@code id} 가 더 큰 최상위 Q 아래로 옮기기 ∥ 마일스톤 연결 {Q, X} — 부모 변경도 (깊이,
+ *       {@code id}) 순.</li>
  * </ul>
  *
  * <p>Task 는 만든 순서대로 {@code id} 가 커진다(UUIDv7 — D-006). 시나리오가 기대는 {@code id} 순서는 DB 의 정렬로 다시 확인한다.
@@ -62,6 +72,10 @@ import org.springframework.test.web.servlet.MockMvc;
 class TaskLockOrderIntegrationTest extends IntegrationTest {
 
     private static final long RESPONSE_TIMEOUT_SECONDS = 90;
+    /** AC-381 경쟁 회수. */
+    private static final int RACE_ROUNDS = 50;
+    /** 경쟁의 출발 간격 단위(ms). */
+    private static final long RACE_STAGGER_MS = 3;
 
     @Autowired
     MockMvc mockMvc;
@@ -281,7 +295,187 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
         assertThat(TaskApi.get(world.pmember1(), p).jsonMap()).containsEntry("archived", true);
     }
 
+    /**
+     * AC-381(c) (WBS-03 — D-133, {@code LockWaits} 결정적 경우): 옮겨져 조상 {@code id} 가 자손보다 큰 A(깊이 0)·B(A 의 자식 — SQL 픽스처)
+     * 에서 A 의 보관 연쇄(A → B) ∥ 마일스톤 연결 {A, B}. blocker 가 A 를 쥔 채 보관을, 이어서 연결을 보내 둘 다 A 를 기다리게 한다. 연결은
+     * 깊이 단계마다 한 문장(깊이 0 의 A 먼저)이라 A 를 기다리는 동안 B 를 쥐지 않는다 — blocker 가 B 를 {@code NOWAIT} 로 곧바로 잠근다.
+     * 여러 깊이를 한 {@code IN} 목록({@code ORDER BY id})으로 잠그던 옛 순서라면 연결이 B 를 먼저 쥐고 A 를 기다려(NOWAIT 실패), blocker
+     * 를 놓는 순간 A 를 얻은 보관 연쇄가 B 를 기다리며 1213 → 500 이 난다. 결정적 단언은 B 의 {@code NOWAIT} 다. 놓은 뒤 A 를 누가
+     * 먼저 얻는지는 InnoDB 의 허가 순서에 달렸으므로(먼저 기다린 보관이 보통 먼저지만 보장되지 않는다 — WBS-03 리뷰 R4) 두 순서를 다
+     * 받는다: 보관은 늘 200(B 도 함께), 연결은 보관 뒤면 409 {@code TASK_ARCHIVED}(연결 행 없음), 앞이면 200(A·B 둘 다 연결) — 5xx·1213
+     * 없음.
+     */
+    @Test
+    @Tag("AC-381")
+    void linkingAMovedParentAndChildToAMilestoneLocksTheParentFirstSoTheParentsArchiveCascadeNeverDeadlocks()
+            throws Exception {
+        String b = createTask(world.pmember1(), world.p1(), "옮겨진 자식 B");
+        String a = createTask(world.pmember1(), world.p1(), "부모 A");
+        TaskTreeFixture.reparent(jdbc, b, a);
+        assertThat(idOrder(a, b)).as("전제: 옮겨져 조상 id 가 자손보다 크다 — B < A").containsExactly(b, a);
+        String milestone = MilestoneApi.createMilestone(world.manager1(), world.p1(), "AC-381(c)", "2026-12-31");
+
+        ApiResponse archived;
+        ApiResponse linked;
+        try (Blocker blocker = Blocker.lockTasks(dataSource, a)) {
+            Future<ApiResponse> archive = pool.submit(() -> world.manager1().browser()
+                    .post(taskPath(a) + "/archive", Map.of("version", 0)));
+            LockWaits.awaitAtLeast(1, "A 보관이 A 행을 기다려야 한다");
+            Future<ApiResponse> link = pool.submit(() -> MilestoneApi.link(world.pmember1(), milestone, a, b));
+            LockWaits.awaitAtLeast(2, "마일스톤 연결이 깊이 0 단계의 A 행을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(b); // 연결이 B 를 먼저 쥐었다면(한 문장 id 순) 즉시 실패 — 그 순서는 보관 연쇄와 1213
+            blocker.release();
+            archived = archive.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            linked = link.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(archived.status()).as("보관 — 본문: %s", archived.body()).isEqualTo(200);
+        softly.assertThat(linked.status()).as("연결 — 1213/5xx 없음, 보관 뒤면 409·앞이면 200 — 본문: %s", linked.body())
+                .isIn(200, 409);
+        if (linked.status() == 409) {
+            softly.assertThat(linked.code()).as("본문: %s", linked.body()).isEqualTo("TASK_ARCHIVED");
+        }
+        softly.assertAll();
+        assertThat(TaskApi.get(world.pmember1(), b).jsonMap()).containsEntry("archived", true)
+                .containsEntry("archivedViaParent", true).containsEntry("version", 1); // 연결은 Task 행을 바꾸지 않는다(D-064)
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE task_id IN (:ids)")
+                .param("ids", List.of(UUID.fromString(a), UUID.fromString(b))).query(Long.class).single())
+                .as("연결은 전부 아니면 없음 — 거부된 연결은 행을 남기지 않는다").isEqualTo(linked.status() == 200 ? 2L : 0L);
+    }
+
+    /**
+     * WBS-03 cycle 1 리뷰 R1 (D-133, {@code LockWaits} 결정적 경우): X 가 P 의 하위(깊이 1 — SQL 픽스처), Q 는 최상위, {@code id} 순서
+     * X &lt; Q. "X 를 Q 아래로"(PATCH) ∥ 마일스톤 연결 {Q, X}. blocker 가 Q 를 쥔 채 연결을, 이어서 부모 변경을 보내 둘 다 Q 를 기다리게
+     * 한다. 부모 변경은 (깊이, {@code id}) 순({@code TaskHierarchyLocks.lockByDepth} — 새 부모 Q(깊이 0) → 자기 X(깊이 1))이라 Q 를
+     * 기다리는 동안 X 를 쥐지 않는다 — blocker 가 X 를 {@code NOWAIT} 로 곧바로 잠근다. 자기·새 부모를 한 문장({@code id} 순)으로 잠그던
+     * 옛 순서라면 부모 변경이 X 를 먼저 쥐고 Q 를 기다려(NOWAIT 실패), blocker 를 놓는 순간 Q 를 얻은 연결이 X 를 기다리며 1213 → 500 이
+     * 난다. 지금은 어느 쪽이 Q 를 먼저 얻든 둘 다 200 — X 는 Q 의 하위, 연결은 Q·X 둘 다(연결은 Task 행을 바꾸지 않는다 — D-064).
+     */
+    @Test
+    void movingASubtaskUnderATopLevelTaskWithALargerIdLocksTheNewParentFirstSoAMilestoneLinkOfBothNeverDeadlocks()
+            throws Exception {
+        String x = createTask(world.pmember1(), world.p1(), "옮길 하위 X");
+        String p = createTask(world.pmember1(), world.p1(), "이전 부모 P");
+        String q = createTask(world.pmember1(), world.p1(), "새 부모 Q");
+        TaskTreeFixture.reparent(jdbc, x, p);
+        assertThat(idOrder(x, q)).as("전제: id 순서 X < Q — 한 문장 id 순이면 X 를 먼저 잠근다").containsExactly(x, q);
+        assertThat(depth(x)).as("전제: X 는 하위(깊이 1)").isEqualTo(1);
+        assertThat(depth(q)).as("전제: Q 는 최상위").isZero();
+        String milestone = MilestoneApi.createMilestone(world.manager1(), world.p1(), "R1 부모 변경 ∥ 연결", "2026-12-31");
+
+        ApiResponse linked;
+        ApiResponse moved;
+        try (Blocker blocker = Blocker.lockTasks(dataSource, q)) {
+            Future<ApiResponse> link = pool.submit(() -> MilestoneApi.link(world.owner1(), milestone, q, x));
+            LockWaits.awaitAtLeast(1, "마일스톤 연결이 깊이 0 단계의 Q 행을 기다려야 한다");
+            Future<ApiResponse> move = reparent(world.pmember1(), x, q);
+            LockWaits.awaitAtLeast(2, "부모 변경이 새 부모 Q 행을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(x); // 부모 변경이 X 를 먼저 쥐었다면(한 문장 id 순) 즉시 실패 — 그 순서는 연결과 1213
+            blocker.release();
+            linked = link.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            moved = move.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(List.of(linked, moved)).extracting(ApiResponse::status)
+                .as("1213/5xx 없음: %s", bodies(List.of(linked, moved))).allMatch(status -> status < 500);
+        softly.assertThat(moved.status()).as("부모 변경 — 본문: %s", moved.body()).isEqualTo(200);
+        softly.assertThat(linked.status()).as("연결 — 본문: %s", linked.body()).isEqualTo(200);
+        softly.assertAll();
+        assertThat(TaskApi.get(world.pmember1(), x).jsonMap()).containsEntry("parentTaskId", q)
+                .containsEntry("archived", false).containsEntry("version", 1);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE milestone_id = :m AND task_id IN (:ids)")
+                .param("m", UUID.fromString(milestone)).param("ids", List.of(UUID.fromString(q), UUID.fromString(x)))
+                .query(Long.class).single()).as("연결은 Q·X 둘 다").isEqualTo(2L);
+    }
+
+    /**
+     * AC-381(b) (WBS-03 경로 — WBS-06·WBS-05 가 집계 사슬·{@code moveTask} 를 더한다): 옮겨진 4단계 사슬 root(0) → a(1) → mid(2) →
+     * leaf(3)(SQL 픽스처 — {@code id} 순서는 leaf &lt; mid &lt; root &lt; a, 조상보다 작은 자손)에서 root 의 보관 연쇄 ∥ leaf 의 일정 변경 ∥
+     * 마일스톤 연결 {root, mid, leaf}(세 깊이) 를 배리어로 동시에, 50회. 매회 500·1213 이 없다: 보관은 늘 200(모든 자손이 함께), 일정
+     * 변경·연결은 보관보다 먼저면 200, 뒤면 409 {@code TASK_ARCHIVED}. 연결이 200 이면 세 Task 가 모두 연결돼 있고 409 면 하나도 없다.
+     */
+    @Test
+    @Tag("AC-381")
+    void archiveCascadeLeafScheduleChangeAndMilestoneLinkOnAMovedDeepTreeNeverDeadlockInFiftyRounds() throws Exception {
+        String milestone = MilestoneApi.createMilestone(world.manager1(), world.p1(), "AC-381(b) 경쟁", "2026-12-31");
+        Map<String, Integer> outcomes = new TreeMap<>();
+        for (int round = 0; round < RACE_ROUNDS; round++) {
+            String leaf = createTask(world.pmember1(), world.p1(), "잎 " + round);
+            String mid = createTask(world.pmember1(), world.p1(), "가운데 " + round);
+            String root = createTask(world.pmember1(), world.p1(), "뿌리 " + round);
+            String a = createSubtask(world.pmember1(), world.p1(), root, "1단계 " + round);
+            TaskTreeFixture.reparent(jdbc, mid, a);
+            TaskTreeFixture.reparent(jdbc, leaf, mid);
+            if (round == 0) {
+                assertThat(idOrder(root, a, mid, leaf)).as("전제: 옮겨진 사슬 — 자손 id 가 조상보다 작다")
+                        .containsExactly(leaf, mid, root, a);
+            }
+            Map<String, Object> schedule = new HashMap<>();
+            schedule.put("version", 0);
+            schedule.put("startDate", "2026-12-01");
+            schedule.put("dueDate", "2026-12-05");
+
+            List<ApiResponse> responses = race(round,
+                    () -> world.manager1().browser().post(taskPath(root) + "/archive", Map.of("version", 0)),
+                    () -> world.pmember1().browser().patch(TaskApi.schedulePath(leaf), schedule),
+                    () -> world.owner1().browser().post(MilestoneApi.tasksPath(milestone),
+                            Map.of("taskIds", List.of(root, mid, leaf))));
+
+            ApiResponse archived = responses.get(0);
+            ApiResponse scheduled = responses.get(1);
+            ApiResponse linked = responses.get(2);
+            SoftAssertions softly = new SoftAssertions();
+            softly.assertThat(responses).extracting(ApiResponse::status).as("라운드 %d — 500·1213 없음: %s", round,
+                    bodies(responses)).allMatch(status -> status < 500);
+            softly.assertThat(archived.status()).as("라운드 %d 보관 — %s", round, archived.body()).isEqualTo(200);
+            softly.assertThat(scheduled.status()).as("라운드 %d 일정 — %s", round, scheduled.body()).isIn(200, 409);
+            softly.assertThat(linked.status()).as("라운드 %d 연결 — %s", round, linked.body()).isIn(200, 409);
+            for (ApiResponse response : List.of(scheduled, linked)) {
+                if (response.status() == 409) {
+                    softly.assertThat(response.code()).as("라운드 %d — %s", round, response.body()).isEqualTo("TASK_ARCHIVED");
+                }
+            }
+            softly.assertAll();
+            long linkedRows = jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE task_id IN (:ids)")
+                    .param("ids", List.of(UUID.fromString(root), UUID.fromString(mid), UUID.fromString(leaf)))
+                    .query(Long.class).single();
+            assertThat(linkedRows).as("라운드 %d — 연결은 전부 아니면 없음", round).isEqualTo(linked.status() == 200 ? 3 : 0);
+            assertThat(jdbc.sql("""
+                    SELECT COUNT(*) FROM tasks WHERE id IN (:ids) AND archived_at IS NOT NULL AND archived_via_parent = 1
+                    """).param("ids", List.of(UUID.fromString(a), UUID.fromString(mid), UUID.fromString(leaf)))
+                    .query(Long.class).single()).as("라운드 %d — 모든 자손이 함께 보관", round).isEqualTo(3);
+            outcomes.merge("일정 " + scheduled.status() + " · 연결 " + linked.status(), 1, Integer::sum);
+        }
+        System.out.println("AC-381(b) 경쟁 결과(" + RACE_ROUNDS + "회): " + outcomes); // 어느 쪽이 먼저였는지의 분포 — 기록용
+    }
+
     // ── 도우미 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * 요청들을 배리어로 동시에 보내고 응답을 보낸 순서대로 돌려준다. 배리어 뒤 출발을 회마다 돌아가며 조금씩 늦춘다(요청 i 는
+     * ((i + round) mod n) × {@value #RACE_STAGGER_MS} ms) — 매회 같은 요청이 앞서지 않게.
+     */
+    @SafeVarargs
+    private List<ApiResponse> race(int round, Callable<ApiResponse>... requests) throws Exception {
+        CyclicBarrier barrier = new CyclicBarrier(requests.length);
+        List<Future<ApiResponse>> futures = new ArrayList<>();
+        for (int i = 0; i < requests.length; i++) {
+            Callable<ApiResponse> request = requests[i];
+            long stagger = (long) ((i + round) % requests.length) * RACE_STAGGER_MS;
+            futures.add(pool.submit(() -> {
+                barrier.await(10, TimeUnit.SECONDS);
+                Thread.sleep(stagger);
+                return request.call();
+            }));
+        }
+        List<ApiResponse> responses = new ArrayList<>();
+        for (Future<ApiResponse> future : futures) {
+            responses.add(future.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        }
+        return responses;
+    }
 
     /** {@code task} 를 {@code newParent} 아래로 옮기는 PATCH({@code version} 0 — 새로 만든 Task)를 다른 스레드에서 보낸다. */
     private Future<ApiResponse> reparent(RegisteredUser actor, String task, String newParent) {

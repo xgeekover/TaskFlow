@@ -13,6 +13,7 @@ import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.TaskTreeFixture;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
@@ -43,7 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>판정 순서(추가): 400 → 404(경로 Task) → 403 → 409 {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED}(경로) → 422
  * {@code TASK_NOT_IN_PROJECT} → 409 {@code TASK_ARCHIVED}(선행) → 409 {@code DEPENDENCY_ALREADY_EXISTS} → 422 {@code DEPENDENCY_CYCLE}
- * → 422 {@code LIMIT_EXCEEDED}. 422 끼리는 <b>순환이 상한보다 먼저</b>(계약이 정하지 않은 순서 — 여기서 고정한다).
+ * (순환·자기 참조·조상–자손 간선 — D-131) → 422 {@code LIMIT_EXCEEDED}. 422 끼리는 <b>순환이 상한보다 먼저</b>(계약이 정하지 않은 순서 — 여기서 고정한다).
  */
 @Tag("TS-08")
 class TaskDependencyIntegrationTest extends IntegrationTest {
@@ -155,6 +156,71 @@ class TaskDependencyIntegrationTest extends IntegrationTest {
         addDependency(actor, a, b).expectProblem(422, "DEPENDENCY_CYCLE");
         assertThat(dependencyCount(world.p1Id())).isEqualTo(2);
         assertThat(activityCount(world.p1Id())).as("거부된 요청은 이력을 남기지 않는다").isEqualTo(activities);
+    }
+
+    /**
+     * AC-385(a) (WBS-03 — D-131 계층 규칙): 트리 root → mid → leaf → deep(앞 둘은 API, 뒤 둘은 SQL 픽스처 — 앱 규칙은 WBS-04 전 깊이 1)
+     * 에서 Task 와 그 조상·자손 사이의 간선은 방향과 상관없이 422 {@code DEPENDENCY_CYCLE} — 부모–자식(이웃 단계)도, 여러 단계 떨어진
+     * 조상–자손(root ↔ deep)도. 거부는 의존성·이력을 남기지 않는다. 같은 트리 안이라도 조상–자손이 아닌 형제·사촌 사이는 201.
+     */
+    @Test
+    @Tag("AC-385")
+    void anEdgeBetweenATaskAndItsAncestorOrDescendantIsACycleInEitherDirection() {
+        ProjectWorld world = ProjectWorld.create(api, "dephier");
+        RegisteredUser actor = world.pmember1();
+        String root = createTask(actor, world.p1(), "root");
+        String mid = TaskApi.createSubtask(actor, world.p1(), root, "mid");
+        String sibling = TaskApi.createSubtask(actor, world.p1(), root, "mid 의 형제");
+        String leaf = createTask(actor, world.p1(), "leaf");
+        String deep = createTask(actor, world.p1(), "deep");
+        String cousin = createTask(actor, world.p1(), "leaf 의 사촌");
+        TaskTreeFixture.reparent(jdbc, leaf, mid);
+        TaskTreeFixture.reparent(jdbc, deep, leaf);
+        TaskTreeFixture.reparent(jdbc, cousin, sibling);
+        long activities = activityCount(world.p1Id());
+
+        List<String[]> related = List.of(new String[] {root, mid}, new String[] {mid, leaf}, new String[] {leaf, deep},
+                new String[] {root, leaf}, new String[] {root, deep}, new String[] {mid, deep});
+        for (String[] pair : related) {
+            String ancestor = pair[0];
+            String descendant = pair[1];
+            addDependency(actor, descendant, ancestor).expectProblem(422, "DEPENDENCY_CYCLE"); // 조상 → 자손
+            addDependency(actor, ancestor, descendant).expectProblem(422, "DEPENDENCY_CYCLE"); // 자손 → 조상
+        }
+        assertThat(dependencyCount(world.p1Id())).as("거부는 간선을 만들지 않는다").isZero();
+        assertThat(activityCount(world.p1Id())).as("거부는 이력을 남기지 않는다").isEqualTo(activities);
+
+        addDependency(actor, sibling, mid).expectStatus(201); // 형제
+        addDependency(actor, deep, cousin).expectStatus(201); // 사촌(깊이 다름)
+        assertThat(dependencyCount(world.p1Id())).isEqualTo(2);
+    }
+
+    /**
+     * AC-385(a): 서로 관계없는 두 요약(하위가 있는 Task) 사이의 의존성은 201 — 계층 규칙은 조상–자손만 막는다(요약에도 의존성을 건다,
+     * D-131). 판정 순서: V11 전에 만든 부모–자식 간선(지우지 않고 남는다 — SQL 로 넣어 재현)과 같은 쌍은 409
+     * {@code DEPENDENCY_ALREADY_EXISTS} 가 계층 규칙보다 먼저다.
+     */
+    @Test
+    @Tag("AC-385")
+    void summariesThatAreNotRelatedCanDependOnEachOtherAndALegacyParentEdgeStaysAndIsADuplicateFirst() {
+        ProjectWorld world = ProjectWorld.create(api, "depsummary");
+        RegisteredUser actor = world.pmember1();
+        String first = createTask(actor, world.p1(), "요약 1");
+        TaskApi.createSubtask(actor, world.p1(), first, "요약 1 의 하위");
+        String second = createTask(actor, world.p1(), "요약 2");
+        String secondChild = TaskApi.createSubtask(actor, world.p1(), second, "요약 2 의 하위");
+
+        ApiResponse created = addDependency(actor, second, first).expectStatus(201);
+        assertThat(created.jsonMap()).containsEntry("predecessorTaskId", first).containsEntry("successorTaskId", second);
+
+        repository.insert(new TaskDependency(ids.newId(), world.p1Id(), UUID.fromString(second),
+                UUID.fromString(secondChild), DependencyType.FINISH_TO_START, actor.id(),
+                Instant.parse("2026-11-20T03:00:00Z"))); // V11 전 부모 → 하위 간선(그때는 허용)
+        addDependency(actor, secondChild, second).expectProblem(409, "DEPENDENCY_ALREADY_EXISTS");
+        addDependency(actor, second, secondChild).expectProblem(422, "DEPENDENCY_CYCLE");
+        assertThat(dependencies(actor, secondChild).<List<String>>json("$.predecessors[*].predecessorTaskId"))
+                .as("옛 간선은 남는다").containsExactly(second);
+        assertThat(dependencyCount(world.p1Id())).isEqualTo(2);
     }
 
     /** TS-08: 다이아몬드(A→B, A→C, B→D, C→D)는 순환이 아니다 — 넷 다 201. */

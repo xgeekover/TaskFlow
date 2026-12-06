@@ -107,7 +107,7 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         TaskApi.changeSchedule(actor, top.get(6), null, "2026-12-01").expectStatus(200);
         dependency(actor, top.get(0), top.get(4));
         dependency(actor, top.get(4), top.get(8));
-        dependency(actor, top.get(1), children.get(1));
+        dependency(actor, top.get(2), children.get(1)); // 부모(top 1)–하위 간선은 WBS-03 뒤 422(D-131) — 관계없는 Task 에서
 
         milestone = createMilestone(world.manager1(), world.p1(), "일관성", "2026-12-01");
         linked.put(milestone, new LinkedHashSet<>(List.of(top.get(0), top.get(1), top.get(2), top.get(3), top.get(5),

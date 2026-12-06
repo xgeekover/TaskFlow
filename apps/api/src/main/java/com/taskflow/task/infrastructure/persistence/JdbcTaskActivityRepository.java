@@ -12,6 +12,7 @@ import com.taskflow.task.domain.TaskActivityField;
 import com.taskflow.task.domain.TaskActivityType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -58,6 +59,38 @@ public class JdbcTaskActivityRepository implements TaskActivityRepository {
                 .param("newValue", json(activity.newValue()))
                 .param("createdAt", JdbcValues.utc(activity.createdAt()))
                 .update();
+    }
+
+    /**
+     * 여러 행 {@code VALUES (…), (…)} 한 문장 — 위치 매개변수(행마다 11개). {@link #MAX_ROWS_PER_INSERT} 행씩 나눈다(드물게 넘는 복원
+     * 연쇄만 둘 이상이 된다).
+     */
+    @Override
+    public void insertAll(List<TaskActivity> activities) {
+        for (int from = 0; from < activities.size(); from += MAX_ROWS_PER_INSERT) {
+            List<TaskActivity> chunk = activities.subList(from, Math.min(activities.size(), from + MAX_ROWS_PER_INSERT));
+            StringBuilder sql = new StringBuilder("""
+                    INSERT INTO task_activities (id, project_id, task_id, actor_id, type, field, custom_field_id, cause,
+                                                 old_value, new_value, created_at)
+                    VALUES """);
+            List<Object> params = new ArrayList<>(chunk.size() * 11);
+            for (int i = 0; i < chunk.size(); i++) {
+                TaskActivity activity = chunk.get(i);
+                sql.append(i == 0 ? "" : ", ").append("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                params.add(activity.id());
+                params.add(activity.projectId());
+                params.add(activity.taskId());
+                params.add(activity.actorId());
+                params.add(activity.type().name());
+                params.add(activity.field() == null ? null : activity.field().name());
+                params.add(activity.customFieldId());
+                params.add(activity.cause().name());
+                params.add(json(activity.oldValue()));
+                params.add(json(activity.newValue()));
+                params.add(JdbcValues.utc(activity.createdAt()));
+            }
+            jdbc.sql(sql.toString()).params(params).update();
+        }
     }
 
     @Override

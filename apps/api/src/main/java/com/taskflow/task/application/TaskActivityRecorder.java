@@ -12,6 +12,7 @@ import com.taskflow.task.domain.TaskActivityType;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -98,12 +99,69 @@ public class TaskActivityRecorder {
                 dependency(dependencyId, counterpartRole, counterpartId, counterpartTitle), null, at);
     }
 
+    /**
+     * 묶음 기록 — 연쇄 한 단계의 활동 행을 모아 {@link Batch#insert()} 에서 묶음 INSERT 로 넣는다(D-128 — 단계마다 묶음 활동 INSERT).
+     * 행의 형식은 같은 이름의 한 건 메서드와 같다.
+     */
+    public Batch batch() {
+        return new Batch();
+    }
+
     private UUID record(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
             TaskActivityCause cause, Object oldValue, Object newValue, Instant at) {
-        UUID id = idGenerator.newId();
-        activities.insert(new TaskActivity(id, projectId, taskId, actorId, type, field, null, cause, oldValue,
-                newValue, at));
-        return id;
+        TaskActivity row = row(projectId, taskId, actorId, type, field, cause, oldValue, newValue, at);
+        activities.insert(row);
+        return row.id();
+    }
+
+    private TaskActivity row(UUID projectId, UUID taskId, UUID actorId, TaskActivityType type, TaskActivityField field,
+            TaskActivityCause cause, Object oldValue, Object newValue, Instant at) {
+        return new TaskActivity(idGenerator.newId(), projectId, taskId, actorId, type, field, null, cause, oldValue,
+                newValue, at);
+    }
+
+    /** 모아 두었다 한 번에 넣는 활동 행 — 한 트랜잭션 안에서만 쓴다. */
+    public final class Batch {
+
+        private final List<TaskActivity> rows = new ArrayList<>();
+
+        private Batch() {
+        }
+
+        /** {@code ARCHIVED} — {@link TaskActivityRecorder#archived} 와 같은 행. */
+        public Batch archived(Task task, UUID actorId, TaskActivityCause cause, Instant at) {
+            rows.add(row(task.projectId(), task.id(), actorId, TaskActivityType.ARCHIVED, null, cause, null, null, at));
+            return this;
+        }
+
+        /** {@code RESTORED} — {@link TaskActivityRecorder#restored} 와 같은 행. */
+        public Batch restored(Task task, UUID actorId, TaskActivityCause cause, Instant at) {
+            rows.add(row(task.projectId(), task.id(), actorId, TaskActivityType.RESTORED, null, cause, null, null, at));
+            return this;
+        }
+
+        /** {@code UPDATED} 한 건 — {@link TaskActivityRecorder#updated} 와 같은 행(설명은 값 없이). */
+        public Batch updated(Task task, TaskActivityField field, Object oldValue, Object newValue, UUID actorId,
+                TaskActivityCause cause, Instant at) {
+            Objects.requireNonNull(field, "field");
+            boolean description = field == TaskActivityField.DESCRIPTION;
+            rows.add(row(task.projectId(), task.id(), actorId, TaskActivityType.UPDATED, field, cause,
+                    description ? null : oldValue, description ? null : newValue, at));
+            return this;
+        }
+
+        /** 모은 행 수. */
+        public int size() {
+            return rows.size();
+        }
+
+        /** 모은 행을 묶음 INSERT 로 넣고 비운다(없으면 아무것도 하지 않는다). */
+        public void insert() {
+            if (!rows.isEmpty()) {
+                activities.insertAll(List.copyOf(rows));
+                rows.clear();
+            }
+        }
     }
 
     // ── 스냅샷 (계약 TaskActivity 의 type/field 표) ──────────────────────────────────────

@@ -413,7 +413,7 @@
 
 ## 11. 활동 이력 — `TaskActivity` (D-027·D-044)
 - `type`(CREATED·UPDATED·ARCHIVED·RESTORED·DEPENDENCY_ADDED/REMOVED·ATTACHMENT_ADDED/DELETED) + `field`(UPDATED 일 때) + **`cause`**.
-- `cause` 로 사용자 직접 변경(`USER`)과 시스템 연쇄 변경(`MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`)을
+- `cause` 로 사용자 직접 변경(`USER`)과 시스템 연쇄 변경(`MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`, `SUBTASK_ROLLUP` — 요약 날짜 집계, D-129·WBS-06)을
   구분한다. 연쇄 변경의 `actor` 는 그 연쇄를 일으킨 사용자다.
 - `oldValue`/`newValue` 는 그 시점의 **표시용 스냅샷**(형식은 계약의 `TaskActivity` 설명 표). **Task 설명(`DESCRIPTION`) 변경은 둘 다 null** —
   "변경됨"만 남긴다(D-044).
@@ -627,7 +627,7 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 |---|---|---|---|---|
 | `SCHEDULE_DERIVED`(새 — 계획) | 422 | ② 서버 상태(그 Task 에 보관되지 않은 자식이 있는가)와 비교 — 요약 Task 에 `startDate`·`dueDate` 를 보냈다(값이 지금과 같아도) | `updateTask`, `changeTaskSchedule` | D-129·D-131 · WBS-06 |
 | `INVALID_PARENT_TASK`(뜻 넓힘 — 계획) | 422 | ② 트리 상태와 비교 — 지금의 없는·다른 프로젝트·자기 자신 + 자기 자손 아래(순환)·깊이 > 5·대상 부모의 보관되지 않은 자식이 아닌 `afterTaskId`(위치 `afterTaskId`)·`afterTaskId` = `taskId`(자기 자신과 같은 코드 — 요청만으로 판정되지만 422, §17.3 E-3 과 같은 이유 — WBS-05 가 E-3 행에 더한다)·이동하면 조상–자손이 되는 의존성 | `createTask`, `updateTask`, `moveTask` | D-128·D-131 · WBS-04·WBS-05 |
-| `DEPENDENCY_CYCLE`(뜻 넓힘 — 계획) | 422 | ② — 지금의 순환·자기 참조 + Task 와 자기 조상·자손 사이의 간선 | `addTaskDependency` | D-131 · WBS-03 |
+| `DEPENDENCY_CYCLE`(뜻 넓힘 — **구현 WBS-03**, 계약 `addTaskDependency` 설명·`ErrorCode` 표) | 422 | ② — 지금의 순환·자기 참조 + Task 와 자기 조상·자손 사이의 **새** 간선(방향 무관 — 선행이 조상이든 자손이든). 판정 순서는 그대로 같은 쌍 409 `DEPENDENCY_ALREADY_EXISTS` 뒤·`LIMIT_EXCEEDED` 앞이다. V11 전에 만든 부모–자식 간선은 남는다(지우지 않는다) | `addTaskDependency` | D-131 · WBS-03 |
 | `LIMIT_EXCEEDED`(뜻 넓힘 — 계획) | 422 | ② — §4.1 에 자손 1,999 행 | `createTask`, `updateTask`, `moveTask` | D-128 · WBS-04·WBS-05 |
 
 - 계약 `ErrorCode` 는 56 → 57(`SCHEDULE_DERIVED`), 오퍼레이션은 104 → 106(`moveTask` POST `/tasks/{taskId}/move` — WBS-05, `getTaskTree` GET `/projects/{projectId}/task-tree` — WBS-08, 둘 다 `x-taskflow-phase: 9`). `TaskActivityCause` 에 `SUBTASK_ROLLUP`(WBS-02).

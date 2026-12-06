@@ -35,9 +35,13 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code requireWritable} 의 공유 잠금보다 먼저: 공유 잠금을 쥔 둘이 배타로 올리면 교착이다) → 다시 판정·409 {@code PROJECT_ARCHIVED}
  * → (여기부터는 잠근 뒤의 최신 커밋 — READ COMMITTED, D-042) 경로 Task 보관 409 {@code TASK_ARCHIVED} → 선행 Task 없음·다른 프로젝트 422
  * {@code TASK_NOT_IN_PROJECT}(같은 본문) → 선행 Task 보관 409 {@code TASK_ARCHIVED} → 같은 쌍 409 {@code DEPENDENCY_ALREADY_EXISTS} →
- * 자기 참조·순환 422 {@code DEPENDENCY_CYCLE} → 양쪽 100 상한 422 {@code LIMIT_EXCEEDED} → INSERT(UNIQUE 위반도 409 — 최후 방어선) →
- * 두 Task 의 활동 이력.
+ * 자기 참조·순환·<b>조상–자손 간선</b> 422 {@code DEPENDENCY_CYCLE} → 양쪽 100 상한 422 {@code LIMIT_EXCEEDED} → INSERT(UNIQUE 위반도
+ * 409 — 최후 방어선) → 두 Task 의 활동 이력.
  * <ul>
+ *   <li><b>계층 규칙</b>(D-131 — 사용자 결정 Q3): 의존성은 요약 Task 에도 걸 수 있지만 Task 와 자기 조상·자손 사이의 <b>새</b> 간선은 422
+ *       {@code DEPENDENCY_CYCLE} 이다(요약의 기간은 자식을 담으므로 그 간선은 늘 모순). 방향은 상관없다(선행이 조상이든 자손이든). 두
+ *       Task 의 부모 사슬을 잠그지 않고 읽는다 — 프로젝트 행 배타 잠금 아래라 모양 변경(부모 변경·이동 — 프로젝트 행 공유 이상)이 끼어들지
+ *       못해 사슬이 그대로다. V11 전에 만든 부모–자식 간선은 그대로 남는다(지우지 않는다 — 같은 쌍을 다시 추가하면 409 가 먼저).</li>
  *   <li>그래프·개수의 정본은 프로젝트의 간선 <b>전부</b>(보관된 Task 의 간선 포함 — 복원은 간선을 만들지 않으므로 빼면 복원하는 순간
  *       순환이 생긴다, ADR-009 §3.2). 다만 판정에 필요한 간선만, 두 열(선행·후행)만 읽는다(D-069 P5-S-04 — 예전에는 프로젝트 간선 전부를
  *       행 전체로 읽어 간선 98,725 그래프에서 추가 한 건이 약 190 ms·할당 109 MB 였다): 중복·개수는 두 Task 에 닿는 간선 한 문장, 순환은
@@ -84,15 +88,17 @@ public class TaskDependencyService {
     }
 
     private final TaskRepository tasks;
+    private final TaskHierarchyLocks hierarchy;
     private final TaskDependencyRepository dependencies;
     private final TaskActivityRecorder activities;
     private final ProjectAccessService projectAccess;
     private final IdGenerator idGenerator;
     private final Clock clock;
 
-    TaskDependencyService(TaskRepository tasks, TaskDependencyRepository dependencies, TaskActivityRecorder activities,
-            ProjectAccessService projectAccess, IdGenerator idGenerator, Clock clock) {
+    TaskDependencyService(TaskRepository tasks, TaskHierarchyLocks hierarchy, TaskDependencyRepository dependencies,
+            TaskActivityRecorder activities, ProjectAccessService projectAccess, IdGenerator idGenerator, Clock clock) {
         this.tasks = tasks;
+        this.hierarchy = hierarchy;
         this.dependencies = dependencies;
         this.activities = activities;
         this.projectAccess = projectAccess;
@@ -141,7 +147,7 @@ public class TaskDependencyService {
             throw TaskErrors.dependencyAlreadyExists();
         }
         if (DependencyGraph.wouldCreateCycle(new ReachableSuccessors(dependencies, projectId), predecessorTaskId,
-                successorTaskId)) {
+                successorTaskId) || areAncestorAndDescendant(projectId, predecessor, successor)) {
             throw TaskErrors.dependencyCycle();
         }
         if (DependencyGraph.dependencyCount(touching, successorTaskId) >= TaskPolicies.MAX_DEPENDENCIES_PER_TASK
@@ -186,6 +192,15 @@ public class TaskDependencyService {
                 predecessor.id(), predecessor.title(), actorId, now);
         activities.dependencyRemoved(projectId, predecessor.id(), dependencyId, DependencyRole.SUCCESSOR,
                 successor.id(), successor.title(), actorId, now);
+    }
+
+    /**
+     * 한쪽이 다른 쪽의 조상인가(D-131 계층 규칙 — 방향 무관). 두 부모 사슬을 잠그지 않고 읽는다(단계마다 한 문장 — 깊이 ≤ 4 라 문장 수가
+     * 프로젝트 크기와 무관). 프로젝트 행 배타 잠금 아래라 사슬이 그대로다(클래스 설명).
+     */
+    private boolean areAncestorAndDescendant(UUID projectId, Task predecessor, Task successor) {
+        return hierarchy.ancestorIds(projectId, successor.parentTaskId()).contains(predecessor.id())
+                || hierarchy.ancestorIds(projectId, predecessor.parentTaskId()).contains(successor.id());
     }
 
     /** Task 의 프로젝트를 찾고 그 프로젝트를 읽을 수 있는지 본다 — 둘 중 하나라도 아니면 같은 404(존재를 숨김). */

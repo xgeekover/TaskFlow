@@ -33,7 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>잠금: 발행자가 프로젝트 행과 그 상태 행을 배타 잠금했다(모든 Task 쓰기는 프로젝트 행을 공유 잠금한다) — 옮길 Task 집합이 그 사이
  * 바뀌지 않는다. 그래도 Task 행은 기본 키 범위만 {@code id} 오름차순으로 잠근 뒤({@code lockByIds} — ADR-011 §3.4 ④) 잠긴 값으로 다시
- * 거른다. 상태 행(발행자) → Task 행 순서라 상태를 지정하는 쓰기(상태 행 공유 잠금 → Task 행)와 교착하지 않는다.
+ * 거른다. 상태 행(발행자) → Task 행 순서라 상태를 지정하는 쓰기(상태 행 공유 잠금 → Task 행)와 교착하지 않는다. 여러 깊이의 Task 를
+ * 한 문장에 담아도 되는 것도 같은 이유다 — 프로젝트 행 배타 잠금 아래에서는 다른 Task 쓰기(보관 연쇄 포함)가 돌지 않는다(D-133 면제,
+ * 호출자 표는 {@code TaskHierarchyLocks}).
  */
 @Component
 public class TaskStatusArchivingHandler {

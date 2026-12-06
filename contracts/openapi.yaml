@@ -2590,6 +2590,9 @@ paths:
         권한 `MEMBER` 이상. **경로의 Task 가 후행(successor)**, 본문의 `predecessorTaskId` 가 선행이다(Finish-to-Start — D-022).
         - 같은 프로젝트만(422 `TASK_NOT_IN_PROJECT`). 자기 참조와 순환은 422 `DEPENDENCY_CYCLE` — 서버는 프로젝트 행을
           `SELECT … FOR UPDATE` 로 잠근 뒤 그래프를 탐색한다(동시 A→B·B→A 경쟁 방지).
+        - 의존성은 요약 Task(하위 Task 가 있는 Task)에도 걸 수 있다. 다만 Task 와 자기 **조상·자손** 사이의 새 간선은 방향과 상관없이
+          422 `DEPENDENCY_CYCLE` 이다 — 요약의 기간은 자식을 담으므로 그 간선은 늘 모순이다(D-131). 다단계 트리 이전에 만든 부모–하위
+          간선은 그대로 남는다.
         - 같은 쌍이 이미 있으면 409 `DEPENDENCY_ALREADY_EXISTS`. 둘 중 하나라도 보관된 Task 면 409 `TASK_ARCHIVED`.
         - Task 당 의존성(선행+후행, 보관된 상대 포함)은 최대 100개(D-049) — 경로 Task 와 선행 Task 중 어느 쪽이든 이미 100개면
           422 `LIMIT_EXCEEDED`(새 의존성은 양쪽 Task 의 목록에 모두 나타나므로 둘 다 검사한다). 422 끼리는 `DEPENDENCY_CYCLE`(자기 참조 포함)을
@@ -5092,7 +5095,7 @@ components:
         | `ASSIGNEE_NOT_ALLOWED` | 422 | 담당자가 프로젝트의 명시적 MANAGER/MEMBER 구성원이 아님 — 비구성원·VIEWER·암묵적 MANAGER(D-020) | Task 생성·수정 |
         | `PARTICIPANT_NOT_ALLOWED` | 422 | 참여자가 프로젝트 구성원이 아님(역할 무관 — D-020) | `createTask`, `replaceTaskParticipants` |
         | `INVALID_SCHEDULE` | 422 | `startDate > dueDate`(D-022) — 두 날짜가 모두 요청에 있어도 422(원칙 ①의 승인된 예외 E-3, D-049) | Task·프로젝트 생성·수정, `changeTaskSchedule` |
-        | `DEPENDENCY_CYCLE` | 422 | 의존성이 순환을 만듦(자기 참조 포함 — D-022, AC-106. 자기 참조도 422 인 것은 원칙 ①의 승인된 예외 E-3, D-049) | `addTaskDependency` |
+        | `DEPENDENCY_CYCLE` | 422 | 의존성이 순환을 만듦(자기 참조 포함 — D-022, AC-106. 자기 참조도 422 인 것은 원칙 ①의 승인된 예외 E-3, D-049) 또는 Task 와 자기 조상·자손 사이의 간선(D-131) | `addTaskDependency` |
         | `TASK_NOT_IN_PROJECT` | 422 | 의존성·마일스톤 연결 대상 Task 가 없거나 다른 프로젝트의 Task(D-019·D-022·D-023) | `addTaskDependency`, `linkMilestoneTasks` |
         | `CUSTOM_FIELD_NOT_IN_PROJECT` | 422 | 제출한 필드가 이 프로젝트의 **활성** 필드가 아님 — 없음·다른 프로젝트·보관됨(D-021, D-049: 보관된 필드에 값을 쓰는 것도 이것 — 원칙 ④) | Task 생성·수정 |
         | `CUSTOM_FIELD_TYPE_MISMATCH` | 422 | 제출한 `fieldType` 이 필드 정의와 다름, 또는 저장된(불변) 유형에 맞지 않는 설정·옵션 조작(D-021). 생성 요청 안의 유형·설정 조합 위반은 `VALIDATION_FAILED`(D-048 A-16 ①) | Task 생성·수정, `updateCustomField`, `createCustomFieldOption` |

@@ -20,8 +20,10 @@ import com.taskflow.task.application.TaskViews.TaskDetailView;
 import com.taskflow.task.application.TaskViews.UserRef;
 import com.taskflow.task.application.event.TaskAssigneeChanged;
 import com.taskflow.task.application.port.TaskRepository;
+import com.taskflow.task.application.port.TaskRepository.ChildRow;
 import com.taskflow.task.application.port.TaskRepository.ChildScope;
 import com.taskflow.task.application.port.TaskRepository.StatusSnapshot;
+import com.taskflow.task.application.port.TaskRepository.StatusTarget;
 import com.taskflow.task.domain.Priority;
 import com.taskflow.task.domain.Task;
 import com.taskflow.task.domain.TaskActivityCause;
@@ -34,9 +36,9 @@ import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +46,6 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,13 +64,18 @@ import org.springframework.transaction.annotation.Transactional;
  * <h2>잠금 (ADR-011 §3.4, D-052·D-055·D-057)</h2>
  * 순서는 프로젝트 행 공유 잠금({@code requireWritable} — 보관·구성원 제거·역할 변경과 직렬화) → 상태 행 공유 잠금(지정하는 상태·복원하는
  * Task 의 상태 — 상태 보관과 직렬화) → Task 행 {@code FOR UPDATE} 다. 상태 행은 어느 경로에서도 Task 행보다 먼저 잠근다(하위 Task
- * 복원의 부모 행보다도). Task 행끼리는 경로마다 이렇다.
+ * 복원의 사슬 행보다도). Task 행끼리는 (깊이, {@code id}) 순이다(D-133 — ADR-011 §3.4 WBS 부록, 단계 나누기는
+ * {@link TaskHierarchyLocks}). 경로마다 이렇다.
  * <ul>
- *   <li>보관·복원의 하위 연쇄: 부모 → 하위({@code id} 오름차순). 하위 Task 단독 복원: 부모 → 자기.</li>
- *   <li>부모 변경: 자기 행과 새 부모 행을 <b>한 문장으로 {@code id} 오름차순</b>({@code lockByIds}). "새 부모 → 자기" 순서는 서로를
- *       (또는 셋 이상이 고리처럼) 새 부모로 지정하는 요청끼리 반대 순서가 되어 교착(MariaDB 1213 → 500)이 났다(P3-S-01). 이전 부모도,
- *       같은 프로젝트의 다른 Task 도 잠그지 않는다 — 하위가 빠지는 것은 이전 부모의 어떤 판정(하위 200·보관 연쇄)도 깨지 않고, 이전
- *       부모를 기다리면 그 부모의 보관 연쇄(부모 → 하위 = 자기)와 서로를 기다린다({@code lockByIds} 가 두 행만 잠그는 이유). 새 부모는
+ *   <li>보관: 사슬(뿌리 → 부모, 잠그지 않고 읽어 단계마다 한 행) → 자기 → 자손 단계마다 한 문장(단계 안 {@code id} 오름차순 — 어느
+ *       깊이든, D-128). 복원: 상태 행 공유 → 사슬 → 자기 → 자손 단계별(같은 방식). 연쇄의 단계마다 묶음 UPDATE 한 문장·묶음 활동
+ *       INSERT 한 문장이고 행마다 {@code version} +1, 감사 이벤트는 요청한 Task 하나.</li>
+ *   <li>부모 변경: 자기 행과 새 부모 행을 (깊이, {@code id}) 오름차순({@link TaskHierarchyLocks#lockByDepth} — 깊이가 같으면
+ *       <b>한 문장으로 {@code id} 오름차순</b>, 하위 Task 를 최상위 새 부모 아래로 옮기면 새 부모 → 자기, D-133). "새 부모 → 자기"
+ *       순서를 깊이와 상관없이 쓰면 서로를 (또는 셋 이상이 고리처럼) 새 부모로 지정하는 최상위 Task 요청끼리 반대 순서가 되어
+ *       교착(MariaDB 1213 → 500)이 났고(P3-S-01), 깊이와 상관없이 {@code id} 순 한 문장이면 마일스톤 연결(깊이 단계별)과 엇갈렸다(WBS-03
+ *       리뷰 R1). 이전 부모도, 같은 프로젝트의 다른 Task 도 잠그지 않는다 — 하위가 빠지는 것은 이전 부모의 어떤 판정(하위 200·보관
+ *       연쇄)도 깨지 않고, 이전 부모를 기다리면 그 부모의 보관 연쇄(부모 → 하위 = 자기)와 서로를 기다린다(두 행만 잠그는 이유). 새 부모는
  *       잠그기 전에도 한 번 판정한다 — "자기의 하위를 부모로" 같은 잘못된 요청이 자기(=그 하위의 부모)의 보관 연쇄(부모 → 하위)와 반대
  *       순서로 기다리지 않고 잠금 없이 끝나게.</li>
  *   <li>생성: 새 부모 행 하나 — 그 프로젝트의 Task 인지는 잠그기 전에 잠그지 않는 읽기로 본다(요청의 ID 를 그대로 잠그면 다른
@@ -129,6 +135,7 @@ public class TaskService {
     }
 
     private final TaskRepository tasks;
+    private final TaskHierarchyLocks hierarchy;
     private final TaskActivityRecorder activities;
     private final TaskViewAssembler assembler;
     private final ProjectAccessService projectAccess;
@@ -141,11 +148,12 @@ public class TaskService {
     private final Clock clock;
     private final RateLimiter rateLimiter;
 
-    TaskService(TaskRepository tasks, TaskActivityRecorder activities, TaskViewAssembler assembler,
-            ProjectAccessService projectAccess, WorkflowQueryService workflow, TransitionPolicy transitions,
-            CustomFieldValueService customFields, AuditLogService audit, ApplicationEventPublisher events,
-            IdGenerator idGenerator, Clock clock, RateLimiter rateLimiter) {
+    TaskService(TaskRepository tasks, TaskHierarchyLocks hierarchy, TaskActivityRecorder activities,
+            TaskViewAssembler assembler, ProjectAccessService projectAccess, WorkflowQueryService workflow,
+            TransitionPolicy transitions, CustomFieldValueService customFields, AuditLogService audit,
+            ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock, RateLimiter rateLimiter) {
         this.tasks = tasks;
+        this.hierarchy = hierarchy;
         this.activities = activities;
         this.assembler = assembler;
         this.projectAccess = projectAccess;
@@ -329,13 +337,18 @@ public class TaskService {
 
     /**
      * 보관 — MEMBER 이상(VIEWER 403 — D-013a), {@code version} 필수, 이미 보관이면 변경 없이 200(멱등 — version 검사·감사 없음).
-     * 보관되지 않은 하위 Task 를 함께 보관하고 {@code archivedViaParent=true}(D-018). 활동 이력 {@code ARCHIVED}(하위는
-     * {@code PARENT_ARCHIVED}), 감사 {@code TASK_ARCHIVED}(요청한 Task 1건 — 명세 §2.5).
+     * 보관되지 않은 <b>모든 자손</b>을 어느 깊이든 함께 보관하고 {@code archivedViaParent=true}(D-018 → D-128). 활동 이력
+     * {@code ARCHIVED}(자손은 {@code PARENT_ARCHIVED}), 감사 {@code TASK_ARCHIVED}(요청한 Task 1건 — 명세 §2.5).
+     *
+     * <p>잠금(D-133): 프로젝트 행 공유 → 사슬(뿌리 → 부모) → 자기 → 자손 단계별({@link #cascadeArchive}). 이미 보관된 자식(스스로
+     * 보관됨)의 하위 트리는 모두 보관돼 있으므로(보관은 모든 자손에 연쇄하고, 보관된 부모 아래는 복원·생성이 409) 그 아래로 내려가지
+     * 않는다.
      */
     @Transactional
     public TaskDetailView archive(UUID actorId, UUID taskId, long version, RequestOrigin origin) {
         UUID projectId = locate(actorId, taskId);
         ProjectAccess project = projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
+        hierarchy.lockAncestors(projectId, taskId);
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
         if (current.archived()) {
             return assembler.detail(actorId, taskId);
@@ -347,24 +360,20 @@ public class TaskService {
             throw conflictAfterLock(taskId);
         }
         activities.archived(archived, actorId, TaskActivityCause.USER, now);
-        if (!current.isSubtask()) {
-            for (Task child : tasks.lockChildren(projectId, taskId, ChildScope.ACTIVE)) {
-                Task archivedChild = child.archive(actorId, now, true);
-                if (!tasks.update(archivedChild, child.version(), now)) {
-                    throw new IllegalStateException("잠근 하위 Task 의 version 이 바뀌었다: " + child.id());
-                }
-                activities.archived(archivedChild, actorId, TaskActivityCause.PARENT_ARCHIVED, now);
-            }
-        }
+        cascadeArchive(projectId, taskId, actorId, now);
         audit.record(taskAudit(AuditEventType.TASK_ARCHIVED, actorId, project, taskId), origin);
         return assembler.detail(actorId, taskId);
     }
 
     /**
-     * 복원 — MEMBER 이상, {@code version} 필수, 보관되지 않았으면 변경 없이 200(멱등). 부모가 보관 상태면 하위 단독 복원 409
-     * {@code PARENT_ARCHIVED}(D-018). 부모 경유로 보관된 하위 Task 를 함께 복원한다({@code PARENT_RESTORED}). 복원하는 Task 의 상태가
-     * 그사이 보관됐으면 프로젝트 기본 상태로 옮긴다(D-046 — 활동 이력 {@code UPDATED}/{@code STATUS}, {@code cause = STATUS_ARCHIVED}).
-     * 감사 {@code TASK_RESTORED}(요청한 Task 1건).
+     * 복원 — MEMBER 이상, {@code version} 필수, 보관되지 않았으면 변경 없이 200(멱등). 부모가 보관 상태면 단독 복원 409
+     * {@code PARENT_ARCHIVED}(D-018). 부모 경유로 보관된 자손을 <b>복원된 노드를 거쳐</b> 어느 깊이든 함께 복원하고
+     * ({@code PARENT_RESTORED}) 스스로 보관된 Task(와 그 하위 트리)에서 멈춘다(D-128). 복원하는 Task 의 상태가 그사이 보관됐으면 프로젝트
+     * 기본 상태로 옮긴다(D-046 — 활동 이력 {@code UPDATED}/{@code STATUS}, {@code cause = STATUS_ARCHIVED}). 감사 {@code TASK_RESTORED}
+     * (요청한 Task 1건).
+     *
+     * <p>잠금(D-133): 프로젝트 행 공유 → 상태 행 공유(함께 복원될 Task 모두의 상태 — 어느 Task 행보다도 먼저) → 사슬(뿌리 → 부모) → 자기
+     * → 자손 단계별({@link #cascadeRestore}).
      */
     @Transactional
     public TaskDetailView restore(UUID actorId, UUID taskId, long version, RequestOrigin origin) {
@@ -374,24 +383,30 @@ public class TaskService {
         if (!snapshot.archived()) {
             return assembler.detail(actorId, taskId);
         }
-        // 상태 행 공유 잠금은 어느 Task 행보다도 먼저(ADR-011 §3.4 — 하위 Task 복원이면 부모 행보다도) — 함께 복원될 Task 들의 상태 행을
-        // 공유 잠금으로 읽고(보관된 Task 는 읽기 전용이라 잠그기 전에 읽은 상태 ID 가 그대로다) 잠긴 값으로 "상태가 보관됐는가"를
-        // 판정한다. 보관된 상태가 있으면 기본 상태 행도 잠근다(D-046). Task 행을 쥔 채 상태 행을 기다리면 상태 보관(상태 행 배타 잠금
-        // → 그 상태의 Task 행)과 서로를 기다린다.
-        List<Task> restoring = new ArrayList<>();
-        restoring.add(snapshot);
-        if (!snapshot.isSubtask()) {
-            restoring.addAll(tasks.findChildren(projectId, taskId, ChildScope.ARCHIVED_VIA_PARENT));
+        // 상태 행 공유 잠금은 어느 Task 행보다도 먼저(ADR-011 §3.4 — 사슬의 행보다도) — 함께 복원될 Task 들(자기 + 복원된 노드를 거쳐
+        // 닿는 부모 경유 보관 자손 — 잠그지 않고 단계별로 읽는다)의 상태 행을 공유 잠금으로 읽고(보관된 Task 는 읽기 전용이라 잠그기 전에
+        // 읽은 상태 ID 가 그대로다) 잠긴 값으로 "상태가 보관됐는가"를 판정한다. 보관된 상태가 있으면 기본 상태 행도 잠근다(D-046). Task
+        // 행을 쥔 채 상태 행을 기다리면 상태 보관(상태 행 배타 잠금 → 그 상태의 Task 행)과 서로를 기다린다.
+        Set<UUID> statusIds = new HashSet<>();
+        statusIds.add(snapshot.statusId());
+        List<UUID> level = List.of(taskId);
+        for (int depth = 0; !level.isEmpty(); depth++) {
+            requireCascadeDepth(depth, taskId);
+            List<ChildRow> children = tasks.findChildRows(projectId, level, ChildScope.ARCHIVED_VIA_PARENT);
+            children.forEach(child -> statusIds.add(child.statusId()));
+            level = children.stream().map(ChildRow::id).toList();
         }
-        RestoreContext context = new RestoreContext(projectId, tasks.lockStatusesForShare(projectId,
-                restoring.stream().map(Task::statusId).collect(Collectors.toCollection(HashSet::new))));
-        if (restoring.stream().anyMatch(task -> context.isArchivedStatus(task.statusId()))) {
+        RestoreContext context = new RestoreContext(projectId, tasks.lockStatusesForShare(projectId, statusIds));
+        if (statusIds.stream().anyMatch(context::isArchivedStatus)) {
             context.fallback();
         }
+        List<Task> ancestors = hierarchy.lockAncestors(projectId, taskId);
         if (snapshot.isSubtask()) {
-            // Task 행은 부모 → 하위 순서. 부모 보관과 직렬화된다(그 사이 보관되면 409).
-            Task parent = tasks.lockById(projectId, snapshot.parentTaskId())
-                    .orElseThrow(() -> new IllegalStateException("하위 Task 의 부모가 없다: " + taskId));
+            // 부모 보관과 직렬화된다(그 사이 보관되면 409). 부모가 보관되지 않았으면 조상도 모두 보관되지 않았다(보관은 모든 자손에 연쇄).
+            Task parent = ancestors.isEmpty() ? null : ancestors.getLast();
+            if (parent == null || !parent.id().equals(snapshot.parentTaskId())) {
+                throw new IllegalStateException("하위 Task 의 부모 사슬을 잠그지 못했다: " + taskId);
+            }
             if (parent.archived()) {
                 throw TaskErrors.parentArchived();
             }
@@ -404,11 +419,7 @@ public class TaskService {
         requireVersion(current, version);
         Instant now = clock.instant();
         restoreOne(current, actorId, TaskActivityCause.USER, context, now);
-        if (!current.isSubtask()) {
-            for (Task child : tasks.lockChildren(projectId, taskId, ChildScope.ARCHIVED_VIA_PARENT)) {
-                restoreOne(child, actorId, TaskActivityCause.PARENT_RESTORED, context, now);
-            }
-        }
+        cascadeRestore(projectId, taskId, actorId, context, now);
         audit.record(taskAudit(AuditEventType.TASK_RESTORED, actorId, project, taskId), origin);
         return assembler.detail(actorId, taskId);
     }
@@ -499,13 +510,18 @@ public class TaskService {
     }
 
     /**
-     * 수정할 Task 행과 새 부모 행(있으면)을 <b>한 문장으로</b> {@code id} 오름차순 {@code FOR UPDATE} 하고 {@code id} 로 찾게 돌려준다
-     * (클래스 설명 "잠금" — P3-S-01). 두 요청이 서로를, 또는 셋 이상이 고리처럼 서로를 새 부모로 지정해도 모두 같은 순서로 잠금을
-     * 기다리므로 교착이 생기지 않는다. 행이 없으면(다른 프로젝트 포함) 빠진다.
+     * 수정할 Task 행과 새 부모 행(있으면)을 (깊이, {@code id}) 오름차순으로 {@code FOR UPDATE} 하고 {@code id} 로 찾게 돌려준다(클래스
+     * 설명 "잠금" — P3-S-01·D-133). 부모가 바뀌지 않으면 자기 행 하나({@code lockById}). 부모가 바뀌면
+     * {@link TaskHierarchyLocks#lockByDepth} — 깊이가 같은 두 행(최상위끼리)은 <b>한 문장으로</b> {@code id} 오름차순이라 두 요청이 서로를,
+     * 또는 셋 이상이 고리처럼 서로를 새 부모로 지정해도 모두 같은 순서로 기다려 교착이 없다(P3-S-01 그대로). 하위 Task 를 최상위 새 부모
+     * 아래로 옮기면 새 부모(깊이 0)를 먼저, 자기(깊이 1)를 다음 문장에서 잠근다 — 마일스톤 연결({@code TaskMilestoneLinks.lockForLinking})·
+     * 보관 연쇄(조상 → 자손)와 같은 전체 순서. 두 행을 한 {@code IN} 목록으로 잠그면 자기 {@code id} 가 새 부모보다 작을 때 자기를 먼저
+     * 쥐고 새 부모를 기다려, 새 부모를 먼저 쥐고 자기를 기다리는 연결 {새 부모, 자기} 와 교착했다(1213 → 500 — WBS-03 cycle 1 리뷰 R1).
+     * WBS-04 는 부모 변경을 {@code projects} 행 {@code FOR UPDATE} 아래로 옮긴다(D-133 ⓐ). 행이 없으면(다른 프로젝트 포함) 빠진다.
      */
     private Map<UUID, Task> lockSelfAndNewParent(UUID projectId, UUID taskId, UUID newParentId) {
         List<Task> rows = newParentId == null ? tasks.lockById(projectId, taskId).stream().toList()
-                : tasks.lockByIds(projectId, List.of(taskId, newParentId));
+                : hierarchy.lockByDepth(projectId, List.of(taskId, newParentId));
         Map<UUID, Task> locked = new HashMap<>();
         rows.forEach(row -> locked.put(row.id(), row));
         return locked;
@@ -593,6 +609,88 @@ public class TaskService {
             activities.updated(restored, TaskActivityField.STATUS, statusValue(context.status(task.statusId())),
                     TaskActivityRecorder.status(fallback.id(), fallback.category(), fallback.nameKo(), fallback.nameEn()),
                     actorId, TaskActivityCause.STATUS_ARCHIVED, now);
+        }
+    }
+
+    /**
+     * 보관 연쇄 — 보관한 {@code rootId} 아래로 단계마다: 보관되지 않은 자식을 잠그지 않고 찾아 한 문장으로 잠그고
+     * ({@link TaskHierarchyLocks#lockChildLevel}), 묶음 UPDATE 한 문장({@code archived_via_parent=1}, 행마다 {@code version} +1)과 묶음
+     * 활동 INSERT 한 문장({@code ARCHIVED}/{@code PARENT_ARCHIVED}). 다음 단계는 이 단계에서 보관한 행의 자식이다. 어느 단계든 실패하면
+     * 예외가 트랜잭션 전체를 되돌린다(NFR-024).
+     */
+    private void cascadeArchive(UUID projectId, UUID rootId, UUID actorId, Instant now) {
+        List<UUID> level = List.of(rootId);
+        for (int depth = 0; !level.isEmpty(); depth++) {
+            requireCascadeDepth(depth, rootId);
+            List<Task> children = hierarchy.lockChildLevel(projectId, level, ChildScope.ACTIVE);
+            if (children.isEmpty()) {
+                return;
+            }
+            List<UUID> ids = children.stream().map(Task::id).toList();
+            int updated = tasks.archiveViaParent(projectId, ids, actorId, now);
+            if (updated != ids.size()) {
+                throw new IllegalStateException("잠근 하위 Task 의 보관이 %d/%d 행만 바뀌었다".formatted(updated, ids.size()));
+            }
+            TaskActivityRecorder.Batch batch = activities.batch();
+            children.forEach(child -> batch.archived(child, actorId, TaskActivityCause.PARENT_ARCHIVED, now));
+            batch.insert();
+            level = ids;
+        }
+    }
+
+    /**
+     * 복원 연쇄 — 복원한 {@code rootId} 아래로 단계마다: 부모 경유로 보관된 자식을 잠그지 않고 찾아 한 문장으로 잠그고, 묶음 UPDATE 한
+     * 문장(상태가 보관된 행은 같은 문장에서 기본 상태 열 끝으로 — D-046)과 묶음 활동 INSERT 한 문장({@code RESTORED}/
+     * {@code PARENT_RESTORED}, 옮긴 행은 이어서 {@code UPDATED}/{@code STATUS}·{@code STATUS_ARCHIVED}). 다음 단계는 이 단계에서 복원한
+     * 행의 자식이다 — 스스로 보관된 자식은 고르지 않으므로 그 하위 트리에서 멈춘다(D-128).
+     */
+    private void cascadeRestore(UUID projectId, UUID rootId, UUID actorId, RestoreContext context, Instant now) {
+        List<UUID> level = List.of(rootId);
+        for (int depth = 0; !level.isEmpty(); depth++) {
+            requireCascadeDepth(depth, rootId);
+            List<Task> children = hierarchy.lockChildLevel(projectId, level, ChildScope.ARCHIVED_VIA_PARENT);
+            if (children.isEmpty()) {
+                return;
+            }
+            Map<UUID, Long> fallbackPositions = new LinkedHashMap<>();
+            StatusRef fallback = null;
+            Long columnMax = null;
+            for (Task child : children) {
+                if (context.isArchivedStatus(child.statusId())) {
+                    if (fallback == null) {
+                        fallback = context.fallback();
+                        columnMax = maxPosition(projectId, fallback.id());
+                    }
+                    columnMax = TaskPolicies.nextPosition(columnMax);
+                    fallbackPositions.put(child.id(), columnMax);
+                }
+            }
+            List<UUID> ids = children.stream().map(Task::id).toList();
+            StatusTarget target = fallback == null ? null : new StatusTarget(fallback.id(), fallback.category());
+            int updated = tasks.restoreViaParent(projectId, ids, target, fallbackPositions, now);
+            if (updated != ids.size()) {
+                throw new IllegalStateException("잠근 하위 Task 의 복원이 %d/%d 행만 바뀌었다".formatted(updated, ids.size()));
+            }
+            TaskActivityRecorder.Batch batch = activities.batch();
+            for (Task child : children) {
+                Task restored = child.restore();
+                batch.restored(restored, actorId, TaskActivityCause.PARENT_RESTORED, now);
+                if (fallbackPositions.containsKey(child.id())) {
+                    batch.updated(restored, TaskActivityField.STATUS, statusValue(context.status(child.statusId())),
+                            TaskActivityRecorder.status(fallback.id(), fallback.category(), fallback.nameKo(),
+                                    fallback.nameEn()),
+                            actorId, TaskActivityCause.STATUS_ARCHIVED, now);
+                }
+            }
+            batch.insert();
+            level = ids;
+        }
+    }
+
+    /** 연쇄 단계 수의 방어 상한 — 트리는 5단계(D-128)라 정상 경로에서는 닿지 않는다(닿으면 부모 사슬의 순환 — 데이터가 깨졌다). */
+    private static void requireCascadeDepth(int depth, UUID rootId) {
+        if (depth > TaskHierarchyLocks.MAX_CHAIN_STEPS) {
+            throw new IllegalStateException("하위 트리 연쇄가 너무 깊다(순환?): " + rootId);
         }
     }
 

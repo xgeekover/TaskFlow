@@ -9,6 +9,7 @@ import com.taskflow.task.domain.TaskActivityField;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,8 +27,11 @@ import org.springframework.transaction.annotation.Transactional;
  * 불투명한 {@link LockedTasks} 로만 오간다).
  *
  * <ul>
- *   <li><b>잠금</b>(ADR-011 §3.4·D-064): 호출자가 프로젝트 행 공유 잠금 → 마일스톤 행 {@code FOR UPDATE} 를 쥔 <b>뒤에</b> 부른다 —
- *       Task 행은 한 문장으로 {@code id} 오름차순 {@code FOR UPDATE}({@code TaskRepository.lockByIds} — 기본 키만 잠근다, §3.4 ④). 잠그는
+ *   <li><b>잠금</b>(ADR-011 §3.4·D-064·D-133): 호출자가 프로젝트 행 공유 잠금 → 마일스톤 행 {@code FOR UPDATE} 를 쥔 <b>뒤에</b>
+ *       부른다 — 연결의 여러 Task 행은 (깊이, {@code id}) 오름차순: 깊이 단계마다 한 문장으로 {@code id} 오름차순 {@code FOR UPDATE}
+ *       ({@link TaskHierarchyLocks#lockByDepth} → {@code TaskRepository.lockByIds} — 기본 키만 잠근다, §3.4 ④). 여러 깊이를 한 문장에
+ *       담으면 옮겨져 조상 {@code id} 가 자손보다 큰 쌍에서 자손을 먼저 잠가 보관 연쇄(조상 → 자손)와 교착한다(AC-381(c)). 해제는 한
+ *       행이라 그대로 {@code lockByIds}. 잠그는
  *       ID 는 이 프로젝트의 Task 로 확인된 것뿐이다(연결은 잠그기 전 소속 판정 — D-069 P5-S-02, 해제는 호출자가 연결을 먼저 확인). 같은
  *       Task 를 건드리는 연결·해제·보관·수정이 여기서 직렬화되므로, 호출자는 잠근 <b>뒤에</b> 기존 연결을 다시 읽고 판정한다.</li>
  *   <li><b>Task 행은 바꾸지 않는다</b>(D-064): 연결·해제는 관계 행만 바꾸는 증분 연산이라 {@code version}·{@code updatedAt} 이 그대로다.
@@ -40,10 +44,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskMilestoneLinks {
 
     private final TaskRepository tasks;
+    private final TaskHierarchyLocks hierarchy;
     private final TaskActivityRecorder activities;
 
-    public TaskMilestoneLinks(TaskRepository tasks, TaskActivityRecorder activities) {
+    public TaskMilestoneLinks(TaskRepository tasks, TaskHierarchyLocks hierarchy, TaskActivityRecorder activities) {
         this.tasks = tasks;
+        this.hierarchy = hierarchy;
         this.activities = activities;
     }
 
@@ -54,8 +60,8 @@ public class TaskMilestoneLinks {
      *
      * <p><b>소속은 잠그기 전에</b> 잠그지 않는 읽기로 판정한다(D-069 P5-S-02): 요청한 ID 를 그대로 {@code FOR UPDATE} 하면 기본 키로 훑으며
      * 잠근 뒤에 프로젝트로 거르므로 다른 워크스페이스 Task 의 행 잠금을 기다렸다(그 Task 가 있고 지금 쓰이는 중이라는 오라클). Task 는
-     * 프로젝트를 옮기지 않으므로 사전 판정이 곧 최종 판정이고, 잠금은 확인된(= 이 프로젝트의) ID 만 {@code id} 순으로 한 문장에 한다.
-     * 보관 판정은 잠근 값으로 한다.
+     * 프로젝트를 옮기지 않으므로 사전 판정이 곧 최종 판정이고, 잠금은 확인된(= 이 프로젝트의) ID 만 (깊이, {@code id}) 순으로 깊이
+     * 단계마다 한 문장에 한다(D-133). 보관 판정은 잠근 값으로 한다.
      *
      * @param taskIds 요청의 Task ID(중복은 presentation 이 400 으로 먼저 거른다)
      */
@@ -65,7 +71,7 @@ public class TaskMilestoneLinks {
         if (!tasks.idsInProject(projectId, requested).containsAll(requested)) {
             throw notInProject();
         }
-        List<Task> locked = tasks.lockByIds(projectId, requested);
+        List<Task> locked = hierarchy.lockByDepth(projectId, requested);
         if (locked.size() != requested.size()) {
             throw notInProject(); // 방어 — Task 는 지워지지도 프로젝트를 옮기지도 않는다
         }
@@ -154,7 +160,7 @@ public class TaskMilestoneLinks {
         private LockedTasks(UUID projectId, List<Task> locked) {
             this.projectId = projectId;
             Map<UUID, Task> byId = new LinkedHashMap<>();
-            locked.forEach(task -> byId.put(task.id(), task));
+            locked.stream().sorted(Comparator.comparing(Task::id)).forEach(task -> byId.put(task.id(), task));
             this.tasks = byId;
         }
 
@@ -162,7 +168,7 @@ public class TaskMilestoneLinks {
             return projectId;
         }
 
-        /** 잠근 Task ID({@code id} 오름차순 — 잠근 순서). */
+        /** 잠근 Task ID({@code id} 오름차순 — 잠근 순서는 (깊이, {@code id})). */
         public Set<UUID> ids() {
             return Collections.unmodifiableSet(new LinkedHashSet<>(tasks.keySet()));
         }
