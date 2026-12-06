@@ -117,6 +117,53 @@ public final class TaskPolicies {
                 && !dueDate.isAfter(today.plusDays(dueSoonDays));
     }
 
+    /**
+     * 날짜 구간 — 시작·마감(둘 다 null 이면 "날짜 없음"). 요약 Task 집계(D-129)의 입력과 결과.
+     */
+    public record DateRange(LocalDate start, LocalDate due) {
+
+        /** 날짜 없음 — 날짜 있는 자식이 없는 요약의 결과(둘 다 null). */
+        public static final DateRange NONE = new DateRange(null, null);
+    }
+
+    /**
+     * 요약 Task 의 날짜(D-129 — 순수 정의): 시작 = 보관되지 않은 자식들 구간의 최솟값, 마감 = 최댓값. 자식 하나의 구간은 날짜 하나뿐이면
+     * 그날 하루({@code [start, start]}·{@code [due, due]}), 날짜가 없는 자식은 무시한다. 날짜 있는 자식이 없으면(자식이 없거나 모두 날짜
+     * 없음) {@link DateRange#NONE}. 저장된 자식은 {@code start ≤ due}({@code ck_tasks__schedule})라 결과도 시작 ≤ 마감이다.
+     */
+    public static DateRange summaryRange(Iterable<DateRange> children) {
+        LocalDate minStart = null;
+        LocalDate maxStart = null;
+        LocalDate minDue = null;
+        LocalDate maxDue = null;
+        for (DateRange child : children) {
+            minStart = earlier(minStart, child.start());
+            maxStart = later(maxStart, child.start());
+            minDue = earlier(minDue, child.due());
+            maxDue = later(maxDue, child.due());
+        }
+        return summaryRange(minStart, maxStart, minDue, maxDue);
+    }
+
+    /**
+     * {@link #summaryRange(Iterable)} 의 집계 형태 — 자식들의 {@code MIN/MAX(start_date)}·{@code MIN/MAX(due_date)}(SQL 집계 한 문장이
+     * 돌려주는 네 값, NULL 은 무시됨)에서 요약 구간을 만든다: 시작 = {@code min(minStart, minDue)}, 마감 = {@code max(maxDue, maxStart)}.
+     * 자식마다 {@code start ≤ due} 이므로 이것은 자식마다 {@code [COALESCE(start, due), COALESCE(due, start)]} 를 만든 뒤의 최소·최대와 같다
+     * — 두 날짜가 다 있는 자식의 마감은 그 자식의 시작보다 이르지 않아 최솟값을 끌어내리지 못하고(최대도 대칭), 날짜 하나뿐인 자식은 그날이
+     * 그대로 들어간다(하루 구간). 넷 다 null 이면 {@link DateRange#NONE}.
+     */
+    public static DateRange summaryRange(LocalDate minStart, LocalDate maxStart, LocalDate minDue, LocalDate maxDue) {
+        return new DateRange(earlier(minStart, minDue), later(maxDue, maxStart));
+    }
+
+    private static LocalDate earlier(LocalDate a, LocalDate b) {
+        return a == null ? b : b == null || !b.isBefore(a) ? a : b;
+    }
+
+    private static LocalDate later(LocalDate a, LocalDate b) {
+        return a == null ? b : b == null || !b.isAfter(a) ? a : b;
+    }
+
     /** 열 끝에 놓을 {@code position} — 그 열(같은 상태)의 현재 최댓값(없으면 null) 다음. */
     public static long nextPosition(Long currentMax) {
         return currentMax == null ? POSITION_STEP : Math.addExact(currentMax, POSITION_STEP);

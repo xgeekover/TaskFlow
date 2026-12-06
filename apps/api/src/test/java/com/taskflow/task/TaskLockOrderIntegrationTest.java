@@ -64,6 +64,8 @@ import org.springframework.test.web.servlet.MockMvc;
  *       {@code moveTask}(부모 바꾸기·묶음 전체 다시 매기기를 회마다 번갈아)를 더했다.</li>
  *   <li>(WBS-03 리뷰 R1 — D-133) 하위 X 를 {@code id} 가 더 큰 최상위 Q 아래로 옮기기 ∥ 마일스톤 연결 {Q, X} — 부모 변경도 (깊이,
  *       {@code id}) 순.</li>
+ *   <li>(WBS-06 — D-129·D-133) 잎 일정 변경은 집계할 사슬을 자기보다 먼저 잠그고 조상 요약을 다시 집계한다: 옮겨진 쌍의 마일스톤 연결
+ *       {A, B} ∥ B 아래 잎의 일정 변경(집계 사슬 A → B — AC-381(c)), 50회 경쟁의 잎 일정 변경이 사슬을 집계한다(AC-381(b) 완성).</li>
  * </ul>
  *
  * <p>Task 는 만든 순서대로 {@code id} 가 커진다(UUIDv7 — D-006). 시나리오가 기대는 {@code id} 순서는 DB 의 정렬로 다시 확인한다.
@@ -351,6 +353,62 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     }
 
     /**
+     * AC-381(c) (WBS-06 — D-129·D-133, {@code LockWaits} 결정적 경우를 집계 사슬로 넓힘): 옮겨져 조상 {@code id} 가 자손보다 큰 A(깊이 0)·
+     * B(A 의 자식 — SQL 픽스처)와 B 아래 잎 L. L 의 일정 변경은 집계할 사슬 A → B 를 자기보다 먼저 잠그고 B·A 의 날짜를 다시 집계한다
+     * (D-133 — 조상 → 자손). blocker 가 A 를 쥔 채 일정 변경을, 이어서 마일스톤 연결 {A, B} 를 보내 둘 다 A 를 기다리게 한다. 연결은 깊이
+     * 단계마다 한 문장(깊이 0 의 A 먼저)이고 일정 변경은 사슬을 위에서부터라, 둘 다 A 를 기다리는 동안 B 를 쥐지 않는다 — blocker 가 B 를
+     * {@code NOWAIT} 로 곧바로 잠근다. 여러 깊이를 한 {@code IN} 목록({@code ORDER BY id} — B 먼저)으로 잠그던 옛 순서라면 연결이 B 를
+     * 쥐고 A 를 기다려(NOWAIT 실패), 놓는 순간 A 를 얻은 일정 변경이 B 를 기다리며 1213 → 500 이 난다. 둘 다 200 — 연결은 Task 행을
+     * 바꾸지 않고(D-064) 일정 변경은 L 의 구간으로 B·A 를 집계한다(활동 원인 {@code SUBTASK_ROLLUP}).
+     */
+    @Test
+    @Tag("AC-381")
+    void linkingAMovedParentAndChildToAMilestoneLocksTheParentFirstSoALeafScheduleRollupChainNeverDeadlocks()
+            throws Exception {
+        String b = createTask(world.pmember1(), world.p1(), "옮겨진 요약 B");
+        String a = createTask(world.pmember1(), world.p1(), "뿌리 A");
+        TaskTreeFixture.reparent(jdbc, b, a);
+        String leaf = createSubtask(world.pmember1(), world.p1(), b, "B 아래 잎 L");
+        assertThat(idOrder(a, b)).as("전제: 옮겨져 조상 id 가 자손보다 크다 — B < A").containsExactly(b, a);
+        String milestone = MilestoneApi.createMilestone(world.manager1(), world.p1(), "AC-381(c) 집계", "2026-12-31");
+        long aVersion = TaskApi.version(world.pmember1(), a);
+        long bVersion = TaskApi.version(world.pmember1(), b);
+        Map<String, Object> schedule = new HashMap<>();
+        schedule.put("version", 0);
+        schedule.put("startDate", "2026-12-07");
+        schedule.put("dueDate", "2026-12-09");
+
+        ApiResponse scheduled;
+        ApiResponse linked;
+        try (Blocker blocker = Blocker.lockTasks(dataSource, a)) {
+            Future<ApiResponse> change = pool.submit(() -> world.pmember1().browser()
+                    .patch(TaskApi.schedulePath(leaf), schedule));
+            LockWaits.awaitAtLeast(1, "잎 일정 변경이 집계 사슬의 첫 행 A 를 기다려야 한다");
+            Future<ApiResponse> link = pool.submit(() -> MilestoneApi.link(world.owner1(), milestone, a, b));
+            LockWaits.awaitAtLeast(2, "마일스톤 연결이 깊이 0 단계의 A 행을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(b); // 둘 중 하나라도 B 를 먼저 쥐었다면 즉시 실패 — 그 순서는 1213
+            blocker.release();
+            scheduled = change.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            linked = link.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(scheduled.status()).as("일정 변경 — 1213/5xx 없음, 본문: %s", scheduled.body()).isEqualTo(200);
+        softly.assertThat(linked.status()).as("연결 — 1213/5xx 없음, 본문: %s", linked.body()).isEqualTo(200);
+        softly.assertAll();
+        assertThat(dates(b)).as("B 는 L 의 구간으로 집계").containsExactly("2026-12-07", "2026-12-09");
+        assertThat(dates(a)).as("A 도 사슬 위로 집계").containsExactly("2026-12-07", "2026-12-09");
+        assertThat(TaskApi.version(world.pmember1(), b)).as("바뀐 요약만 version +1").isEqualTo(bVersion + 1);
+        assertThat(TaskApi.version(world.pmember1(), a)).isEqualTo(aVersion + 1);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM task_activities WHERE task_id IN (:ids) AND cause = 'SUBTASK_ROLLUP'")
+                .param("ids", List.of(UUID.fromString(a), UUID.fromString(b))).query(Long.class).single())
+                .as("A·B 마다 START_DATE·DUE_DATE 두 행").isEqualTo(4L);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE milestone_id = :m AND task_id IN (:ids)")
+                .param("m", UUID.fromString(milestone)).param("ids", List.of(UUID.fromString(a), UUID.fromString(b)))
+                .query(Long.class).single()).as("연결은 A·B 둘 다").isEqualTo(2L);
+    }
+
+    /**
      * WBS-03 cycle 1 리뷰 R1 (D-133, {@code LockWaits} 결정적 경우): X 가 P 의 하위(깊이 1 — SQL 픽스처), Q 는 최상위, {@code id} 순서
      * X &lt; Q. "X 를 Q 아래로"(PATCH) ∥ 마일스톤 연결 {Q, X}. blocker 가 Q 를 쥔 채 연결을(연결은 {@code projects} 공유 잠금을 쥐고 Q 를
      * 기다린다), 이어서 부모 변경을 보낸다. WBS-04 부터 부모 변경의 첫 잠금은 {@code projects} 행 배타 잠금이라(D-133 ⓐ) 연결의 공유 잠금
@@ -407,6 +465,14 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
      * 시점의 자손을 모두 함께 보관한다 — 부모 바꾸기가 먼저(200)였으면 a 만(mid·leaf 는 O 아래에서 보관되지 않으므로 일정 변경은 200),
      * 아니면 a·mid·leaf(다시 매기기 회는 s1·s2 도). 다시 매기기가 200 이면 s1·s2 가 65,536·131,072 이고 mid 는 그 가운데, 409 면 둘 다
      * 같은 값 그대로.
+     *
+     * <p>WBS-06(D-129 — 집계 사슬, AC-381(b) 완성): 잎 일정 변경은 이제 사슬 root → a(또는 O) → mid 를 자기보다 먼저 잠그고 mid·그 부모의
+     * 날짜를 잎의 구간으로 집계한다(version +1). root 아래 날짜 구간이 넓은 형제 z 를 두어 root 의 집계 값이 회 안에서 바뀌지 않게 한다 —
+     * 그래서 보관은 늘 root 의 최신 version 으로 200 이고(집계가 root 를 올리면 보관이 409 가 되어 연쇄 경쟁이 빠진다) 연쇄는 z 도
+     * 데려간다. 일정 변경이 200 이면 mid 와 그 부모의 날짜 = 잎의 구간, 아니면 mid 는 날짜 없음 그대로, root 는 늘 z 의 구간.
+     * <b>이동의 409 {@code VERSION_CONFLICT}</b>(WBS-05 C2-I1 다시 봄): 이제 실제로 일어난다 — 일정 변경이 이동보다 먼저 커밋되면 집계가
+     * mid 의 version 을 올려 version 0 으로 보낸 이동이 409 다. 그래서 허용을 남기고, 그때는 일정 변경이 200 이어야 한다고 고정한다(mid
+     * 의 version 을 올리는 다른 쓰기는 보관 연쇄뿐인데 그때 이동은 {@code TASK_ARCHIVED} 가 먼저다).
      */
     @Test
     @Tag("AC-381")
@@ -424,6 +490,10 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
                 assertThat(idOrder(root, a, mid, leaf)).as("전제: 옮겨진 사슬 — 자손 id 가 조상보다 작다")
                         .containsExactly(leaf, mid, root, a);
             }
+            // root 의 집계 구간을 덮는 형제 — 잎·mid 의 날짜가 바뀌어도 root 는 그대로라 보관의 version 이 회 안에서 맞다
+            String z = createTask(world.pmember1(), world.p1(), "넓은 형제 z " + round,
+                    Map.of("parentTaskId", root, "startDate", "2026-11-01", "dueDate", "2026-12-31")).json("$.id");
+            long rootVersion = TaskApi.version(world.pmember1(), root);
             Map<String, Object> schedule = new HashMap<>();
             schedule.put("version", 0);
             schedule.put("startDate", "2026-12-01");
@@ -432,7 +502,7 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
             // 출발 간격 회전은 round / 2 — 회마다 번갈아 드는 두 이동이 각각 네 출발 자리를 모두 돈다
             List<ApiResponse> responses = race(round / 2,
-                    () -> world.manager1().browser().post(taskPath(root) + "/archive", Map.of("version", 0)),
+                    () -> world.manager1().browser().post(taskPath(root) + "/archive", Map.of("version", rootVersion)),
                     () -> world.pmember1().browser().patch(TaskApi.schedulePath(leaf), schedule),
                     () -> world.owner1().browser().post(MilestoneApi.tasksPath(milestone),
                             Map.of("taskIds", List.of(root, mid, leaf))),
@@ -458,6 +528,10 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
             if (moved.status() == 409) {
                 softly.assertThat(moved.code()).as("라운드 %d 이동 — %s", round, moved.body())
                         .isIn("TASK_ARCHIVED", "VERSION_CONFLICT");
+                if ("VERSION_CONFLICT".equals(moved.code())) {
+                    softly.assertThat(scheduled.status()).as("라운드 %d — 이동의 낡은 version 은 잎 일정 변경의 집계가 mid 를 올린 것뿐",
+                            round).isEqualTo(200);
+                }
             }
             softly.assertAll();
             long linkedRows = jdbc.sql("SELECT COUNT(*) FROM milestone_tasks WHERE task_id IN (:ids)")
@@ -466,7 +540,7 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
             assertThat(linkedRows).as("라운드 %d — 연결은 전부 아니면 없음", round).isEqualTo(linked.status() == 200 ? 3 : 0);
 
             boolean movedAway = move.reparent() && moved.status() == 200; // 부모 바꾸기가 보관보다 먼저 커밋됐다
-            List<String> cascaded = new ArrayList<>(movedAway ? List.of(a) : List.of(a, mid, leaf));
+            List<String> cascaded = new ArrayList<>(movedAway ? List.of(a, z) : List.of(a, z, mid, leaf));
             if (!move.reparent()) {
                 cascaded.addAll(List.of(move.low(), move.high()));
             }
@@ -480,6 +554,8 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
             if (movedAway) {
                 assertThat(countTasks("archived_at IS NULL", List.of(mid, leaf)))
                         .as("라운드 %d — O 아래로 먼저 옮겨진 mid·leaf 는 보관되지 않는다", round).isEqualTo(2);
+                assertThat(countTasks("archived_at IS NULL", List.of(move.parentTaskId())))
+                        .as("라운드 %d — 새 부모 O(최상위)는 root 의 보관과 무관하다(WBS-05 C2-I2)", round).isEqualTo(1);
                 assertThat(scheduled.status()).as("라운드 %d — 보관되지 않은 leaf 의 일정 — %s", round, scheduled.body())
                         .isEqualTo(200);
             }
@@ -490,6 +566,15 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
                 assertThat(List.of(wbsPosition(move.low()), wbsPosition(move.high()), wbsPosition(mid)))
                         .as("라운드 %d — 다시 매기기 %d: (low, high, mid)", round, moved.status()).isEqualTo(expected);
             }
+            // 집계 사슬(WBS-06): 일정 변경이 200 이면 mid 와 그 부모(a 또는 O)가 잎의 구간, 아니면 mid 는 날짜 없음. root 는 늘 z 의 구간.
+            List<String> leafRange = scheduled.status() == 200 ? List.of("2026-12-01", "2026-12-05")
+                    : Arrays.asList(null, null);
+            assertThat(dates(mid)).as("라운드 %d — mid 의 집계(일정 %d)", round, scheduled.status()).isEqualTo(leafRange);
+            if (scheduled.status() == 200) {
+                assertThat(dates(parentOf(mid))).as("라운드 %d — mid 의 부모 집계", round).isEqualTo(leafRange);
+            }
+            assertThat(dates(root)).as("라운드 %d — root 는 z 가 덮어 그대로", round)
+                    .isEqualTo(List.of("2026-11-01", "2026-12-31"));
             outcomes.merge(move.label() + " " + outcome(moved) + " · 일정 " + scheduled.status() + " · 연결 "
                     + linked.status(), 1, Integer::sum);
         }
@@ -536,6 +621,17 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
         UUID parent = jdbc.sql("SELECT parent_task_id FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
                 .query((rs, rowNum) -> rs.getObject(1, UUID.class)).list().getFirst();
         return parent == null ? null : parent.toString();
+    }
+
+    /** 저장된 [시작, 마감](ISO 날짜 글 — 없으면 null). */
+    private List<String> dates(String taskId) {
+        return jdbc.sql("SELECT start_date, due_date FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
+                .query((rs, rowNum) -> {
+                    java.sql.Date start = rs.getDate("start_date");
+                    java.sql.Date due = rs.getDate("due_date");
+                    return Arrays.asList(start == null ? null : start.toLocalDate().toString(),
+                            due == null ? null : due.toLocalDate().toString());
+                }).single();
     }
 
     private long wbsPosition(String taskId) {

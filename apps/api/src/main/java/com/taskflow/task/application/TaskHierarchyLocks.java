@@ -44,9 +44,14 @@ import org.springframework.stereotype.Component;
  *       {@code changeRole} 이 {@code projects} 행 {@code FOR UPDATE}</td></tr>
  *   <tr><td>{@code TaskAttachments.lockForAttachmentWrite}·{@code TaskMilestoneLinks.lockForUnlinking}</td><td>한 행</td>
  *       <td>면제 — 한 행</td></tr>
- *   <tr><td>{@code TaskService.update} 부모 변경(WBS-04)</td><td>자기 한 행({@code lockById})</td>
+ *   <tr><td>{@code TaskService.update} 부모 변경(WBS-04)·{@code TaskService.move}({@code moveTask} — WBS-05)</td>
+ *       <td>자기 한 행({@code lockById}). 그리고 그 뒤 <b>옛·새 사슬의 요약 집계 쓰기</b>({@code TaskRollups.recomputeChains} —
+ *       WBS-06): 잠그지 않고 읽은 조상 행을 아래에서 위로 UPDATE 해 행 배타 잠금을 얻는다((깊이, {@code id}) 순이 아니다). 이동은
+ *       다시 매길 때 대상 형제 묶음 UPDATE 한 문장도</td>
  *       <td>면제 — 첫 잠금이 {@code projects} 행 {@code FOR UPDATE}(D-133 ⓐ — WBS-03 의 {@code lockByDepth} 두 행 잠금을 대신한다).
- *       새 부모·사슬·하위 트리는 잠그지 않고 읽는다(얼어 있는 트리)</td></tr>
+ *       새 부모·사슬·하위 트리는 잠그지 않고 읽는다(얼어 있는 트리). 집계 쓰기가 안전한 근거도 이 배타 잠금뿐이다 — 다른 Task 행
+ *       쓰기는 모두 {@code projects} 행을 먼저 잠근다({@code requireWritable} 공유 또는 {@code FOR UPDATE}). 그 잠금을 건너뛰는 새
+ *       Task 행 쓰기는 이 집계 쓰기와 교착할 수 있다(WBS-06 리뷰 c1 R5)</td></tr>
  *   <tr><td>{@code TaskService.create}(부모가 있는 생성 — WBS-04)</td><td>사슬 뿌리 → … → 부모</td>
  *       <td><b>단계마다 한 행</b> — {@link #lockChain}(뿌리를 먼저 잠가 같은 트리의 생성끼리 자손 1,999 판정을 직렬화)</td></tr>
  * </table>

@@ -263,6 +263,32 @@ class DueReminderServiceIntegrationTest extends IntegrationTest {
         }
     }
 
+    /**
+     * 요약 Task 의 마감 알림(D-129 — WBS-06): 요약도 저장된(집계된) {@code due_date} 로 다른 Task 처럼 다룬다. 담당자가 있는 요약 S 의 자식
+     * 일정이 바뀌면 S 의 마감이 자식의 마감으로 집계되고, 그 날짜로 임박 알림이 한 건 생긴다. 집계 자체는 알림 행을 만들지 않는다.
+     */
+    @Test
+    @Tag("AC-383")
+    void aSummaryTaskGetsADueReminderForItsRolledUpDueDate() {
+        LocalDate today = LocalDate.of(2427, 9, 10);
+        String summary = TaskApi.createTask(world.manager1(), world.p1(), "요약 마감",
+                Map.of("assigneeId", world.pmember1().id().toString())).json("$.id");
+        String child = TaskApi.createSubtask(world.manager1(), world.p1(), summary, "자식");
+        long before = jdbc.sql("SELECT COUNT(*) FROM notifications").query(Long.class).single();
+        TaskApi.changeSchedule(world.manager1(), child, null, today.plusDays(2).toString()).expectStatus(200);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM notifications").query(Long.class).single())
+                .as("집계는 알림 행을 만들지 않는다").isEqualTo(before);
+        assertThat(TaskApi.get(world.pmember1(), summary).jsonMap()).as("마감만 있는 자식 — 그날 하루")
+                .containsEntry("startDate", today.plusDays(2).toString())
+                .containsEntry("dueDate", today.plusDays(2).toString());
+
+        dueReminders.run(Instant.parse("2427-09-10T03:00:00Z"));
+
+        assertThat(types(summary)).as("요약의 집계된 마감으로 임박 알림").containsExactly("TASK_DUE_SOON");
+        assertThat(keys(summary)).containsExactly("due_soon:" + summary + ":" + today.plusDays(2));
+        assertThat(types(child)).as("자식은 담당자가 없어 알림 없음").isEmpty();
+    }
+
     // ── 도움 ─────────────────────────────────────────────────────────────────────
 
     /** manager1 이 만든, {@code assignee} 담당·그 마감일의 Task. */

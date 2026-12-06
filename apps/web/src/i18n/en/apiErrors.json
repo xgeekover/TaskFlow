@@ -42,6 +42,7 @@
     "ASSIGNEE_NOT_ALLOWED": "This user can't be the assignee. Only project managers and members can be assignees.",
     "PARTICIPANT_NOT_ALLOWED": "Only project members can be participants.",
     "INVALID_SCHEDULE": "The start date can't be after the due date.",
+    "SCHEDULE_DERIVED": "This task has subtasks, so its dates come from theirs and can't be changed directly.",
     "DEPENDENCY_CYCLE": "This dependency would create a cycle.",
     "TASK_NOT_IN_PROJECT": "The task isn't in this project.",
     "CUSTOM_FIELD_NOT_IN_PROJECT": "This field isn't available in this project.",

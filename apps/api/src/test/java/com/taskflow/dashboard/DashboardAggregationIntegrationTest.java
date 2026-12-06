@@ -511,6 +511,16 @@ class DashboardAggregationIntegrationTest extends DashboardClockIntegrationTest 
         }
         String id = TaskApi.createTask(actor, projectId, title, fields).json("$.id");
         Seeded seed = new Seeded(title, id, projectId, statusId, category, due, assigneeId, false);
+        if (parentId != null) {
+            // 부모는 요약이 되어 날짜를 자식에서 집계한다(D-129 — WBS-06): 오라클도 저장된(집계된) 마감을 쓴다 — "1 서쪽 지연" 의 마감은
+            // 이제 하위 Task 13 의 마감(D + 2)이다. 대시보드 집계는 다른 Task 처럼 저장된 due_date 를 읽는다.
+            Seeded parent = seed(parentId);
+            String rolledUp = TaskApi.get(actor, parentId).json("$.dueDate");
+            assertThat(rolledUp).as("요약의 마감 = 유일한 자식의 마감").isEqualTo(due == null ? null : due.toString());
+            replace(parent, new Seeded(parent.title(), parent.id(), parent.projectId(), parent.statusId(),
+                    parent.category(), rolledUp == null ? null : LocalDate.parse(rolledUp), parent.assigneeId(),
+                    parent.archived()));
+        }
         seeds.add(seed);
         return seed;
     }

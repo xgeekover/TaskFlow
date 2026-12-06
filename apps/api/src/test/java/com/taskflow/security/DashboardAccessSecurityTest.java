@@ -343,8 +343,12 @@ class DashboardAccessSecurityTest extends IntegrationTest {
         ApiResponse colleagueAfter = colleague.get(OVERVIEW + "?workspaceId=" + s.w1()).expectStatus(200);
         softly.assertThat(counts(colleagueAfter, "$.allTasks")).as("(b) 강등 뒤에도 읽는 범위는 그대로")
                 .isEqualTo(counts(colleagueBefore, "$.allTasks"));
+        // P1 에서 colleague 가 맡은 Task 수(완료·나중·요약·하위 — WBS-06 이 요약을 더해 3 → 4)는 시드에서 센다
+        long colleagueP1 = s.seeds().stream().filter(t -> t.projectId().equals(s.p1()) && !t.archived()
+                && s.colleague().id().equals(t.assigneeId())).count();
+        softly.assertThat(colleagueP1).as("전제 — colleague 의 P1 담당").isEqualTo(4);
         softly.assertThat(colleagueAfter.<Integer>json("$.myTasks.total")).as("(b) P1 담당은 해제(D-044) — P2 담당만")
-                .isEqualTo(colleagueBefore.<Integer>json("$.myTasks.total") - 3);
+                .isEqualTo(colleagueBefore.<Integer>json("$.myTasks.total") - (int) colleagueP1);
         softly.assertThat(colleague.get(MY_TASKS + "?projectId=" + s.p1()).expectStatus(200).<Integer>json(
                 "$.totalElements")).as("(b) P1 은 범위 안(200), 담당 0").isZero();
         colleague.get(projectDashboardPath(s.p1())).expectStatus(200);
@@ -739,7 +743,14 @@ class DashboardAccessSecurityTest extends IntegrationTest {
         seed(seeds, lead, p1, "P1 취소", "Cancelled", today.minusDays(5), null, null);
         seed(seeds, lead, p1, "P1 나중", "To Do", today.plusDays(30), colleague, null);
         seed(seeds, lead, p1, "P1 마감 없음", "To Do", null, null, null);
-        seed(seeds, lead, p1, "P1 하위 오늘", "In Progress", today, colleague, a1.id());
+        // 하위가 있는 Task 는 요약이라 마감을 자식에서 집계한다(D-129 — WBS-06): 하위를 "P1 지연 U" 아래에 두면 그 마감이 오늘로 바뀌어
+        // U 의 지연이 사라진다. 그래서 a1 은 잎으로 두고 하위는 따로 둔 요약 아래에 — 요약의 저장된 마감 = 하위의 마감(오늘)이고,
+        // 대시보드는 그 집계 마감을 다른 Task 처럼 읽으므로 오라클도 그 값을 쓴다.
+        assertThat(a1.due()).as("a1 은 지연 잎").isBefore(today);
+        Seed summary = seed(seeds, lead, p1, "P1 요약", "To Do", null, colleague, null);
+        seed(seeds, lead, p1, "P1 하위 오늘", "In Progress", today, colleague, summary.id());
+        seeds.replaceAll(t -> t.id().equals(summary.id()) ? new Seed(t.id(), t.title(), t.projectId(), t.category(), today,
+                t.assigneeId(), t.archived()) : t);
         Seed archivedTask = seed(seeds, lead, p1, "P1 보관될 지연 U", "To Do", today.minusDays(1), viewer, null);
         seed(seeds, viewer, personal, "개인 임박", "To Do", today.plusDays(dueSoonDays), viewer, null);
         seed(seeds, lead, p2, "secret-T2 지연", "To Do", today.minusDays(3), colleague, null);

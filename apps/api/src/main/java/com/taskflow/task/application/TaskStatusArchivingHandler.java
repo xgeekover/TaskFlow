@@ -29,7 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 않는다. Task 마다 카테고리 사본·{@code completedAt}(DONE 으로 들어가면 지금, DONE 끼리는 처음 완료 시각, DONE 에서 나가면 null —
  * D-015)·대체 상태 열의 끝 위치(원래 열 안 순서대로)를 바꾸고 {@code version} 을 한 번 올리며, 활동 이력 {@code UPDATED}/{@code STATUS}
  * ({@code cause = STATUS_ARCHIVED}, 행위자 = 보관한 사람)을 남긴다. <b>보관된 Task 는 건드리지 않는다</b> — 원래 상태를 그대로 가리키고
- * 복원 때 기본 상태로 옮겨진다({@code TaskService.restore}).
+ * 복원 때 기본 상태로 옮겨진다({@code TaskService.restore}). 이 이동은 날짜도 부모도 바꾸지 않으므로 요약 날짜 집계({@code TaskRollups} —
+ * D-129)를 부르지 않는다(상태·진척은 요약 날짜의 입력이 아니다).
  *
  * <p>잠금: 발행자가 프로젝트 행과 그 상태 행을 배타 잠금했다(모든 Task 쓰기는 프로젝트 행을 공유 잠금한다) — 옮길 Task 집합이 그 사이
  * 바뀌지 않는다. 그래도 Task 행은 기본 키 범위만 {@code id} 오름차순으로 잠근 뒤({@code lockByIds} — ADR-011 §3.4 ④) 잠긴 값으로 다시

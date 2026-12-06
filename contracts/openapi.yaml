@@ -2165,6 +2165,13 @@ paths:
         - 보관된 Task → 409 `TASK_ARCHIVED`(D-018).
         - `statusId` 변경은 `PATCH /tasks/{taskId}/status` 와 같은 규칙(전환 규칙 422 `TRANSITION_NOT_ALLOWED`, `completedAt` 갱신).
         - `startDate`·`dueDate` 는 변경 후 값 기준으로 `startDate ≤ dueDate` 검사(422 `INVALID_SCHEDULE`).
+        - **요약 Task**(보관되지 않은 자식이 있는 Task)의 날짜는 자식에서 파생되는 읽기 전용 값이다(D-129): 시작 = 자식 구간의 최솟값,
+          마감 = 최댓값(날짜 하나뿐인 자식은 그날 하루, 날짜 없는 자식은 무시, 날짜 있는 자식이 없으면 둘 다 `null`). 요약에 `startDate`·
+          `dueDate` 를 보내면 422 `SCHEDULE_DERIVED` — 필드가 본문에 있으면 값이 지금과 같아도 거부한다(판정 순서는 일정 422 자리,
+          `INVALID_SCHEDULE` 앞). 자식의 날짜·부모 변경·보관·복원·생성이 같은 트랜잭션에서 조상 요약을 다시 집계하고, 값이 바뀐 요약만
+          `version` +1·활동 `UPDATED`(field `START_DATE`/`DUE_DATE`, cause `SUBTASK_ROLLUP`)를 남긴다 — 그래서 자식을 바꾼 뒤 요약을 낡은
+          `version` 으로 고치면 409 `VERSION_CONFLICT` 다. 마지막 자식이 보관되거나 옮겨 나가면 마지막 값이 그 Task 의 편집할 수 있는 날짜로
+          남는다.
         - `assigneeId`·`customFieldValues` 의 규칙과 오류(오류 위치 `fieldErrors[].field` 규칙 포함 — D-050)는 생성과 같다.
         - `parentTaskId`(부모 변경 — 하위 트리가 함께 간다, `null` = 최상위로): 새 부모의 없음·다른 프로젝트는 생성과 같은 422
           `INVALID_PARENT_TASK`(같은 본문, 어느 잠금보다도 앞에 판정 — D-133. 그래서 역할 403 바로 뒤, 409 `PROJECT_ARCHIVED`·
@@ -2212,7 +2219,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`INVALID_STATUS` · `TRANSITION_NOT_ALLOWED` · `ASSIGNEE_NOT_ALLOWED` · `INVALID_PARENT_TASK`(없음·다른 프로젝트·자기 자신·순환·깊이 5 초과·새 조상–하위 트리 의존성) · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(새 부모의 자식 200개 · 다른 뿌리로 들어갈 때 뿌리당 보관되지 않은 자손 1,999개)'
+          description: '`INVALID_STATUS` · `TRANSITION_NOT_ALLOWED` · `ASSIGNEE_NOT_ALLOWED` · `INVALID_PARENT_TASK`(없음·다른 프로젝트·자기 자신·순환·깊이 5 초과·새 조상–하위 트리 의존성) · `SCHEDULE_DERIVED`(요약 Task 에 `startDate`·`dueDate`) · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(새 부모의 자식 200개 · 다른 뿌리로 들어갈 때 뿌리당 보관되지 않은 자손 1,999개)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /tasks/{taskId}/move:
@@ -2590,8 +2597,11 @@ paths:
       summary: Task 일정 변경 (간트 이동·크기 조절)
       description: |
         권한 `MEMBER` 이상. `version` 필수. 시작일·마감일을 **둘 다** 보낸다(`null` = 비움).
-        `startDate ≤ dueDate` 가 아니면 422 `INVALID_SCHEDULE`. 의존성과 어긋나는 일정은 막지 않는다 —
-        경고는 타임라인 `warnings` 와 의존성 목록의 `scheduleConflict` 로 본다(D-022). 활동 이력 `UPDATED`(field `START_DATE`/`DUE_DATE`).
+        `startDate ≤ dueDate` 가 아니면 422 `INVALID_SCHEDULE`. **요약 Task**(보관되지 않은 자식이 있음)는 날짜가 자식에서 파생되는
+        읽기 전용 값이라 422 `SCHEDULE_DERIVED` — 두 날짜를 늘 보내므로 값이 지금과 같아도 거부한다(D-129, `INVALID_SCHEDULE` 앞).
+        하위 Task 의 일정이 바뀌면 같은 트랜잭션에서 조상 요약의 날짜를 다시 집계한다(바뀐 요약만 `version` +1·활동 cause
+        `SUBTASK_ROLLUP` — `updateTask` 설명). 의존성과 어긋나는 일정은 막지 않는다 —
+        경고는 타임라인 `warnings` 와 의존성 목록의 `scheduleConflict` 로 본다(D-022 — 요약은 집계된 날짜로). 활동 이력 `UPDATED`(field `START_DATE`/`DUE_DATE`).
       x-taskflow-status: implemented
       x-taskflow-phase: 5
       security:
@@ -2625,7 +2635,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`INVALID_SCHEDULE`'
+          description: '`SCHEDULE_DERIVED`(요약 Task) · `INVALID_SCHEDULE`'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /tasks/{taskId}/dependencies:
@@ -5169,6 +5179,7 @@ components:
         | `ASSIGNEE_NOT_ALLOWED` | 422 | 담당자가 프로젝트의 명시적 MANAGER/MEMBER 구성원이 아님 — 비구성원·VIEWER·암묵적 MANAGER(D-020) | Task 생성·수정 |
         | `PARTICIPANT_NOT_ALLOWED` | 422 | 참여자가 프로젝트 구성원이 아님(역할 무관 — D-020) | `createTask`, `replaceTaskParticipants` |
         | `INVALID_SCHEDULE` | 422 | `startDate > dueDate`(D-022) — 두 날짜가 모두 요청에 있어도 422(원칙 ①의 승인된 예외 E-3, D-049) | Task·프로젝트 생성·수정, `changeTaskSchedule` |
+        | `SCHEDULE_DERIVED` | 422 | 요약 Task(보관되지 않은 자식이 있는 Task)에 `startDate`·`dueDate` 를 보냈다 — 요약의 날짜는 자식에서 파생되는 읽기 전용 값이다(D-129·D-131). 필드가 본문에 있으면 값이 지금과 같아도 422 | `updateTask`, `changeTaskSchedule` |
         | `DEPENDENCY_CYCLE` | 422 | 의존성이 순환을 만듦(자기 참조 포함 — D-022, AC-106. 자기 참조도 422 인 것은 원칙 ①의 승인된 예외 E-3, D-049) 또는 Task 와 자기 조상·자손 사이의 간선(D-131) | `addTaskDependency` |
         | `TASK_NOT_IN_PROJECT` | 422 | 의존성·마일스톤 연결 대상 Task 가 없거나 다른 프로젝트의 Task(D-019·D-022·D-023) | `addTaskDependency`, `linkMilestoneTasks` |
         | `CUSTOM_FIELD_NOT_IN_PROJECT` | 422 | 제출한 필드가 이 프로젝트의 **활성** 필드가 아님 — 없음·다른 프로젝트·보관됨(D-021, D-049: 보관된 필드에 값을 쓰는 것도 이것 — 원칙 ④) | Task 생성·수정 |
@@ -5226,6 +5237,7 @@ components:
         - ASSIGNEE_NOT_ALLOWED
         - PARTICIPANT_NOT_ALLOWED
         - INVALID_SCHEDULE
+        - SCHEDULE_DERIVED
         - DEPENDENCY_CYCLE
         - TASK_NOT_IN_PROJECT
         - CUSTOM_FIELD_NOT_IN_PROJECT

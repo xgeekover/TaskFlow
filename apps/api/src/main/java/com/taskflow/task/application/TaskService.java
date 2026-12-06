@@ -43,6 +43,7 @@ import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -66,8 +67,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <h2>판정 순서 (README §2.2)</h2>
  * Task 없음·프로젝트를 읽을 수 없음 404(같은 본문) → 역할 403(MEMBER 이상 — VIEWER 불가, D-013a) → 보관된 프로젝트 409
  * {@code PROJECT_ARCHIVED} → 보관된 Task 409 {@code TASK_ARCHIVED} → {@code version} 409 → 상태 422 {@code INVALID_STATUS} → (수정의
- * 상태 변경) 전환 규칙 422 {@code TRANSITION_NOT_ALLOWED} → 부모 422/409/422 → 담당자 422 → 참여자 422 → 일정 422 → 사용자 정의 필드
- * 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다. 부모를 바꾸는 수정은 새 부모의 <b>소속 사전 판정</b>(없는·
+ * 상태 변경) 전환 규칙 422 {@code TRANSITION_NOT_ALLOWED} → 부모 422/409/422 → 담당자 422 → 참여자 422 → 일정 422(요약에 날짜를 보냄
+ * {@code SCHEDULE_DERIVED} → {@code INVALID_SCHEDULE}) → 사용자 정의 필드 422. 보관·복원은 멱등이라 이미 그 상태면 {@code version} 을 보지 않고 200 이다. 부모를 바꾸는 수정은 새 부모의 <b>소속 사전 판정</b>(없는·
  * 다른 프로젝트 ID → 무작위 UUID 와 같은 422 — 잠그지 않음)이 어느 잠금보다도 앞이라(D-133) 403 바로 뒤, 409 {@code PROJECT_ARCHIVED}·
  * {@code TASK_ARCHIVED}·{@code VERSION_CONFLICT} 보다 먼저다(D-131 판정 순서 — {@code moveTask} 와 같다. 낡은 {@code version} + 다른
  * 프로젝트 부모는 422).
@@ -99,11 +100,22 @@ import org.springframework.transaction.annotation.Transactional;
  *       Task 쓰기(모두 같은 행을 공유 잠금한다)와 겹치지 않는다. 부모가 바뀌든 순서만 바뀌든 같다.</li>
  *   <li>생성: 새 부모가 그 프로젝트의 Task 인지 잠그기 전에 잠그지 않는 읽기로 보고(요청의 ID 를 그대로 잠그면 다른 워크스페이스 Task 의
  *       행 잠금을 기다린다 — D-069 P5-S-02 와 같은 오라클), 사슬 뿌리 → … → 새 부모를 단계마다 한 행 잠근다
- *       ({@link TaskHierarchyLocks#lockChain} — 뿌리 행이 같은 트리 아래 생성끼리 자손 한도를 직렬화). 필드 수정·참여자 교체·보관(연쇄
- *       전): 자기 행 하나.</li>
+ *       ({@link TaskHierarchyLocks#lockChain} — 뿌리 행이 같은 트리 아래 생성끼리 자손 한도를 직렬화).</li>
+ *   <li>날짜 없는 필드 수정·참여자 교체: 자기 행 하나.</li>
+ *   <li>날짜를 담은 수정({@code startDate}·{@code dueDate} 가 본문에 있음 — 부모 변경이 없을 때)·일정 변경
+ *       ({@code changeTaskSchedule}): 사슬(뿌리 → 부모, 잠그지 않고 읽어 단계마다 한 행 —
+ *       {@link TaskHierarchyLocks#lockAncestors}) → 자기(D-133·D-129 — 집계할 조상을 자기보다 먼저, 최상위면 빈 사슬). 부모 변경을 함께
+ *       담은 수정은 위 부모 변경 항목이다.</li>
+ *   <li>보관은 맨 위 항목대로 사슬 → 자기 → 자손 단계별이다(자기 행 하나가 아니다).</li>
  * </ul>
  * 결정(보관 여부·{@code version}·부모 판정)은 Task 행을 잠근 <b>뒤</b> 다시 한다 — READ COMMITTED 라 잠금 뒤 읽기가 최신 커밋을
  * 본다(D-042). 잠그기 전의 같은 판정은 흔한 경우(오래된 {@code version}·잘못된 부모)를 잠금보다 먼저 4xx 로 돌려주려는 사전 판정이다.
+ *
+ * <h2>요약 날짜 집계 (D-129 — {@link TaskRollups})</h2>
+ * 요약 Task(보관되지 않은 자식이 있음)의 시작·마감은 자식에서 파생되는 저장 값이다. 부모가 있는 생성·날짜를 바꾼 수정과 일정 변경·부모를
+ * 바꾼 수정과 이동(옛 사슬·새 사슬)·보관(조상 사슬)·복원(복원된 하위 트리를 아래에서 위로, 그다음 조상 사슬)이 같은 트랜잭션에서 다시
+ * 계산한다. 요약에 {@code startDate}·{@code dueDate} 를 보낸 수정·일정 변경은 422 {@code SCHEDULE_DERIVED}(필드가 본문에 있으면 — 값이
+ * 같아도). 날짜를 담은 수정은 집계할 사슬(뿌리 → 부모)을 자기 행보다 먼저 잠근다(D-133 — 조상 → 자손).
  *
  * <h2>같은 값</h2>
  * 바뀌는 것이 없으면(같은 값의 PATCH, 같은 참여자 집합) {@code version}·{@code updatedAt} 을 그대로 두고 활동 이력도 남기지 않는다
@@ -158,6 +170,7 @@ public class TaskService {
     private final TaskRepository tasks;
     private final TaskDependencyRepository dependencies;
     private final TaskHierarchyLocks hierarchy;
+    private final TaskRollups rollups;
     private final TaskActivityRecorder activities;
     private final TaskViewAssembler assembler;
     private final ProjectAccessService projectAccess;
@@ -171,13 +184,14 @@ public class TaskService {
     private final RateLimiter rateLimiter;
 
     TaskService(TaskRepository tasks, TaskDependencyRepository dependencies, TaskHierarchyLocks hierarchy,
-            TaskActivityRecorder activities,
+            TaskRollups rollups, TaskActivityRecorder activities,
             TaskViewAssembler assembler, ProjectAccessService projectAccess, WorkflowQueryService workflow,
             TransitionPolicy transitions, CustomFieldValueService customFields, AuditLogService audit,
             ApplicationEventPublisher events, IdGenerator idGenerator, Clock clock, RateLimiter rateLimiter) {
         this.tasks = tasks;
         this.dependencies = dependencies;
         this.hierarchy = hierarchy;
+        this.rollups = rollups;
         this.activities = activities;
         this.assembler = assembler;
         this.projectAccess = projectAccess;
@@ -210,11 +224,12 @@ public class TaskService {
         projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
         StatusRef status = draft.statusId() == null ? workflow.defaultStatus(projectId)
                 : workflow.requireActiveStatus(projectId, draft.statusId());
+        List<UUID> chain = List.of();
         if (draft.parentTaskId() != null) {
             // 소속은 잠그기 전에 잠그지 않는 읽기로 — 요청의 ID 를 그대로 잠그면 기본 키로 읽어 잠근 뒤 프로젝트로 거르므로 다른
             // 워크스페이스 Task 의 행 잠금을 기다린다(D-069 P5-S-02 와 같은 오라클). Task 는 프로젝트를 옮기지 않아 이 판정이 최종이다.
             requireInProject(projectId, draft.parentTaskId());
-            requireParentForNewTask(projectId, draft.parentTaskId());
+            chain = requireParentForNewTask(projectId, draft.parentTaskId());
         }
         if (draft.assigneeId() != null) {
             requireAssignable(projectId, draft.assigneeId());
@@ -242,6 +257,9 @@ public class TaskService {
             events.publishEvent(new TaskAssigneeChanged(task.id(), projectId, null, task.assigneeId(), actorId,
                     task.version(), createdActivityId));
         }
+        if (!chain.isEmpty()) {
+            rollups.recomputeChains(projectId, List.of(chain), actorId, now); // 새 자식의 사슬 — 이미 잠갔다(D-129)
+        }
         return assembler.detail(actorId, task.id());
     }
 
@@ -254,8 +272,10 @@ public class TaskService {
      * {@code completedAt}·열 안 위치를 함께 바꾼다. {@code parentTaskId} 변경은 모양 변경이다(D-133 — 클래스 설명 "잠금"·"트리"): 하위
      * 트리가 함께 가고, 순환(자기 자신·자기 자손 아래)·깊이(새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4)는 422 {@code INVALID_PARENT_TASK}, 보관된
      * 새 부모 409, 자식 200·자손 1,999(다른 뿌리의 트리로 들어갈 때만 — 같은 뿌리 안·최상위로는 보지 않는다, D-128) 422
-     * {@code LIMIT_EXCEEDED}, 새 조상–하위 트리 의존성 422 {@code INVALID_PARENT_TASK}(D-131), 새 형제 묶음 맨 뒤. 일정은 변경 후 값으로
-     * 판정한다. 바뀐 항목마다 활동 이력 {@code UPDATED}(설명은 값 없이 — D-044).
+     * {@code LIMIT_EXCEEDED}, 새 조상–하위 트리 의존성 422 {@code INVALID_PARENT_TASK}(D-131), 새 형제 묶음 맨 뒤, 그리고 옛 사슬·새
+     * 사슬의 요약 집계(D-129). {@code startDate}·{@code dueDate} 가 본문에 있으면: 요약이면 422 {@code SCHEDULE_DERIVED}(값이 같아도 —
+     * D-129), 부모가 있으면 사슬을 자기보다 먼저 잠그고 날짜가 바뀌면 사슬을 다시 집계한다. 일정은 변경 후 값으로 판정한다. 바뀐 항목마다
+     * 활동 이력 {@code UPDATED}(설명은 값 없이 — D-044).
      */
     @Transactional
     public TaskDetailView update(UUID actorId, UUID taskId, TaskChange change) {
@@ -274,6 +294,13 @@ public class TaskService {
         if (newStatus != null) {
             transitions.assertAllowed(projectId, snapshot.statusId(), newStatus.id()); // 생성·상태 보관 이동에는 적용하지 않는다
         }
+        boolean datesSent = change.startDateSent() || change.dueDateSent();
+        // 날짜를 담은 수정은 집계할 사슬을 자기보다 먼저 잠근다(D-133 — 조상 → 자손, D-129). 부모 변경은 projects 행 배타 잠금 아래라
+        // 사슬을 잠그지 않는다(다른 Task 쓰기가 돌지 않는다). 부모 유무는 잠그지 않은 snapshot 이 아니라 공유 잠금 뒤 다시 읽은 사슬로
+        // 정한다 — snapshot 과 공유 잠금 사이에 이동(배타)이 커밋돼 최상위 Task 가 부모를 얻었을 수 있다(최상위면 빈 사슬, 잠금 없음).
+        List<UUID> chain = !parentChanges && datesSent
+                ? hierarchy.lockAncestors(projectId, taskId).stream().map(Task::id).toList()
+                : List.of();
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
         requireWritableTask(current, change.version());
         if (parentChanges && !Objects.equals(newParentId, current.parentTaskId())) {
@@ -282,6 +309,11 @@ public class TaskService {
         boolean assigneeChanges = change.assigneeSent() && !Objects.equals(change.assigneeId(), current.assigneeId());
         if (assigneeChanges && change.assigneeId() != null) {
             requireAssignable(projectId, change.assigneeId());
+        }
+        if (datesSent && tasks.hasActiveChildren(projectId, taskId)) {
+            // 요약의 날짜는 자식에서 파생되는 읽기 전용 값 — 필드가 본문에 있으면 값이 같아도 422(D-129 Q1). 자기 행을 잠근 뒤라 자식
+            // 집합이 그대로다(자식 생성·복원은 이 행을 사슬로 잠그고, 이동해 들어오기는 projects 행 배타 잠금이다).
+            throw TaskErrors.scheduleDerived();
         }
         LocalDate startDate = change.startDateSent() ? change.startDate() : current.startDate();
         LocalDate dueDate = change.dueDateSent() ? change.dueDate() : current.dueDate();
@@ -320,6 +352,14 @@ public class TaskService {
             throw conflictAfterLock(taskId);
         }
         recordUpdates(current, next, fieldChanges, actorId, now);
+        if (parentChanges) {
+            // 옛 사슬과 새 사슬(D-129) — 모양 변경의 배타 잠금 아래라 잠그지 않고 읽는다
+            rollups.recomputeChains(projectId, List.of(hierarchy.ancestorIds(projectId, current.parentTaskId()),
+                    hierarchy.ancestorIds(projectId, next.parentTaskId())), actorId, now);
+        } else if (!chain.isEmpty() && (!Objects.equals(current.startDate(), next.startDate())
+                || !Objects.equals(current.dueDate(), next.dueDate()))) {
+            rollups.recomputeChains(projectId, List.of(chain), actorId, now);
+        }
         return assembler.detail(actorId, taskId);
     }
 
@@ -339,8 +379,10 @@ public class TaskService {
     /**
      * 일정 변경 — 계약 {@code changeTaskSchedule}(간트 이동·크기 조절). {@link #update} 의 일정 변경을 그대로 부른다: 두 날짜를 모두 받고
      * ({@code null} = 비움) 변경 후 값으로 {@code startDate ≤ dueDate}(422 {@code INVALID_SCHEDULE}), 날짜 범위(D-063)는 요청 단계에서
-     * 이미 걸렀다. 의존성과 어긋나는 일정은 막지 않는다(D-022 — 경고는 타임라인·의존성 목록에). 활동 이력 {@code UPDATED}/
-     * {@code START_DATE}·{@code DUE_DATE}, 같은 값이면 변경 없이 200.
+     * 이미 걸렀다. 요약 Task 면 422 {@code SCHEDULE_DERIVED}(두 날짜를 늘 보내므로 값이 같아도 — D-129). 부모가 있으면 사슬(뿌리 → 부모)을
+     * 자기보다 먼저 잠그고 날짜가 바뀌면 같은 트랜잭션에서 사슬의 요약을 다시 집계한다({@link TaskRollups}). 의존성과 어긋나는 일정은 막지
+     * 않는다(D-022 — 경고는 타임라인·의존성 목록에). 활동 이력 {@code UPDATED}/{@code START_DATE}·{@code DUE_DATE}, 같은 값이면 변경 없이
+     * 200.
      */
     @Transactional
     public TaskDetailView changeSchedule(UUID actorId, UUID taskId, long version, LocalDate startDate,
@@ -396,6 +438,9 @@ public class TaskService {
         }
         if (parentChanges) {
             recordUpdates(current, moved, List.of(), actorId, now); // PARENT_TASK 하나(wbs_position 은 활동이 아니다)
+            // 옛 사슬과 새 사슬(D-129 — WBS-05 리뷰 R8). 순서만 바꾼 이동은 자식 집합이 그대로라 날짜도 그대로다.
+            rollups.recomputeChains(projectId, List.of(hierarchy.ancestorIds(projectId, current.parentTaskId()), newChain),
+                    actorId, now);
         }
         return assembler.detail(actorId, taskId);
     }
@@ -454,7 +499,7 @@ public class TaskService {
     public TaskDetailView archive(UUID actorId, UUID taskId, long version, RequestOrigin origin) {
         UUID projectId = locate(actorId, taskId);
         ProjectAccess project = projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
-        hierarchy.lockAncestors(projectId, taskId);
+        List<UUID> chain = hierarchy.lockAncestors(projectId, taskId).stream().map(Task::id).toList();
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
         if (current.archived()) {
             return assembler.detail(actorId, taskId);
@@ -467,6 +512,7 @@ public class TaskService {
         }
         activities.archived(archived, actorId, TaskActivityCause.USER, now);
         cascadeArchive(projectId, taskId, actorId, now);
+        rollups.recomputeChains(projectId, List.of(chain), actorId, now); // 조상 사슬만 — 보관된 하위 트리는 다시 계산하지 않는다(D-129)
         audit.record(taskAudit(AuditEventType.TASK_ARCHIVED, actorId, project, taskId), origin);
         return assembler.detail(actorId, taskId);
     }
@@ -525,7 +571,10 @@ public class TaskService {
         requireVersion(current, version);
         Instant now = clock.instant();
         restoreOne(current, actorId, TaskActivityCause.USER, context, now);
-        cascadeRestore(projectId, taskId, actorId, context, now);
+        List<List<UUID>> restoredLevels = cascadeRestore(projectId, taskId, actorId, context, now);
+        // 복원된 하위 트리를 아래에서 위로 먼저, 그다음 조상 사슬(D-129) — 잠금은 이미 쥔 사슬 → 자기 → 자손 그대로
+        rollups.recomputeRestoredSubtree(projectId, restoredLevels, ancestors.stream().map(Task::id).toList(), actorId,
+                now);
         audit.record(taskAudit(AuditEventType.TASK_RESTORED, actorId, project, taskId), origin);
         return assembler.detail(actorId, taskId);
     }
@@ -611,8 +660,10 @@ public class TaskService {
      * {@code INVALID_PARENT_TASK} → 보관 409 {@code PARENT_ARCHIVED}(D-018) → 자식 200(보관 포함 — D-049) 422 {@code LIMIT_EXCEEDED} →
      * 뿌리의 보관되지 않은 자손 + 1 ≤ 1,999(D-128) 422 {@code LIMIT_EXCEEDED}. 사슬은 잠그지 않고 읽었지만 공유 잠금을 쥔 동안에는
      * 모양 변경(배타)이 없어 그대로다.
+     *
+     * @return 잠근 사슬의 ID(뿌리 → 부모) — 삽입 뒤 집계({@link TaskRollups})가 그대로 쓴다
      */
-    private void requireParentForNewTask(UUID projectId, UUID parentId) {
+    private List<UUID> requireParentForNewTask(UUID projectId, UUID parentId) {
         List<Task> chain = hierarchy.lockChain(projectId, parentId);
         if (chain.isEmpty() || !chain.getLast().id().equals(parentId)) {
             throw TaskErrors.invalidParent(); // 소속 사전 판정을 지났으므로 정상 경로에서는 없다
@@ -630,6 +681,7 @@ public class TaskService {
         if (!TaskHierarchy.fitsDescendantLimit(activeDescendantCount(projectId, chainIds.getFirst()), 1)) {
             throw TaskErrors.descendantLimitExceeded();
         }
+        return chainIds;
     }
 
     /**
@@ -922,14 +974,19 @@ public class TaskService {
      * 문장(상태가 보관된 행은 같은 문장에서 기본 상태 열 끝으로 — D-046)과 묶음 활동 INSERT 한 문장({@code RESTORED}/
      * {@code PARENT_RESTORED}, 옮긴 행은 이어서 {@code UPDATED}/{@code STATUS}·{@code STATUS_ARCHIVED}). 다음 단계는 이 단계에서 복원한
      * 행의 자식이다 — 스스로 보관된 자식은 고르지 않으므로 그 하위 트리에서 멈춘다(D-128).
+     *
+     * @return 복원된 단계(0 = {@code rootId}, 다음은 그 단계에서 복원된 자식들) — 하위 트리 집계({@link TaskRollups})가 아래에서 위로 쓴다
      */
-    private void cascadeRestore(UUID projectId, UUID rootId, UUID actorId, RestoreContext context, Instant now) {
+    private List<List<UUID>> cascadeRestore(UUID projectId, UUID rootId, UUID actorId, RestoreContext context,
+            Instant now) {
+        List<List<UUID>> levels = new ArrayList<>();
         List<UUID> level = List.of(rootId);
         for (int depth = 0; !level.isEmpty(); depth++) {
             requireCascadeDepth(depth, rootId);
+            levels.add(level);
             List<Task> children = hierarchy.lockChildLevel(projectId, level, ChildScope.ARCHIVED_VIA_PARENT);
             if (children.isEmpty()) {
-                return;
+                return levels;
             }
             Map<UUID, Long> fallbackPositions = new LinkedHashMap<>();
             StatusRef fallback = null;
@@ -964,6 +1021,7 @@ public class TaskService {
             batch.insert();
             level = ids;
         }
+        return levels;
     }
 
     /** 연쇄 단계 수의 방어 상한 — 트리는 5단계(D-128)라 정상 경로에서는 닿지 않는다(닿으면 부모 사슬의 순환 — 데이터가 깨졌다). */

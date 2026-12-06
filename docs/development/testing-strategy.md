@@ -718,7 +718,7 @@ ADR-014, D-128~D-133. 아래 테스트 이름은 계획(구현 계획 §5I)이�
 | AC-382 | API | WBS-03·WBS-06 | `TaskSubtreeCascadeIntegrationTest`·`TaskArchiveAcceptanceIntegrationTest`(WBS-03) · `TaskRollupIntegrationTest` 의 복원 하위 트리 재계산(WBS-06) |
 | AC-383 | API | WBS-06 | `TaskRollupIntegrationTest`(생성·이동 옛/새 사슬·보관·복원·잎이 요약이 됨·알림 행 없음)·`TaskRollupInvariantTest`(≥ 500 연산)·`TaskScheduleChangeIntegrationTest`(같은 값도 422)·`TaskPoliciesTest`(구간 계산 — 날짜 없는 첫 자식이면 null) |
 | AC-384 | API | WBS-07 | `TaskViewConsistencyIntegrationTest`·`TaskTreeTest`(domain — 잎이 모두 CANCELLED 면 `{0, 0}`) |
-| AC-385 | API | WBS-03·WBS-06 | `TaskDependencyIntegrationTest` |
+| AC-385 | API | WBS-03·WBS-06 | `TaskDependencyIntegrationTest`(WBS-03) · `TaskRollupIntegrationTest#theScheduleConflictOfADependencyBetweenSummariesUsesTheRolledUpDates`(WBS-06 — 집계된 날짜의 `scheduleConflict`) |
 | AC-386 | API | WBS-04·WBS-07·WBS-08 | `TaskHierarchyIntegrationTest`(`subtasks` 순서·`ancestors` — WBS-04)·`TaskTimelineIntegrationTest`·`TaskListIntegrationTest`(WBS-07)·`TaskTreeIntegrationTest`(필터·맥락 행이 2,000 상한에 듦 — WBS-08) |
 | AC-387 | CONTRACT | WBS-05·WBS-06·WBS-08 | `ContractDriftTest`·오류 코드 테스트(P-21)·`HierarchyAccessMatrixSecurityTest` |
 | AC-388 | API | WBS-07·WBS-08 | `ListSqlStatementCountIntegrationTest`(+ 보드·타임라인·트리 변형, 쓰기 응답 `changeTaskSchedule`·`moveTask` — 골격 문장 없음)·`TaskMoveIntegrationTest#writeResponsesReadOnlyTheParentChain`(WBS-05 앞당김 — 깊이 3 의 `createTask`·`getTask`·`moveTask` 응답은 조상 문장 3개, 프로젝트 범위 훑기·골격 인덱스 없음)·perfTest 계획 가드 |

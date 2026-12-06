@@ -67,7 +67,8 @@ class TaskCountsConsistencyIntegrationTest extends IntegrationTest {
         LocalDate t = LocalDate.now(ZoneId.of("Asia/Seoul"));
 
         List<Seeded> seeds = new ArrayList<>();
-        Seeded overdueParent = seed(seeds, world, "지연(어제)", todo, "NOT_STARTED", t.minusDays(1), null);
+        // 요약: 저장된 마감은 어제(지연)였지만 "하위 진행 중"(오늘+2)을 얻으면 집계된 마감이 오늘+2 라 임박으로 센다(D-129 — WBS-06)
+        Seeded overdueParent = seed(seeds, world, "지연(어제) → 요약(오늘+2)", todo, "NOT_STARTED", t.minusDays(1), null);
         seed(seeds, world, "임박(오늘)", todo, "NOT_STARTED", t, null);
         seed(seeds, world, "임박(오늘+3)", todo, "NOT_STARTED", t.plusDays(DUE_SOON_DAYS), null);
         seed(seeds, world, "임박 밖(오늘+4)", todo, "NOT_STARTED", t.plusDays(DUE_SOON_DAYS + 1L), null);
@@ -78,6 +79,11 @@ class TaskCountsConsistencyIntegrationTest extends IntegrationTest {
         seed(seeds, world, "완료", done, "DONE", null, null);
         seed(seeds, world, "취소의 내일 마감", cancelled, "CANCELLED", t.plusDays(1), null);
         seed(seeds, world, "하위 진행 중", doing, "IN_PROGRESS", t.plusDays(2), overdueParent.id());
+        // 요약의 지연(D-129 — WBS-06): 마감 없이 만든 요약이 지난 마감의 하위를 얻으면 집계된 마감(오늘−2)으로 지연에 든다. 하위는
+        // 완료라 스스로는 지연이 아니다(집계는 상태와 무관 — 보관되지 않은 자식 전부). 완료 하나를 더해 진척이 3/12 = 0.25 로 짧은
+        // 소수다(긴 소수는 JSON 파서가 BigDecimal 로 읽어 Double 오라클과 같지 않다).
+        Seeded overdueSummary = seed(seeds, world, "마감 없음 → 요약(오늘−2, 지연)", todo, "NOT_STARTED", null, null);
+        seed(seeds, world, "하위 완료(지난 마감)", done, "DONE", t.minusDays(2), overdueSummary.id());
         Seeded toArchive = seed(seeds, world, "보관될 지연", doing, "IN_PROGRESS", t.minusDays(1), null);
 
         String milestone = createMilestone(world.manager1(), world.p1(), "전부", "2026-12-01");
@@ -225,6 +231,15 @@ class TaskCountsConsistencyIntegrationTest extends IntegrationTest {
         }
         Seeded seed = new Seeded(TaskApi.createTask(world.pmember1(), world.p1(), title, fields).json("$.id"), category,
                 due);
+        if (parentId != null) {
+            // 요약의 지연·임박(D-129 — WBS-06): 부모는 요약이 되어 마감을 자식에서 집계하고(저장), 세 곳의 taskCounts 는 다른 Task 처럼
+            // 그 저장된 마감을 읽는다 — 오라클도 집계된 마감을 쓴다.
+            Seeded parent = seeds.stream().filter(candidate -> candidate.id().equals(parentId)).findFirst().orElseThrow();
+            String rolledUp = TaskApi.get(world.pmember1(), parentId).json("$.dueDate");
+            assertThat(rolledUp).as("요약의 마감 = 유일한 자식의 마감").isEqualTo(due == null ? null : due.toString());
+            seeds.set(seeds.indexOf(parent), new Seeded(parent.id(), parent.category(),
+                    rolledUp == null ? null : LocalDate.parse(rolledUp)));
+        }
         seeds.add(seed);
         return seed;
     }

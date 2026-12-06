@@ -65,6 +65,8 @@ public enum ErrorCode {
             "The assignee must be an explicit manager or member of the project."),
     PARTICIPANT_NOT_ALLOWED(422, "Participant not allowed", "A participant is not a member of the project."),
     INVALID_SCHEDULE(422, "Invalid schedule", "The start date must not be after the due date."),
+    SCHEDULE_DERIVED(422, "Schedule derived",
+            "The dates of a summary task are derived from its subtasks and cannot be set."),
     DEPENDENCY_CYCLE(422, "Dependency cycle", "The dependency would create a cycle."),
     TASK_NOT_IN_PROJECT(422, "Task not in project", "The task does not belong to the project."),
     CUSTOM_FIELD_NOT_IN_PROJECT(422, "Custom field not in project",

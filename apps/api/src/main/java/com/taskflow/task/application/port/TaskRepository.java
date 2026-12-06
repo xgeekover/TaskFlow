@@ -4,6 +4,7 @@ import com.taskflow.task.application.TaskViews.UserRef;
 import com.taskflow.task.domain.Task;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,13 @@ public interface TaskRepository {
 
     /** 잠그지 않고 읽는다(사전 판정용 — 결정은 잠근 뒤 다시 한다). */
     Optional<Task> findById(UUID taskId);
+
+    /**
+     * 그 프로젝트의 Task 행들을 잠그지 않고 한 문장({@code id IN (…)})으로 읽는다 — {@code id} 오름차순. 없는 ID·다른 프로젝트의 ID 는
+     * 빠진다. 요약 집계가 단계·사슬의 요약을 한 번에 읽는 데 쓴다({@code TaskRollups} — 행은 호출자가 이미 잠갔거나 {@code projects} 행
+     * 배타 잠금 아래라 READ COMMITTED 의 최신 커밋이다, D-133).
+     */
+    List<Task> findByIds(UUID projectId, Collection<UUID> taskIds);
 
     /**
      * {@code taskIds} 중 그 프로젝트의 Task 인 것 — 잠그지 않는 일관 읽기라 다른 트랜잭션이 쥔 행 잠금을 기다리지 않는다. 요청이 준 ID 를
@@ -68,6 +76,16 @@ public interface TaskRepository {
      * 보관되지 않은 자손 수(생성의 자손 한도)에 쓴다 — 단계마다 한 문장(재귀 CTE 없음, D-130). 부모 인덱스를 {@code FORCE INDEX} 로 고정한다.
      */
     List<NodeRow> findChildNodes(UUID projectId, Collection<UUID> parentTaskIds);
+
+    /**
+     * 요약 집계의 입력(D-129) — 부모마다 <b>보관되지 않은</b> 자식의 {@code MIN/MAX(start_date)}·{@code MIN/MAX(due_date)}. 부모 FK
+     * 인덱스의 (프로젝트, 부모) 점 범위를 {@code FORCE INDEX} 로 고정한 집계 한 문장({@code GROUP BY parent_task_id}). 보관되지 않은 자식이
+     * 없는 부모(잎)는 결과에 없다. 잠그지 않는다(호출자가 사슬·하위 트리를 잠갔다 — D-133).
+     */
+    Map<UUID, ChildSchedules> activeChildSchedules(UUID projectId, Collection<UUID> parentTaskIds);
+
+    /** 보관되지 않은 자식이 있는가(요약 Task 인가 — D-128 용어) — 부모 FK 인덱스 점 범위의 첫 행. 잠그지 않는다. */
+    boolean hasActiveChildren(UUID projectId, UUID taskId);
 
     /** 그 부모의 하위 Task 수 — <b>보관된 것 포함</b>(D-049 상한의 계수 기준). */
     int countChildren(UUID projectId, UUID parentTaskId);
@@ -170,6 +188,10 @@ public interface TaskRepository {
 
     /** 한 단계 연쇄가 잠그기 전에 읽는 자식 행 — 상태는 복원이 상태 행을 Task 행보다 먼저 공유 잠금하는 데 쓴다. */
     record ChildRow(UUID id, UUID parentTaskId, UUID statusId) {
+    }
+
+    /** 한 부모의 보관되지 않은 자식 집계 — {@link #activeChildSchedules}. 날짜 값은 NULL 을 뺀 집계라 모두 null 일 수 있다. */
+    record ChildSchedules(UUID parentTaskId, LocalDate minStart, LocalDate maxStart, LocalDate minDue, LocalDate maxDue) {
     }
 
     /** 형제 순서의 열쇠 — ({@code wbs_position}, {@code id}). */

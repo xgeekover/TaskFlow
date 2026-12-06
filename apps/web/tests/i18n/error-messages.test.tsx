@@ -31,8 +31,9 @@ describe('error code → message mapping (D-028, NFR-063, I-4)', () => {
     expect(Object.keys(incomplete)).toHaveLength(1);
   });
 
-  it('covers the 56 error codes and 8 field codes of the contract', () => {
-    expect(Object.keys(ERROR_CODE_MESSAGES)).toHaveLength(56);
+  it('covers the 57 error codes and 8 field codes of the contract', () => {
+    // 56 → 57: SCHEDULE_DERIVED (WBS-06, D-129 — a summary task's dates are derived from its subtasks).
+    expect(Object.keys(ERROR_CODE_MESSAGES)).toHaveLength(57);
     expect(Object.keys(FIELD_ERROR_MESSAGES)).toHaveLength(8);
   });
 
@@ -85,6 +86,21 @@ describe('describeError', () => {
       const en: unknown = i18n.getResource('en', 'apiErrors', `code.${code}`);
       expect(typeof ko === 'string' && typeof en === 'string' && ko !== en).toBe(true);
     }
+  });
+
+  it('maps SCHEDULE_DERIVED (D-129) to its own message as a user-fixable domain error', () => {
+    const described = describeError(new ApiError({ status: 422, code: 'SCHEDULE_DERIVED', traceId: 'trace-wbs' }));
+    expect(described).toEqual({
+      message: 'apiErrors:code.SCHEDULE_DERIVED',
+      retryAt: null,
+      traceId: null,
+      code: 'SCHEDULE_DERIVED',
+    });
+    const ko: unknown = i18n.getResource('ko', 'apiErrors', 'code.SCHEDULE_DERIVED');
+    const en: unknown = i18n.getResource('en', 'apiErrors', 'code.SCHEDULE_DERIVED');
+    expect(typeof ko === 'string' && typeof en === 'string' && ko !== en).toBe(true);
+    // Not the generic schedule message: the user can't fix this by picking other dates.
+    expect(described.message).not.toBe('apiErrors:code.INVALID_SCHEDULE');
   });
 
   it('shows the trace ID for unexpected server errors only', () => {

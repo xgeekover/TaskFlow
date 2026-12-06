@@ -10,6 +10,7 @@ import com.taskflow.workflow.domain.StatusCategory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,6 +60,18 @@ public class JdbcTaskRepository implements TaskRepository {
                 .param("id", taskId)
                 .query((rs, rowNum) -> map(rs))
                 .optional();
+    }
+
+    @Override
+    public List<Task> findByIds(UUID projectId, Collection<UUID> taskIds) {
+        if (taskIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + COLUMNS + " FROM tasks WHERE project_id = :projectId AND id IN (:ids) ORDER BY id")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(taskIds))
+                .query((rs, rowNum) -> map(rs))
+                .list();
     }
 
     @Override
@@ -161,6 +174,41 @@ public class JdbcTaskRepository implements TaskRepository {
                 .query((rs, rowNum) -> new NodeRow(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_task_id"),
                         JdbcValues.getInstant(rs, "archived_at") != null))
                 .list();
+    }
+
+    /**
+     * 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_wbs_position})의 (프로젝트, 부모) 점 범위들을 {@code FORCE INDEX} 로 고정한
+     * 집계 한 문장(D-129·D-130 고정 규칙). 사슬은 조상마다 부모 하나로, 복원된 하위 트리는 단계마다 그 단계의 부모 전부로 부른다.
+     */
+    @Override
+    public Map<UUID, ChildSchedules> activeChildSchedules(UUID projectId, Collection<UUID> parentTaskIds) {
+        Map<UUID, ChildSchedules> schedules = new HashMap<>();
+        if (parentTaskIds.isEmpty()) {
+            return schedules;
+        }
+        jdbc.sql("SELECT parent_task_id, MIN(start_date) AS min_start, MAX(start_date) AS max_start,"
+                        + " MIN(due_date) AS min_due, MAX(due_date) AS max_due FROM tasks " + SIBLING_INDEX
+                        + " WHERE project_id = :projectId AND parent_task_id IN (:parentIds) AND archived_at IS NULL"
+                        + " GROUP BY parent_task_id")
+                .param("projectId", projectId)
+                .param("parentIds", List.copyOf(parentTaskIds))
+                .query((ResultSet rs) -> {
+                    UUID parentId = JdbcValues.getUuid(rs, "parent_task_id");
+                    schedules.put(parentId, new ChildSchedules(parentId,
+                            rs.getObject("min_start", LocalDate.class), rs.getObject("max_start", LocalDate.class),
+                            rs.getObject("min_due", LocalDate.class), rs.getObject("max_due", LocalDate.class)));
+                });
+        return schedules;
+    }
+
+    @Override
+    public boolean hasActiveChildren(UUID projectId, UUID taskId) {
+        return !jdbc.sql("SELECT 1 FROM tasks " + SIBLING_INDEX
+                        + " WHERE project_id = :projectId AND parent_task_id = :parentId AND archived_at IS NULL LIMIT 1")
+                .param("projectId", projectId)
+                .param("parentId", taskId)
+                .query((rs, rowNum) -> rs.getInt(1))
+                .list().isEmpty();
     }
 
     @Override

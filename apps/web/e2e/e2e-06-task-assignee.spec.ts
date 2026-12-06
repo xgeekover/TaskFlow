@@ -361,9 +361,14 @@ test.describe('E2E-06 task and assignee', () => {
 
           // The server takes any task of the project as a parent (up to 5 levels — D-128), so a client that ignores
           // the screen gets a third level. With the required values, as for every task of this project.
+          // A task with children is a summary: its dates are its children's range, stored and read-only (D-129 —
+          // WBS-06). The subtask added above has no dates, so the root's dates were cleared; the third-level task
+          // carries the root's old range, which rolls up through the subtask to the root again.
           const nested = await createTask(page.request, project.id, {
             title: nestedTitle,
             parentTaskId: subtaskId,
+            startDate: START_DATE,
+            dueDate: DUE_DATE,
             customFieldValues: [...subtaskValues],
           });
           expect(nested.parentTaskId).toBe(subtaskId);
@@ -399,6 +404,11 @@ test.describe('E2E-06 task and assignee', () => {
         // `subtaskCount` and `subtasks` are the direct children: the third-level task is the subtask's, not the root's.
         const subtask = await getTask(page.request, subtaskId);
         expect(subtask.ancestors.map((ancestor) => ancestor.id)).toEqual([taskId]);
+        // The root's dates above are rolled up from here (D-129): the subtask is a summary too.
+        expect({ startDate: subtask.startDate, dueDate: subtask.dueDate }).toEqual({
+          startDate: START_DATE,
+          dueDate: DUE_DATE,
+        });
         expect(subtask.subtaskCount).toBe(1);
         expect(subtask.subtasks.map((child) => [child.id, child.title, child.parentTaskId])).toEqual([
           [nestedId, nestedTitle, subtaskId],

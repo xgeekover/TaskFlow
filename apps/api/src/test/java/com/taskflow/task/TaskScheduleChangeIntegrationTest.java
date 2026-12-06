@@ -225,6 +225,43 @@ class TaskScheduleChangeIntegrationTest extends IntegrationTest {
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────
 
+    /**
+     * AC-383 (WBS-06 — D-129 Q1): 요약 Task(보관되지 않은 자식이 있음)의 {@code changeTaskSchedule} 은 422 {@code SCHEDULE_DERIVED} — 두
+     * 날짜를 늘 보내므로 값이 지금과 같아도(집계된 값 그대로) 422, 비움(null)도 422. 거부는 변화 없음(version·날짜·활동). 판정 순서: 낡은
+     * {@code version} 409 가 먼저이고, 일정 422 자리에서 {@code SCHEDULE_DERIVED} 가 {@code INVALID_SCHEDULE} 보다 먼저다. 자식이 모두
+     * 보관되면 요약이 아니라 다시 바꿀 수 있다(마지막 값이 편집할 수 있는 날짜로 남는다).
+     */
+    @Test
+    @Tag("AC-383")
+    void aSummaryTasksScheduleIsDerivedSoChangingItIsRefusedEvenWithTheSameValues() {
+        ProjectWorld world = ProjectWorld.create(api, "scderived");
+        RegisteredUser actor = world.pmember1();
+        String summary = createTask(actor, world.p1(), "요약");
+        String child = createTask(actor, world.p1(), "자식", Map.of("parentTaskId", summary, "startDate", "2026-10-26",
+                "dueDate", "2026-10-30")).json("$.id");
+        Map<String, Object> before = TaskApi.get(actor, summary).jsonMap();
+        assertThat(before).as("집계된 날짜").containsEntry("startDate", "2026-10-26").containsEntry("dueDate", "2026-10-30");
+        long version = ((Number) before.get("version")).longValue();
+        long activities = updateCount(summary);
+
+        for (String[] dates : new String[][] {{"2026-10-26", "2026-10-30"}, {"2026-10-01", "2026-10-02"},
+                {null, null}, {"2026-10-30", "2026-10-26"}}) {
+            ApiResponse refused = schedule(actor, summary, dates[0], dates[1], version).expectStatus(422);
+            assertThat(refused.code()).as("날짜 %s~%s", dates[0], dates[1]).isEqualTo("SCHEDULE_DERIVED");
+        }
+        assertThat(schedule(actor, summary, "2026-10-26", "2026-10-30", version - 1).expectStatus(409).code())
+                .as("낡은 version 이 먼저").isEqualTo("VERSION_CONFLICT");
+        assertThat(TaskApi.get(actor, summary).jsonMap()).as("거부는 변화 없음").containsEntry("version", (int) version)
+                .containsEntry("startDate", "2026-10-26").containsEntry("dueDate", "2026-10-30");
+        assertThat(updateCount(summary)).isEqualTo(activities);
+
+        TaskApi.archive(actor, child).expectStatus(200);
+        ApiResponse editable = schedule(actor, summary, "2026-11-02", "2026-11-03", TaskApi.version(actor, summary))
+                .expectStatus(200);
+        assertThat(editable.jsonMap()).as("자식이 모두 보관되면 잎 — 다시 바꿀 수 있다").containsEntry("startDate", "2026-11-02")
+                .containsEntry("dueDate", "2026-11-03");
+    }
+
     private static ApiResponse schedule(RegisteredUser actor, String taskId, String startDate, String dueDate,
             long version) {
         Map<String, Object> body = new HashMap<>();

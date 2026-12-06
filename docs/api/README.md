@@ -8,7 +8,7 @@
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
 > D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
 > 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9) · 갱신: 카드 W2(2026-11-24 — 위키 15 오퍼레이션·오류 코드 둘, D-123~D-127·ADR-013 —
-> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량) · 갱신: WBS 카드 WBS-01(2026-12-06 — 계약 변경 없음, **계획**만: §4.1 에 트리 깊이 5·자손 1,999 행과 `moveTask`·`getTaskTree`, §16.4 `SCHEDULE_DERIVED`·넓히는 뜻·동작 변경 다섯 — D-128~D-133, ADR-014)
+> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량) · 갱신: WBS 카드 WBS-01(2026-12-06 — 계약 변경 없음, **계획**만: §4.1 에 트리 깊이 5·자손 1,999 행과 `moveTask`·`getTaskTree`, §16.4 `SCHEDULE_DERIVED`·넓히는 뜻·동작 변경 다섯 — D-128~D-133, ADR-014) · 갱신: WBS 카드 WBS-06(2026-12-06 — §16.4 `SCHEDULE_DERIVED` 구현 표시, 계약 `ErrorCode` 56 → 57 — D-129)
 
 ## 0. 한눈에
 
@@ -621,11 +621,11 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 
 ### 16.4 WBS 가 더할 코드와 넓히는 뜻 (Phase 9 — 계획, D-131)
 
-**아직 계약에 없다** — 계약 `ErrorCode` 가 정본이므로 이 표의 새 코드는 그 카드가 계약·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑에 한 변경으로 넣은 뒤에야 쓸 수 있다(D-028). 그때 이 절의 "계획" 표시를 지운다.
+계약 `ErrorCode` 가 정본이다 — 새 코드는 그 카드가 계약·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑에 한 변경으로 넣은 뒤에야 쓸 수 있다(D-028). `SCHEDULE_DERIVED` 는 WBS-06 이 넣었다(2026-12-06 — 계약 `ErrorCode` 57개).
 
 | 코드 | HTTP | 원칙(§17.1) | 쓰는 오퍼레이션 | 결정 · 카드 |
 |---|---|---|---|---|
-| `SCHEDULE_DERIVED`(새 — 계획) | 422 | ② 서버 상태(그 Task 에 보관되지 않은 자식이 있는가)와 비교 — 요약 Task 에 `startDate`·`dueDate` 를 보냈다(값이 지금과 같아도) | `updateTask`, `changeTaskSchedule` | D-129·D-131 · WBS-06 |
+| `SCHEDULE_DERIVED`(새 — **구현 WBS-06**, 계약 `ErrorCode` 표·`updateTask`·`changeTaskSchedule` 설명) | 422 | ② 서버 상태(그 Task 에 보관되지 않은 자식이 있는가)와 비교 — 요약 Task 에 `startDate`·`dueDate` 를 보냈다(값이 지금과 같아도). 판정 순서는 일정 422 자리의 `INVALID_SCHEDULE` 앞 | `updateTask`, `changeTaskSchedule` | D-129·D-131 · WBS-06 |
 | `INVALID_PARENT_TASK`(뜻 넓힘 — **구현 WBS-04**: `createTask`·`updateTask` 의 순환·깊이 > 5·새 조상–하위 트리 의존성, 계약 설명·`ErrorCode` 표 · **구현 WBS-05**: `moveTask` 와 `afterTaskId` 경우) | 422 | ② 트리 상태와 비교 — 지금의 없는·다른 프로젝트·자기 자신 + 자기 자손 아래(순환)·깊이 > 5·대상 부모의 보관되지 않은 자식이 아닌 `afterTaskId`(위치 `afterTaskId`)·`afterTaskId` = `taskId`(자기 자신과 같은 코드 — 요청만으로 판정되지만 422, §17.3 E-3 행)·이동하면 조상–자손이 되는 의존성 | `createTask`, `updateTask`, `moveTask` | D-128·D-131 · WBS-04·WBS-05 |
 | `DEPENDENCY_CYCLE`(뜻 넓힘 — **구현 WBS-03**, 계약 `addTaskDependency` 설명·`ErrorCode` 표) | 422 | ② — 지금의 순환·자기 참조 + Task 와 자기 조상·자손 사이의 **새** 간선(방향 무관 — 선행이 조상이든 자손이든). 판정 순서는 그대로 같은 쌍 409 `DEPENDENCY_ALREADY_EXISTS` 뒤·`LIMIT_EXCEEDED` 앞이다. V11 전에 만든 부모–자식 간선은 남는다(지우지 않는다) | `addTaskDependency` | D-131 · WBS-03 |
 | `LIMIT_EXCEEDED`(뜻 넓힘 — **구현 WBS-04**: `createTask`·`updateTask`, **WBS-05**: `moveTask`) | 422 | ② — §4.1 에 자손 1,999 행 | `createTask`, `updateTask`, `moveTask` | D-128 · WBS-04·WBS-05 |

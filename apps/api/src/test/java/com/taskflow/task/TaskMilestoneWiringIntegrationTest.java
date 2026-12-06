@@ -75,7 +75,8 @@ class TaskMilestoneWiringIntegrationTest extends IntegrationTest {
         String doing = WorkflowApi.statusId(world.manager1(), world.p1(), "In Progress");
         assertThat(TaskApi.changeStatus(member, child, doing).expectStatus(200).<Map<String, Object>>json("$.milestone"))
                 .isEqualTo(beta);
-        assertThat(TaskApi.changeSchedule(member, parent, "2026-11-03", "2026-11-10").expectStatus(200)
+        // 부모는 하위가 있어 요약이다 — 날짜는 읽기 전용(D-129 — WBS-06)이라 일정 변경 쓰기 응답은 잎인 하위로 본다
+        assertThat(TaskApi.changeSchedule(member, child, "2026-11-03", "2026-11-10").expectStatus(200)
                 .<Map<String, Object>>json("$.milestone")).isEqualTo(beta);
 
         MilestoneApi.update(world.manager1(), world.p1(), milestone, Map.of("name", "베타 2")).expectStatus(200);

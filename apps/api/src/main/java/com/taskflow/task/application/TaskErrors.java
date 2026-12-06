@@ -55,6 +55,14 @@ final class TaskErrors {
                 "The task tree already has the maximum number of active descendants.");
     }
 
+    /**
+     * 요약 Task(보관되지 않은 자식이 있음)에 {@code startDate}·{@code dueDate} 를 보낸 수정·일정 변경 — 요약 날짜는 자식에서 파생되는 읽기
+     * 전용 값이다(D-129·D-131). 필드가 본문에 있으면 값이 지금과 같아도 거부한다.
+     */
+    static DomainException scheduleDerived() {
+        return new DomainException(ErrorCode.SCHEDULE_DERIVED, ErrorCode.SCHEDULE_DERIVED.defaultDetail());
+    }
+
     static DomainException assigneeNotAllowed() {
         return new DomainException(ErrorCode.ASSIGNEE_NOT_ALLOWED, ErrorCode.ASSIGNEE_NOT_ALLOWED.defaultDetail());
     }

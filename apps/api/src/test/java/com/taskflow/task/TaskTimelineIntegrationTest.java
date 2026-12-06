@@ -61,16 +61,19 @@ class TaskTimelineIntegrationTest extends IntegrationTest {
         TaskApi.archive(actor, t4).expectStatus(200);
         String t5 = createTask(actor, world.p1(), "T5 같은 시작일", Map.of("startDate", "2026-10-26")).json("$.id");
         String t6 = createTask(actor, world.p1(), "T6 마감만", Map.of("dueDate", "2026-10-01")).json("$.id");
-        String child = createSubtask(actor, world.p1(), t1, "T1 하위");
+        // T1 은 하위를 얻어 요약이 되고 날짜를 자식에서 집계한다(D-129 — WBS-06): 하위에 T1 과 같은 구간을 주어 T1 의 자리를 지킨다.
+        // 하위는 시작일이 같은 T1·T5 뒤(만든 순서)다.
+        String child = createTask(actor, world.p1(), "T1 하위",
+                Map.of("parentTaskId", t1, "startDate", "2026-10-26", "dueDate", "2026-10-30")).json("$.id");
 
         ApiResponse timeline = TaskApi.timeline(world.viewer1(), world.p1());
-        assertThat(timeline.<List<String>>json("$.tasks[*].id")).containsExactly(t1, t5, t2, t3, t6, child);
+        assertThat(timeline.<List<String>>json("$.tasks[*].id")).containsExactly(t1, t5, child, t2, t3, t6);
         assertThat(timeline.<List<Object>>json("$.milestones")).as("마일스톤이 없는 프로젝트 — 빈 목록").isEmpty();
         assertThat(timeline.<Boolean>json("$.truncated")).isFalse();
         assertThat(timeline.<String>json("$.projectId")).isEqualTo(world.p1());
         assertThat(timeline.<Map<String, Object>>json("$.tasks[0]")).containsEntry("startDate", "2026-10-26")
                 .containsEntry("dueDate", "2026-10-30").containsEntry("milestone", null).containsKey("overdue");
-        assertThat(timeline.<String>json("$.tasks[5].parentTask.id")).isEqualTo(t1);
+        assertThat(timeline.<String>json("$.tasks[2].parentTask.id")).isEqualTo(t1);
     }
 
     /**
