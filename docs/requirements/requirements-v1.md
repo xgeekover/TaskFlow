@@ -27,8 +27,9 @@
 
 - ID 는 **재사용·재번호하지 않는다.** 폐기한 요구는 행을 지우지 않고 `폐기(사유)` 로 표시한다.
 - 블록 안 빈 번호는 같은 기능의 추가 요구용 예비 번호다.
-- **예외 — v1.0 뒤 기능 F19 위키(D-123)**: 20개 블록 대신 그때의 마지막 번호 다음부터 연속으로 매겼다 — FR-349~366(§5.19), NFR-224~233(§6.13), AC-352~377(`acceptance-criteria.md` F19). 그래서 F18 블록의 남은 예비 번호(FR-349~360·AC-352~360)와 유지보수성·계약 블록의 NFR-224~233 은 위키가 쓴다. 다음 빈 번호는 FR-367·NFR-234·AC-378 이다. 위키 umbrella 요구사항의 FR-W·NFR-W·AC-W ID 와의 대응은 ADR-013 §9.
-- 우선순위: P0(MVP 필수) · P1(업무 관리 고도화) · P2(추후 확장) — 원본 §18. Phase: `implementation-plan.md` 의 Phase 1~9(9 = v1.0 뒤 기능 — 위키 §5.19).
+- **예외 — v1.0 뒤 기능 F19 위키(D-123)**: 20개 블록 대신 그때의 마지막 번호 다음부터 연속으로 매겼다 — FR-349~366(§5.19), NFR-224~233(§6.13), AC-352~377(`acceptance-criteria.md` F19). 그래서 F18 블록의 남은 예비 번호(FR-349~360·AC-352~360)와 유지보수성·계약 블록의 NFR-224~233 은 위키가 쓴다. 위키 umbrella 요구사항의 FR-W·NFR-W·AC-W ID 와의 대응은 ADR-013 §9.
+- **예외 — v1.0 뒤 기능 WBS(D-128)**: 위키 다음 번호부터 같은 방식으로 연속 — FR-367~380(§5.20), NFR-234~241(§6.14), AC-378~393(`acceptance-criteria.md` WBS). 사용자 스토리는 예외 없이 기능 블록의 예비 번호를 쓴다(F3 US-027·028, F4 US-036, F5 US-045·046, F6 US-056·057 — `user-stories.md`). WBS umbrella 요구사항(`T-20261124-085218-6bcc`)이 제안한 FR-053~060·FR-069·FR-087~089·FR-108·NFR-089·090·127~130 은 **쓰지 않는다**(블록 예비 번호로 남는다) — 대응표는 ADR-014 §9. 다음 빈 번호는 FR-381·NFR-242·AC-394 이다.
+- 우선순위: P0(MVP 필수) · P1(업무 관리 고도화) · P2(추후 확장) — 원본 §18. Phase: `implementation-plan.md` 의 Phase 1~9(9 = v1.0 뒤 기능 — 위키 §5.19·WBS §5.20).
 - P1 항목이 어느 Phase 게이트에 포함되는지는 `implementation-plan.md` 의 게이트 정의를 따른다(예: Phase 5 게이트의 "순환 의존 차단").
 
 ---
@@ -70,7 +71,11 @@
 | 유효 프로젝트 권한 | 프로젝트 구성원 역할, 또는 워크스페이스 OWNER/ADMIN 이면 암묵적 MANAGER. 워크스페이스 MEMBER 라도 프로젝트 구성원이 아니면 접근 불가(404) | D-013 |
 | Task | 업무의 **유일한 정식 모델**. 리스트·칸반·간트는 같은 Task 를 다르게 보여 줄 뿐이다 | 원본 §1.4, CLAUDE.md |
 | Todo (개인 Todo) | PERSONAL 워크스페이스 프로젝트의 Task. 별도 테이블·API 없음 | D-014 |
-| 하위 Task | `parentTaskId` 가 있는 Task. 같은 프로젝트, 깊이 1(하위의 하위 불가) | D-017 |
+| 하위 Task | `parentTaskId` 가 있는 Task. 같은 프로젝트, ~~깊이 1(하위의 하위 불가)~~ → **최대 5단계**(깊이 0..4 — 카드 WBS-04 부터, 그 전 코드는 깊이 1) | ~~D-017~~ D-128 |
+| 요약 Task (summary task) | 보관되지 않은 자식이 하나 이상인 Task. 시작·마감은 자식에서 파생돼 저장되고 읽기 전용(`SCHEDULE_DERIVED`), 진척 `progress = {done, total}` 은 잎에서 읽을 때 계산, 상태는 수동. 요약 여부는 저장하지 않는다 | D-128, D-129 |
+| 잎 Task (leaf task) | 보관되지 않은 자식이 없는 Task. `progress` 는 null, 날짜는 직접 편집 | D-128, D-129 |
+| WBS 코드 (`wbsCode`) | `2.1.3` 처럼 단계마다 보관되지 않은 형제 안의 1부터 순번을 점으로 이은 것. 형제 순서(`wbs_position`, 그다음 `id`)로 **읽을 때 만들고 저장하지 않는다** — 형제를 보관·이동하면 뒤 번호가 당겨진다. 보관된 Task·대시보드 목록에서는 null | D-130 |
+| 형제 순서 (`wbs_position`) | 같은 부모 아래 형제(보관된 것 포함)의 순서 — (`wbs_position`, `id`) 순(서버만 채움, API 비노출, 간격 65,536). 칸반 열 안 순서 `position` 과 다른 컬럼 | D-130 |
 | 기본 컬럼 | Task 의 고정 속성: 제목·설명·상태·주 담당자·참여자·우선순위·시작일·마감일·부모 Task·마일스톤 | 원본 §6 |
 | 사용자 정의 필드 (custom field) | 프로젝트별로 정의하는 추가 속성. 불변 `fieldKey`, 불변 `fieldType`(8유형), 필수 여부, 순서, 설정, 보관 | D-021 |
 | 워크플로 상태 (workflow status) | 프로젝트별 Task 상태. 표시 이름 `nameKo`·`nameEn`, 순서, 색, 기본 여부, 보관 | D-015 |
@@ -278,9 +283,9 @@
 | FR-044 | MANAGER/MEMBER 는 Task 를 부분 수정(PATCH)한다. 제출하지 않은 속성은 바뀌지 않으며 `version` 이 1 증가한다 | P0 | 3 | §9, D-009 |
 | FR-045 | 우선순위는 `NONE`·`LOW`·`MEDIUM`·`HIGH`·`URGENT` 만 허용(그 외 400)하고, 우선순위 정렬은 이 순서의 랭크를 쓴다 | P0 | 3 | D-016 |
 | FR-046 | 일정은 날짜 전용 `startDate`·`dueDate` 이며 하나만 입력해도 된다. 둘 다 있으면 `startDate ≤ dueDate`(같은 날 허용), 위반 시 422 `INVALID_SCHEDULE` | P0 | 3 | D-007, D-022 |
-| FR-047 | 하위 Task: 부모는 같은 프로젝트의 최상위 Task 여야 한다. 부모 규칙 위반은 모두 422 `INVALID_PARENT_TASK` — 없는 Task·다른 프로젝트 Task(둘은 같은 응답 — §4.2 존재 은닉), 자기 자신(요청만으로 판정되지만 422 — D-049 예외), 하위 Task 를 부모로 지정, 하위를 가진 Task 를 하위로 만들기(같은 프로젝트·깊이 1 은 DB 로도 차단). 부모 Task 하나의 하위 Task 는 보관된 것을 포함해 최대 200개(하위 Task 생성이나 부모 변경으로 넘으면 422 `LIMIT_EXCEEDED` — D-049) | P0 | 3 | D-017, D-019, D-041 P-01, D-049 |
-| FR-048 | MANAGER·MEMBER 는 Task 를 보관한다(`archivedAt`·`archivedBy` 기록, VIEWER 는 403 `ACCESS_DENIED`). 보관되지 않은 하위 Task 를 함께 보관하고 `archivedViaParent=true` 로 표시한다(그 하위 Task 의 활동 이력 `cause=PARENT_ARCHIVED`). 이미 보관돼 있으면 변경 없이 200(멱등). 보관은 감사 로그에 남는다 | P0 | 3 | D-013a, D-018, D-027a |
-| FR-049 | MANAGER·MEMBER 의 Task 복원(VIEWER 403): `archivedViaParent=true` 인 하위 Task 를 함께 복원한다(그 하위 Task 의 활동 이력 `cause=PARENT_RESTORED`). 부모가 보관 상태인 하위 Task 의 단독 복원은 409 `PARENT_ARCHIVED`, 보관된 Task 아래 하위 생성·이동도 409 `PARENT_ARCHIVED`. 보관된 동안 그 Task 의 상태가 보관됐으면 복원할 때 프로젝트 기본 상태로 옮긴다(활동 이력 `cause=STATUS_ARCHIVED`). 복원은 감사 로그에 남는다 | P0 | 3 | D-013a, D-018, D-027a, D-046, A-09 |
+| FR-047 | 하위 Task: 부모는 같은 프로젝트의 최상위 Task 여야 한다. 부모 규칙 위반은 모두 422 `INVALID_PARENT_TASK` — 없는 Task·다른 프로젝트 Task(둘은 같은 응답 — §4.2 존재 은닉), 자기 자신(요청만으로 판정되지만 422 — D-049 예외), 하위 Task 를 부모로 지정, 하위를 가진 Task 를 하위로 만들기(같은 프로젝트·깊이 1 은 DB 로도 차단). 부모 Task 하나의 하위 Task 는 보관된 것을 포함해 최대 200개(하위 Task 생성이나 부모 변경으로 넘으면 422 `LIMIT_EXCEEDED` — D-049). **[개정 — D-128, 카드 WBS-04 부터 · 그 전 코드는 위 문장]**: 부모는 같은 프로젝트의 보관되지 않은 **어떤** Task 든 되고, 그 Task 와 하위 트리 전체가 5단계(깊이 0..4) 안에 들어야 한다. 422 `INVALID_PARENT_TASK` 는 없는·다른 프로젝트 부모(같은 응답)·자기 자신·자기 자손(순환)·깊이 초과 — "하위 Task 를 부모로"·"하위를 가진 Task 를 하위로" 는 깊이 안이면 허용된다. DB 는 같은 프로젝트만 강제한다(V11 — 깊이는 잠금 아래 앱 불변식, D-133). 자식 200 은 그대로, Task 당 보관되지 않은 자손 1,999(뿌리를 포함한 하위 트리 ≤ 2,000)가 더해진다(FR-367) | P0 | 3, 9 | D-017, D-019, D-041 P-01, D-049, D-128 |
+| FR-048 | MANAGER·MEMBER 는 Task 를 보관한다(`archivedAt`·`archivedBy` 기록, VIEWER 는 403 `ACCESS_DENIED`). 보관되지 않은 하위 Task 를 함께 보관하고 `archivedViaParent=true` 로 표시한다(그 하위 Task 의 활동 이력 `cause=PARENT_ARCHIVED`). 이미 보관돼 있으면 변경 없이 200(멱등). 보관은 감사 로그에 남는다. **[개정 — D-128, 카드 WBS-03 부터]**: "하위 Task" 는 **보관되지 않은 모든 자손**(어느 깊이든)이다(FR-370). 보관은 조상 요약의 날짜를 다시 계산한다(FR-371) | P0 | 3, 9 | D-013a, D-018, D-027a, D-128 |
+| FR-049 | MANAGER·MEMBER 의 Task 복원(VIEWER 403): `archivedViaParent=true` 인 하위 Task 를 함께 복원한다(그 하위 Task 의 활동 이력 `cause=PARENT_RESTORED`). 부모가 보관 상태인 하위 Task 의 단독 복원은 409 `PARENT_ARCHIVED`, 보관된 Task 아래 하위 생성·이동도 409 `PARENT_ARCHIVED`. 보관된 동안 그 Task 의 상태가 보관됐으면 복원할 때 프로젝트 기본 상태로 옮긴다(활동 이력 `cause=STATUS_ARCHIVED`). 복원은 감사 로그에 남는다. **[개정 — D-128, 카드 WBS-03 부터]**: 함께 복원하는 것은 복원된 노드를 거쳐 닿는 `archivedViaParent=true` 자손(어느 깊이든)이고, 스스로 보관된 Task 와 그 하위 트리에서 멈춘다. 이동(`moveTask`)도 보관된 Task 아래로는 409 `PARENT_ARCHIVED`(FR-370) | P0 | 3, 9 | D-013a, D-018, D-027a, D-046, A-09, D-128 |
 | FR-050 | 보관된 Task 는 읽기 전용이다: 수정·상태/일정 변경·참여자·사용자 정의 필드 값·의존성·마일스톤 연결·댓글·첨부 쓰기는 409 `TASK_ARCHIVED`, 조회·첨부 미리보기·다운로드는 허용 | P0 | 3, 5, 6 | D-018 |
 | FR-051 | 보관된 Task 는 리스트·보드·타임라인·대시보드·집계에서 기본 제외되고, 리스트의 `archived=true` 로 보관 Task 만 조회할 수 있다 | P0 | 3, 5, 7 | D-018 |
 | FR-052 | Task 물리 삭제 API 는 제공하지 않는다(계약에 `DELETE /tasks/{taskId}` 없음) | P0 | 3 | §1.4, D-018 |
@@ -302,7 +307,7 @@
 
 | ID | 요구 | P | Phase | 근거 |
 |---|---|---|---|---|
-| FR-081 | 프로젝트 Task 리스트는 페이지 단위(`page`·`size`, 기본 20·최대 100)로 하위 Task 를 포함한 Task 를 표로 보여 주며(하위 Task 는 부모 제목 표시), 기본 정렬은 `createdAt,desc` 다 | P0 | 3, 5 | §9, D-011, A-20 |
+| FR-081 | 프로젝트 Task 리스트는 페이지 단위(`page`·`size`, 기본 20·최대 100)로 하위 Task 를 포함한 Task 를 표로 보여 주며(하위 Task 는 부모 제목 표시), 기본 정렬은 `createdAt,desc` 다. **[개정 — D-132, 카드 WBS-09 부터]**: 프로젝트 리스트 화면의 기본은 트리 모드(FR-376)이고, 이 페이지 표는 `mode=flat` 으로 남으며 WBS 코드 열을 더한다. API `listTasks` 의 페이지·정렬은 그대로(`rootTaskId`·`leafOnly` 필터만 더한다 — FR-378) | P0 | 3, 5, 9 | §9, D-011, A-20, D-132 |
 | FR-082 | 필터: 상태(복수, `statusId`)·담당자(복수, `assigneeId`)·**미배정**(`unassigned=true` — 같은 담당자 차원이라 `assigneeId` 와 OR, 단독이면 담당자 없는 Task 만)·우선순위(복수)·`dueBefore`·`dueAfter`(둘 다 경계 포함)·`q`(제목 부분 일치, 대소문자 무시)·`archived`(계약은 `statusCategory`·`milestoneId` 필터도 둔다). 서로 다른 필터는 AND, 같은 필터의 여러 값은 OR. 날짜 필터를 쓰면 마감일 없는 Task 는 제외 | P0 | 5 | §9, A-20 |
 | FR-083 | 정렬 허용 목록: `title`·`priority`·`dueDate`·`startDate`·`createdAt`·`updatedAt`·`status`(상태 position). 그 외 400 `VALIDATION_FAILED`. 여러 키는 앞이 우선, 날짜 null 은 방향과 무관하게 마지막, **마지막 키는 항상 서버가 덧붙이는 `id`**(방향은 마지막 정렬 키를 따름 — 동률이어도 페이지 경계가 결정적, §4.4) | P0 | 5 | §9, D-011, D-045, D-049 |
 | FR-084 | 필터·정렬·페이지는 URL 쿼리에 반영되어 새로고침·주소 공유 시 같은 결과를 보여 준다 | P0 | 5 | §10 |
@@ -503,6 +508,28 @@
 | FR-365 | 감사 로그(AuditLogService — D-027 방식): `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`·`WIKI_FILE_DELETED` 를 workspaceId·행위자·페이지/파일 ID 와 함께 남기고 제목·본문은 넣지 않는다 | — | 9 | D-027, D-123, W5, W7 |
 | FR-366 | 접근 가능한 트리 UI(WAI-ARIA APG 트리 뷰 패턴): 접근 가능한 이름이 있는 role=tree, role=treeitem 에 aria-level·aria-setsize·aria-posinset, 부모에 aria-expanded, 열린 페이지에 aria-current=page, 자식은 role=group, 로빙 tabindex. 키: Up/Down, Right(펼침 → 첫 자식), Left(접음 → 부모), Home/End, Enter 로 열기. 항목마다 동작 메뉴(하위 페이지 추가·이름 바꾸기·이동…·휴지통으로). 이동 대화상자는 부모 선택과 위치를 준다. 키보드 이동 단축키: Alt+Shift+Up/Down 순서 바꾸기, Alt+Shift+Right 앞 형제 아래로 들여쓰기, Alt+Shift+Left 부모 뒤로 내어쓰기. 포인터 끌어 놓기는 앞·뒤·안 놓을 곳이 있고 잘못된 대상(자기·자손·깊이 초과)을 막으며 Escape 로 취소한다(보드 use-board-drag 방식). 라이브 영역이 이동을 알린다. 클라이언트 제목 필터 상자가 트리를 좁힌다 | — | 9 | D-067, D-123, D-126, W8, W9 |
 
+
+### 5.20 WBS — 작업 트리 다단계·요약 집계 (v1.0 뒤 기능, FR-367~380)
+
+> 사용자 요청·결정(2026-11-24 — D-128~D-133, 설계 ADR-014). 핵심 기능 F3(Task)·F4(보드)·F5(리스트)·F6(간트)을 넓히는 v1.0 뒤 기능이라 원본 §18 우선순위가 없다 — P 칸은 `—`. Phase 9 = 계약 `x-taskflow-phase: 9`. 번호는 §0 의 예외(연속) — umbrella `T-20261124-085218-6bcc` 의 ID 와의 대응은 ADR-014 §9. 근거 칸의 WBS-nn 은 구현 계획 §5I 의 카드. 새 오류 코드 `SCHEDULE_DERIVED` 는 카드 WBS-06 이 계약에 넣는다(그 전에는 계약 `ErrorCode` 에 없다 — §4.2 는 계약이 정본). 새 오퍼레이션 `moveTask`(WBS-05)·`getTaskTree`(WBS-08)도 그 카드가 계약에 넣는다.
+
+| ID | 요구 | P | Phase | 근거 |
+|---|---|---|---|---|
+| FR-367 | 부모 규칙(D-017 대체 — FR-047 개정): `parentTaskId` 는 같은 프로젝트의 보관되지 않은 어떤 Task 든 되고, 그 Task 와 하위 트리 전체가 5단계(깊이 0..4) 안에 들어야 한다. 422 `INVALID_PARENT_TASK`: 없는·다른 프로젝트 부모(같은 본문 — 존재를 드러내지 않음), 자기 자신, 자기 자손(순환), 깊이 초과. 보관된 부모는 409 `PARENT_ARCHIVED`. 422 `LIMIT_EXCEEDED` 인 한도 둘: 부모당 자식 ≤ 200(보관 포함 — D-049 그대로), Task 당 보관되지 않은 자손 ≤ 1,999(`MAX_ACTIVE_DESCENDANTS` — 뿌리를 포함한 하위 트리 ≤ 2,000 = 응답 상한, 생성과 이동해 들어올 때 새 사슬의 뿌리 기준 — 같은 뿌리 안의 이동(옮기는 Task 의 뿌리 = 새 부모의 뿌리)은 뿌리의 자손 수가 그대로라 보지 않고 하위 트리가 다른 뿌리의 트리로 들어갈 때만 본다, 최상위로 옮기는 것도 보지 않음, 복원에서는 보지 않음). 다른 프로젝트 ID 는 그 행의 잠금을 기다리지 않는다 | — | 9 | D-128, D-133, WBS-04 |
+| FR-368 | 형제 순서와 WBS 코드: 모든 Task 는 형제 사이 순서(새 컬럼 `wbs_position`, 간격 65,536)를 가진다 — 형제는 보관된 것을 포함하고 순서는 (`wbs_position`, `id`)(같은 값도 합법). 새 Task 와 `updateTask` 로 부모가 바뀐 Task 는 맨 뒤(최댓값 + 65,536), `moveTask` 는 `afterTaskId` 바로 뒤에 놓는다(FR-369 — 부모가 바뀌어도) — 맨 앞은 첫 형제 − 65,536, 그 밖은 이웃의 가운데 값이고, 정수가 없으면 그 형제 묶음 전체를 65,536 간격으로 다시 매긴다(`wbs_position` 만 — version·활동 없음, 최상위 묶음은 상한 없음 — NFR-238). WBS 코드(예 `2.1.3`)는 보관되지 않은 형제를 (`wbs_position`, `id`) 로 줄 세운 1부터의 순번으로 읽을 때 만들고 저장하지 않는다. `wbsCode`·`depth` 는 보관된 Task 와 프로젝트를 가로지르는(대시보드) 목록에서 null | — | 9 | D-130, WBS-02, WBS-07 |
+| FR-369 | 이동: 새 오퍼레이션 `moveTask`(POST `/tasks/{taskId}/move`, 본문 `{version, parentTaskId, afterTaskId}`(둘 다 null 가능), MEMBER 이상, VIEWER 403)가 FR-367 규칙 아래 부모 바꾸기와 순서 바꾸기를 한 번에 한다. 옮긴 Task 는 `afterTaskId` 바로 뒤, null 이면 맨 앞에 놓인다. `afterTaskId` 는 대상 부모의 보관되지 않은 자식이어야 하고(아니면 422 `INVALID_PARENT_TASK`, 위치 `afterTaskId` — `afterTaskId` = `taskId` 도 같은 422) 하위 트리가 함께 간다. 판정 순서는 D-131: 400 → 404 → 403 → `parentTaskId`·`afterTaskId` 소속 사전 판정(422, 잠근 뒤 다시) → `projects` 행 잠금 → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 409 `VERSION_CONFLICT` → 트리 규칙(422·409 `PARENT_ARCHIVED`) → 같은 자리(200, 변화 없음 — D-055). 부모가 바뀌면 활동 UPDATED/`PARENT_TASK`(있는 것), 순서만 바뀌면 활동 없음(칸반 `position` 처럼) — 둘 다 version+1. `updateTask.parentTaskId` 는 계속 되고 맨 뒤에 붙인다 | — | 9 | D-131, WBS-05 |
+| FR-370 | 어느 깊이든 보관·복원(D-018 개정 — FR-048·049 개정): 보관은 보관되지 않은 모든 자손에 연쇄한다(`archivedViaParent=true`, 활동 원인 `PARENT_ARCHIVED`). 복원은 복원된 노드를 거쳐 닿는 `archivedViaParent=true` 자손에 연쇄하고 스스로 보관된 Task 에서 멈춘다. 부모가 보관된 Task 의 복원, 보관된 Task 아래 생성·이동은 409 `PARENT_ARCHIVED`. 물리 삭제 없음(§3A.2 그대로) | — | 9 | D-018, D-128, WBS-03 |
+| FR-371 | 날짜 집계: 요약 Task 의 시작 = 보관되지 않은 자식들 구간의 최솟값, 마감 = 최댓값. 날짜가 하나인 자식은 하루 구간, 날짜 없는 자식은 무시, 날짜 있는 자식이 없으면 둘 다 null. 값은 `tasks.start_date`·`due_date` 에 저장하고, 그 값을 바꾸는 모든 쓰기(자식 생성·일정 변경·이동(옛·새 사슬)·보관·복원)와 같은 트랜잭션에서 뿌리까지 갱신한다 — 복원은 복원된 하위 트리의 요약을 아래에서 위로(가장 깊은 단계부터 복원된 노드까지) 먼저, 그다음 조상 사슬. 잎이 요약이 되면(첫 자식 — 생성·들여쓰기·이동·복원) 자식들의 범위를 갖는다(날짜 있는 자식이 없으면 null). 요약 Task 에 `startDate`·`dueDate` 를 보낸 `updateTask`·`changeTaskSchedule` 은 422 `SCHEDULE_DERIVED`(새 코드 — 필드가 본문에 있으면 값이 지금과 같아도). 요약의 날짜가 바뀌면 version+1·새 `updatedAt`·활동 UPDATED `START_DATE`/`DUE_DATE` + 새 원인 `SUBTASK_ROLLUP`, 같으면 아무것도 올리지 않는다(D-055). 요약이 아니게 된 Task 는 마지막 값을 자기 날짜로 갖는다. 집계는 알림을 만들지 않는다. V11 이 기존 부모 — 보관되지 않은 부모와, `archived_via_parent=true` 자식을 가진 보관된 부모 — 를 한 번 다시 계산한다(활동·알림 없음) | — | 9 | D-129, WBS-02, WBS-06 |
+| FR-372 | 진척 집계: 요약의 `TaskSummary.progress = {done, total}` — 보관되지 않은 잎 자손 중 CANCELLED 카테고리를 뺀 수가 `total`, DONE 카테고리가 `done`(잎이 모두 CANCELLED 면 `{0, 0}`). 잎은 null. 읽을 때 계산한다. 요약의 상태는 보통의 워크플로 상태이고 손으로 바꾼다 — 자동 상태 없음 | — | 9 | D-129, WBS-07 |
+| FR-373 | 의존성과 요약: Finish-to-Start 의존성은 요약 Task 에도 걸 수 있다. Task 와 자기 조상·자손 사이의 새 간선은 422 `DEPENDENCY_CYCLE`(V11 전의 부모–하위 간선은 남는다). 이동·부모 변경으로 새로 조상이 되는 Task 와 옮기는 하위 트리 사이에 간선이 있으면 422 `INVALID_PARENT_TASK`. `scheduleConflict` 와 타임라인 경고는 같은 식(`TaskPolicies.isScheduleConflict`)을 저장된 집계 날짜에 쓴다. 마일스톤은 트리 노드가 아니고 어떤 Task 에든 연결된다 | — | 9 | D-022, D-131, WBS-03, WBS-04, WBS-06 |
+| FR-374 | Task 상세: `Task` 에 `ancestors`(`TaskRef`, 뿌리 → 부모)·`wbsCode`·`depth`·`progress`. `subtasks` 는 WBS 순서(지금 `createdAt`), 보관된 것 포함·최대 200 그대로. `Task` 를 돌려주는 쓰기(생성·수정·일정 변경·이동·보관·복원)도 이 필드를 채우되 프로젝트 전체 골격이 아니라 사슬만 읽는 문장으로(D-131 — NFR-238). 상세 화면은 조상 이동 경로를 보이고, MEMBER 이상은 어느 단계에서든 5단계까지 자식을 더한다 | — | 9 | D-131, D-132, WBS-04, WBS-07, WBS-09 |
+| FR-375 | 보드: 모든 카드가 WBS 코드를, 요약 카드는 "요약" 배지와 진척 글을 보인다. 기본은 지금처럼 보관되지 않은 모든 Task. 최상위 노드 필터(`rootTaskId`)와 잎만 토글을 더한다. 열 순서와 열 안 정렬은 그대로 | — | 9 | D-132, WBS-12 |
+| FR-376 | 리스트 트리그리드: 프로젝트 리스트의 기본은 새 `getTaskTree`(GET `/projects/{projectId}/task-tree`, VIEWER 이상)를 쓰는 트리 모드다. 응답은 보관되지 않은 Task 를 WBS 전위 순서로, 최대 2,000 노드와 `truncated`(D-011 — 필터가 있어도 같고 맥락 행도 센다). 열: WBS 코드·제목(들여쓰기·접기/펼치기)·상태·담당자·우선순위·시작·마감·진척. 필터가 있으면 맞는 노드와 그 조상을 맥락 행(`matched=false`)으로 함께 보인다. 페이지 리스트는 `mode=flat`(URL)으로 남고 WBS 코드 열을 더한다 | — | 9 | D-131, D-132, WBS-08, WBS-09 |
+| FR-377 | 리스트 편집: 행 메뉴로 어느 행 아래든 5단계까지 자식을 만든다. 들여쓰기 = 앞 형제의 마지막 자식, 내어쓰기 = 부모의 다음 형제, 위로/아래로 = 형제 안 순서. 셋 다 키보드(Alt+Shift+→/←/↑/↓ — Tab 아님)와 행 메뉴로 된다. 마우스 끌어 놓기는 행의 앞·안·뒤, 터치·펜은 메뉴(보드처럼 — D-068). 거절(409/422)은 되돌리고 서버 이유를 보인다. 날짜 있는 잎이 이동으로 요약이 되어 날짜가 바뀌면(FR-371) 라이브 영역으로 알린다 | — | 9 | D-132, WBS-10 |
+| FR-378 | 계층 필터: `rootTaskId`(그 Task 와 하위 트리)와 `leafOnly`(보관되지 않은 자식이 없는 Task 만)를 `listTasks`·`getBoard`·`getTimeline`·`getTaskTree` 에, URL 에 남긴다. 없는·다른 프로젝트 `rootTaskId` 는 빈 결과(`milestoneId` 와 같다 — D-064) | — | 9 | D-131, WBS-08, WBS-12 |
+| FR-379 | 간트: 타임라인 Task 는 WBS 전위 순서다(`Timeline.tasks` 순서가 바뀌고, 잘리면 전위 앞부분). 행은 깊이만큼 들여쓰고 WBS 코드를 보인다. 요약 막대는 다른 모양(대괄호 끝)과 글로 진척을 보이고 끌거나 크기를 바꿀 수 없다 — Enter/Space 는 파생 날짜를 설명하고 Task 로 가는 읽기 전용 대화상자. 요약 행은 접고 편다(`aria-expanded`) — 접으면 자손과 숨은 행으로 가는 화살표가 사라진다 | — | 9 | D-131, D-132, WBS-07, WBS-11 |
+| FR-380 | i18n(F17 규칙): 새 문자열마다 ko·en 키(상태 코드와 번역된 이름 분리). 기존 두 E2E 프로젝트 ko(다크)·en(라이트)이 모두 WBS 흐름을 돈다(E2E-16) | — | 9 | D-043, D-121, D-132, WBS-09~WBS-13 |
+
 ---
 
 ## 6. 비기능 요구 (NFR)
@@ -522,7 +549,7 @@
 | 시간·날짜 | NFR-201~220 |
 | 유지보수성·계약 | NFR-221~240 |
 
-> v1.0 뒤 기능 F19 위키의 NFR 은 범주 블록 대신 연속 번호 NFR-224~233 으로 §6.13 에 모았다(§0 예외, D-123). 유지보수성·계약 블록의 다음 예비 번호는 NFR-234.
+> v1.0 뒤 기능 F19 위키의 NFR 은 범주 블록 대신 연속 번호 NFR-224~233 으로 §6.13 에 모았다(§0 예외, D-123). WBS 의 NFR 은 그다음 NFR-234~241 로 §6.14 에 모았다(D-128 — 블록 경계를 넘는다). 다음 빈 번호는 NFR-242.
 
 ### 6.1 보안
 
@@ -667,6 +694,22 @@
 | NFR-231 | 마이그레이션: V10 만(V11 은 WBS 몫). 커밋되면 고칠 수 없으므로 위키의 모든 컬럼·제약이 V10 에 있어야 한다. 빈 MariaDB(Testcontainers)에 적용되고 D-008 명명·utf8mb4 규칙·같은 워크스페이스 복합 FK(D-019)를 따른다 | AC-354 | — | 9 | D-008, D-019, D-123 |
 | NFR-232 | 키보드: 모든 핵심 동작(생성·이름 바꾸기·이동·휴지통·복원·영구 삭제·편집·저장·업로드·표 조작·Markdown 전환)을 키보드로 할 수 있다. 경로가 바뀌면 기존 화면처럼 h1 이 초점을 받는다 | AC-368·AC-369·AC-375 | — | 9 | NFR-082, NFR-083 |
 | NFR-233 | 계약 우선(CLAUDE.md §7): 오퍼레이션은 `x-taskflow-status: planned` 로 들어가고 구현하는 카드에서만 `implemented` 로 바뀐다. 계약 드리프트 테스트(D-028)는 카드마다 녹색 | AC-353·AC-376 | — | 9 | D-028, D-127 |
+
+
+### 6.14 WBS — v1.0 뒤 기능 (NFR-234~241)
+
+> P 칸은 §5.20 과 같은 이유로 `—`. 검증 기준의 AC 는 `acceptance-criteria.md` WBS 블록. umbrella NFR 번호와의 대응은 ADR-014 §9.
+
+| ID | 요구 | 검증 기준 | P | Phase | 근거 |
+|---|---|---|---|---|---|
+| NFR-234 | 접근성: 리스트 트리는 WAI-ARIA APG treegrid 패턴 — 한 탭 정지·로빙 초점, `aria-level`/`aria-setsize`/`aria-posinset`/`aria-expanded`, 행 가상화 아래 `aria-rowcount`/`aria-rowindex`. 키보드 가둠 없음(WCAG 2.1.2 — Tab 은 그리드를 나간다). 간트 접기와 요약 막대는 키보드로 된다 | 트리그리드 키·ARIA 단위 테스트(AC-390), axe serious/critical 0 — 리스트·타임라인·보드, 두 색 스킴(D-121, AC-391) | — | 9 | NFR-082, NFR-083, D-132 |
+| NFR-235 | 색 없이 구분: 요약과 잎, 접힘과 펼침, 진척을 모양·아이콘 + 글로 구분하고, 다크·라이트 모두 UI 3:1·글 4.5:1 대비를 지킨다 | 간트 요약 막대·보드 배지 단위 테스트(접근 가능한 이름에 "요약"·진척 — AC-390), 대비 계산(NFR-084·085 방식) | — | 9 | NFR-084, NFR-085, D-121 |
+| NFR-236 | 성능: 활성 Task 2,000 개를 5단계 트리로 묶은 프로젝트에서 보드·타임라인·트리 p95 < 1,000 ms. 대표 규모에서 `listTasks`(size 20·100) p95 < 500 ms(NFR-122·123 방식). 활성 Task 20,000 시나리오를 `tasks` 전체 훑기 없이 기록 | `./gradlew perfTest` 기록(AC-389) | — | 9 | NFR-122, NFR-123, D-130 |
+| NFR-237 | SQL: 리스트·보드·타임라인·트리·상세 요청당 문장 수가 행 수와 무관(NFR-124). 점 범위보다 많이 읽는 새·바뀐 `tasks` 문장은 `FORCE INDEX` 로 고정하고(D-069·D-071·D-087) perfTest 계획 가드가 본다. 재귀 CTE 없음(D-071) — 순회는 단계별, 깊이 5 라 많아야 4 문장 | 20·100·2,000 Task 에서 같은 문장 수(AC-388), 계획 가드의 전체 훑기 0 | — | 9 | NFR-124, D-130 |
+| NFR-238 | 쓰기 비용: 깊이 4 잎의 일정 변경(조상 집계 4개 + 응답 조립 — 쓰기 응답은 골격이 아니라 사슬만 읽는 문장, D-131) p95 < 200 ms. `moveTask` 는 하위 트리 크기와 무관하게 Task 행 O(1) 을 쓴다 — 예외: `wbs_position` 간격이 다하면 그 형제 묶음 전체를 다시 쓴다(부모 아래 ≤ 200 행, **최상위 묶음은 상한 없음 — 수용**, D-130). 대표 규모 20,000 Task 프로젝트에서 최상위 다시 매기기 시간을 기록. 2,000 노드 하위 트리의 보관·복원은 끝나고 perfTest 에 기록(목표 < 3 s, 단계별 묶음) | perfTest 기록(AC-389), 이동 SQL 문장 수 시험(WBS-05), 쓰기 응답 문장 수가 프로젝트 크기와 무관(AC-388) | — | 9 | D-129, D-130, D-131 |
+| NFR-239 | 동시성: 동시 쓰기에서 교착 없음(MariaDB 1213 → 500 없음), 순환 없음, 깊이 > 5 없음. 모양 변경은 `projects` 행 `FOR UPDATE` 로 직렬화(D-022 방식), Task 행은 조상 → 자손, 여러 행 잠금은 (깊이, `id`) 순 — 깊이 단계마다 한 문장(여러 깊이를 한 `IN` 목록에 담지 않는다). ADR-011 §3.4 에 새 순서 | 50회 경쟁 테스트와 `LockWaits` 결정적 경우(AC-381) | — | 9 | NFR-041, D-042, D-133 |
+| NFR-240 | 호환성: `/api/v1` 그대로. 바뀌는 것은 덧붙이기와, 문서에 적은 동작 변경 다섯 — 다단계 `parentTaskId`·`subtaskCount` 의 뜻·`subtasks` 와 `Timeline.tasks` 의 순서·요약 날짜 읽기 전용·부모/자식 의존성 거부. SPA 의 생성 API 타입을 다시 만든다. 새 npm·Gradle 의존성 없음 | 계약 lint·드리프트 테스트(AC-387), 의존성 파일 diff(AC-392) | — | 9 | D-028, D-131, D-132 |
+| NFR-241 | 회귀 없음: 보관·복원 규칙, 권한(VIEWER 읽기 전용, MEMBER 이상 쓰기, 읽을 수 없으면 404), 알림(마감 알림은 요약도 저장된 마감일로), 활동 이력, 사용자 정의 필드, 대시보드 집계, ArchUnit·계약 드리프트·오류 코드 테스트, 기존 E2E 전부(147), 대표 규모 perfTest | 카드마다 팩토리 게이트, 마지막 WBS-14 전체 게이트(AC-392) | — | 9 | D-018, D-026, D-029, D-128 |
 
 ---
 
@@ -1012,3 +1055,4 @@ flowchart LR
 | 2026-10-25 | P0-T08-REQ | P0-T07 일관성 검토 B-01~B-33 과 D-039·D-041·D-044·D-046·D-047·D-048·D-049·D-050 반영(D-050: 해석되지 않는 사용자 정의 필드의 오류 경로 `fieldId`, 파일명 서식 문자 제거, 첨부 확장자 이중 검사). **폐기**: FR-010·US-007·AC-012(워크스페이스 보관 P2 — D-018a). **추가**: FR-150(마지막 활성 상태), FR-230(첨부 파일명 정규화), AC-015·016·035·054·091·113·128·152·153·175·176·212·233·234. 오류 코드 옛 이름 8종 → 계약 정본 이름(README §16), HTTP 상태를 계약 `ErrorCode` 표에 맞춤(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함), 마일스톤 권한·재연결 409(D-047), Task 보관·복원 MEMBER 이상(D-013a), 소유권 이전(D-019b), 구성원 제거 절차(D-041 P-03), 활동 이력 `cause`(D-048 A-02), `version` 범위(D-041 C-01), 참여자 50(D-047), NUMBER·DATETIME 정밀도(D-021b·D-048 A-19), 레이트 리밋 키·한도(D-047·D-049), 재설정 링크 fragment(D-044), 개수 상한(D-048 A-23·D-049), 오류 코드 경계 원칙과 예외(D-048 A-16·D-049), 확정된 가정 표시 |
 | 2026-10-31 | D-060 문서 정정 | 사용자 정의 필드 오류 위치(`fieldErrors[].field`)를 계약·D-050 에 맞춤 — 400 `VALIDATION_FAILED` 는 `customFieldValues.<제출한 fieldId>`(접근 확인 전), 해석 뒤 422 는 이 프로젝트 필드면 `fieldKey`·해석되지 않으면 `fieldId`, `CUSTOM_FIELD_REQUIRED` 는 항상 `fieldKey`, `fieldId` 없음·알 수 없는 속성은 배열 경로(D-057). 고친 곳: §4.2, FR-168, SCR-14 상태, `acceptance-criteria.md` 의 AC-168·AC-172·AC-175·AC-176. ID 추가·폐기 없음 |
 | 2026-11-24 | 위키 카드 W1(`T-20261124-101738-7c1e`) | **추가**: F19 위키(v1.0 뒤 — D-123~D-127) — FR-349~366(§5.19), NFR-224~233(§6.13), AC-352~377(`acceptance-criteria.md` F19). 위키 umbrella `T-20261124-085218-793a` 의 FR-W01~18·NFR-W01~10·AC-W01~26 을 옮겼다 — 대응표는 ADR-013 §9. §0 에 번호 예외와 Phase 1~9, §4.1·§4.3 에 위키 참조 줄, §5.18 머리 주석, §6 블록 표 아래 주석, §8 의존성 행, §10.1 줄. 폐기 없음 |
+| 2026-12-06 | WBS 카드 WBS-01(`T-20261206-083724-343b`) | **추가**: WBS(v1.0 뒤 — D-128~D-133) — FR-367~380(§5.20), NFR-234~241(§6.14), AC-378~393(`acceptance-criteria.md` WBS), US-027·028·036·045·046·056·057(`user-stories.md`), 용어집 "요약 Task"·"잎 Task"·"WBS 코드"·"형제 순서". umbrella `T-20261124-085218-6bcc` 의 FR-053~060·069·087~089·108·NFR-089·090·127~130 과 AC 16개를 옮겼다(그 번호는 쓰지 않는다) — 대응표는 ADR-014 §9. **개정**: FR-047(5단계 — D-017 대체), FR-048·FR-049(어느 깊이든 연쇄), FR-081(리스트 기본은 트리 모드), 용어집 "하위 Task". §0 에 번호 예외 |

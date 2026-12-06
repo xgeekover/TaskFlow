@@ -5,7 +5,7 @@
 | 날짜 | 2026-10-25 |
 | 근거 결정 | D-009(낙관적 잠금, If-Match 기각), D-027·D-027a(활동 이력·감사 로그·감사 대상 추가), D-012(보안 기록의 트랜잭션 분리), D-018(보관), D-019b(소유자 불변식), D-022(의존성 잠금), D-041(P-03 구성원 제거, P-04·C-01 `version` 범위, P-09 `audit_logs`), **D-042(READ COMMITTED·집합 불변식 부모 행 잠금)**, **D-044(활동 원인·설명 이력·VIEWER 강등)**, D-046(상태 보관과 보관된 Task), **D-048(A-02 `cause` NOT NULL 6종, A-07 상태 보관 경쟁, A-23 개수 상한)**, D-049(JDBC URL 격리 수준·1020 방어·추가 상한), D-050(추가 상한의 계수 기준), D-051(`field` 양방향, 감사 이벤트 목록·댓글 삭제 = 감사 이벤트), D-052(공유 잠금 문법·잠금 설계 승인·필드 보관 경쟁 수용), D-059(Task 행끼리의 잠금 순서, 기본 상태 잠금 범위), D-061(상태·전환 규칙 쓰기의 잠금 순서, 기본 상태 단건 잠금), D-062(필드·옵션 쓰기 잠금, D-052 경쟁 해소) |
 | 관련 | ADR-003(격리 수준 설정), ADR-005(보안 기록), ADR-009(순환 검사), `architecture-overview.md` §7·§8, 계약 `TaskActivity`, `docs/database/schema-specification.md` §1.5·§2.5·§2.19 |
-| 갱신 | 2026-10-25 P0-T08-ADR — D-042·D-044·D-048~D-051 반영, 잠금 표에 소유권 이전·상태 보관 ↔ 지정·개수 상한 추가, 활동 이력을 계약 스냅샷 형식으로, 감사 이벤트 목록을 명세 §2.5 표로 · 2026-10-31 P4-T06 — §3.4 잠금 표에 상태·전환 규칙·필드 정의·옵션 쓰기 행, 상태 행 단건 잠금(D-059 해소), D-052 필드 보관 경쟁 해소, §8 Phase 4 항목 완료 표시(D-061·D-062) |
+| 갱신 | 2026-10-25 P0-T08-ADR — D-042·D-044·D-048~D-051 반영, 잠금 표에 소유권 이전·상태 보관 ↔ 지정·개수 상한 추가, 활동 이력을 계약 스냅샷 형식으로, 감사 이벤트 목록을 명세 §2.5 표로 · 2026-10-31 P4-T06 — §3.4 잠금 표에 상태·전환 규칙·필드 정의·옵션 쓰기 행, 상태 행 단건 잠금(D-059 해소), D-052 필드 보관 경쟁 해소, §8 Phase 4 항목 완료 표시(D-061·D-062) · 2026-12-06 WBS 카드 WBS-01(`T-20261206-083724-343b`) — §3.4 에 작업 트리 모양 불변식 행·자손 1,999 행과 "WBS 부록"(모양 변경은 `projects` 배타 첫 잠금, 조상 → 자손, 여러 행은 (깊이, `id`) — 깊이 단계마다 한 문장, D-133, ADR-014) |
 
 ## 1. 상태
 
@@ -70,7 +70,8 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 | **프로젝트 소유자는 항상 명시적 MANAGER** — 소유권 이전(`updateProject` 의 `ownerId`), 구성원 역할 변경, 구성원 제거, 워크스페이스 구성원 제거가 모두 이 불변식을 본다. 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 함축하므로 별도 검사·오류 코드가 없다(초안의 "마지막 MANAGER" 전용 코드는 도달 불가라 D-019b 로 계약에서 제거됐다) | `projects` | 422 `PROJECT_OWNER_NOT_MANAGER` | D-019b |
 | 기본 상태 정확히 1개(활성 NOT_STARTED/IN_PROGRESS), 활성 상태 최소 1개 | `projects` | 422 `INVALID_DEFAULT_STATUS` / `LAST_ACTIVE_STATUS`(마지막 활성 상태 보관 — 먼저 검사) | D-015 |
 | 의존성 순환 금지 | `projects` | 422 `DEPENDENCY_CYCLE` | D-022 |
-| 보관된 부모 아래 하위 Task 생성 금지, 부모 보관 시 하위 연쇄 | 부모 `tasks` | 409 `PARENT_ARCHIVED` | D-017, D-018 |
+| 보관된 부모 아래 하위 Task 생성 금지, 부모 보관 시 하위 연쇄 | 부모 `tasks`(WBS 뒤: 사슬 뿌리 → 부모 — 아래 WBS 부록) | 409 `PARENT_ARCHIVED` | D-017(→ D-128), D-018 |
+| **작업 트리 모양**(WBS — 깊이 ≤ 5·순환 없음·자손 1,999·이동으로 조상–자손이 될 간선 없음) [계획 — D-133, 카드 WBS-04·WBS-05] | 모양 변경(부모 변경·`moveTask`): `projects` 행 `FOR UPDATE`(첫 잠금) / 부모가 있는 생성: `projects` 공유 → 사슬 뿌리 → 부모 | 422 `INVALID_PARENT_TASK`·`LIMIT_EXCEEDED` · 409 `PARENT_ARCHIVED` | D-128, D-133 |
 | **상태 보관 ↔ 상태를 지정하는 쓰기** — 보관과 지정이 동시에 커밋되어 보관되지 않은 Task 가 보관된 상태를 가리키는 일 | 보관(`archiveWorkflowStatus`): `projects` → 그 상태 행 `FOR UPDATE` / 지정(Task 생성·상태 변경(전용 API·PATCH)·복원): 그 상태 행을 **공유 잠금**으로 읽어 `archived_at IS NULL` 재검사 — **Task 행을 쓰기 전에** | 지정 쪽 422 `INVALID_STATUS` / 보관 쪽은 먼저 커밋된 Task 를 대체 상태로 옮기거나 422 `STATUS_REPLACEMENT_REQUIRED` | D-048 A-07 |
 | 개수 상한(페이지 없는 목록·응답 배열 — 아래 세부 표) | 세는 집합의 부모 행 | 422 `LIMIT_EXCEEDED` | D-048 A-23, D-049 |
 | **상태 쓰기**(생성·수정·보관)와 **전환 규칙 교체** [구현 — P4-T01] — 기본 상태 정확히 1개·활성 최소 1개·활성 30·형제 위치 0..n-1, 보관 시 Task 이동, 전환 규칙과 설정 `version` | 순서(각 경로는 필요한 단계만): `projects` 행 `FOR UPDATE` → 상태 행 `FOR UPDATE`(수정·보관은 그 상태 행을 기본 키로 한 행만) → (보관) 대체 상태 행 공유 잠금 → 옮길 Task 행(`id` 순, 기본 키 범위 — 아래 ④). 전환 규칙 교체는 `projects` 행 다음 `project_settings`·`workflow_transitions` 쓰기만 | 422 `LIMIT_EXCEEDED`·`LAST_ACTIVE_STATUS`·`INVALID_DEFAULT_STATUS`·`INVALID_STATUS`·`STATUS_REPLACEMENT_REQUIRED`, 기본 상태 동시 지정의 뒤 요청은 409 `VERSION_CONFLICT`(앞 요청이 그 상태의 기본을 해제하며 `version` 을 올림 — 조용히 덮어쓰지 않는다) | D-061 |
@@ -92,6 +93,14 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
   ⑤ 상태 행 공유 잠금은 모든 경로에서 Task 행보다 먼저.
   결정적 재현(타이밍 운 없이): 별도 연결이 한 행을 `FOR UPDATE` 로 쥔 채 요청들을 차례로 보내고, 대기 진입을 root 연결로 `information_schema.INNODB_TRX` 의 `LOCK WAIT` 로 확인한다 — ⚠ 이 표는 InnoDB 캐시라 **마지막 조회 뒤 100ms 가 지나야** 갱신되므로 조회 간격은 100ms 보다 길게(테스트 지원 `support/LockWaits`).
 
+- **WBS 부록 — 다단계 트리의 잠금 순서 [계획 — D-133, 카드 WBS-03·WBS-04·WBS-05·WBS-06 · 그때까지는 위 ①~⑤ 그대로]**: 트리가 5단계가 되면(D-128) 위의 ②(자기·새 부모 두 행 `lockByIds`)는 길이 2 를 넘는 순환을 보지 못하고, 다른 부모 아래로 옮겨진 Task 는 조상의 UUIDv7 이 자손보다 클 수 있어 "부모 → 하위" 와 `id` 순이 엇갈린다(1213 → 500). 그래서:
+  ⓐ **모양 변경**(`updateTask` 의 부모 변경·`moveTask`)은 `projects` 행 `FOR UPDATE` 가 **첫 잠금**이다(의존성 변경과 같은 방식 — §3.4 표·ADR-009 §3.2). ②를 이 경로에서 대신한다. 다른 Task 쓰기는 `requireWritable` 로 같은 행을 공유 잠금하므로 모양 변경 중에는 돌지 않고, 순환·깊이·한도·의존성 판정은 얼어 있는 트리를 읽는다. 같은 트랜잭션의 `requireWritable` 은 이미 쥔 배타 잠금 안에서 얻는다(배타를 먼저 — D-062).
+  ⓑ **그 밖의 계층 쓰기는 조상 → 자손**: 뿌리 → … → 부모 → 자기 → 자손(단계마다 한 문장, 단계 안은 `id` 오름차순, 기본 키 범위 — ④). 사슬은 먼저 잠그지 않고 읽는다(ⓐ 때문에 이 쓰기 동안 안정). 부모가 있는 생성(사슬 → 다시 판정 → 삽입), 일정 변경·날짜를 담은 수정(집계할 사슬 → 자기 — D-129), 보관(사슬 → 자기 → 자손 단계별 — ①의 연쇄를 어느 깊이로든), 복원(상태 행 공유 → 사슬 → 자기 → 자손 — ⑤ 그대로).
+  ⓒ **여러 행을 한꺼번에 잠그는 다른 경로**(마일스톤 연결 `TaskMilestoneLinks.lockForLinking`, 남은 `lockByIds`)는 **(깊이, `id`) 오름차순 — 깊이 단계마다 한 문장, 얕은 단계부터, 한 문장 안은 기본 키(`id`) 순(ⓑ·④ 와 같다). 여러 깊이를 한 `IN` 목록에 담지 않는다**: 지금의 `lockByIds`(`… FORCE INDEX (PRIMARY) WHERE project_id = ? AND id IN (…) ORDER BY id FOR UPDATE`)는 넘긴 순서와 상관없이 기본 키 순으로 잠그므로, 옮겨져 조상 `id` 가 자손보다 큰 쌍을 한 문장에 담으면 자손을 먼저 잠가 사슬 경로(조상 → 자손)와 엇갈린다 — 그래서 행을 깊이로 묶어 단계마다 `lockByIds` 를 부른다. 깊이는 저장하지 않으므로 잠그기 전에 잠금 없이 사슬로 구한다. 그러면 모든 Task 행 잠금이 (깊이, `id`) 하나의 전체 순서를 따른다(사슬은 단계마다 한 행, 연쇄는 단계 순서).
+  ⓓ **전체 순서**: workspaces → users → projects(모양 변경은 배타, 그 밖은 공유) → 설정 행(상태 공유·필드·마일스톤) → tasks((깊이, `id`)) → task_comments.
+  ⓔ **다른 프로젝트 ID**(`parentTaskId`·`afterTaskId`·`rootTaskId`)는 잠그기 **전에**(`projects` 행 잠금보다도 앞) 프로젝트 범위 조회로 판정한다 — ③과 같은 소속 사전 판정이고 잠근 뒤 다시 판정한다. 남의 행 잠금 대기로 존재가 드러나지 않는다. `moveTask` 의 판정 순서 정본은 D-131.
+  시험(50회씩 — 1213·500·순환·깊이 > 5 가 0, AC-381): `TaskLockOrderIntegrationTest`(보관 연쇄 ↔ 잎 일정 변경 ↔ 마일스톤 연결 ↔ `moveTask`)·`TaskHierarchyConcurrencyIntegrationTest`(두 이동의 순환 경쟁 — `a` 를 `b` 아래로 ∥ `c` 를 `d` 아래로, `b` 는 `c` 의 자식·`d` 는 `a` 의 자식 — 와 최대 깊이 경쟁). 결정적 재현(`support/LockWaits`, 계획 — AC-381(c)): 옮겨져 조상 `id` 가 자손보다 큰 A(깊이 0)·B(A 의 자식)에서 마일스톤 연결 {A, B} ∥ 사슬 잠금 A → B(WBS-03 보관 연쇄, WBS-06 집계 사슬). 수용한 비용: 모양 변경 동안 같은 프로젝트의 다른 Task 쓰기가 잠깐 기다린다(이동은 보통 Task 행 O(1) 쓰기 — `wbs_position` 간격이 다하면 형제 묶음 전체를 다시 쓰고 최상위 묶음은 상한이 없다, D-130 — NFR-238 이 잰다). 대안은 ADR-014 §4.
+
 개수 상한별로 잠그는 부모 행 **[세부 Proposed — D-042 원칙을 D-048 A-23·D-049 상한에 적용, 구현 단계에서 동시성 테스트로 고정]** (계약 README §4.1 "동시 요청이 경쟁해도 상한을 넘지 않아야 한다"):
 
 | 상한 | 잠그는 행 |
@@ -100,7 +109,8 @@ GET 캐시용 ETag(대역폭 절감)는 이와 별개이며 MVP 에서는 쓰지
 | 워크스페이스 구성원 1,000 · 워크스페이스당 팀 200 | `workspaces` |
 | 프로젝트 구성원 1,000 · 활성 마일스톤 500 · 활성 상태 30 · 활성 사용자 정의 필드 50 | `projects` |
 | 필드당 활성 옵션 100 | `custom_field_definitions`(그 필드 — 필드 보관과도 직렬화되어 409 `CUSTOM_FIELD_ARCHIVED` 판정이 경쟁에 안전) |
-| Task 첨부 100(댓글 첨부 포함) · 부모 Task 당 하위 Task 200 | `tasks`(첨부는 그 Task, 하위 Task 는 부모 — `PARENT_ARCHIVED` 와 같은 잠금) |
+| Task 첨부 100(댓글 첨부 포함) · 부모 Task 당 하위 Task 200 | `tasks`(첨부는 그 Task, 하위 Task 는 부모 — `PARENT_ARCHIVED` 와 같은 잠금. WBS 뒤 부모 변경·이동은 `projects` 배타 — D-133) |
+| Task 당 보관되지 않은 자손 1,999(WBS — 하위 트리 ≤ 2,000, 새 사슬의 뿌리 기준, 같은 뿌리 안의 이동은 보지 않음) [계획 — D-128·D-133, 카드 WBS-04] | 생성: 사슬 뿌리 → 부모(`projects` 공유 잠금 아래) · 이동·부모 변경: `projects` 배타 |
 | Task 당 의존성 100 | `projects`(의존성 변경은 이미 프로젝트 행으로 직렬화 — ADR-009 §3.2) |
 | 최상위 댓글당 대댓글 500 · 댓글 첨부 10 | `task_comments`(부모 댓글 / 그 댓글 — `tasks` 다음) |
 | 워크스페이스 첨부 용량 2 GiB(바이트 합 — P8-T02, D-112) | `workspaces`(그 워크스페이스 — 두 업로드 트랜잭션의 **첫** 행 잠금, `ProjectAccessService.lockWorkspaceForUpdate` → `WorkspaceAccessService.lockForUpdate`; 그 뒤 projects(S) → tasks → task_comments. 워크스페이스 행을 잠그는 다른 경로도 모두 그것을 첫 잠금으로 잡는다 — 동시성 테스트·교착 테스트로 고정) |

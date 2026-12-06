@@ -557,6 +557,7 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 (구현됨 — P6-T05, AC-227) | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
 | E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 (AC-327, AC-328) | `e2e-13-english-main-flow.spec.ts` (있음 — P8-T13) |
 | E2E-15 | 위키 — 3단계 트리·키보드와 끌기 이동·Markdown 입력 규칙 편집·저장·Excel 붙여넣기·업로드·끌어 놓기·휴지통·비구성원 404 (v1.0 뒤 — 원본 §12 밖) | 9 (W14) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-375 (AC-356, AC-360, AC-368, AC-369, AC-370, AC-372, AC-373) | `e2e-15-wiki.spec.ts` (있음 — W14) |
+| E2E-16 | WBS — 리스트에서 3단계 트리 만들기·키보드 들여쓰기/내어쓰기(코드 1·1.1·1.1.1)·간트에서 잎 날짜 → 요약 막대 이동·보드를 최상위 노드·잎만으로 거르기·리스트·타임라인·보드 axe (v1.0 뒤 — 원본 §12 밖) | 9 (WBS-13) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-391 (AC-380, AC-383, AC-386, AC-390) | `e2e-16-wbs.spec.ts` (계획 — WBS-13) |
 
 Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다. 필수 13 밖의 Phase 6 흐름: `e2e-notifications.spec.ts` (SCR-16 알림 — 배정 → 배지 → 목록 → Task, 답글 알림, ko — §5.4 끝). 필수 13 밖의 흐름 (D-121, 2026-11-23): `e2e-14-theme.spec.ts` (E2E-14 색 스킴 — ko·en 두 프로젝트, 4 테스트: 기본 다크와 메뉴 다크 / 라이트 / 시스템, 적용·유지 (새로고침·두 번째 페이지·로그아웃 뒤 로그인)·시스템 (`emulateMedia` 실시간)·API 로 보내지 않음, 깜박임 없음 (모듈을 잡아 둔 채 `<html>`), 키보드와 포커스 링) 과 `p8-viewports.spec.ts` 의 좁은 헤더 테스트 (320×568·360×740·576 px — Q1 = B). 전체 E2E 는 이로써 **143** (ko 71 + en 72 — 2026-11-23 실행, 모두 통과). D-122 (2026-11-24 — 브랜드 마크) 는 테스트를 더하지 않고 기존 단계에 단언만 더했다: E2E-14 가 로그인 화면과 로그인 뒤 헤더의 `TaskFlow` 링크 안 마크 셋째 막대의 계산된 `fill` 을 다크 `rgb(116, 143, 252)`·라이트 `rgb(66, 99, 235)` 로 확인하고 (`--tf-brand` — jsdom 은 `var()` 를 풀지 못한다), `p8-keyboard.spec.ts` K-1 의 인증 화면 Tab 순서는 건너뛰기 → 언어 → 테마 → TaskFlow → 필드로 바뀌었다 (배치 1 — 컨트롤 줄 아래 브랜드 덩어리). 전체는 그대로 **143**.
 
@@ -702,6 +703,33 @@ v1.0 뒤 첫 기능(ADR-013, D-123~D-127). 검증 수준이 API·DB·UNIT·UI·E
 - axe serious/critical 0: 트리(위키 홈)·휴지통·페이지 보기·편집기(표·이미지·링크가 든 상태).
 - 환경 메모: Playwright `Desktop Chrome` 은 Windows 사용자 에이전트를 보내지만 `navigator.platform` 은 호스트 값(Mac 에서 `MacIntel`)이라 TipTap 의 Mod(⌘)와 편집기의 표시·단축키(Ctrl)가 어긋난다. 이 spec 은 `navigator.platform` 을 `Win32` 로 맞춰 에뮬레이트한 기기를 일관되게 한다(실제 브라우저는 스스로 일관).
 - 사람 확인으로 남긴 것: 실제 Excel(Windows·macOS)·Google Sheets·LibreOffice·Firefox/Safari 클립보드.
+
+
+### 5.6 WBS (Phase 9 — 카드 WBS-01~14) AC → 테스트 위치 (계획 — P-12 태그는 각 카드가 붙인다)
+
+ADR-014, D-128~D-133. 아래 테스트 이름은 계획(구현 계획 §5I)이고 카드가 실제 이름을 보고한다. 검증 수준이 API·DB·UNIT·UI·E2E·CONTRACT 인 WBS AC 는 그 카드에서 태그된 테스트를 얻는다(위키 §5.5 와 같은 태그 규칙). AC-389(PERF — 기록)·AC-392(GATE)·AC-393(DOC)은 태그 대상이 아니고 perfTest 기록·팩토리 게이트·문서 grep 으로 확인한다. WBS-14 가 이 표를 실제 이름으로 바꾸고 "계획" 을 지운다.
+
+| AC | 수준 | 카드 | 계획한 테스트 |
+|---|---|---|---|
+| AC-378 | DB | WBS-02 | `MigrationFilesTest`·`MigrationHistoryTest`·`SchemaSnapshotTest`·`TaskConstraintsTest`·`ContractEnumAlignmentTest` |
+| AC-379 | DB | WBS-02 | V11 채우기 테스트(V10 까지 적용한 DB + 한 단계 부모 시드 — 보관된 부모와 그 함께 보관된·스스로 보관된 자식 포함 → V11) |
+| AC-380 | API | WBS-04·WBS-05 | `TaskHierarchyIntegrationTest`·`TaskCreateIntegrationTest`·`TaskUpdateIntegrationTest`·`TaskMoveIntegrationTest`(판정 순서 — 낡은 version + 다른 프로젝트 부모 422·`afterTaskId` = `taskId`, 성공 경로 — 자리·version·활동·같은 자리·하위 트리) |
+| AC-381 | API | WBS-03~WBS-06 | `TaskHierarchyConcurrencyIntegrationTest`·`TaskLockOrderIntegrationTest`(50회 + `LockWaits` 결정적 경우 — 조상 `id` > 자손 `id` 쌍의 마일스톤 연결 ∥ 사슬 잠금, WBS-03 보관 연쇄 → WBS-06 집계 사슬) |
+| AC-382 | API | WBS-03·WBS-06 | `TaskSubtreeCascadeIntegrationTest`·`TaskArchiveAcceptanceIntegrationTest`(WBS-03) · `TaskRollupIntegrationTest` 의 복원 하위 트리 재계산(WBS-06) |
+| AC-383 | API | WBS-06 | `TaskRollupIntegrationTest`(생성·이동 옛/새 사슬·보관·복원·잎이 요약이 됨·알림 행 없음)·`TaskRollupInvariantTest`(≥ 500 연산)·`TaskScheduleChangeIntegrationTest`(같은 값도 422)·`TaskPoliciesTest`(구간 계산 — 날짜 없는 첫 자식이면 null) |
+| AC-384 | API | WBS-07 | `TaskViewConsistencyIntegrationTest`·`TaskTreeTest`(domain — 잎이 모두 CANCELLED 면 `{0, 0}`) |
+| AC-385 | API | WBS-03·WBS-06 | `TaskDependencyIntegrationTest` |
+| AC-386 | API | WBS-04·WBS-07·WBS-08 | `TaskHierarchyIntegrationTest`(`subtasks` 순서·`ancestors` — WBS-04)·`TaskTimelineIntegrationTest`·`TaskListIntegrationTest`(WBS-07)·`TaskTreeIntegrationTest`(필터·맥락 행이 2,000 상한에 듦 — WBS-08) |
+| AC-387 | CONTRACT | WBS-05·WBS-06·WBS-08 | `ContractDriftTest`·오류 코드 테스트(P-21)·`HierarchyAccessMatrixSecurityTest` |
+| AC-388 | API | WBS-07·WBS-08 | `ListSqlStatementCountIntegrationTest`(+ 보드·타임라인·트리 변형, 쓰기 응답 `changeTaskSchedule`·`moveTask` — 골격 문장 없음)·perfTest 계획 가드 |
+| AC-390 | UI | WBS-09~WBS-12 | `TaskTreeGrid.test.tsx`·`tree-model.test.ts`·`use-tree-moves.test.ts`(잎이 요약이 될 때 라이브 영역 알림 포함)·`use-tree-drag.test.tsx`·`tests/features/timeline/*`·`tests/features/board/*`·`TaskFilterBar`·`view-search` 테스트 |
+| AC-391 | E2E | WBS-13 | `e2e-16-wbs.spec.ts`(ko·en) + `p8-keyboard.spec.ts` 트리그리드 키 |
+
+#### E2E-16 WBS (WBS-13 — 계획)
+- 리스트(트리 모드)에서 행 메뉴 "하위 Task 추가" 로 3단계를 만들고, Alt+Shift+→·← 로 들여쓰기·내어쓰기 → 코드 `1`·`1.1`·`1.1.1`(화면 글과 `getTaskTree` 의 `wbsCode` 둘 다). 각 이동은 요청 200 과 트리 다시 읽기를 기다린다.
+- 간트에서 잎의 날짜를 바꾸면(일정 대화상자 — 키보드) 요약 막대의 범위가 바뀐다 · 요약 막대는 끌기 손잡이가 없고 Enter 는 읽기 전용 대화상자.
+- 보드에서 최상위 노드 고르개와 잎만 토글로 거른다 — URL 에 남아 새로고침 뒤에도 같다.
+- axe serious/critical 0: 리스트(트리)·타임라인(요약 막대 포함)·보드. ko(다크)·en(라이트) 두 프로젝트(D-121). 기존 147 테스트 그대로 통과(AC-391).
 
 ## 6. 보안 부정 테스트 매트릭스
 
@@ -1183,6 +1211,12 @@ v1.0 뒤 첫 기능(ADR-013, D-123~D-127). 검증 수준이 API·DB·UNIT·UI·E
 | 활성 2,000 Task 프로젝트의 `getBoard`·`getTimeline` | < 1,000 ms (NFR-123) | 5, 8 |
 | 활성 2,500 Task 프로젝트 (상한 초과) 의 `getBoard`·`getTimeline` — 응답은 2,000건 + `truncated=true`, 열 `taskCount` 는 실제 개수 (L-11) | < 1,000 ms (NFR-123 과 같은 기준 — 초과분을 세는 집계가 응답을 늦추지 않는지) | 7, 8 (D-048 A-04) |
 | 활성 2,500 Task 프로젝트에서 `listTasks`·`getProjectDashboard` | < 500 ms (NFR-122) | 7, 8 |
+| (WBS — 계획) 활성 2,000 Task 를 5단계 트리로 묶은 프로젝트의 `getBoard`·`getTimeline`·`getTaskTree`(필터 없음·`rootTaskId`·`leafOnly`) | < 1,000 ms (NFR-236 — NFR-123 과 같은 기준) | 9 (WBS-07·WBS-08 시나리오, WBS-13 기록) |
+| (WBS — 계획) 대표 규모의 `listTasks` (`size` 20·100) — 골격 문장이 더해진 뒤 | < 500 ms (NFR-122·NFR-236) | 9 (WBS-07, WBS-13) |
+| (WBS — 계획) 활성 20,000 시나리오의 보드·타임라인·트리 — 골격 SELECT 포함 | 기록 — `tasks` 전체 훑기 0(계획 가드, NFR-237). 골격 SELECT 단독 30 ms 초과면 WBS-02 가 골격 인덱스를 넓힌다(D-130) | 9 (WBS-02 EXPLAIN, WBS-07·WBS-13) |
+| (WBS — 계획) 깊이 4 잎의 `changeTaskSchedule`(조상 집계 4개 + 응답 조립 — 쓰기 응답은 골격이 아니라 사슬만 읽는다, D-131) | < 200 ms (NFR-238) | 9 (WBS-06, WBS-07 이 응답 필드를 더한 뒤 다시, WBS-13) |
+| (WBS — 계획) 대표 규모 20,000 Task 프로젝트에서 최상위 `wbs_position` 다시 매기기를 일으키는 `moveTask`(최상위 묶음 전체 — 상한 없음) | 기록 — 수용한 비용(NFR-238, D-130) | 9 (WBS-05 시나리오, WBS-13 기록) |
+| (WBS — 계획) 2,000 노드 하위 트리의 `archiveTask`·`restoreTask`(단계별 묶음) | 기록 — 목표 < 3 s (NFR-238) | 9 (WBS-03, WBS-13) |
 
 - **N+1 (NFR-124)**: 결과 20행·100행 요청의 SQL 실행 수가 같다 (E-19 카운터). 기계와 무관한 결정적 검사라 **일반 통합 테스트로 Phase 3 ~ 7 게이트에 넣는다** — 목록·집계 오퍼레이션이 생길 때마다 (계약 `listTasks` 설명: "항목마다 담당자·상태·마일스톤·활성 필드 값이 들어 있어 N+1 호출이 필요 없다").
 - **EXPLAIN**: 대시보드·목록 SQL 의 `EXPLAIN` 을 기록해 `tasks` 전체 스캔 (`type=ALL`) 여부를 본다.
@@ -2322,3 +2356,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-11-23 | **D-121 색 스킴**: §5.3 E2E-14 (`e2e-14-theme.spec.ts`)·좁은 헤더 테스트, §11 두 색 스킴 (ko = 다크·en = 라이트, 두 스킴 대비 오라클), p8-keyboard K-1 탭 순서에 테마 단추, p8-viewports 헤더 대상 (576 px 미만 언어 선택 없음 + 테마 단추) | developer |
 | 2026-11-24 | **D-122 브랜드 마크**: §5.3 E2E-14 에 마크 셋째 막대의 계산된 색 (`--tf-brand`) 단언, p8-keyboard K-1 인증 화면 Tab 순서 (언어 → 테마 → TaskFlow), E2E 수 143 그대로 · 단위: `tests/components/BrandMark.test.tsx`·`tests/app/auth-layout.test.tsx`·`tests/app/favicon.test.ts` 신규, `theme.test.tsx` 에 `--tf-brand`·로그인 배경 위 이름·태그라인 쌍 | developer |
 | 2026-12-05 | **위키 W14 (AC-375~377)**: §5.3 E2E-15 행 (`e2e-15-wiki.spec.ts` — ko·en 각 2, E2E 수 143 → 147 (ko 73 + en 74 — 2026-12-06 `CI=1 npm run e2e` 147 통과)), §5.5 위키 AC → 테스트 위치·태그 표 (P-12 — 태그 없는 위키 AC 0; 새 태그 AC-353 `WikiContractPhaseTest`·AC-354 `WikiSchemaMigrationTest`·AC-355 `ArchitectureRulesTest` `@ArchTag`), E2E-15 상세 (Playwright Desktop Chrome 의 `navigator.platform` 맞춤 메모) · 단위: `tests/features/wiki/wiki-labels.test.ts` 신규 (label in name), `WikiTree.test.tsx` 트리 구조 단언 (treeitem = 행) | developer |
+| 2026-12-06 | **WBS 카드 WBS-01 (문서만 — D-128~D-133)**: §5.3 E2E-16 행 (`e2e-16-wbs.spec.ts` — 계획, WBS-13 — E2E-15 는 위키), §5.6 WBS AC → 계획한 테스트 위치 표와 E2E-16 상세, §12 성능 목표 표에 WBS 계획 행 여섯 (5단계 2,000 보드·타임라인·트리 < 1,000 ms · `listTasks` < 500 ms · 20,000 전체 훑기 0 · 깊이 4 잎 일정 변경(응답 조립 포함) < 200 ms · 2,000 노드 보관·복원 기록 · 20,000 Task 프로젝트의 최상위 다시 매기기 기록 — NFR-236·237·238). 테스트 수는 그대로 | developer |

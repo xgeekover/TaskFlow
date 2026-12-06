@@ -8,7 +8,7 @@
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
 > D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
 > 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9) · 갱신: 카드 W2(2026-11-24 — 위키 15 오퍼레이션·오류 코드 둘, D-123~D-127·ADR-013 —
-> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량)
+> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량) · 갱신: WBS 카드 WBS-01(2026-12-06 — 계약 변경 없음, **계획**만: §4.1 에 트리 깊이 5·자손 1,999 행과 `moveTask`·`getTaskTree`, §16.4 `SCHEDULE_DERIVED`·넓히는 뜻·동작 변경 다섯 — D-128~D-133, ADR-014)
 
 ## 0. 한눈에
 
@@ -255,14 +255,16 @@
 | Task 첨부 | 100 | 그 Task 의 삭제되지 않은 첨부 — **댓글 첨부 포함**(§17.4-15) | `uploadTaskAttachment`, `uploadCommentAttachment` | `listTaskAttachments` | D-048 A-23 |
 | 댓글 첨부 | 10 | 그 댓글의 삭제되지 않은 첨부 | `uploadCommentAttachment` | `Comment.attachments` | D-048 A-23 |
 | 워크스페이스 첨부 용량 | 2 GiB = 2,147,483,648바이트(서버 설정) | 그 워크스페이스의 모든 프로젝트(**보관된 프로젝트 포함**)의 삭제되지 않은 첨부 바이트 합 + **삭제되지 않은 위키 파일 바이트 합**(카드 W7 Queen 결정 — 한 용량) + 올리는 파일 — PERSONAL 포함, 사용자별 용량은 없음 | `uploadTaskAttachment`, `uploadCommentAttachment`, `uploadWikiPageFile` | (목록과 무관 — 저장 용량) | D-092 |
-| 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준) | `Task.subtasks` | D-049 |
+| 부모 Task 당 하위 Task | 200 | 그 부모의 하위 Task — **보관된 것 포함**(`Task.subtasks` 가 보관된 하위 Task 도 담으므로) | `createTask`(`parentTaskId`), `updateTask`(부모 변경 — 새 부모 기준), `moveTask`(계획 — WBS-05) | `Task.subtasks` | D-049 |
+| Task 트리 깊이(WBS — 계획) | 5단계(깊이 0..4) | 결과 트리에서 옮기거나 만드는 Task 의 하위 트리 가장 깊은 곳 — 새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4 | `createTask`·`updateTask`·`moveTask` — 넘으면 **422 `INVALID_PARENT_TASK`**(트리 모양 규칙 — `LIMIT_EXCEEDED` 아님) | (트리 모양) | D-128(FR-367) — 카드 WBS-04·WBS-05 |
+| Task 당 보관되지 않은 자손(WBS — 계획) | 1,999(뿌리를 포함한 하위 트리 ≤ 2,000 = `MAX_VIEW_TASKS`) | 새 사슬의 뿌리의 보관되지 않은 자손 + 들어오는 Task(이동이면 하위 트리의 보관되지 않은 행) — **같은 뿌리 안의 이동**(옮기는 Task 의 뿌리 = 새 부모의 뿌리)은 뿌리의 자손 수가 그대로라 세지 않는다(거부하지 않음), 최상위로 옮기는 것도 다른 뿌리에 자손을 더하지 않아 세지 않는다 | `createTask`(`parentTaskId`), `updateTask`(부모 변경), `moveTask`(부모가 바뀔 때) — 이동은 하위 트리가 다른 뿌리의 트리로 들어갈 때만, 복원(`restoreTask`)은 거부하지 않는다(부드러운 한도) | 뿌리 + 자손 ≤ 2,000 이라 한 하위 트리가 늘 `getBoard`·`getTimeline`·`getTaskTree` 한 응답에 든다(`rootTaskId`) | D-128(FR-367) — 카드 WBS-04·WBS-05 |
 | 최상위 댓글당 대댓글 | 500 | 그 댓글의 대댓글 — **삭제된 것 포함**(자리 표시로 남으므로) | `createComment`(답글) | `listCommentReplies`(페이지 — `totalElements` = `CommentThread.replyCount`) | D-049 |
 | Task 당 의존성 | 100 | 그 Task 의 선행+후행 의존성 — 상대 Task 가 보관된 것 포함. 추가할 때 양쪽 Task 를 모두 검사 | `addTaskDependency` | `listTaskDependencies`(`predecessors`+`successors`) | D-049 |
 | 프로젝트당 활성 상태 | 30 | 보관되지 않은 상태 | `createWorkflowStatus` | `listWorkflowStatuses`(기본), `Board.columns` | D-048 A-23(기존 상한 확정) |
 | 프로젝트당 활성 사용자 정의 필드 | 50 | 보관되지 않은 필드 | `createCustomField`, `restoreCustomField` | `listCustomFields`(기본) | D-021a |
 | 필드당 활성 옵션 | 100 | 보관되지 않은 옵션 | `createCustomFieldOption`(생성 요청의 처음 `options` 는 스키마 `maxItems: 100` → 400) | `CustomFieldDefinition.options` | D-048 A-23(기존 상한 확정) |
 | Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
-| 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline` | D-011, D-048 A-04 |
+| 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline`, `getTaskTree`(계획 — WBS-08, 전위 앞부분 — 필터가 있어도 같은 상한이고 맥락(조상, `matched=false`) 행도 센다). WBS 뒤 `getTimeline` 도 전위 앞부분(D-130) | D-011, D-048 A-04 |
 | 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
 | 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
 | 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — 카드 W4 |
@@ -615,6 +617,23 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 위키의 나머지 오류는 있는 코드를 쓴다(D-127): 404 `RESOURCE_NOT_FOUND`·403 `ACCESS_DENIED`·409 `VERSION_CONFLICT`·422 `LIMIT_EXCEEDED`·
 413 `PAYLOAD_TOO_LARGE`·415 `UNSUPPORTED_MEDIA_TYPE`/`FILE_TYPE_NOT_ALLOWED`·422 `PREVIEW_NOT_SUPPORTED`. 휴지통은 따로 된 리소스(`/wiki/trash/{pageId}`)라
 "휴지통에 없는 페이지" 코드를 만들지 않는다 — 그런 ID 는 404 다.
+
+
+### 16.4 WBS 가 더할 코드와 넓히는 뜻 (Phase 9 — 계획, D-131)
+
+**아직 계약에 없다** — 계약 `ErrorCode` 가 정본이므로 이 표의 새 코드는 그 카드가 계약·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑에 한 변경으로 넣은 뒤에야 쓸 수 있다(D-028). 그때 이 절의 "계획" 표시를 지운다.
+
+| 코드 | HTTP | 원칙(§17.1) | 쓰는 오퍼레이션 | 결정 · 카드 |
+|---|---|---|---|---|
+| `SCHEDULE_DERIVED`(새 — 계획) | 422 | ② 서버 상태(그 Task 에 보관되지 않은 자식이 있는가)와 비교 — 요약 Task 에 `startDate`·`dueDate` 를 보냈다(값이 지금과 같아도) | `updateTask`, `changeTaskSchedule` | D-129·D-131 · WBS-06 |
+| `INVALID_PARENT_TASK`(뜻 넓힘 — 계획) | 422 | ② 트리 상태와 비교 — 지금의 없는·다른 프로젝트·자기 자신 + 자기 자손 아래(순환)·깊이 > 5·대상 부모의 보관되지 않은 자식이 아닌 `afterTaskId`(위치 `afterTaskId`)·`afterTaskId` = `taskId`(자기 자신과 같은 코드 — 요청만으로 판정되지만 422, §17.3 E-3 과 같은 이유 — WBS-05 가 E-3 행에 더한다)·이동하면 조상–자손이 되는 의존성 | `createTask`, `updateTask`, `moveTask` | D-128·D-131 · WBS-04·WBS-05 |
+| `DEPENDENCY_CYCLE`(뜻 넓힘 — 계획) | 422 | ② — 지금의 순환·자기 참조 + Task 와 자기 조상·자손 사이의 간선 | `addTaskDependency` | D-131 · WBS-03 |
+| `LIMIT_EXCEEDED`(뜻 넓힘 — 계획) | 422 | ② — §4.1 에 자손 1,999 행 | `createTask`, `updateTask`, `moveTask` | D-128 · WBS-04·WBS-05 |
+
+- 계약 `ErrorCode` 는 56 → 57(`SCHEDULE_DERIVED`), 오퍼레이션은 104 → 106(`moveTask` POST `/tasks/{taskId}/move` — WBS-05, `getTaskTree` GET `/projects/{projectId}/task-tree` — WBS-08, 둘 다 `x-taskflow-phase: 9`). `TaskActivityCause` 에 `SUBTASK_ROLLUP`(WBS-02).
+- **문서에 적는 동작 변경 다섯**(`/api/v1` 그대로 — D-131): 다단계 `parentTaskId` · `subtaskCount` = 보관되지 않은 자식 수(어느 단계든) · `Task.subtasks`(createdAt → WBS 순서)와 `Timeline.tasks`(startDate → WBS 전위) 순서 · 요약 날짜 읽기 전용(`SCHEDULE_DERIVED`) · 부모·자식 사이 새 의존성 거부(`DEPENDENCY_CYCLE`).
+- `moveTask` 판정 순서(정본 D-131 — §2.2 를 따르고, 여러 문제가 겹치면 앞의 것이 이긴다): 400 → 404(Task) → 403 → **`parentTaskId`·`afterTaskId` 소속 사전 판정**(없는·다른 프로젝트 ID 는 무작위 UUID 와 같은 422 `INVALID_PARENT_TASK` 본문 — 잠그지 않고, 잠근 뒤 다시) → 프로젝트 행 `FOR UPDATE` → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 409 `VERSION_CONFLICT` → 트리 규칙(422 `INVALID_PARENT_TASK` — 자기 자신·순환·깊이·`afterTaskId` · 409 `PARENT_ARCHIVED` · 422 `LIMIT_EXCEEDED` — 부모가 바뀔 때만(자손 1,999 는 하위 트리가 다른 뿌리의 트리로 들어갈 때만 — 같은 뿌리 안은 보지 않는다, §4.1) · 422 `INVALID_PARENT_TASK` — 의존성 규칙) → 같은 자리면 200·version 그대로(D-055). 그래서 낡은 `version` + 다른 프로젝트 `parentTaskId` 는 422 다. 성공하면 옮긴 Task 는 `afterTaskId` 바로 뒤(null 이면 맨 앞), version+1, 부모가 바뀔 때만 활동 `PARENT_TASK`. `rootTaskId` 필터는 빈 결과(`milestoneId` 처럼 — D-064).
+- `Task` 를 돌려주는 쓰기(`createTask`·`updateTask`·`changeTaskSchedule`·`moveTask`·`archiveTask`·`restoreTask`)의 `depth`·`ancestors`·`wbsCode`·`progress` 는 프로젝트 전체 골격이 아니라 사슬만 읽는 문장으로 채운다(D-131 — 쓰기 비용 NFR-238).
 
 ## 17. 오류 코드 경계 원칙과 계약 규칙
 

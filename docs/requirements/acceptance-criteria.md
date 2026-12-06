@@ -802,6 +802,62 @@
   - Given 마지막 브랜치 / When 문서 확인
   - Then `current-status.md`(결과·수·위키 청크 크기)·CLAUDE.md §3 수·`docs/api/README.md` 단계 표와 §16·§17·`testing-strategy.md`·`security-review.md`·`architecture-overview.md`(남은 카드 표시 0 — 구체적인 카드 번호를 찾는 `grep -c '계획 — 카드 W[0-9]' docs/architecture/architecture-overview.md` 가 0. 표기 줄과 작성 줄의 일반형 "[계획 — 카드 Wn]" 은 숫자가 없어 세지 않는다)가 갱신됐다 · P-12 추적성 점검에서 검증 수준이 API·DB·UNIT·UI·E2E·CONTRACT 인 위키 AC 가운데 테스트 태그가 없는 것 0 — DOC·GATE 수준인 AC-352·AC-376·AC-377 은 테스트 태그 대상이 아니고 문서 확인(grep)과 팩토리 게이트 기록으로 검증한다
 
+
+## WBS — v1.0 뒤 기능 (AC-378~393)
+
+> 결정 D-128~D-133, 설계 ADR-014, 요구 FR-367~380·NFR-234~241(`requirements-v1.md` §5.20·§6.14). 번호는 블록 규칙의 예외로 연속(`requirements-v1.md` §0) — WBS umbrella 의 AC 16개(순서대로 1~16)와의 대응은 ADR-014 §9(umbrella *n* 번째 = AC-(377 + *n*)).
+> 머리줄: `US` · 우선순위 `—`(v1.0 뒤 기능 — §5.20) · Ph9 · 검증 수준 · **카드**(구현 계획 §5I). umbrella AC 가 여러 카드에 걸치면 카드를 모두 적고, 본문의 (a)(b)… 앞에 그 부분을 맡는 카드를 적는다 — 마지막에 적은 카드가 그 AC 를 완성한다. 검증 수준 DOC·CONTRACT·GATE 는 F19 블록과 같은 뜻. PERF = `./gradlew perfTest` 기록(게이트 아님 — NFR-123 방식).
+> 기준 데이터: 별도 언급이 없으면 §0 의 `P1`(MEMBER `pmember1`·VIEWER `viewer1`·비구성원 `wsmember2`)·`P2`. "깊이 d" 는 최상위 = 0 인 깊이, "n단계" 는 n = d + 1. 오류 코드 `SCHEDULE_DERIVED` 는 카드 WBS-06 이 계약 `ErrorCode` 에 넣는다.
+
+- **AC-378** · — · — · Ph9 · DB · WBS-02
+  - Given 빈 MariaDB(Testcontainers) / When `cd apps/api && ./gradlew test --tests 'com.taskflow.migration.*'`
+  - Then 통과 · V11 이 V10 뒤에 적용되고 `MigrationFilesTest`·`MigrationHistoryTest` 가 V1~V11 을 나열 · `tasks` 에 `depth`·`parent_depth` 컬럼이 없고 `wbs_position` 이 있다 · `fk_tasks__tasks__parent` = `(project_id, parent_task_id)` → `tasks(project_id, id)` · `ck_task_activities__cause` 가 `SUBTASK_ROLLUP` 을 받는다
+- **AC-379** · — · — · Ph9 · DB · WBS-02
+  - Given 앞 버전(V10)까지 적용하고 한 단계 부모들을 넣은 DB(한쪽 날짜만 있는 자식들만 가진 부모 포함, 그리고 자식과 맞지 않는 날짜를 가진 **보관된 부모** — 함께 보관된 자식(`archived_via_parent=true`)과 스스로 보관된 자식(`archived_via_parent=false`)을 가짐) / When V11 적용
+  - Then 모든 형제 묶음의 `wbs_position` = 65,536 × (`created_at`, `id`) 순위 · 보관되지 않은 자식이 있는 보관되지 않은 부모의 시작/마감 = 자식 구간의 최소/최대(그 픽스처도 시작 ≤ 마감) · 보관된 부모의 시작/마감 = `archived_via_parent=true` 자식들의 구간(스스로 보관된 자식은 세지 않는다) · 행의 다른 컬럼(`version`·`updated_at`)은 그대로, 활동·알림 행 없음
+- **AC-380** · US-027·US-046 · — · Ph9 · API · WBS-04·WBS-05
+  - Given P1 / When (a) WBS-04: 사슬 1 → 1.1 → 1.1.1 → 1.1.1.1 → 1.1.1.1.1 을 `createTask` 로 만들고 6단계를 만든다 · 201번째 자식(보관된 것 포함해 셈)·뿌리의 2,000번째 보관되지 않은 자손(뿌리를 포함한 하위 트리 2,001)을 만든다 · P2 의 Task 를 `parentTaskId` 로 준다 · 보관되지 않은 자손이 1,999 인 뿌리 R 의 자손 S(와 그 하위 트리)를 `updateTask` 로 R 안의 다른 부모 아래로 옮기고, 같은 S 를 보관되지 않은 자손이 1,999 인 다른 뿌리 R2 아래로 옮긴다 (b) WBS-05: 높이 2 인 하위 트리를 깊이 3 Task 아래로 `moveTask` · 자기 자손 아래로 `moveTask` · `afterTaskId` = `taskId` · P2 의 Task 를 `afterTaskId` 로 준다 · 낡은 `version` 과 P2 의 Task 를 `parentTaskId` 로 함께 준다 · (c) 의 S 를 보관되지 않은 자손이 1,999 인 다른 뿌리 R2 아래로 `moveTask` (c) WBS-05 — 성공 경로: 다른 부모 아래 `afterTaskId` 뒤로 `moveTask` · `afterTaskId` = null 로 `moveTask` · 같은 부모 안에서 순서만 바꾸는 `moveTask` · 지금 자리 그대로인 `moveTask`(같은 부모, `afterTaskId` = 보관되지 않은 바로 앞 형제) · 보관되지 않은 자손이 1,999 인 뿌리 R 의 자손 S(와 그 하위 트리)를 R 안의 다른 부모 아래로 `moveTask`(같은 뿌리 안의 들여쓰기·내어쓰기)
+  - Then (a) 5단계까지 201 · 6단계는 422 `INVALID_PARENT_TASK` · 201번째 자식과 2,000번째 자손은 422 `LIMIT_EXCEEDED`(1,999번째 자손까지는 201) · S 를 R 안에서 옮기는 `updateTask` 는 200(같은 뿌리 — 뿌리의 자손 수가 그대로라 자손 한도를 보지 않는다, D-128) · S 를 R2 아래로 옮기는 `updateTask` 는 422 `LIMIT_EXCEEDED` (b) 깊이 초과·순환 이동·`afterTaskId` = `taskId` 는 422 `INVALID_PARENT_TASK` · 다른 프로젝트 `parentTaskId`·`afterTaskId` 는 무작위 UUID 와 같은 422 본문이고 남의 행 잠금을 기다리지 않는다(`LockWaits`) · 낡은 `version` + 다른 프로젝트 부모는 409 가 아니라 422(소속 사전 판정이 먼저 — D-131) · S 를 R2 아래로 옮기는 `moveTask` 는 422 `LIMIT_EXCEEDED` · (a)(b) 의 거부는 모두 변화 없음 (c) 옮긴 Task 는 `afterTaskId` 바로 뒤(null 이면 형제 맨 앞)이고 version+1 · 부모가 바뀐 이동만 활동 UPDATED `PARENT_TASK`, 순서만 바꾼 이동은 활동 없음 · 지금 자리 그대로인 이동은 200 이고 version·활동 변화 없음 · 옮긴 Task 의 자손은 부모·version 이 그대로이고 새 자리 아래에 따라온다(`getTask` 의 `ancestors`·`subtasks`) · 자손이 1,999 인 R 안에서 S 를 옮기는 `moveTask` 는 200(같은 뿌리 안은 자손 한도를 보지 않는다 — D-128)이고 R 의 보관되지 않은 자손은 1,999 그대로
+- **AC-381** · US-046 · — · Ph9 · API · WBS-03·WBS-04·WBS-05·WBS-06
+  - Given P1 의 트리, 경쟁마다 50회 / When (a) WBS-04: 두 이동의 순환 경쟁 — `a` 를 `b` 아래로 ∥ `c` 를 `d` 아래로(`b` 는 `c` 의 자식, `d` 는 `a` 의 자식) · 최대 깊이에서 자식 생성 ∥ 그 부모를 깊게 하는 이동 (b) WBS-03 → WBS-06(카드마다 자기 경로를 더한다): 보관 연쇄 ∥ 잎 일정 변경 ∥ 마일스톤 연결 ∥ `moveTask` (c) WBS-03 → WBS-06 — `support/LockWaits` 결정적 경우: 옮겨져 조상 `id` 가 자손보다 큰 A(깊이 0)·B(A 의 자식 — SQL 픽스처)에서 마일스톤 연결 {A, B} ∥ 사슬 잠금 A → B(WBS-03: A 의 보관 연쇄, WBS-06: B 아래 잎 일정 변경의 집계 사슬)를 한쪽이 기다리는 상태로 차례로
+  - Then 두 이동이 함께 커밋되지 않는다 · 깊이 > 5 가 생기지 않는다 · 500·1213 이 0 · (c) 마일스톤 연결이 깊이 단계마다 한 문장으로 A 를 B 보다 먼저 잠가 두 요청 모두 1213 없이 끝난다
+- **AC-382** · US-027 · — · Ph9 · API · WBS-03·WBS-06
+  - Given 5단계 트리, 그중 3단계 Task 하나(와 그 하위 트리)는 사용자가 먼저 보관해 둠 / When (a) WBS-03: 최상위 Task 보관 → 복원 · (따로) 부모가 보관된 4단계 Task 복원 (b) WBS-06: 저장된 날짜가 함께 보관된 자식들과 맞지 않는 보관된 요약 P(그 하위 트리 안의 요약 하나도 맞지 않음 — V11 전 데이터처럼 SQL 픽스처)를 복원
+  - Then (a) 보관: 보관되지 않았던 모든 자손이 `archivedViaParent=true`·활동 원인 `PARENT_ARCHIVED` · 복원: 바로 그 행들만 복원되고 version 이 오른다, 먼저 보관한 3단계 Task 와 그 하위 트리에서 멈춘다 · 4단계 단독 복원은 409 `PARENT_ARCHIVED` (b) 같은 트랜잭션에서 복원된 하위 트리의 요약이 아래에서 위로(가장 깊은 단계부터 P 까지) 다시 계산되고 그다음 P 의 조상 사슬 — 끝에 P·그 안의 요약·조상의 저장된 날짜 = 새로 계산한 값, 바뀐 요약마다 활동 원인 `SUBTASK_ROLLUP`
+- **AC-383** · US-028 · — · Ph9 · API · WBS-06
+  - Given 5단계 트리 / When 깊이 4 잎의 날짜 변경 · 깊이 3 Task 아래 날짜 있는 자식 생성 · 날짜 있는 하위 트리를 다른 부모 아래로 `moveTask` · 날짜 있는 유일한 자식 보관 → 다시 복원 · 날짜 있는 잎이 첫 자식을 얻음(날짜 없는 자식 / 날짜 있는 자식 — 생성·이동) · 요약에 `startDate` 나 `dueDate` 를 담은 `PATCH /tasks/{요약}`(지금과 같은 값 포함) · 요약에 `changeTaskSchedule` · 무작위 연산 ≥ 500 개(속성 테스트)
+  - Then 조상 4개의 시작/마감이 같은 트랜잭션에서 바뀐다 · 생성은 새 자식의 사슬, 이동은 옛 사슬과 새 사슬, 보관·복원은 그 Task 의 사슬이 다시 계산된다 · 보관 뒤 부모는 남은 자식들의 범위 또는 null · 첫 자식을 얻은 잎은 자식들의 범위를 갖는다(날짜 없는 자식뿐이면 시작·마감 null) · `SCHEDULE_DERIVED` 는 둘 다 422, 값이 지금과 같아도 422, 변화 없음 · 요약의 version 은 날짜가 실제로 바뀔 때만 오르고 그때 활동 UPDATED `START_DATE`/`DUE_DATE`·원인 `SUBTASK_ROLLUP` · 집계는 알림 행을 만들지 않는다(`notifications` 행 수 그대로) · 끝에 모든 요약의 저장된 날짜 = 새로 계산한 값
+- **AC-384** · US-028 · — · Ph9 · API · WBS-07
+  - Given 잎이 DONE 2·IN_PROGRESS 1·CANCELLED 1·보관 1 인 요약, 잎이 모두 CANCELLED 인 요약, 잎 하나 / When 리스트·트리·보드·타임라인·상세 조회
+  - Then 요약 `progress = {done: 2, total: 3}` · 잎이 모두 CANCELLED 인 요약은 `{done: 0, total: 0}` · 잎 `progress = null` · 다섯 응답이 같은 값(`TaskViewConsistencyIntegrationTest`)
+- **AC-385** · US-057 · — · Ph9 · API · WBS-03·WBS-06
+  - Given 트리와 서로 관계없는 요약 둘 / When (a) WBS-03: Task 와 그 조상 사이, 그 자손 사이의 `addTaskDependency` · 관계없는 두 요약 사이의 `addTaskDependency` (b) WBS-06: 그 간선의 `scheduleConflict`
+  - Then 조상·자손 간선은 422 `DEPENDENCY_CYCLE` · 두 요약 사이는 201 · `scheduleConflict` 는 집계된 날짜로 계산된다
+- **AC-386** · US-045 · — · Ph9 · API · WBS-04·WBS-07·WBS-08
+  - Given 형제 1.1·1.2·1.3 이 있는 트리 / When (a) WBS-04: `getTask` 의 `subtasks`, 깊이 3 Task 의 `getTask` 와 그 아래 `createTask` 응답의 `ancestors` (b) WBS-07: 목록·타임라인의 코드, 1.2 보관 뒤 코드, 대시보드 목록 (c) WBS-08: 담당자 필터를 건 `getTaskTree` · 다른 프로젝트 `rootTaskId` · 맞는 노드와 맥락 행이 합쳐 2,000 을 넘는 필터
+  - Then (a) `subtasks` 는 (`wbs_position`, `id`) 순 · `ancestors` 는 뿌리 → 부모 순서의 `TaskRef`(깊이 3 이면 셋, 최상위면 빈 배열) (b) 코드는 보관되지 않은 형제의 (`wbs_position`, `id`) 순이고 1.2 를 보관하면 1.3 이 1.2 가 된다 · 보관된 Task 와 대시보드 목록의 코드는 null · `Timeline.tasks` 는 WBS 전위 (c) 트리는 맞는 노드와 그 조상(`matched=false`) · 다른 프로젝트 `rootTaskId` 는 빈 결과 · 필터가 있어도 노드는 최대 2,000 이고 맥락 행도 센다(전위 앞부분, `truncated: true`)
+- **AC-387** · — · — · Ph9 · CONTRACT · WBS-05·WBS-06·WBS-08
+  - Given 그 카드의 계약 변경 / When `REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.71.0 lint contracts/openapi.yaml` · `cd apps/api && ./gradlew test --tests 'com.taskflow.contract.*' --tests 'com.taskflow.security.*'`
+  - Then redocly exit 0 · 계약 드리프트 테스트 통과(구현 ⊆ 매핑, `ErrorCode` enum 에 `SCHEDULE_DERIVED` — WBS-06, P-21 오류 코드 보고 갱신) · `moveTask`(WBS-05)·`getTaskTree`(WBS-08)가 `x-taskflow-status: implemented` · 새 접근 행렬 테스트(`HierarchyAccessMatrixSecurityTest`)가 둘 다를 덮는다: `moveTask` VIEWER 403, 둘 다 비구성원 404, `parentTaskId`·`afterTaskId`·`rootTaskId` 존재 오라클 없음
+- **AC-388** · — · — · Ph9 · API · WBS-07·WBS-08
+  - Given Task 20·100·2,000 개 프로젝트 / When `ListSqlStatementCountIntegrationTest` 와 보드·타임라인(WBS-07)·트리(WBS-08) 변형 · 깊이 4 잎의 `changeTaskSchedule` 과 `moveTask` 의 쓰기 응답(WBS-07) · perfTest 계획 가드
+  - Then 세 크기에서 문장 수가 같다(쓰기 응답 포함 — 쓰기 응답은 골격 문장을 내지 않는다, D-131) · 새 문장의 `tasks` 전체 훑기 0
+- **AC-389** · — · — · Ph9 · PERF · WBS-03·WBS-05·WBS-06·WBS-07·WBS-08·WBS-13
+  - Given 대표 규모 시드 + 5단계 트리로 묶은 활성 2,000 Task 프로젝트 / When `cd apps/api && ./gradlew perfTest`(WBS-13 이 한 번 — 앞 카드는 자기 시나리오: WBS-03 보관·복원, WBS-05 최상위 다시 매기기, WBS-06 잎 일정 변경, WBS-07·WBS-08 읽기)
+  - Then 기록: 보드·타임라인·트리 p95 < 1,000 ms · `listTasks` p95 < 500 ms(NFR-122) · 20,000 Task 시나리오에서 전체 훑기 없음 · 깊이 4 잎 일정 변경 p95 < 200 ms(응답 조립 포함) · 2,000 노드 하위 트리의 보관·복원 시간(목표 < 3 s) · 대표 규모 20,000 Task 프로젝트의 최상위 `wbs_position` 다시 매기기를 일으키는 `moveTask` 시간(기록 — 상한 없는 비용의 수용, NFR-238)
+- **AC-390** · US-036·US-045·US-046·US-056 · — · Ph9 · UI · WBS-09·WBS-10·WBS-11·WBS-12
+  - Given Vitest, FakeApi / When `cd apps/web && npm run test`
+  - Then (a) WBS-09: 트리그리드 키 ↑ ↓ → ← Home End Enter · ARIA(`aria-level`·`aria-setsize`·`aria-posinset`·`aria-expanded`, 가상화 아래 `aria-rowindex`) · 5단계 행에 "하위 추가" 없음 · 트리/평평 모드가 새로고침(URL)에 남는다 (b) WBS-10: Alt+Shift+→ ← ↑ ↓ 와 행 메뉴의 들여쓰기·내어쓰기·이동(첫 형제 들여쓰기·최상위 내어쓰기·깊이 5 는 막힘), 409/422 되돌리기, 날짜 있는 잎 아래로 들여쓰면 그 잎의 날짜가 자식 범위(또는 빈 값)로 바뀐 것을 라이브 영역이 알린다 (c) WBS-11: 간트 요약 막대는 끌기 손잡이가 없고 접근 가능한 이름에 "요약" 과 진척, 접힌 행과 그 화살표는 그리지 않는다 (d) WBS-12: 보드 카드의 WBS 코드와 요약 배지, `rootTaskId`·`leafOnly` 가 새로고침(URL)에 남는다
+- **AC-391** · US-036·US-045·US-046·US-056 · — · Ph9 · E2E · WBS-13
+  - Given 실제 스택 / When `cd apps/web && CI=1 npm run e2e`(ko 다크·en 라이트 두 프로젝트, 새 `e2e-16-wbs.spec.ts`)
+  - Then 두 프로젝트에서: 리스트에서 3단계 트리를 만들고 키보드로 들여쓰기·내어쓰기 → 코드 1·1.1·1.1.1 · 간트에서 잎의 날짜를 바꾸면 요약 막대가 움직인다 · 보드를 최상위 노드와 잎만으로 거른다 · 리스트·타임라인·보드 axe serious/critical 0 · 모든 spec(기존 147 + 새것) 통과, 기대 밖 실패 0
+- **AC-392** · — · — · Ph9 · GATE · WBS-02~WBS-14(카드마다) · 마지막 WBS-14
+  - Given 각 카드의 브랜치 / When `cd apps/web && npm run lint && npm run typecheck && npm run build` · `cd apps/api && ./gradlew build`(ArchUnit 포함) · 팩토리 게이트
+  - Then 모두 통과 · `apps/web/package.json`·`apps/api` 빌드 파일에 새 의존성 없음 · WBS-14 에서 계층 경로 보안 검토의 열린 CRITICAL/HIGH 0
+- **AC-393** · — · — · Ph9 · DOC · WBS-01·WBS-14
+  - Given 그 카드의 문서 변경 / When 문서 확인
+  - Then (a) WBS-01: `grep -cE '^## D-1(2[89]|3[0-3]) ·' docs/development/decision-log.md` = 6, D-017 이 `Superseded by D-128`, D-018 개정 · `requirements-v1.md`·이 문서에 FR-367·NFR-234·AC-378 부터 매긴 WBS 항목 · 명세·ERD 에 V11 설계 · `docs/api/README.md` 의 한도·오류 표에 깊이 5·자손 1,999·`SCHEDULE_DERIVED`(계획) · ADR-011 §3.4 와 `architecture-overview.md` §7.3 L3b 에 새 잠금 순서 · `implementation-plan.md` §5I 에 카드 WBS-01~14 (b) WBS-14: D-128~D-133 에 잰 수치, "계획" 표시 정리(`architecture-overview.md` §7.3 L3b 포함 — §5I.3 WBS-14 목록), `current-status.md`·CLAUDE.md §3 의 검증된 수(백엔드 테스트·vitest·E2E·perfTest)·README 기능 목록 갱신
+
 ---
 
 ## 부록 A. 필수 테스트 시나리오 15종 → AC 색인
@@ -847,4 +903,5 @@
 | F17 | AC-321~330 | 10 |
 | F18 | AC-341~351 | 11 |
 | F19 위키(v1.0 뒤) | AC-352~377 | 26 |
-| **합계** | | **233** (유효 232 — P0-T08 에서 14 추가·1 폐기, 2026-11-24 위키 카드 W1 에서 26 추가) |
+| WBS(v1.0 뒤) | AC-378~393 | 16 |
+| **합계** | | **249** (유효 248 — P0-T08 에서 14 추가·1 폐기, 2026-11-24 위키 카드 W1 에서 26 추가, 2026-12-06 WBS 카드 WBS-01 에서 16 추가) |
