@@ -17,6 +17,7 @@ import java.util.UUID;
 final class Fixture {
 
     static final String TS = "2026-10-25 00:00:00";
+    /** {@code position}·{@code wbs_position} 의 간격(명세 §4·D-130) — 픽스처는 두 컬럼에 같은 값을 넣는다(형제 순서 = 만든 순서). */
     static final long POSITION_GAP = 65_536L;
 
     private final Connection connection;
@@ -139,17 +140,19 @@ final class Fixture {
 
     UUID task(UUID project, UUID status, String category, UUID createdBy) throws SQLException {
         UUID id = newId();
-        exec("INSERT INTO tasks (id, project_id, status_id, status_category, title, position, completed_at, created_by, created_at, updated_at) "
-                        + "VALUES (?, ?, ?, ?, 'Task', ?, ?, ?, ?, ?)",
-                id, project, status, category, nextPosition(), "DONE".equals(category) ? TS : null, createdBy, TS, TS);
+        long position = nextPosition();
+        exec("INSERT INTO tasks (id, project_id, status_id, status_category, title, position, wbs_position, completed_at, created_by, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, ?, 'Task', ?, ?, ?, ?, ?, ?)",
+                id, project, status, category, position, position, "DONE".equals(category) ? TS : null, createdBy, TS, TS);
         return id;
     }
 
     UUID subtask(UUID project, UUID parent, UUID status, String category, UUID createdBy) throws SQLException {
         UUID id = newId();
-        exec("INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, position, completed_at, created_by, created_at, updated_at) "
-                        + "VALUES (?, ?, ?, 1, ?, ?, 'Subtask', ?, ?, ?, ?, ?)",
-                id, project, parent, status, category, nextPosition(), "DONE".equals(category) ? TS : null, createdBy, TS, TS);
+        long position = nextPosition();
+        exec("INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position, wbs_position, completed_at, created_by, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, ?, ?, 'Subtask', ?, ?, ?, ?, ?, ?)",
+                id, project, parent, status, category, position, position, "DONE".equals(category) ? TS : null, createdBy, TS, TS);
         return id;
     }
 

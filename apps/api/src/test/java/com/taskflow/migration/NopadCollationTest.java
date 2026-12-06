@@ -29,7 +29,7 @@ class NopadCollationTest extends ConstraintTestSupport {
                 "INSERT INTO workflow_statuses (id, project_id, category, name_ko, name_en, position, created_at, updated_at) VALUES (?, ?, 'DONE ', '완료', 'Done', 9, ?, ?)",
                 Fixture.newId(), w.project(), TS, TS);
         rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__priority",
-                "INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, created_by, created_at, updated_at) VALUES (?, ?, ?, 'NOT_STARTED', 't', 'HIGH ', 1, ?, ?, ?)",
+                "INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, wbs_position, created_by, created_at, updated_at) VALUES (?, ?, ?, 'NOT_STARTED', 't', 'HIGH ', 1, 1, ?, ?, ?)",
                 Fixture.newId(), w.project(), w.todo(), w.owner(), TS, TS);
         rejects(CHECK_CONSTRAINT_FAILED, "ck_users__locale",
                 "UPDATE users SET locale = 'ko ' WHERE id = ?", stranger);

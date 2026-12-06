@@ -94,9 +94,9 @@ class DashboardSnapshotIntegrationTest extends DashboardClockIntegrationTest {
         UUID id = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.of(2026, 11, 7, 3, 0);
         jdbc.sql("""
-                INSERT INTO tasks (id, project_id, depth, parent_depth, status_id, status_category, title, position,
+                INSERT INTO tasks (id, project_id, status_id, status_category, title, position, wbs_position,
                                    created_by, created_at, updated_at)
-                VALUES (:id, :p, 0, 0, :s, 'NOT_STARTED', '끼어든 Task', 1, :u, :now, :now)
+                VALUES (:id, :p, :s, 'NOT_STARTED', '끼어든 Task', 1, 1, :u, :now, :now)
                 """).param("id", id).param("p", projectId).param("s", statusId).param("u", createdBy).param("now", now)
                 .update();
         return id;

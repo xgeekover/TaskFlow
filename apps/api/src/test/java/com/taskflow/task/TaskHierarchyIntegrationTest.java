@@ -83,7 +83,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
         assertThat(TaskApi.get(world.pmember1(), t1).<Integer>json("$.subtaskCount")).isEqualTo(2);
     }
 
-    /** 부모 이동·해제 — 활동 이력 PARENT_TASK({"id","title"} 또는 null), 하위가 된 Task 의 깊이는 DB 도 1. */
+    /** 부모 이동·해제 — 활동 이력 PARENT_TASK({"id","title"} 또는 null), 하위가 된 Task 의 깊이(DB 의 부모 사슬)는 1. */
     @Test
     void movingATaskUnderAnotherParentAndBack() throws Exception {
         ProjectWorld world = ProjectWorld.create(api, "hmove");
@@ -110,6 +110,46 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 .isEqualTo("새 부모");
         assertThat(JSON.readTree(rows.get(1).get("old_value").toString()).get("id").stringValue()).isEqualTo(parent);
         assertThat(rows.get(1).get("new_value")).isNull();
+    }
+
+    /**
+     * 형제 순서 {@code wbs_position}(V11, D-130 — FR-368): 생성은 형제 묶음 맨 뒤(최댓값 + 65,536, <b>보관된 형제도</b> 센다, 형제가 없으면
+     * 65,536 — 최상위는 프로젝트마다, 하위는 부모마다), {@code updateTask} 의 부모 변경도 새 묶음 맨 뒤. 부모를 바꾸지 않는 수정은 그대로.
+     * 지금 {@code subtasks} 순서(createdAt, id)는 바뀌지 않는다(WBS-04 가 바꾼다).
+     */
+    @Test
+    void wbsPositionGoesToTheEndOfTheSiblingGroupOnCreateAndParentChange() {
+        ProjectWorld world = ProjectWorld.create(api, "hwbs");
+        String t1 = createTask(world.pmember1(), world.p1(), "W1");
+        String t2 = createTask(world.pmember1(), world.p1(), "W2");
+        assertThat(wbsPosition(t1)).as("첫 최상위").isEqualTo(65_536L);
+        assertThat(wbsPosition(t2)).isEqualTo(2 * 65_536L);
+        String otherProjectTask = createTask(world.manager1(), createProject(world.manager1(), world.w1(), "W-P2"), "다른 프로젝트");
+        assertThat(wbsPosition(otherProjectTask)).as("최상위 묶음은 프로젝트마다").isEqualTo(65_536L);
+
+        String s1 = createSubtask(world.pmember1(), world.p1(), t1, "S1");
+        String s2 = createSubtask(world.pmember1(), world.p1(), t1, "S2");
+        assertThat(wbsPosition(s1)).as("부모의 첫 하위").isEqualTo(65_536L);
+        assertThat(wbsPosition(s2)).isEqualTo(2 * 65_536L);
+        TaskApi.archive(world.pmember1(), s2).expectStatus(200);
+        String s3 = createSubtask(world.pmember1(), world.p1(), t1, "S3");
+        assertThat(wbsPosition(s3)).as("보관된 형제(S2)도 센다").isEqualTo(3 * 65_536L);
+
+        String moving = createTask(world.pmember1(), world.p1(), "옮겨질 일");
+        assertThat(wbsPosition(moving)).isEqualTo(3 * 65_536L);
+        TaskApi.patch(world.pmember1(), moving, Map.of("title", "옮겨질 일 — 제목만")).expectStatus(200);
+        assertThat(wbsPosition(moving)).as("부모를 바꾸지 않는 수정은 그대로").isEqualTo(3 * 65_536L);
+        TaskApi.patch(world.pmember1(), moving, Map.of("parentTaskId", t1)).expectStatus(200);
+        assertThat(wbsPosition(moving)).as("새 부모 T1 의 형제 묶음 맨 뒤").isEqualTo(4 * 65_536L);
+        Map<String, Object> detach = new HashMap<>();
+        detach.put("parentTaskId", null);
+        TaskApi.patch(world.pmember1(), moving, detach).expectStatus(200);
+        assertThat(wbsPosition(moving)).as("최상위 묶음 맨 뒤 — 지금 최상위 최댓값 W2 다음").isEqualTo(3 * 65_536L);
+        TaskApi.patch(world.pmember1(), moving, Map.of("parentTaskId", t2)).expectStatus(200);
+        assertThat(wbsPosition(moving)).as("하위가 없던 T2 아래 — 65,536").isEqualTo(65_536L);
+
+        assertThat(TaskApi.get(world.pmember1(), t1).<List<String>>json("$.subtasks[*].title"))
+                .as("subtasks 순서는 그대로 createdAt 순").containsExactly("S1", "S2", "S3");
     }
 
     /**
@@ -332,7 +372,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 .containsEntry("version", 0);
         assertThat(parent.<Boolean>json("$.subtasks[0].archived")).isTrue();
 
-        // 보관된 하위만 있어도 "하위를 가진 Task" 다 — 하위가 될 수 없다(422, DB 의 부모 FK 1451 에 닿기 전에)
+        // 보관된 하위만 있어도 "하위를 가진 Task" 다 — 하위가 될 수 없다(422 — V11 부터 깊이 1 은 앱만 지킨다, D-128)
         String t9 = createTask(world.pmember1(), world.p1(), "T9");
         world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", t9, "version", 0))
                 .expectProblem(422, "INVALID_PARENT_TASK");
@@ -347,9 +387,9 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
         for (int i = 0; i < active + archived; i++) {
             boolean archive = i >= active;
             jdbc.sql("""
-                    INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, position,
-                                       archived_at, archived_by, created_by, created_at, updated_at)
-                    VALUES (:id, :p, :parent, 1, :s, 'NOT_STARTED', :title, :pos, :archivedAt, :archivedBy, :u, :now, :now)
+                    INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position,
+                                       wbs_position, archived_at, archived_by, created_by, created_at, updated_at)
+                    VALUES (:id, :p, :parent, :s, 'NOT_STARTED', :title, :pos, :pos, :archivedAt, :archivedBy, :u, :now, :now)
                     """)
                     .param("id", UUID.randomUUID()).param("p", projectId).param("parent", parentId).param("s", status)
                     .param("title", "하위 " + i).param("pos", 1_000_000L + i)
@@ -374,9 +414,22 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 .query(Long.class).single();
     }
 
+    private long wbsPosition(String taskId) {
+        return jdbc.sql("SELECT wbs_position FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
+                .query(Long.class).single();
+    }
+
+    /** 깊이(0 = 최상위) — 부모 사슬의 길이. V11 이 {@code depth} 컬럼을 지워 {@code parent_task_id} 를 따라 센다(순환이면 실패). */
     private int depth(String taskId) {
-        return jdbc.sql("SELECT depth FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
-                .query(Integer.class).single();
+        int depth = -1;
+        UUID current = UUID.fromString(taskId);
+        while (current != null) {
+            depth++;
+            assertThat(depth).as("부모 사슬에 순환이 없다").isLessThan(10);
+            current = jdbc.sql("SELECT parent_task_id FROM tasks WHERE id = :t").param("t", current)
+                    .query((rs, rowNum) -> rs.getObject(1, UUID.class)).list().getFirst();
+        }
+        return depth;
     }
 
     private Map<String, Object> activity(String taskId, String type) {

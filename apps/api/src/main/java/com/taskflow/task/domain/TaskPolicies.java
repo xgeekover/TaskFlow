@@ -106,4 +106,15 @@ public final class TaskPolicies {
     public static long nextPosition(Long currentMax) {
         return currentMax == null ? POSITION_STEP : Math.addExact(currentMax, POSITION_STEP);
     }
+
+    /** 형제 순서의 간격 — 맨 뒤 = 형제(보관 포함)의 최댓값 + 65,536, 형제가 없으면 65,536(D-130). */
+    public static final long WBS_POSITION_STEP = 65_536L;
+
+    /**
+     * 형제 묶음 맨 뒤에 놓을 {@code wbs_position} — 같은 부모(최상위는 부모 없음)의 형제를 <b>보관된 것까지</b> 센 최댓값(없으면 null)
+     * 다음(D-130 — 생성과 {@code updateTask} 의 부모 변경).
+     */
+    public static long nextWbsPosition(Long siblingMax) {
+        return siblingMax == null ? WBS_POSITION_STEP : Math.addExact(siblingMax, WBS_POSITION_STEP);
+    }
 }

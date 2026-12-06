@@ -1,5 +1,7 @@
 package com.taskflow.migration;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,8 +10,8 @@ import org.junit.jupiter.api.Test;
 class TaskConstraintsTest extends ConstraintTestSupport {
 
     private static final String TS = Fixture.TS;
-    private static final String INSERT_TASK = "INSERT INTO tasks (id, project_id, status_id, status_category, title, position, created_by, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final String INSERT_TASK = "INSERT INTO tasks (id, project_id, status_id, status_category, title, position, wbs_position, created_by, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, 65536, ?, ?, ?)";
 
     @Test
     @DisplayName("INV-08: 프로젝트당 기본 상태 최대 1개, 기본은 활성·미완료 카테고리 — 교체는 해제 후 지정")
@@ -95,24 +97,32 @@ class TaskConstraintsTest extends ConstraintTestSupport {
     }
 
     @Test
-    @DisplayName("INV-14: 부모 Task 는 같은 프로젝트이고 깊이는 1 (D-017)")
-    void taskHierarchyIsOneLevelDeep() throws Exception {
+    @DisplayName("INV-14: 부모 Task 는 같은 프로젝트의 Task, 자기 자신은 부모가 될 수 없다 — 깊이·순환은 V11 부터 앱 불변식 (D-128·D-133)")
+    void parentIsATaskOfTheSameProject() throws Exception {
         World w = world();
         UUID parent = fx.task(w.project(), w.todo(), "NOT_STARTED", w.owner());
         UUID other = fx.task(w.project(), w.todo(), "NOT_STARTED", w.owner());
         UUID child = fx.subtask(w.project(), parent, w.todo(), "NOT_STARTED", w.owner());
-        String subtask = "INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, position, created_by, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, 'NOT_STARTED', 's', 1, ?, ?, ?)";
+        String subtask = "INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position, wbs_position, created_by, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, 'NOT_STARTED', 's', 1, 65536, ?, ?, ?)";
 
-        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__depth", subtask, Fixture.newId(), w.project(), parent, 0, w.todo(), w.owner(), TS, TS);
-        rejects(NO_REFERENCED_ROW, "fk_tasks__tasks__parent", subtask, Fixture.newId(), w.project(), child, 1, w.todo(), w.owner(), TS, TS);
-        rejects(NO_REFERENCED_ROW, "fk_tasks__tasks__parent", subtask, Fixture.newId(), w.otherProject(), parent, 1, w.otherTodo(), w.owner(), TS, TS);
-        rejects(ROW_IS_REFERENCED, "fk_tasks__tasks__parent", "UPDATE tasks SET parent_task_id = ?, depth = 1 WHERE id = ?", other, parent);
-        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__not_own_parent", "UPDATE tasks SET parent_task_id = ?, depth = 1 WHERE id = ?", other, other);
+        rejects(NO_REFERENCED_ROW, "fk_tasks__tasks__parent", subtask, Fixture.newId(), w.otherProject(), parent, w.otherTodo(), w.owner(), TS, TS);
+        rejects(NO_REFERENCED_ROW, "fk_tasks__tasks__parent", subtask, Fixture.newId(), w.project(), Fixture.newId(), w.todo(), w.owner(), TS, TS);
+        rejects(NO_REFERENCED_ROW, "fk_tasks__tasks__parent",
+                "UPDATE tasks SET project_id = ?, status_id = ? WHERE id = ?", w.otherProject(), w.otherTodo(), child);
+        rejects(ROW_IS_REFERENCED, "fk_tasks__tasks__parent",
+                "UPDATE tasks SET project_id = ?, status_id = ? WHERE id = ?", w.otherProject(), w.otherTodo(), parent);
+        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__not_own_parent", "UPDATE tasks SET parent_task_id = id WHERE id = ?", other);
+        UUID self = Fixture.newId();
+        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__not_own_parent", subtask, self, w.project(), self, w.todo(), w.owner(), TS, TS);
 
-        ok("UPDATE tasks SET parent_task_id = ?, depth = 1 WHERE id = ?", parent, other);
-        ok("UPDATE tasks SET parent_task_id = NULL, depth = 0 WHERE id = ?", other);
-        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__parent_depth", "UPDATE tasks SET parent_depth = 1 WHERE id = ?", child);
+        // V11 이 깊이 1 장치(depth·parent_depth·복합 FK)를 지웠다 — 하위의 하위, 하위가 있는 Task 를 하위로 바꾸기는 DB 가 받는다.
+        // 깊이 ≤ 5·순환 없음은 잠금 아래 앱이 판정한다(D-128·D-133, 지금은 TaskService.requireValidParent 의 깊이 1 규칙).
+        ok(subtask, Fixture.newId(), w.project(), child, w.todo(), w.owner(), TS, TS);
+        ok("UPDATE tasks SET parent_task_id = ? WHERE id = ?", other, parent);
+        ok("UPDATE tasks SET parent_task_id = NULL WHERE id = ?", parent);
+        assertThat(count("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tasks' "
+                + "AND COLUMN_NAME IN ('depth', 'parent_depth')")).as("깊이 컬럼은 V11 에서 지워졌다").isZero();
     }
 
     @Test
@@ -196,7 +206,7 @@ class TaskConstraintsTest extends ConstraintTestSupport {
     }
 
     @Test
-    @DisplayName("INV-35: Task position 은 JS 안전 정수 범위 (±2^53−1)")
+    @DisplayName("INV-35: Task position·wbs_position 은 JS 안전 정수 범위 (±2^53−1 — wbs_position 은 V11, D-130)")
     void positionStaysJsonSafe() throws Exception {
         World w = world();
         UUID task = fx.task(w.project(), w.todo(), "NOT_STARTED", w.owner());
@@ -204,6 +214,12 @@ class TaskConstraintsTest extends ConstraintTestSupport {
         ok("UPDATE tasks SET position = ? WHERE id = ?", 9_007_199_254_740_991L, task);
         ok("UPDATE tasks SET position = ? WHERE id = ?", -9_007_199_254_740_991L, task);
         rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__position_range", "UPDATE tasks SET position = ? WHERE id = ?", 9_007_199_254_740_992L, task);
+
+        ok("UPDATE tasks SET wbs_position = ? WHERE id = ?", 9_007_199_254_740_991L, task);
+        ok("UPDATE tasks SET wbs_position = ? WHERE id = ?", -9_007_199_254_740_991L, task);
+        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__wbs_position_range", "UPDATE tasks SET wbs_position = ? WHERE id = ?", 9_007_199_254_740_992L, task);
+        rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__wbs_position_range", "UPDATE tasks SET wbs_position = ? WHERE id = ?", -9_007_199_254_740_992L, task);
+        rejects(COLUMN_CANNOT_BE_NULL, "wbs_position", "UPDATE tasks SET wbs_position = NULL WHERE id = ?", task);
     }
 
     @Test
@@ -236,7 +252,7 @@ class TaskConstraintsTest extends ConstraintTestSupport {
                 "INSERT INTO workflow_statuses (id, project_id, category, name_ko, name_en, position, created_at, updated_at) VALUES (?, ?, 'in_progress', '검토', 'Review', 5, ?, ?)",
                 Fixture.newId(), w.project(), TS, TS);
         rejects(CHECK_CONSTRAINT_FAILED, "ck_tasks__priority",
-                "INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, created_by, created_at, updated_at) VALUES (?, ?, ?, 'NOT_STARTED', 't', 'high', 1, ?, ?, ?)",
+                "INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, wbs_position, created_by, created_at, updated_at) VALUES (?, ?, ?, 'NOT_STARTED', 't', 'high', 1, 1, ?, ?, ?)",
                 Fixture.newId(), w.project(), w.todo(), w.owner(), TS, TS);
     }
 }

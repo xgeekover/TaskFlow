@@ -48,7 +48,7 @@ class SchemaSnapshotTest extends IntegrationTest {
             Map.entry("task_field_text_values", List.of(5, 3, 2, 2)),
             Map.entry("task_field_user_values", List.of(5, 4, 3, 1)),
             Map.entry("task_participants", List.of(4, 3, 2, 0)),
-            Map.entry("tasks", List.of(22, 13, 6, 13)),
+            Map.entry("tasks", List.of(21, 13, 6, 12)),
             Map.entry("team_members", List.of(4, 3, 2, 0)),
             Map.entry("teams", List.of(9, 3, 2, 1)),
             Map.entry("users", List.of(9, 2, 0, 4)),
@@ -85,7 +85,7 @@ class SchemaSnapshotTest extends IntegrationTest {
     JdbcClient jdbc;
 
     @Test
-    @DisplayName("테이블 36개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 297·137·79·106)")
+    @DisplayName("테이블 36개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 296·137·79·105 — V11: tasks 컬럼 −2+1·인덱스 −2+2·FK 다시 만듦·CHECK −2+1)")
     void objectCountsMatchTheSpecification() {
         Map<String, List<Integer>> actual = new TreeMap<>();
         for (String table : tableNames()) {
@@ -96,10 +96,10 @@ class SchemaSnapshotTest extends IntegrationTest {
                     count("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ?", table)));
         }
         assertThat(actual).isEqualTo(TABLES);
-        assertThat(sum(actual, 0)).isEqualTo(297);
+        assertThat(sum(actual, 0)).isEqualTo(296);
         assertThat(sum(actual, 1)).isEqualTo(137);
         assertThat(sum(actual, 2)).isEqualTo(79);
-        assertThat(sum(actual, 3)).isEqualTo(106);
+        assertThat(sum(actual, 3)).isEqualTo(105);
     }
 
     @Test

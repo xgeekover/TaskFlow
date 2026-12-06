@@ -7046,7 +7046,8 @@ components:
         | `STATUS_ARCHIVED` | 상태 보관에 따른 대체 상태 이동, 또는 복원 때 보관된 상태를 기본 상태로 옮김(D-015) |
         | `PARENT_ARCHIVED` | 부모 Task 보관에 따라 함께 보관됨(D-018) |
         | `PARENT_RESTORED` | 부모 Task 복원에 따라 함께 복원됨(D-018) |
-      enum: [USER, MEMBER_REMOVED, ROLE_CHANGED, STATUS_ARCHIVED, PARENT_ARCHIVED, PARENT_RESTORED]
+        | `SUBTASK_ROLLUP` | 요약 Task(보관되지 않은 자식이 있는 Task)의 시작·마감이 자식들의 구간으로 다시 집계됨(`UPDATED` `START_DATE`/`DUE_DATE` — D-129) |
+      enum: [USER, MEMBER_REMOVED, ROLE_CHANGED, STATUS_ARCHIVED, PARENT_ARCHIVED, PARENT_RESTORED, SUBTASK_ROLLUP]
     TaskActivityField:
       type: string
       description: '`UPDATED` 활동에서 바뀐 항목.'

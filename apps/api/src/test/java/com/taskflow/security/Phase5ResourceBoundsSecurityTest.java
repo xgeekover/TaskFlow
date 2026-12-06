@@ -87,9 +87,9 @@ class Phase5ResourceBoundsSecurityTest extends IntegrationTest {
                     Date.valueOf(LocalDate.of(2026, 12, 31)), created, created});
         }
         jdbcTemplate.batchUpdate("""
-                INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, created_by,
-                                   start_date, due_date, version, created_at, updated_at)
-                VALUES (?, ?, ?, 'NOT_STARTED', ?, 'NONE', ?, ?, ?, ?, 0, ?, ?)
+                INSERT INTO tasks (id, project_id, status_id, status_category, title, priority, position, wbs_position,
+                                   created_by, start_date, due_date, version, created_at, updated_at)
+                VALUES (?, ?, ?, 'NOT_STARTED', ?, 'NONE', ?, 65536, ?, ?, ?, 0, ?, ?)
                 """, taskRows);
         List<Object[]> edges = new ArrayList<>();
         for (int i = 0; i < TASKS; i++) {

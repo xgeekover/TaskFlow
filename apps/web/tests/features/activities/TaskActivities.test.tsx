@@ -134,6 +134,40 @@ describe('activity history tab (FR-282, SCR-14)', () => {
     expect(entries()).toEqual(['홍길동Nov 1, 2026, 10:00 AMChanged status: To Do → In Progress']);
   });
 
+  it('names the summary roll-up cause (SUBTASK_ROLLUP — D-129)', async () => {
+    const rollup = activity({
+      type: 'UPDATED',
+      field: 'DUE_DATE',
+      cause: 'SUBTASK_ROLLUP',
+      oldValue: '2026-11-10',
+      newValue: '2026-11-20',
+      actor: KIM,
+      createdAt: '2026-11-01T07:00:00Z',
+    });
+    await openTask([rollup], `/tasks/${TASK_ID}?tab=activity`);
+    await screen.findByRole('list', { name: '활동 이력(최신순)' });
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toContain('마감일');
+    expect(entries()[0]).toMatch(/원인: 하위 업무 일정에 맞춰 자동으로 바뀜$/);
+  });
+
+  it('names the summary roll-up cause in English', async () => {
+    await changeLanguage('en');
+    const rollup = activity({
+      type: 'UPDATED',
+      field: 'START_DATE',
+      cause: 'SUBTASK_ROLLUP',
+      oldValue: null,
+      newValue: '2026-11-03',
+      actor: KIM,
+      createdAt: '2026-11-01T07:00:00Z',
+    });
+    await openTask([rollup], `/tasks/${TASK_ID}?tab=activity`, { ...USER, locale: 'en' });
+    await screen.findByRole('list', { name: 'Activity history (newest first)' });
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toMatch(/Cause: Recalculated automatically from its subtasks’ dates$/);
+  });
+
   it('shows a failed load with a retry, then says when there is no history', async () => {
     const { api, user } = await openTask([]);
     api.on('GET', '/tasks/:taskId/activities', problem(500, 'INTERNAL_ERROR', { traceId: 'trace-history' }));

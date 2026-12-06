@@ -145,15 +145,15 @@ class DueCandidateKeysetPlanIntegrationTest extends IntegrationTest {
         for (int i = 0; i < count; i++) {
             String at = "'" + SQL_TIME.format(base.plusNanos(1_000L * sequence++)) + "'";
             position += 65_536L;
-            rows.add("('%s', '%s', '%s', '%s', '계획 %s %s', '%s', '%s', %d, NULL, '%s', %s, %s)".formatted(ids.newId(),
-                    world.p1Id(), statuses.get(category), category, category, due, world.pmember1().id(), due, position,
+            rows.add("('%s', '%s', '%s', '%s', '계획 %s %s', '%s', '%s', %d, %d, NULL, '%s', %s, %s)".formatted(ids.newId(),
+                    world.p1Id(), statuses.get(category), category, category, due, world.pmember1().id(), due, position, position,
                     manager, at, at));
         }
         StringJoiner values = new StringJoiner(", ");
         rows.forEach(values::add);
         jdbc.sql("""
                 INSERT INTO tasks (id, project_id, status_id, status_category, title, assignee_id, due_date, position,
-                                   completed_at, created_by, created_at, updated_at)
+                                   wbs_position, completed_at, created_by, created_at, updated_at)
                 VALUES\s""" + values).update();
     }
 

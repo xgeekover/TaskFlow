@@ -135,9 +135,9 @@ class MilestoneListSqlStatementCountIntegrationTest extends IntegrationTest {
             for (boolean finished : List.of(false, true)) {
                 UUID task = UUID.randomUUID();
                 jdbc.sql("""
-                        INSERT INTO tasks (id, project_id, depth, status_id, status_category, title, position, completed_at,
-                                           created_by, created_at, updated_at)
-                        VALUES (:id, :p, 0, :s, :category, :title, :pos, :completedAt, :u, :now, :now)
+                        INSERT INTO tasks (id, project_id, status_id, status_category, title, position, wbs_position,
+                                           completed_at, created_by, created_at, updated_at)
+                        VALUES (:id, :p, :s, :category, :title, :pos, :pos, :completedAt, :u, :now, :now)
                         """)
                         .param("id", task).param("p", projectId).param("s", finished ? done : todo)
                         .param("category", finished ? "DONE" : "NOT_STARTED").param("title", "Task " + i)

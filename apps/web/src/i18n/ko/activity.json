@@ -47,7 +47,8 @@
     "ROLE_CHANGED": "역할이 열람자로 바뀌어 자동으로 해제",
     "STATUS_ARCHIVED": "상태 보관에 따른 자동 이동",
     "PARENT_ARCHIVED": "상위 업무를 보관해 함께 보관됨",
-    "PARENT_RESTORED": "상위 업무를 복원해 함께 복원됨"
+    "PARENT_RESTORED": "상위 업무를 복원해 함께 복원됨",
+    "SUBTASK_ROLLUP": "하위 업무 일정에 맞춰 자동으로 바뀜"
   },
   "causeLabel": "원인: {{cause}}"
 }

@@ -165,7 +165,8 @@ public class TaskService {
      * 생성 — MEMBER 이상(개인 Todo 도 PERSONAL 워크스페이스 프로젝트의 Task — D-014). 판정 순서: (한도가 이미 찼으면 맨 먼저 429 —
      * 세지 않는 이른 판정, 아무 일도 하지 않는다) → 404 → 403 → 409
      * {@code PROJECT_ARCHIVED} → 상태 422 {@code INVALID_STATUS}(생략하면 기본 상태) → 부모(잠금) 422 {@code INVALID_PARENT_TASK} →
-     * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT
+     * 409 {@code PARENT_ARCHIVED} → 422 {@code LIMIT_EXCEEDED}(하위 200, 보관 포함) → 담당자 422 → 참여자 422 → 일정 422 → INSERT(형제 맨 뒤
+     * {@code wbs_position} — D-130)
      * → 사용자 정의 필드 422 → 429 {@code RATE_LIMITED}(쓰기 한도 {@code task-create:user} — 마지막, D-093: 429 면 위 INSERT 도
      * 롤백된다. 빠른 추가·하위 Task 도 이 메서드라 같은 한도) → 활동 이력 {@code CREATED} → (담당자를 지정했으면) {@link TaskAssigneeChanged}.
      */
@@ -195,6 +196,7 @@ public class TaskService {
                 Texts.strip(draft.title()), Texts.stripToNull(draft.description()), draft.assigneeId(),
                 draft.priority() != null ? draft.priority() : Priority.DEFAULT, draft.startDate(), draft.dueDate(),
                 TaskPolicies.nextPosition(maxPosition(projectId, status.id())),
+                TaskPolicies.nextWbsPosition(maxWbsPosition(projectId, draft.parentTaskId())),
                 status.category() == StatusCategory.DONE ? now : null, null, null, false, actorId, 0, now, now);
         tasks.insert(task);
         if (!draft.participantIds().isEmpty()) {
@@ -284,7 +286,9 @@ public class TaskService {
         }
         next = next.withSchedule(startDate, dueDate);
         if (parentChanges) {
-            next = next.withParent(change.parentTaskId());
+            // 새 형제 묶음의 맨 뒤(D-130 — 보관된 형제 포함, 옮기는 Task 는 아직 그 묶음에 없다)
+            next = next.withParent(change.parentTaskId(),
+                    TaskPolicies.nextWbsPosition(maxWbsPosition(projectId, change.parentTaskId())));
         }
         if (next.equals(current) && fieldChanges.isEmpty()) {
             return assembler.detail(actorId, taskId); // 같은 값 — version·updatedAt 유지, 활동 이력 없음(D-055)
@@ -527,6 +531,11 @@ public class TaskService {
 
     private Long maxPosition(UUID projectId, UUID statusId) {
         OptionalLong max = tasks.maxPosition(projectId, statusId);
+        return max.isPresent() ? max.getAsLong() : null;
+    }
+
+    private Long maxWbsPosition(UUID projectId, UUID parentTaskId) {
+        OptionalLong max = tasks.maxWbsPosition(projectId, parentTaskId);
         return max.isPresent() ? max.getAsLong() : null;
     }
 

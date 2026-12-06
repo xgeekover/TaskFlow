@@ -398,9 +398,9 @@ class DueReminderKeysetEquivalenceIntegrationTest extends IntegrationTest {
             UUID id = ids.newId();
             String at = "'" + SQL_TIME.format(base.plusNanos(1_000L * sequence++)) + "'";
             position += 65_536L;
-            rows.add("('%s', '%s', '%s', '%s', '키셋 %s %s', %s, %s, %d, %s, '%s', %s, %s, %s, %s)".formatted(id, project,
+            rows.add("('%s', '%s', '%s', '%s', '키셋 %s %s', %s, %s, %d, %d, %s, '%s', %s, %s, %s, %s)".formatted(id, project,
                     statuses.get(project).get(category), category, category, due,
-                    assignee == null ? "NULL" : "'" + assignee + "'", due == null ? "NULL" : "'" + due + "'", position,
+                    assignee == null ? "NULL" : "'" + assignee + "'", due == null ? "NULL" : "'" + due + "'", position, position,
                     category.equals("DONE") ? at : "NULL", manager, at, at, archived ? at : "NULL",
                     archived ? "'" + manager + "'" : "NULL"));
             inserted.add(id);
@@ -414,7 +414,7 @@ class DueReminderKeysetEquivalenceIntegrationTest extends IntegrationTest {
             rows.forEach(values::add);
             jdbc.sql("""
                     INSERT INTO tasks (id, project_id, status_id, status_category, title, assignee_id, due_date, position,
-                                       completed_at, created_by, created_at, updated_at, archived_at, archived_by)
+                                       wbs_position, completed_at, created_by, created_at, updated_at, archived_at, archived_by)
                     VALUES\s""" + values).update();
         }
         return inserted;

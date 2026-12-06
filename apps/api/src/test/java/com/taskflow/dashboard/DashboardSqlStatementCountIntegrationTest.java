@@ -238,12 +238,12 @@ class DashboardSqlStatementCountIntegrationTest extends IntegrationTest {
         UUID id = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.of(2026, 11, 7, 3, 0);
         jdbc.sql("""
-                INSERT INTO tasks (id, project_id, parent_task_id, depth, parent_depth, status_id, status_category, title,
-                                   assignee_id, priority, due_date, position, created_by, created_at, updated_at)
-                VALUES (:id, :p, :parent, :depth, 0, :s, :category, :title, :assignee, :priority, :due, :pos, :u, :now,
+                INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title,
+                                   assignee_id, priority, due_date, position, wbs_position, created_by, created_at, updated_at)
+                VALUES (:id, :p, :parent, :s, :category, :title, :assignee, :priority, :due, :pos, :pos, :u, :now,
                         :now)
                 """)
-                .param("id", id).param("p", projectId).param("parent", parentId).param("depth", parentId == null ? 0 : 1)
+                .param("id", id).param("p", projectId).param("parent", parentId)
                 .param("s", statusId).param("category", category).param("title", "dcount Task " + position)
                 .param("assignee", assigneeId).param("priority", priority).param("due", due).param("pos", position++)
                 .param("u", me.id()).param("now", now).update();

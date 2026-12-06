@@ -318,9 +318,17 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
         return parents;
     }
 
+    /** 깊이(0 = 최상위) — 부모 사슬의 길이. V11 이 {@code depth} 컬럼을 지워 {@code parent_task_id} 를 따라 센다(순환이면 실패). */
     private int depth(String taskId) {
-        return jdbc.sql("SELECT depth FROM tasks WHERE id = :t").param("t", UUID.fromString(taskId))
-                .query(Integer.class).single();
+        int depth = -1;
+        UUID current = UUID.fromString(taskId);
+        while (current != null) {
+            depth++;
+            assertThat(depth).as("부모 사슬에 순환이 없다").isLessThan(10);
+            current = jdbc.sql("SELECT parent_task_id FROM tasks WHERE id = :t").param("t", current)
+                    .query((rs, rowNum) -> rs.getObject(1, UUID.class)).list().getFirst();
+        }
+        return depth;
     }
 
     private static String bodies(List<ApiResponse> responses) {

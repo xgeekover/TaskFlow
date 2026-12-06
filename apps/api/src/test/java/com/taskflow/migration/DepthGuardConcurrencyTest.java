@@ -22,20 +22,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * 깊이 1 가드(D-017, D-041 P-01)가 동시 요청 경쟁에서도 깨지지 않음을 READ COMMITTED(D-042)에서 확인한다.
- * 두 세션이 서로 반대 방향의 변경("A 아래 자식 추가" ↔ "A 를 하위로 변경")을 동시에 시도하면 FK 검사 잠금 때문에
- * 뒤쪽이 앞쪽 커밋을 기다렸다가 FK 오류로 실패해야 한다. 뒤쪽 세션이 실제로 잠금 대기(LOCK WAIT)에 들어간 것을
- * root 관찰 연결로 확인한 뒤 앞쪽을 커밋한다 — 타이밍 운으로 통과하지 않게({@link LockWaits} — 관찰 간격이 InnoDB 캐시의 100ms
- * 최소 유휴 시간보다 길어야 하는 이유도 거기 있다).
+ * 부모 FK 가드(INV-14 — V11 뒤: 같은 프로젝트 + 자기 자신 금지, D-128)가 동시 요청 경쟁에서도 깨지지 않음을 READ COMMITTED(D-042)에서
+ * 확인한다. V11 전에는 이 클래스가 깊이 1 경쟁("A 아래 자식 추가" ↔ "A 를 하위로 변경")을 DB 가 막는 것을 봤다 — V11 이 깊이 장치
+ * (depth·parent_depth·복합 FK)를 지워 깊이·순환은 잠금 아래 앱 불변식이 됐다(D-133, 지금은 {@code TaskService} 의 깊이 1 규칙). 남은 DB
+ * 가드는 부모 FK {@code (project_id, parent_task_id) → tasks(project_id, id)} 와 {@code ck_tasks__not_own_parent} 다: 커밋 전 부모를
+ * 가리키는 자식은 그 부모의 결말을 기다리고(롤백되면 고아 없이 1452), 커밋 전 자식이 있는 부모는 다른 프로젝트로 옮길 수 없다(1451).
+ * 뒤쪽 세션이 실제로 잠금 대기(LOCK WAIT)에 들어간 것을 root 관찰 연결로 확인한 뒤 앞쪽을 끝낸다 — 타이밍 운으로 통과하지
+ * 않게({@link LockWaits} — 관찰 간격이 InnoDB 캐시의 100ms 최소 유휴 시간보다 길어야 하는 이유도 거기 있다).
  *
  * <p>여러 연결이 서로의 변경을 봐야 하므로 이 테스트만 실제로 커밋하고, 끝나면 만든 행을 모두 지운다.
  */
 class DepthGuardConcurrencyTest extends IntegrationTest {
 
     private static final String TS = Fixture.TS;
-    private static final String INSERT_CHILD = "INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, position, created_by, created_at, updated_at) "
-            + "VALUES (?, ?, ?, 1, ?, 'NOT_STARTED', 'child', 1, ?, ?, ?)";
-    private static final String MAKE_SUBTASK = "UPDATE tasks SET parent_task_id = ?, depth = 1, version = version + 1 WHERE id = ?";
+    private static final String INSERT_TASK = "INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position, wbs_position, created_by, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, 'NOT_STARTED', 'task', 1, 65536, ?, ?, ?)";
+    private static final String MOVE_TO_PROJECT = "UPDATE tasks SET project_id = ?, status_id = ?, version = version + 1 WHERE id = ?";
 
     @Autowired
     DataSource dataSource;
@@ -44,6 +46,8 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
     private UUID workspace;
     private UUID project;
     private UUID status;
+    private UUID otherProject;
+    private UUID otherStatus;
     private ExecutorService executor;
 
     @BeforeEach
@@ -56,6 +60,8 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
             workspace = fx.teamWorkspace(owner);
             project = fx.project(workspace, owner);
             status = fx.status(project, "NOT_STARTED", true, 0);
+            otherProject = fx.project(workspace, owner);
+            otherStatus = fx.status(otherProject, "NOT_STARTED", true, 0);
         }
     }
 
@@ -65,12 +71,14 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(true);
             Fixture fx = new Fixture(c);
-            fx.exec("DELETE FROM tasks WHERE project_id = ? AND parent_task_id IS NOT NULL", project);
-            fx.exec("DELETE FROM tasks WHERE project_id = ?", project);
-            fx.exec("DELETE FROM workflow_statuses WHERE project_id = ?", project);
-            fx.exec("DELETE FROM project_settings WHERE project_id = ?", project);
-            fx.exec("DELETE FROM project_members WHERE project_id = ?", project);
-            fx.exec("DELETE FROM projects WHERE id = ?", project);
+            for (UUID p : new UUID[] {project, otherProject}) {
+                fx.exec("DELETE FROM tasks WHERE project_id = ? AND parent_task_id IS NOT NULL", p);
+                fx.exec("DELETE FROM tasks WHERE project_id = ?", p);
+                fx.exec("DELETE FROM workflow_statuses WHERE project_id = ?", p);
+                fx.exec("DELETE FROM project_settings WHERE project_id = ?", p);
+                fx.exec("DELETE FROM project_members WHERE project_id = ?", p);
+                fx.exec("DELETE FROM projects WHERE id = ?", p);
+            }
             fx.exec("DELETE FROM workspace_members WHERE workspace_id = ?", workspace);
             fx.exec("DELETE FROM workspaces WHERE id = ?", workspace);
             fx.exec("DELETE FROM users WHERE id = ?", owner);
@@ -78,48 +86,87 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("INV-14: 'A 아래 자식 추가'가 먼저면, 동시에 'A 를 하위로 변경'은 잠금 대기 후 1451 로 실패")
-    void childInsertWinsOverReparenting() throws Exception {
-        UUID a = committedTopLevelTask();
-        UUID b = committedTopLevelTask();
+    @DisplayName("INV-14: 커밋 전 부모를 가리키는 자식 INSERT 는 잠금 대기 후, 부모가 롤백되면 1452 — 고아 하위 Task 없음")
+    void childOfARolledBackParentIsRejected() throws Exception {
+        UUID parent = UUID.randomUUID();
         UUID child = UUID.randomUUID();
 
         try (Connection first = readCommitted(); Connection second = readCommitted()) {
-            new Fixture(first).exec(INSERT_CHILD, child, project, a, status, owner, TS, TS);
+            new Fixture(first).exec(INSERT_TASK, parent, project, null, status, owner, TS, TS);
 
-            Future<SQLException> reparent = executor.submit(() -> attempt(second, MAKE_SUBTASK, b, a));
-            LockWaits.awaitAtLeast(1, "A 를 하위로 바꾸는 세션이 FK 검사에서 커밋 안 된 자식 행을 기다려야 한다");
-            first.commit();
-
-            SQLException error = reparent.get(30, TimeUnit.SECONDS);
-            assertThat((Throwable) error).as("A 를 하위로 바꾸는 세션은 실패해야 한다").isNotNull();
-            assertThat(error.getErrorCode()).isEqualTo(ConstraintTestSupport.ROW_IS_REFERENCED);
-            assertThat(error.getMessage()).contains("fk_tasks__tasks__parent");
-        }
-        assertDepth(a, 0);
-        assertDepth(child, 1);
-    }
-
-    @Test
-    @DisplayName("INV-14: 'A 를 하위로 변경'이 먼저면, 동시에 'A 아래 자식 추가'는 잠금 대기 후 1452 로 실패")
-    void reparentingWinsOverChildInsert() throws Exception {
-        UUID a = committedTopLevelTask();
-        UUID b = committedTopLevelTask();
-        UUID child = UUID.randomUUID();
-
-        try (Connection first = readCommitted(); Connection second = readCommitted()) {
-            new Fixture(first).exec(MAKE_SUBTASK, b, a);
-
-            Future<SQLException> insertChild = executor.submit(() -> attempt(second, INSERT_CHILD, child, project, a, status, owner, TS, TS));
-            LockWaits.awaitAtLeast(1, "A 아래 자식을 넣는 세션이 FK 검사에서 하위로 바뀌는 중인 A 를 기다려야 한다");
-            first.commit();
+            Future<SQLException> insertChild = executor.submit(() -> attempt(second, INSERT_TASK, child, project, parent, status, owner, TS, TS));
+            LockWaits.awaitAtLeast(1, "자식을 넣는 세션이 FK 검사에서 커밋 안 된 부모 행을 기다려야 한다");
+            first.rollback();
 
             SQLException error = insertChild.get(30, TimeUnit.SECONDS);
-            assertThat((Throwable) error).as("하위가 된 A 아래 자식을 넣는 세션은 실패해야 한다").isNotNull();
+            assertThat((Throwable) error).as("롤백된 부모 아래 자식은 실패해야 한다").isNotNull();
             assertThat(error.getErrorCode()).isEqualTo(ConstraintTestSupport.NO_REFERENCED_ROW);
             assertThat(error.getMessage()).contains("fk_tasks__tasks__parent");
         }
-        assertDepth(a, 1);
+        assertThat(rows(parent)).isZero();
+        assertThat(rows(child)).isZero();
+    }
+
+    @Test
+    @DisplayName("INV-14: 'A 아래 자식 추가'가 먼저면, 동시에 'A 를 다른 프로젝트로'는 잠금 대기 후 1451 — 부모·자식은 같은 프로젝트")
+    void childInsertWinsOverMovingTheParentToAnotherProject() throws Exception {
+        UUID a = committedTopLevelTask();
+        UUID child = UUID.randomUUID();
+
+        try (Connection first = readCommitted(); Connection second = readCommitted()) {
+            new Fixture(first).exec(INSERT_TASK, child, project, a, status, owner, TS, TS);
+
+            Future<SQLException> move = executor.submit(() -> attempt(second, MOVE_TO_PROJECT, otherProject, otherStatus, a));
+            LockWaits.awaitAtLeast(1, "A 를 옮기는 세션이 FK 검사에서 커밋 안 된 자식 행을 기다려야 한다");
+            first.commit();
+
+            SQLException error = move.get(30, TimeUnit.SECONDS);
+            assertThat((Throwable) error).as("자식이 있는 A 를 다른 프로젝트로 옮기는 세션은 실패해야 한다").isNotNull();
+            assertThat(error.getErrorCode()).isEqualTo(ConstraintTestSupport.ROW_IS_REFERENCED);
+            assertThat(error.getMessage()).contains("fk_tasks__tasks__parent");
+        }
+        assertThat(projectOf(a)).isEqualTo(project);
+        assertThat(projectOf(child)).isEqualTo(project);
+    }
+
+    @Test
+    @DisplayName("INV-14: 'A 를 다른 프로젝트로'가 먼저면, 동시에 '(원래 프로젝트의) A 아래 자식 추가'는 잠금 대기 후 1452")
+    void movingTheParentToAnotherProjectWinsOverChildInsert() throws Exception {
+        UUID a = committedTopLevelTask();
+        UUID child = UUID.randomUUID();
+
+        try (Connection first = readCommitted(); Connection second = readCommitted()) {
+            new Fixture(first).exec(MOVE_TO_PROJECT, otherProject, otherStatus, a);
+
+            Future<SQLException> insertChild = executor.submit(() -> attempt(second, INSERT_TASK, child, project, a, status, owner, TS, TS));
+            LockWaits.awaitAtLeast(1, "A 아래 자식을 넣는 세션이 FK 검사에서 옮겨지는 중인 A 를 기다려야 한다");
+            first.commit();
+
+            SQLException error = insertChild.get(30, TimeUnit.SECONDS);
+            assertThat((Throwable) error).as("다른 프로젝트로 간 A 를 원래 프로젝트에서 부모로 쓰는 세션은 실패해야 한다").isNotNull();
+            assertThat(error.getErrorCode()).isEqualTo(ConstraintTestSupport.NO_REFERENCED_ROW);
+            assertThat(error.getMessage()).contains("fk_tasks__tasks__parent");
+        }
+        assertThat(projectOf(a)).isEqualTo(otherProject);
+        assertThat(rows(child)).isZero();
+    }
+
+    @Test
+    @DisplayName("INV-14: 자기 자신을 부모로 두는 INSERT·UPDATE 는 커밋된 행에서도 4025 (ck_tasks__not_own_parent)")
+    void selfReferenceIsRejected() throws Exception {
+        UUID a = committedTopLevelTask();
+        UUID self = UUID.randomUUID();
+        try (Connection c = readCommitted()) {
+            SQLException insert = attempt(c, INSERT_TASK, self, project, self, status, owner, TS, TS);
+            assertThat((Throwable) insert).isNotNull();
+            assertThat(insert.getErrorCode()).isEqualTo(ConstraintTestSupport.CHECK_CONSTRAINT_FAILED);
+            assertThat(insert.getMessage()).contains("ck_tasks__not_own_parent");
+            SQLException update = attempt(c, "UPDATE tasks SET parent_task_id = id WHERE id = ?", a);
+            assertThat((Throwable) update).isNotNull();
+            assertThat(update.getErrorCode()).isEqualTo(ConstraintTestSupport.CHECK_CONSTRAINT_FAILED);
+            assertThat(update.getMessage()).contains("ck_tasks__not_own_parent");
+        }
+        assertThat(rows(self)).isZero();
     }
 
     private UUID committedTopLevelTask() throws SQLException {
@@ -157,13 +204,19 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
         }
     }
 
-    private void assertDepth(UUID task, int expected) throws SQLException {
+    private long rows(UUID task) throws SQLException {
+        try (Connection c = dataSource.getConnection()) {
+            return new Fixture(c).count("SELECT COUNT(*) FROM tasks WHERE id = ?", task);
+        }
+    }
+
+    private UUID projectOf(UUID task) throws SQLException {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement s = c.prepareStatement("SELECT depth FROM tasks WHERE id = ?")) {
+             PreparedStatement s = c.prepareStatement("SELECT project_id FROM tasks WHERE id = ?")) {
             s.setString(1, task.toString());
             try (ResultSet rs = s.executeQuery()) {
                 assertThat(rs.next()).isTrue();
-                assertThat(rs.getInt(1)).isEqualTo(expected);
+                return UUID.fromString(rs.getString(1));
             }
         }
     }

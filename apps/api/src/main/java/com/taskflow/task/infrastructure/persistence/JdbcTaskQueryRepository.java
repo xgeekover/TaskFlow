@@ -126,7 +126,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     @Override
     public List<TaskSummaryRow> findSubtasks(UUID projectId, UUID parentTaskId) {
         return jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + """
-                 WHERE t.project_id = :projectId AND t.parent_task_id = :parentId AND t.parent_depth = 0
+                 WHERE t.project_id = :projectId AND t.parent_task_id = :parentId
                  ORDER BY t.created_at, t.id
                 """)
                 .param("projectId", projectId)
@@ -167,7 +167,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
      * 프로젝트 하나의 개수 문장의 고정 — 리스트 개수({@link #pageCountSql})와 프로젝트 대시보드의 (상태, 담당자) 집계
      * ({@link #STATUS_ASSIGNEE_COUNTS_SQL}) (P8-FIX-B13 — DEF-20261120-01, D-069·D-071 "통계에 기대지 않는다"). 고정하지 않은 두 문장은
      * 대표 규모 P101(활성 2,500)에서 InnoDB 통계 표본에 따라 그 프로젝트의 행만 읽는 ref(작업자 실행 A·B·C —
-     * {@code ix_tasks__project_id_parent_task_id_parent_depth} 2,778행)와 <b>모든 테넌트의</b> {@code tasks} 전체 훑기(Queen 재측정 —
+     * {@code ix_tasks__project_id_parent_task_id_parent_depth}(V11 전 부모 인덱스) 2,778행)와 <b>모든 테넌트의</b> {@code tasks} 전체 훑기(Queen 재측정 —
      * {@code type=ALL} 20,000행)를 오갔다(전체 실행 3 중 1). 인덱스는 대표 규모의 EXPLAIN ANALYZE 로 골랐다(같은 문장·같은 값, 프로젝트로
      * 시작하는 기존 인덱스 넷 — {@code RepresentativeScalePerformanceTest} Order 7, 3회 중 최소 ms): 앞부분 {@code (project_id, archived_at)}
      * 이 조건의 범위({@code project_id = ? AND archived_at IS NULL} / {@code IS NOT NULL}) 그대로인 셋은 그 프로젝트의 보관되지 않은(보관된)
@@ -340,11 +340,11 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 하위 Task 수 — {@code parent_task_id IN (…)} + {@code GROUP BY}, 한 문장. 하위 Task 인덱스
-     * {@code ix_tasks__project_id_parent_task_id_parent_depth} 를 {@code FORCE INDEX} 로 고정한다: 묶음이 {@code eq_range_index_dive_limit}
+     * 하위 Task 수 — {@code parent_task_id IN (…)} + {@code GROUP BY}, 한 문장. 부모 인덱스
+     * {@code ix_tasks__project_id_parent_task_id_wbs_position}(V11 — 부모 FK 자식 인덱스) 를 {@code FORCE INDEX} 로 고정한다: 묶음이 {@code eq_range_index_dive_limit}
      * (200)을 넘으면 옵티마이저가 인덱스 통계로 비용을 매기는데, 부모 없는 Task 가 많은 테이블에서는 그 통계가 위와 같이 뭉개져 힌트 없이는
      * tasks 전체 훑기({@code type=ALL})를 고른다(실측 — 2만 Task, ID 2,000개). 고정하면 일은 묶음의 ID 수 + 실제 하위 Task 수에 비례하고
-     * 통계와 무관하다. 세는 행은 {@code parent_depth = 0}(하위 Task 의 표지 — 스키마 CHECK) 이고 보관되지 않은 것(D-018).
+     * 통계와 무관하다. 세는 행은 그 부모의 자식({@code parent_task_id IN (…)})이고 보관되지 않은 것(D-018).
      */
     @Override
     public Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds) {
@@ -354,9 +354,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         }
         jdbc.sql("""
                 SELECT parent_task_id, COUNT(*) AS subtask_count
-                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)
-                 WHERE project_id = :projectId AND parent_task_id IN (:ids) AND parent_depth = 0
-                   AND archived_at IS NULL
+                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)
+                 WHERE project_id = :projectId AND parent_task_id IN (:ids) AND archived_at IS NULL
                  GROUP BY parent_task_id
                 """)
                 .param("projectId", projectId)
@@ -593,9 +592,9 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 프로젝트를 가로지르는 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정({@code parent_depth = 0}·보관되지 않음)·같은
+     * 프로젝트를 가로지르는 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정(그 부모의 자식·보관되지 않음)·같은
      * {@code FORCE INDEX}(통계에 기대지 않는다 — D-069·D-071). 범위는 {@code (project_id = ? AND parent_task_id IN (…))} 를 프로젝트마다
-     * {@code OR} 로 잇는다 — 인덱스 {@code (project_id, parent_task_id, parent_depth)} 의 (프로젝트, 부모) 점 범위들이 된다(부모 ID 수만큼,
+     * {@code OR} 로 잇는다 — 인덱스 {@code (project_id, parent_task_id, wbs_position)} 의 (프로젝트, 부모) 점 범위들이 된다(부모 ID 수만큼,
      * 프로젝트 × 부모의 곱이 아니다). 자리 이름은 이 메서드가 만든 번호뿐이다(값은 바인딩).
      */
     @Override
@@ -619,10 +618,10 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
         }
         jdbc.sql("""
                 SELECT parent_task_id, COUNT(*) AS subtask_count
-                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)
+                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)
                  WHERE\s""" + ranges + """
 
-                   AND parent_depth = 0 AND archived_at IS NULL
+                   AND archived_at IS NULL
                  GROUP BY parent_task_id
                 """)
                 .params(params)

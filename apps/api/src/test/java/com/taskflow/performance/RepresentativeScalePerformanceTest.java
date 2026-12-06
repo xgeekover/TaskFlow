@@ -149,7 +149,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     private static final String PROJECT_DASHBOARD_LABEL = "getProjectDashboard ";
     /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
     private static final List<String> PROJECT_PREFIXED_CANDIDATES = List.of(
-            "FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)", PROJECT_SCOPE_HINT, LIST_DEFAULT_SORT_HINT,
+            "FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)", PROJECT_SCOPE_HINT, LIST_DEFAULT_SORT_HINT,
             STATUS_SCOPE_HINT);
     /** 내 업무 항목의 후보(F3) — 프로젝트 범위 둘(A·B ↔ Queen 이 오간 것) + 담당자 인덱스. */
     private static final List<String> MY_TASKS_CANDIDATES = List.of(PROJECT_SCOPE_HINT, STATUS_SCOPE_HINT,
@@ -2172,6 +2172,136 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
     private static Object[] prepend(Object first, java.util.Collection<?> rest) {
         return DashboardOracle.prepend(first, rest);
+    }
+
+    /**
+     * WBS-02 기록(D-130) — 골격 문장(프로젝트 범위 읽기 응답마다 한 번, 카드 WBS-07 이 쓴다)을 대표 규모에서 V11 의 골격 인덱스로 실행한
+     * 계획과 시간. {@code status_category} 는 골격 인덱스에 없어 행마다 기본 키 조회가 든다 — 같은 문장에서 그 열을 뺀(인덱스만 읽는) 변형과
+     * 나란히 잰다. D-130: 30 ms 를 넘으면 V11 을 병합하기 전에 골격 인덱스에 {@code status_category} 를 더한다. 계획 가드: 골격 인덱스의
+     * 범위(ref/range)이고 전체 훑기 0.
+     */
+    @Test
+    @Order(14)
+    void recordsTheWbsSkeletonStatementAtRepresentativeScale() {
+        String skeleton = "SELECT id, parent_task_id, wbs_position, status_category FROM tasks"
+                + " FORCE INDEX (ix_tasks__project_id_archived_at_parent_task_id_wbs_position)"
+                + " WHERE project_id = '%s' AND archived_at IS NULL";
+        String indexOnly = "SELECT id, parent_task_id, wbs_position FROM tasks"
+                + " FORCE INDEX (ix_tasks__project_id_archived_at_parent_task_id_wbs_position)"
+                + " WHERE project_id = '%s' AND archived_at IS NULL";
+        UUID largest = uuid("SELECT project_id FROM tasks WHERE archived_at IS NULL GROUP BY project_id ORDER BY COUNT(*) DESC, project_id"
+                + " LIMIT 1");
+        Map<String, UUID> projects = new LinkedHashMap<>();
+        projects.put("P101", p101);
+        projects.put("P102", p102);
+        projects.put("활성 최다", largest);
+        report.table("기록 — WBS 골격 문장 (D-130, 카드 WBS-02 — V11 골격 인덱스, 30 ms 기준)", "프로젝트", "활성 Task",
+                "열", "type · key · rows → r_rows · Extra", "ANALYZE 서버 ms", "왕복 ms (3회 중 최소)");
+        for (Map.Entry<String, UUID> project : projects.entrySet()) {
+            long active = count("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND archived_at IS NULL", project.getValue());
+            for (Map.Entry<String, String> variant : Map.of("+ status_category (골격)", skeleton, "인덱스만 (status_category 뺌)",
+                    indexOnly).entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
+                String sql = variant.getValue().formatted(project.getValue());
+                Plan plan = plans.plan(sql);
+                assertThat(plan.fullTaskScans()).as("골격 문장의 전체 훑기 — %s", sql).isEmpty();
+                assertThat(plan.rows()).as("골격 인덱스를 쓴다 — %s", plan.rows())
+                        .allSatisfy(row -> assertThat(row.key()).isEqualTo("ix_tasks__project_id_archived_at_parent_task_id_wbs_position"));
+                String shape = plan.rows().stream().map(row -> row.type() + " · " + row.key() + " · " + row.rows() + " → "
+                        + row.actualRows() + " · " + row.extra()).collect(Collectors.joining(" / "));
+                double server = plans.analyzedMillis(sql);
+                double roundTrip = roundTrip(sql);
+                report.row(project.getKey(), PerformanceReport.number(active), variant.getKey(), shape,
+                        String.format(Locale.ROOT, "%.2f", server), String.format(Locale.ROOT, "%.2f", roundTrip));
+                explain.note("WBS 골격 " + project.getKey() + " " + variant.getKey() + ": " + shape + " — 서버 "
+                        + String.format(Locale.ROOT, "%.2f", server) + " ms, 왕복 " + String.format(Locale.ROOT, "%.2f", roundTrip) + " ms");
+            }
+        }
+    }
+
+    /**
+     * WBS-02 기록(D-130 — "가장 쓰기가 잦은 테이블에 인덱스 둘이 늘어나는 쓰기 비용은 WBS-02·WBS-07 이 잰다"): V11 의 골격 인덱스
+     * {@value #SKELETON_INDEX} 가 흔한 Task 쓰기에 더하는 서버 쪽 몫. <b>측정 DB 에서만</b> 그 인덱스를 지웠다 다시 만든다 — 단계 A 있음(V11
+     * 그대로) → B 없음 → A′ 있음(다시), 같은 묶음 문장(P101 의 활성 행 1,000 — 트랜잭션 안에서 실행 후 ROLLBACK, {@value #CANDIDATE_BULK_REPEATS}회
+     * 중앙값). 부모 FK 자식 인덱스 {@code ix_tasks__project_id_parent_task_id_wbs_position} 은 재지 않는다 — 지우면 InnoDB 가 FK 를 위해
+     * 같은 앞부분의 인덱스를 스스로 만든다(그 전 V5 의 부모 인덱스를 잇는 것이라 늘어난 인덱스가 아니다).
+     */
+    @Test
+    @Order(15)
+    void recordsTheWbsSkeletonIndexWriteCost() throws SQLException {
+        assertThat(database.name).as("측정 DB 에서만 인덱스를 지운다").startsWith(RepresentativeSeedDatabase.MEASUREMENT);
+        CoveringIndexCandidate bulkRunner = new CoveringIndexCandidate(database.name);
+        UUID notStarted = uuid("SELECT id FROM workflow_statuses WHERE project_id = ? AND category = 'NOT_STARTED' AND archived_at IS NULL"
+                + " ORDER BY position LIMIT 1", p101);
+        UUID inProgress = uuid("SELECT id FROM workflow_statuses WHERE project_id = ? AND category = 'IN_PROGRESS' AND archived_at IS NULL"
+                + " ORDER BY position LIMIT 1", p101);
+        String batch = " WHERE project_id = ? AND archived_at IS NULL ORDER BY id LIMIT 1000";
+        String copyColumns = String.join(", ", bulkRunner.insertableTaskColumns());
+        String copySelect = bulkRunner.insertableTaskColumns().stream().map(column -> switch (column) {
+            case "id" -> "UUID_v7()";
+            case "version" -> "0";
+            default -> column;
+        }).collect(Collectors.joining(", "));
+        Map<String, Object[]> statements = new LinkedHashMap<>();
+        statements.put("생성 — createTask 모양 INSERT 1,000 (활성 행 복사, 새 UUIDv7 — 보조 인덱스마다 한 항목)", new Object[] {
+            "INSERT INTO tasks (" + copyColumns + ") SELECT " + copySelect + " FROM tasks" + batch, p101});
+        statements.put("수정 — 제목", new Object[] {"UPDATE tasks SET title = CONCAT(LEFT(title, 190), ' ·')" + batch, p101});
+        statements.put("수정 — 시작·마감 +1일", new Object[] {"UPDATE tasks SET start_date = start_date + INTERVAL 1 DAY,"
+                + " due_date = due_date + INTERVAL 1 DAY" + batch, p101});
+        // 대입은 왼쪽부터 — 둘째 식은 바뀐 status_id 를 본다(Order 12 와 같은 문장 모양). 복합 FK 가 (상태, 카테고리) 짝을 확인한다.
+        statements.put("상태 — 진행 전 ↔ 진행 중", new Object[] {"UPDATE tasks SET status_id = IF(status_category = 'NOT_STARTED', ?, ?),"
+                + " status_category = IF(status_id = ?, 'IN_PROGRESS', 'NOT_STARTED') WHERE project_id = ? AND archived_at IS NULL"
+                + " AND status_category IN ('NOT_STARTED', 'IN_PROGRESS') ORDER BY id LIMIT 1000", inProgress, notStarted, inProgress, p101});
+        statements.put("보관 — archived_at 설정 (골격 인덱스 키가 바뀐다)", new Object[] {"UPDATE tasks SET archived_at = '2026-11-30 00:00:00',"
+                + " archived_by = created_by" + batch, p101});
+        List<String> phases = List.of("A 골격 인덱스 있음 (V11)", "B 없음", "A′ 있음 (다시)");
+        Map<String, Map<String, CoveringIndexCandidate.Bulk>> bulks = new LinkedHashMap<>();
+        try {
+            for (String phase : phases) {
+                if (phase.startsWith("B ")) {
+                    skeletonIndexDdl("DROP INDEX " + SKELETON_INDEX + " ON tasks");
+                } else if (phase.startsWith("A′")) {
+                    skeletonIndexDdl("CREATE INDEX " + SKELETON_INDEX + " ON tasks (project_id, archived_at, parent_task_id, wbs_position)");
+                }
+                assertThat(count("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'tasks'"
+                        + " AND index_name = ?", SKELETON_INDEX)).as(phase).isEqualTo(phase.startsWith("B ") ? 0 : 1);
+                for (Map.Entry<String, Object[]> statement : statements.entrySet()) {
+                    Object[] spec = statement.getValue();
+                    Object[] params = java.util.Arrays.copyOfRange(spec, 1, spec.length);
+                    bulks.computeIfAbsent(statement.getKey(), key -> new LinkedHashMap<>())
+                            .put(phase, bulkRunner.bulk((String) spec[0], CANDIDATE_BULK_REPEATS, params));
+                }
+            }
+        } finally {
+            if (count("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'tasks'"
+                    + " AND index_name = ?", SKELETON_INDEX) == 0) {
+                skeletonIndexDdl("CREATE INDEX " + SKELETON_INDEX + " ON tasks (project_id, archived_at, parent_task_id, wbs_position)");
+            }
+        }
+        report.table("기록 — WBS 골격 인덱스의 쓰기 비용 (D-130, 카드 WBS-02 — 측정 DB 에서만 A 있음 → B 없음 → A′ 있음, P101 활성 행 1,000 묶음 문장,"
+                        + " JDBC 직접·트랜잭션 안에서 실행 후 ROLLBACK, " + CANDIDATE_BULK_REPEATS + "회 중앙값)", "문장", "행",
+                "A 있음 ms", "B 없음 ms", "A′ 있음 ms", "인덱스 몫 ms = (A + A′)/2 − B", "비율 (몫 / B)", "행당 µs A / B / A′");
+        bulks.forEach((label, byPhase) -> {
+            CoveringIndexCandidate.Bulk a = byPhase.get(phases.get(0));
+            CoveringIndexCandidate.Bulk b = byPhase.get(phases.get(1));
+            CoveringIndexCandidate.Bulk a2 = byPhase.get(phases.get(2));
+            double share = (a.median() + a2.median()) / 2 - b.median();
+            report.row(label, a.rows(), PerformanceReport.ms(a.median()), PerformanceReport.ms(b.median()), PerformanceReport.ms(a2.median()),
+                    String.format(Locale.ROOT, "%+.2f", share), String.format(Locale.ROOT, "%+.1f%%", 100 * share / b.median()),
+                    String.format(Locale.ROOT, "%.2f / %.2f / %.2f", a.microsPerRow(), b.microsPerRow(), a2.microsPerRow()));
+            explain.note(String.format(Locale.ROOT, "WBS 골격 인덱스 쓰기 비용 — %s: 행 %d · 중앙값 A %.2f / B %.2f / A′ %.2f ms → 몫 %+.2f ms (%+.1f%%)"
+                    + " · 전체 %s / %s / %s", label, a.rows(), a.median(), b.median(), a2.median(), share, 100 * share / b.median(),
+                    a.millis(), b.millis(), a2.millis()));
+        });
+    }
+
+    private static final String SKELETON_INDEX = "ix_tasks__project_id_archived_at_parent_task_id_wbs_position";
+
+    /** 측정 DB 의 골격 인덱스 DDL — 뒤에 통계를 다시 잰다(단계마다 같은 조건). */
+    private void skeletonIndexDdl(String ddl) throws SQLException {
+        try (Connection root = RepresentativeSeedDatabase.rootOn(database.name); Statement statement = root.createStatement()) {
+            statement.execute(ddl);
+            statement.execute("ANALYZE TABLE tasks");
+        }
     }
 
     private static double seconds(Duration duration) {

@@ -169,7 +169,7 @@ erDiagram
     workflow_statuses ||--o{ workflow_transitions : "도착 (project_id, to_status_id)"
     projects ||--o{ tasks : "project_id"
     workflow_statuses ||--o{ tasks : "(project_id, status_id, status_category)"
-    tasks |o--o{ tasks : "부모 (project_id, parent_task_id, parent_depth)"
+    tasks |o--o{ tasks : "부모 (project_id, parent_task_id) - 깊이는 앱"
     project_members |o--o{ tasks : "담당자 (project_id, assignee_id)"
     tasks ||--o{ task_participants : "(project_id, task_id)"
     project_members ||--o{ task_participants : "(project_id, user_id)"
@@ -200,9 +200,7 @@ erDiagram
     tasks {
         uuid id PK
         uuid project_id FK
-        uuid parent_task_id FK "깊이 1"
-        tinyint depth "0 최상위, 1 하위"
-        tinyint parent_depth FK "상수 0"
+        uuid parent_task_id FK "같은 프로젝트, 깊이는 앱 불변식"
         uuid status_id FK
         varchar status_category FK "상태 category 사본"
         varchar title
@@ -212,6 +210,7 @@ erDiagram
         date start_date
         date due_date
         bigint position "열 안 순서, 서버만 채움"
+        bigint wbs_position "형제 순서, 서버만 채움"
         datetime completed_at "DONE 일 때만"
         datetime archived_at
         uuid archived_by FK
@@ -259,9 +258,9 @@ erDiagram
 ```
 
 
-#### 2.3.1 V11 설계 — WBS 다단계 트리 (계획 — 카드 WBS-02, D-128·D-130)
+#### 2.3.1 V11 — WBS 다단계 트리 (카드 WBS-02 가 만들었다, D-128·D-130)
 
-위 그림은 V1~V10 의 지금 관계다. V11 뒤 `tasks` 의 자기 참조는 이렇게 바뀐다(정확한 컬럼·제약·채우기는 명세 §2.16.1).
+위 그림은 V1~V11 을 적용한 관계다(WBS-02, 2026-12-06). V11 이 `tasks` 의 자기 참조를 아래처럼 바꿨다 — V5 의 깊이 1 장치(`depth`·`parent_depth`·복합 부모 FK)는 없다(정확한 컬럼·제약·채우기는 명세 §2.16.1).
 
 ```mermaid
 erDiagram
@@ -507,7 +506,7 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | 20 | workflow_statuses | workflow_transitions | `(project_id, to_status_id)` → `(project_id, id)` | 1 : 0..N | RESTRICT | workflow | 같은 프로젝트 |
 | 21 | projects | tasks | `project_id` → `id` | 1 : 0..N | RESTRICT | task | |
 | 22 | workflow_statuses | tasks | `(project_id, status_id, status_category)` → `(project_id, id, category)` | 1 : 0..N | RESTRICT | task | 같은 프로젝트 상태 + 카테고리 사본, 참조 중 category 불변 |
-| 23 | tasks | tasks | `(project_id, parent_task_id, parent_depth)` → `(project_id, id, depth)`(V11 뒤 `(project_id, parent_task_id)` → `(project_id, id)` — §2.3.1) | 0..1 : 0..N | RESTRICT | task | 같은 프로젝트, 부모는 최상위(깊이 1 — V11 뒤 5단계는 앱 불변식, D-128) |
+| 23 | tasks | tasks | `(project_id, parent_task_id)` → `(project_id, id)`(V11 — 그 전 V5 는 `(…, parent_depth)` → `(…, depth)`, §2.3.1) | 0..1 : 0..N | RESTRICT | task | 같은 프로젝트(깊이·순환은 앱 불변식 — D-128) |
 | 24 | project_members | tasks | `(project_id, assignee_id)` → `(project_id, user_id)` | 0..1 : 0..N | RESTRICT | task | 담당자 ∈ 프로젝트 구성원 |
 | 25 | users | tasks | `created_by` → `id` | 1 : 0..N | RESTRICT | task | 작성자 |
 | 26 | users | tasks | `archived_by` → `id` | 0..1 : 0..N | RESTRICT | task | 보관자 |
@@ -565,7 +564,7 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | INV-11 | `tasks.status_category` = 상태의 `category`, 참조되는 동안 상태 `category` 불변 | 같은 복합 FK(카테고리 포함) | D-015a · D-041 P-02 | N41 (1452), N44 (1451) |
 | INV-12 | `completed_at` 은 DONE 일 때만, DONE 이면 반드시 | `ck_tasks__completed_at_matches_category` | D-041 P-02 | N42, N43 (4025) |
 | INV-13 | 주 담당자 ∈ 그 프로젝트 구성원 | `fk_tasks__project_members` | **D-019·D-020** | N49, N50 (1452) |
-| INV-14 | 부모 Task 는 같은 프로젝트 + **깊이 1**(하위의 하위 없음, 하위가 있는 Task 는 하위가 될 수 없음, 자기 자신 불가) — V11(계획, D-128) 뒤에는 같은 프로젝트 + 자기 자신 불가만 DB, 깊이는 §5 | `depth`/`parent_depth` + `fk_tasks__tasks__parent` + CHECK 3개 | **D-017** · D-041 P-01 | N51 (4025), N52, N53 (1452), N54 (1451), N55 (4025), 동시성 E13 |
+| INV-14 | 부모 Task 는 같은 프로젝트 + 자기 자신 불가 — V11(WBS-02, D-128)이 깊이 1 장치(`depth`/`parent_depth`·복합 FK·CHECK 2개)를 지웠다, 깊이·순환은 §5 앱 불변식(지금 앱 규칙은 깊이 1) | `fk_tasks__tasks__parent` `(project_id, parent_task_id) → (project_id, id)` + `ck_tasks__not_own_parent` | D-017(Superseded by **D-128**) · D-041 P-01 | N51 (4025), N52, N53 (1452), N54 (1451), N55 (4025), 동시성 E13 |
 | INV-15 | 참여자 중복 없음, 참여자 ∈ 프로젝트 구성원, 참여 행과 Task 같은 프로젝트 | PK `(task_id, user_id)` + 복합 FK 2개 | **D-020, 필수 시나리오 3** | N58 (1062), N59–N61 (1452) |
 | INV-16 | 의존성: 같은 프로젝트, 중복·자기 참조 없음 (순환은 앱) | 복합 FK 2개 + UNIQUE + CHECK | D-022 | N62 (1062), N63 (4025), N64 (1452) |
 | INV-17 | `field_key` 는 프로젝트 안에서 보관 포함 유일, 형식 고정 | `uq_custom_field_definitions__project_id_field_key` + REGEXP CHECK | D-021 | N70 (1062), N71 (4025) |
@@ -611,8 +610,8 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | 담당자는 VIEWER 불가, 역할이 VIEWER 로 바뀌면 그 사람의 담당 배정 해제(D-044, 활동 `cause = ROLE_CHANGED`) | FK 는 역할 값을 볼 수 없다(역할 사본을 두면 역할 변경마다 Task 갱신 필요) | 앱 — 422 `ASSIGNEE_NOT_ALLOWED` |
 | 보관되지 않은 Task 는 보관되지 않은 상태를 가리킨다 — 상태 보관 시 비보관 Task 만 대체 상태로, 보관된 Task 는 복원 때 기본 상태로(활동 `cause = STATUS_ARCHIVED`) | FK 는 보관 여부를 모른다(`archived_at` 을 키에 넣으면 보관이 키 변경이 된다) | 앱 — D-046, 보관과 지정의 경쟁은 상태 행 `FOR UPDATE`/`FOR SHARE` 재검사(D-048 A-07) |
 | 대댓글의 부모는 최상위 | D-024 결정(댓글은 생성 후 부모가 바뀌지 않아 생성 시 검사로 충분) | 앱 + 테스트 |
-| 보관된 Task·프로젝트 읽기 전용, 하위 Task 연쇄 보관/복원(V11 뒤 어느 깊이든 — D-128), 보관된 부모 아래 생성·이동 금지 | 상태 전이 규칙 | 앱 — 409 `TASK_ARCHIVED`/`PARENT_ARCHIVED` |
-| Task 트리(V11 뒤 — 계획): 깊이 ≤ 5(새 부모 깊이 + 1 + 하위 트리 높이), 순환 없음, 보관되지 않은 자손 ≤ 1,999(하위 트리 ≤ 2,000), 이동으로 조상–자손이 될 의존성 없음, 요약 날짜 = 자식 집계(D-129) | 그래프·행 사이 성질 — 깊이 FK 는 하위 트리 이동을 막는다(§2.3.1) | 앱 — `projects` 행 배타 잠금(모양 변경) 또는 사슬 잠금(깊이 단계마다 한 문장) 뒤 판정(D-133), 422 `INVALID_PARENT_TASK`·`LIMIT_EXCEEDED` |
+| 보관된 Task·프로젝트 읽기 전용, 하위 Task 연쇄 보관/복원(어느 깊이든 — D-128, 카드 WBS-03), 보관된 부모 아래 생성·이동 금지 | 상태 전이 규칙 | 앱 — 409 `TASK_ARCHIVED`/`PARENT_ARCHIVED` |
+| Task 트리 — V11(WBS-02) 부터 DB 는 같은 프로젝트·자기 자신 금지만(INV-14), 나머지는 앱: 지금(WBS-02) 깊이 1(부모는 최상위, 하위를 가진 Task 는 하위가 될 수 없음 — `TaskService.requireValidParent`, 순환도 이것이 막는다), 카드 WBS-04 부터 깊이 ≤ 5(새 부모 깊이 + 1 + 하위 트리 높이), 순환 없음, 보관되지 않은 자손 ≤ 1,999(하위 트리 ≤ 2,000), 이동으로 조상–자손이 될 의존성 없음, 요약 날짜 = 자식 집계(D-129) | 그래프·행 사이 성질 — V5 의 깊이 FK 는 하위 트리 이동을 막아 V11 이 지웠다(§2.3.1) | 앱 — `projects` 행 배타 잠금(모양 변경) 또는 사슬 잠금(깊이 단계마다 한 문장) 뒤 판정(D-133), 422 `INVALID_PARENT_TASK`·`LIMIT_EXCEEDED` |
 | 필수 필드 충족, 활성 옵션만 선택, 보관 필드 쓰기 금지, 옵션은 선택형 필드에만 | 행 사이·상태 의존 규칙 | 앱 — D-021 오류 코드 |
 | 전환 규칙(`enforce_transitions`) | 설정 의존 | 앱 — 422 `TRANSITION_NOT_ALLOWED` |
 | 개수 상한 15종 — 아래 §5.1 표 | 행 사이 개수는 CHECK·FK 로 표현할 수 없다(트리거 안 씀) | 앱 — 부모 행 잠금 후 세기, 422 `LIMIT_EXCEEDED`(요청 목록 길이는 400) |
@@ -639,8 +638,8 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | Task 첨부 | 100 | 삭제되지 않은 첨부, **댓글 첨부 포함** | D-048 A-23 · D-049 |
 | 댓글 첨부 | 10 | 삭제되지 않은 첨부 | D-048 A-23 |
 | 부모 Task 당 하위 Task | 200 | 보관된 하위 Task 포함 | D-049 |
-| Task 트리 깊이(V11 뒤 — 계획) | 5단계 | 깊이 0..4, 옮기는 하위 트리 포함 | D-128 |
-| Task 당 보관되지 않은 자손(V11 뒤 — 계획) | 1,999 | 새 사슬의 뿌리 기준(뿌리를 포함한 하위 트리 ≤ 2,000), 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음 | D-128 |
+| Task 트리 깊이(카드 WBS-04 부터 — 그 전 앱 규칙 깊이 1, DB 는 V11 부터 강제하지 않음) | 5단계 | 깊이 0..4, 옮기는 하위 트리 포함 | D-128 |
+| Task 당 보관되지 않은 자손(카드 WBS-04 부터) | 1,999 | 새 사슬의 뿌리 기준(뿌리를 포함한 하위 트리 ≤ 2,000), 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음 | D-128 |
 | 최상위 댓글당 대댓글 | 500 | 삭제된 대댓글 포함 | D-049 |
 | Task 당 의존성 | 100 | 선행 + 후행, 보관된 상대 포함 | D-049 |
 | Task 참여자 | 50 | 요청 목록 길이(→ 400) | D-047 |

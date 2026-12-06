@@ -240,9 +240,9 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
             UUID id = ids.newId();
             String at = "'" + SQL_TIME.format(base.plusNanos(1_000L * sequence++)) + "'";
             position += 65_536L;
-            rows.add("('%s', '%s', '%s', '%s', '청크 %s %s', %s, '%s', %d, %s, '%s', %s, %s)".formatted(id, world.p1Id(),
+            rows.add("('%s', '%s', '%s', '%s', '청크 %s %s', %s, '%s', %d, %d, %s, '%s', %s, %s)".formatted(id, world.p1Id(),
                     statuses.get(category), category, category, due, assignee == null ? "NULL" : "'" + assignee + "'", due,
-                    position, category.equals("DONE") ? at : "NULL", world.manager1().id(), at, at));
+                    position, position, category.equals("DONE") ? at : "NULL", world.manager1().id(), at, at));
             inserted.add(id);
             if (assignee != null && (category.equals("NOT_STARTED") || category.equals("IN_PROGRESS"))) {
                 dueDates.put(id, due);
@@ -253,7 +253,7 @@ class DueReminderChunkingIntegrationTest extends IntegrationTest {
             rows.subList(from, Math.min(from + 500, rows.size())).forEach(values::add);
             jdbc.sql("""
                     INSERT INTO tasks (id, project_id, status_id, status_category, title, assignee_id, due_date, position,
-                                       completed_at, created_by, created_at, updated_at)
+                                       wbs_position, completed_at, created_by, created_at, updated_at)
                     VALUES\s""" + values).update();
         }
         return inserted;

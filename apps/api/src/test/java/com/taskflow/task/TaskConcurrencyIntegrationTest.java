@@ -177,9 +177,9 @@ class TaskConcurrencyIntegrationTest extends IntegrationTest {
         LocalDateTime now = LocalDateTime.of(2026, 10, 25, 3, 0);
         for (int i = 0; i < count; i++) {
             jdbc.sql("""
-                    INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, position,
-                                       created_by, created_at, updated_at)
-                    VALUES (:id, :p, :parent, 1, :s, 'NOT_STARTED', :title, :pos, :u, :now, :now)
+                    INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position,
+                                       wbs_position, created_by, created_at, updated_at)
+                    VALUES (:id, :p, :parent, :s, 'NOT_STARTED', :title, :pos, :pos, :u, :now, :now)
                     """)
                     .param("id", UUID.randomUUID()).param("p", projectId).param("parent", parentId).param("s", status)
                     .param("title", "하위 " + i).param("pos", 2_000_000L + i).param("u", creator).param("now", now)

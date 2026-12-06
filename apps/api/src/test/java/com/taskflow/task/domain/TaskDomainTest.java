@@ -68,6 +68,15 @@ class TaskDomainTest {
     }
 
     @Test
+    void wbsPositionsGoToTheEndOfTheSiblingGroup() {
+        // D-130: 맨 뒤 = 형제(보관 포함)의 최댓값 + 65,536, 형제가 없으면 65,536 — 같은 값·음수 형제도 합법이다.
+        assertThat(TaskPolicies.nextWbsPosition(null)).isEqualTo(65_536L);
+        assertThat(TaskPolicies.nextWbsPosition(3 * 65_536L)).isEqualTo(4 * 65_536L);
+        assertThat(TaskPolicies.nextWbsPosition(-65_536L)).isZero();
+        assertThatThrownBy(() -> TaskPolicies.nextWbsPosition(Long.MAX_VALUE)).isInstanceOf(ArithmeticException.class);
+    }
+
+    @Test
     void priorityRankFollowsTheContractOrder() {
         assertThat(Arrays.stream(Priority.values()).map(Priority::rank)).containsExactly(0, 1, 2, 3, 4);
         assertThat(Priority.DEFAULT).isEqualTo(Priority.NONE);
@@ -82,16 +91,19 @@ class TaskDomainTest {
         assertThatThrownBy(() -> task(StatusCategory.DONE, null)).as("DONE 인데 completedAt 없음")
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Task(task.id(), task.projectId(), null, task.statusId(), StatusCategory.NOT_STARTED,
-                "t", null, null, Priority.NONE, null, null, 1, null, T0, null, false, task.createdBy(), 0, T0, T0))
+                "t", null, null, Priority.NONE, null, null, 1, 65_536, null, T0, null, false, task.createdBy(), 0, T0, T0))
                 .as("archivedAt 만").isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> task.archive(UUID.randomUUID(), T0, true)).as("최상위 Task 는 부모 경유 보관 불가")
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> task.withParent(task.id())).as("자기 자신이 부모")
+        assertThatThrownBy(() -> task.withParent(task.id(), 65_536)).as("자기 자신이 부모")
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> task.withSchedule(TODAY.plusDays(1), TODAY)).isInstanceOf(IllegalArgumentException.class);
 
-        Task child = task.withParent(UUID.randomUUID());
-        assertThat(child.depth()).isEqualTo(1);
+        UUID parentId = UUID.randomUUID();
+        Task child = task.withParent(parentId, 3 * 65_536L);
+        assertThat(child.parentTaskId()).isEqualTo(parentId);
+        assertThat(child.wbsPosition()).as("새 형제 묶음의 맨 뒤 — 부모 변경이 함께 쓴다(D-130)").isEqualTo(3 * 65_536L);
+        assertThat(child.position()).as("칸반 position 은 그대로").isEqualTo(task.position());
         assertThat(child.isSubtask()).isTrue();
         Task archived = child.archive(UUID.randomUUID(), T0, true);
         assertThat(archived.archived()).isTrue();
@@ -139,6 +151,6 @@ class TaskDomainTest {
 
     private static Task task(StatusCategory category, Instant completedAt) {
         return new Task(UUID.randomUUID(), UUID.randomUUID(), null, UUID.randomUUID(), category, "제목", null, null,
-                Priority.NONE, null, null, 65_536, completedAt, null, null, false, UUID.randomUUID(), 0, T0, T0);
+                Priority.NONE, null, null, 65_536, 65_536, completedAt, null, null, false, UUID.randomUUID(), 0, T0, T0);
     }
 }

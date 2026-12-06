@@ -25,15 +25,15 @@ import org.springframework.stereotype.Repository;
  * {@code tasks}·{@code task_participants} JDBC 어댑터 (스키마 명세 §2.16·§2.17). 쓰기는 이 두 테이블만 한다(W1). 활동 이력 스냅샷에
  * 필요한 사용자 이름·상태 이름은 하위 모듈 테이블({@code users}·{@code workflow_statuses})을 읽기만 한다(overview §3.4 R1).
  *
- * <p>잠금은 {@code SELECT … FOR UPDATE}(행 배타 잠금) — 여러 행이면 {@code ORDER BY id} 로 같은 순서로 잠근다. 하위 Task 를 셀 때는
- * {@code parent_depth = 0} 까지 넣어 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_parent_depth})를 그대로 쓴다.
+ * <p>잠금은 {@code SELECT … FOR UPDATE}(행 배타 잠금) — 여러 행이면 {@code ORDER BY id} 로 같은 순서로 잠근다. 하위 Task 와 형제 묶음은
+ * {@code (project_id, parent_task_id)} 로 찾는다 — 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_wbs_position}, V11)의 앞부분.
  */
 @Repository
 public class JdbcTaskRepository implements TaskRepository {
 
     private static final String COLUMNS = """
             id, project_id, parent_task_id, status_id, status_category, title, description, assignee_id, priority,
-            start_date, due_date, position, completed_at, archived_at, archived_by, archived_via_parent, created_by,
+            start_date, due_date, position, wbs_position, completed_at, archived_at, archived_by, archived_via_parent, created_by,
             version, created_at, updated_at""";
 
     private final JdbcClient jdbc;
@@ -123,7 +123,7 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     private static String childrenWhere(ChildScope scope) {
-        String base = " FROM tasks WHERE project_id = :projectId AND parent_task_id = :parentId AND parent_depth = 0";
+        String base = " FROM tasks WHERE project_id = :projectId AND parent_task_id = :parentId";
         return switch (scope) {
             case ACTIVE -> base + " AND archived_at IS NULL";
             case ARCHIVED_VIA_PARENT -> base + " AND archived_at IS NOT NULL AND archived_via_parent = 1";
@@ -134,7 +134,7 @@ public class JdbcTaskRepository implements TaskRepository {
     public int countChildren(UUID projectId, UUID parentTaskId) {
         return jdbc.sql("""
                 SELECT COUNT(*) FROM tasks
-                 WHERE project_id = :projectId AND parent_task_id = :parentId AND parent_depth = 0
+                 WHERE project_id = :projectId AND parent_task_id = :parentId
                 """)
                 .param("projectId", projectId)
                 .param("parentId", parentTaskId)
@@ -156,6 +156,23 @@ public class JdbcTaskRepository implements TaskRepository {
         return max.isEmpty() || max.getFirst() == null ? OptionalLong.empty() : OptionalLong.of(max.getFirst());
     }
 
+    /**
+     * {@code ix_tasks__project_id_parent_task_id_wbs_position} 의 (프로젝트, 부모) 점 범위 끝 — 최상위 묶음은 {@code parent_task_id IS NULL}
+     * (등호는 NULL 을 고르지 않는다). 보관된 형제도 센다(D-130).
+     */
+    @Override
+    public OptionalLong maxWbsPosition(UUID projectId, UUID parentTaskId) {
+        // 집계 행은 항상 하나다(빈 묶음이면 MAX 가 NULL) — single() 은 NULL 값을 거부하므로 목록으로 받는다.
+        JdbcClient.StatementSpec statement = jdbc.sql("SELECT MAX(wbs_position) FROM tasks WHERE project_id = :projectId AND "
+                        + (parentTaskId == null ? "parent_task_id IS NULL" : "parent_task_id = :parentId"))
+                .param("projectId", projectId);
+        if (parentTaskId != null) {
+            statement = statement.param("parentId", parentTaskId);
+        }
+        List<Long> max = statement.query((rs, rowNum) -> rs.getObject(1, Long.class)).list();
+        return max.isEmpty() || max.getFirst() == null ? OptionalLong.empty() : OptionalLong.of(max.getFirst());
+    }
+
     /** {@code ix_tasks__project_id_archived_at_status_id_position} 접두로 보관되지 않은 그 상태의 Task 만 읽는다(잠그지 않음). */
     @Override
     public List<UUID> activeTaskIdsInStatus(UUID projectId, UUID statusId) {
@@ -173,17 +190,16 @@ public class JdbcTaskRepository implements TaskRepository {
     @Override
     public void insert(Task task) {
         jdbc.sql("""
-                INSERT INTO tasks (id, project_id, parent_task_id, depth, status_id, status_category, title, description,
-                                   assignee_id, priority, start_date, due_date, position, completed_at, archived_at,
-                                   archived_by, archived_via_parent, created_by, version, created_at, updated_at)
-                VALUES (:id, :projectId, :parentTaskId, :depth, :statusId, :statusCategory, :title, :description,
-                        :assigneeId, :priority, :startDate, :dueDate, :position, :completedAt, :archivedAt,
-                        :archivedBy, :archivedViaParent, :createdBy, :version, :createdAt, :updatedAt)
+                INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, description,
+                                   assignee_id, priority, start_date, due_date, position, wbs_position, completed_at,
+                                   archived_at, archived_by, archived_via_parent, created_by, version, created_at, updated_at)
+                VALUES (:id, :projectId, :parentTaskId, :statusId, :statusCategory, :title, :description,
+                        :assigneeId, :priority, :startDate, :dueDate, :position, :wbsPosition, :completedAt,
+                        :archivedAt, :archivedBy, :archivedViaParent, :createdBy, :version, :createdAt, :updatedAt)
                 """)
                 .param("id", task.id())
                 .param("projectId", task.projectId())
                 .param("parentTaskId", task.parentTaskId())
-                .param("depth", task.depth())
                 .param("statusId", task.statusId())
                 .param("statusCategory", task.statusCategory().name())
                 .param("title", task.title())
@@ -193,6 +209,7 @@ public class JdbcTaskRepository implements TaskRepository {
                 .param("startDate", task.startDate())
                 .param("dueDate", task.dueDate())
                 .param("position", task.position())
+                .param("wbsPosition", task.wbsPosition())
                 .param("completedAt", JdbcValues.utc(task.completedAt()))
                 .param("archivedAt", JdbcValues.utc(task.archivedAt()))
                 .param("archivedBy", task.archivedBy())
@@ -208,7 +225,7 @@ public class JdbcTaskRepository implements TaskRepository {
     public boolean update(Task task, long expectedVersion, Instant updatedAt) {
         return jdbc.sql("""
                 UPDATE tasks
-                   SET parent_task_id = :parentTaskId, depth = :depth, status_id = :statusId,
+                   SET parent_task_id = :parentTaskId, wbs_position = :wbsPosition, status_id = :statusId,
                        status_category = :statusCategory, title = :title, description = :description,
                        assignee_id = :assigneeId, priority = :priority, start_date = :startDate, due_date = :dueDate,
                        position = :position, completed_at = :completedAt, archived_at = :archivedAt,
@@ -217,7 +234,7 @@ public class JdbcTaskRepository implements TaskRepository {
                  WHERE id = :id AND version = :version
                 """)
                 .param("parentTaskId", task.parentTaskId())
-                .param("depth", task.depth())
+                .param("wbsPosition", task.wbsPosition())
                 .param("statusId", task.statusId())
                 .param("statusCategory", task.statusCategory().name())
                 .param("title", task.title())
@@ -364,7 +381,7 @@ public class JdbcTaskRepository implements TaskRepository {
                 StatusCategory.valueOf(rs.getString("status_category")), rs.getString("title"),
                 rs.getString("description"), JdbcValues.getUuid(rs, "assignee_id"),
                 Priority.valueOf(rs.getString("priority")), JdbcValues.getLocalDate(rs, "start_date"),
-                JdbcValues.getLocalDate(rs, "due_date"), rs.getLong("position"),
+                JdbcValues.getLocalDate(rs, "due_date"), rs.getLong("position"), rs.getLong("wbs_position"),
                 JdbcValues.getInstant(rs, "completed_at"), JdbcValues.getInstant(rs, "archived_at"),
                 JdbcValues.getUuid(rs, "archived_by"), rs.getBoolean("archived_via_parent"),
                 JdbcValues.getUuid(rs, "created_by"), rs.getLong("version"), JdbcValues.getInstant(rs, "created_at"),

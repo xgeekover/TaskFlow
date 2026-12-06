@@ -448,11 +448,13 @@ INSERT INTO seed_guard SELECT '부모당 하위 Task 200 이하(D-049)', COALESC
   FROM (SELECT COUNT(*) AS n FROM seed_tasks WHERE parent_k IS NOT NULL GROUP BY project_no, parent_k) c;
 
 -- 최상위 먼저, 그다음 하위 Task(복합 FK fk_tasks__tasks__parent 가 부모 행을 요구한다).
-INSERT INTO tasks (id, project_id, parent_task_id, depth, parent_depth, status_id, status_category, title, description,
-                   assignee_id, priority, start_date, due_date, position, completed_at, archived_at, archived_by,
+-- wbs_position(V11, D-130): 형제 묶음(프로젝트의 최상위 / 부모의 하위) 안에서 만든 순서대로 65,536 간격 — 앱이 생성 때 쓰는 "형제 맨 뒤"와 같다.
+INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, description,
+                   assignee_id, priority, start_date, due_date, position, wbs_position, completed_at, archived_at, archived_by,
                    archived_via_parent, created_by, version, created_at, updated_at)
-SELECT t.id, p.id, NULL, 0, 0, st.id, t.category, t.title, t.description, au.id, t.priority, t.start_date, t.due_date,
-       t.position, IF(t.category = 'DONE', t.created_at, NULL), t.archived_at, IF(t.archived = 1, cu.id, NULL), 0, cu.id,
+SELECT t.id, p.id, NULL, st.id, t.category, t.title, t.description, au.id, t.priority, t.start_date, t.due_date,
+       t.position, 65536 * ROW_NUMBER() OVER (PARTITION BY t.project_no ORDER BY t.created_at, t.task_no),
+       IF(t.category = 'DONE', t.created_at, NULL), t.archived_at, IF(t.archived = 1, cu.id, NULL), 0, cu.id,
        t.archived, t.created_at, COALESCE(t.archived_at, t.created_at)
   FROM seed_tasks t
   JOIN seed_projects p ON p.project_no = t.project_no
@@ -461,11 +463,12 @@ SELECT t.id, p.id, NULL, 0, 0, st.id, t.category, t.title, t.description, au.id,
   JOIN seed_users cu ON cu.user_no = t.creator_no
  WHERE t.parent_k IS NULL
  ORDER BY t.task_no;
-INSERT INTO tasks (id, project_id, parent_task_id, depth, parent_depth, status_id, status_category, title, description,
-                   assignee_id, priority, start_date, due_date, position, completed_at, archived_at, archived_by,
+INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, description,
+                   assignee_id, priority, start_date, due_date, position, wbs_position, completed_at, archived_at, archived_by,
                    archived_via_parent, created_by, version, created_at, updated_at)
-SELECT t.id, p.id, pt.id, 1, 0, st.id, t.category, t.title, t.description, au.id, t.priority, t.start_date, t.due_date,
-       t.position, IF(t.category = 'DONE', t.created_at, NULL), t.archived_at, IF(t.archived = 1, cu.id, NULL), 0, cu.id,
+SELECT t.id, p.id, pt.id, st.id, t.category, t.title, t.description, au.id, t.priority, t.start_date, t.due_date,
+       t.position, 65536 * ROW_NUMBER() OVER (PARTITION BY t.project_no, t.parent_k ORDER BY t.created_at, t.task_no),
+       IF(t.category = 'DONE', t.created_at, NULL), t.archived_at, IF(t.archived = 1, cu.id, NULL), 0, cu.id,
        t.archived, t.created_at, COALESCE(t.archived_at, t.created_at)
   FROM seed_tasks t
   JOIN seed_projects p ON p.project_no = t.project_no

@@ -20,7 +20,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /**
  * 성능 시드 — 대량 Task·의존성·마일스톤 연결을 SQL 배치로 넣는다(테스트 전략 DI-4 가 원시 SQL 을 허용하는 "성능 시드"). <b>앱이 만들 수
  * 있는 값만</b> 넣는다: 같은 프로젝트의 활성 상태와 그 카테고리 사본, DONE 이면 완료 시각(그 밖은 없음), 보관이면 보관 시각·보관자(최상위
- * Task 만 — 부모 보관 연쇄는 흉내 내지 않는다), 하위 Task 는 보관되지 않은 최상위 Task 아래 깊이 1 · 부모당 200 이하, 담당자는 프로젝트
+ * Task 만 — 부모 보관 연쇄는 흉내 내지 않는다), 하위 Task 는 보관되지 않은 최상위 Task 아래 깊이 1 · 부모당 200 이하 · 형제 순서
+ * {@code wbs_position} 은 만든 순서대로 형제 묶음 맨 뒤(D-130), 담당자는 프로젝트
  * 구성원, 일정은 시작 ≤ 마감, 의존성은 같은 프로젝트·자기 참조 없음·Task 당 100 이하·순환 없음(만든 순서의 앞 → 뒤로만 잇는다 — 호출자의
  * 책임, {@link #insertDependencies} 가 개수를 다시 센다), 마일스톤 연결은 Task 당 하나. 나머지는 DB 제약(복합 FK·CHECK·UNIQUE)이 강제한다 —
  * 어기면 시드가 실패한다. 시각은 {@link JdbcValues#utc}(UTC 벽시계 — CLAUDE.md §4 의 Instant 바인딩 규칙)로 넣는다. 값은 형식을 밝혀
@@ -32,10 +33,10 @@ final class PerformanceSeed {
     private static final int BATCH = 2_000;
 
     private static final String INSERT_TASK = """
-            INSERT INTO tasks (id, project_id, parent_task_id, depth, parent_depth, status_id, status_category, title,
-                               assignee_id, priority, start_date, due_date, position, completed_at, archived_at, archived_by,
+            INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, assignee_id, priority,
+                               start_date, due_date, position, wbs_position, completed_at, archived_at, archived_by,
                                archived_via_parent, created_by, version, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)
             """;
 
     private static final String INSERT_DEPENDENCY = """
@@ -159,9 +160,9 @@ final class PerformanceSeed {
         }
     }
 
-    /** Task 행 하나 — 보관되지 않음({@code archivedAt == null}) 또는 보관(최상위). */
+    /** Task 행 하나 — 보관되지 않음({@code archivedAt == null}) 또는 보관(최상위). {@code wbsPosition} 은 형제 묶음 맨 뒤(D-130). */
     record TaskRow(UUID id, UUID parentId, String category, UUID statusId, String title, UUID assigneeId,
-            String priority, LocalDate startDate, LocalDate dueDate, long position, Instant createdAt,
+            String priority, LocalDate startDate, LocalDate dueDate, long position, long wbsPosition, Instant createdAt,
             Instant archivedAt, UUID archivedBy) {
 
         boolean archived() {
@@ -179,6 +180,8 @@ final class PerformanceSeed {
         final Map<String, UUID> statuses;
         private final UUID createdBy;
         private final Map<UUID, Long> positions = new HashMap<>();
+        /** 형제 묶음(부모 ID — 최상위는 {@link #projectId})의 마지막 {@code wbs_position}. */
+        private final Map<UUID, Long> wbsPositions = new HashMap<>();
         private final List<TaskRow> rows = new ArrayList<>();
         private int inserted;
         private Instant cursor;
@@ -198,10 +201,13 @@ final class PerformanceSeed {
             UUID statusId = statuses.get(category);
             long position = TaskPolicies.nextPosition(positions.get(statusId));
             positions.put(statusId, position);
+            UUID siblingGroup = parentId == null ? projectId : parentId;
+            long wbsPosition = TaskPolicies.nextWbsPosition(wbsPositions.get(siblingGroup));
+            wbsPositions.put(siblingGroup, wbsPosition);
             Instant createdAt = cursor;
             cursor = cursor.plusSeconds(1);
             TaskRow row = new TaskRow(ids.newId(), parentId, category, statusId, title, assigneeId, priority, start, due,
-                    position, createdAt, archivedBy == null ? null : createdAt.plus(Duration.ofHours(2)), archivedBy);
+                    position, wbsPosition, createdAt, archivedBy == null ? null : createdAt.plus(Duration.ofHours(2)), archivedBy);
             rows.add(row);
             return row;
         }
@@ -222,15 +228,15 @@ final class PerformanceSeed {
                 uuid(ps, 1, row.id());
                 uuid(ps, 2, projectId);
                 uuid(ps, 3, row.parentId());
-                ps.setInt(4, row.parentId() == null ? 0 : 1);
-                uuid(ps, 5, row.statusId());
-                ps.setString(6, row.category());
-                ps.setString(7, row.title());
-                uuid(ps, 8, row.assigneeId());
-                ps.setString(9, row.priority());
-                date(ps, 10, row.startDate());
-                date(ps, 11, row.dueDate());
-                ps.setLong(12, row.position());
+                uuid(ps, 4, row.statusId());
+                ps.setString(5, row.category());
+                ps.setString(6, row.title());
+                uuid(ps, 7, row.assigneeId());
+                ps.setString(8, row.priority());
+                date(ps, 9, row.startDate());
+                date(ps, 10, row.dueDate());
+                ps.setLong(11, row.position());
+                ps.setLong(12, row.wbsPosition());
                 instant(ps, 13, completedAt);
                 instant(ps, 14, row.archivedAt());
                 uuid(ps, 15, row.archivedBy());

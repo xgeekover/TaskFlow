@@ -250,12 +250,12 @@ class TaskListDefaultSortPlanIntegrationTest extends IntegrationTest {
                   FROM projects p JOIN seq_0_to_3 s
                 """).update();
         jdbc.sql("""
-                INSERT INTO tasks (id, project_id, depth, parent_depth, status_id, status_category, title, assignee_id,
-                                   priority, due_date, position, archived_at, archived_by, created_by, created_at,
+                INSERT INTO tasks (id, project_id, status_id, status_category, title, assignee_id,
+                                   priority, due_date, position, wbs_position, archived_at, archived_by, created_by, created_at,
                                    updated_at)
-                SELECT UUID(), p.id, 0, 0, ws.id, ws.category, CONCAT('Task ', n.seq), IF(n.seq %% 3 = 0, NULL, :owner),
+                SELECT UUID(), p.id, ws.id, ws.category, CONCAT('Task ', n.seq), IF(n.seq %% 3 = 0, NULL, :owner),
                        ELT(n.seq %% 5 + 1, 'NONE', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'),
-                       DATE_ADD('2026-11-01', INTERVAL n.seq %% 60 DAY), n.seq,
+                       DATE_ADD('2026-11-01', INTERVAL n.seq %% 60 DAY), n.seq, 65536 * n.seq,
                        IF(n.seq %% 6 = 0, '2026-06-01', NULL), IF(n.seq %% 6 = 0, :owner, NULL), :owner,
                        TIMESTAMPADD(SECOND, n.seq DIV 3, '2026-01-01'), '2026-01-01'
                   FROM projects p

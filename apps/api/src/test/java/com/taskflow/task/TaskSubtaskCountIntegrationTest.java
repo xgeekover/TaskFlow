@@ -42,7 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class TaskSubtaskCountIntegrationTest extends IntegrationTest {
 
     private static final String AGGREGATE = "SELECT parent_task_id, COUNT(*) AS subtask_count FROM tasks";
-    private static final String PINNED_INDEX = "FORCE INDEX (ix_tasks__project_id_parent_task_id_parent_depth)";
+    private static final String PINNED_INDEX = "FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)";
 
     @Autowired
     MockMvc mockMvc;

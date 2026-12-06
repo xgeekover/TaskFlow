@@ -99,7 +99,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 ### 1.11 세션·서버 설정 전제 (backend·devops 와 공유)
 - 서버 설정 정본은 `deploy/docker/mariadb/conf.d/taskflow.cnf`(devops 소유, compose 와 Testcontainers 가 같은 파일을 씀 — D-035): `character-set-server = utf8mb4`, `collation-server = utf8mb4_uca1400_ai_ci`, `default-time-zone = '+00:00'`, **`transaction-isolation = READ-COMMITTED`**(D-042). `sql_mode` 는 건드리지 않는다.
 - `sql_mode` 에 `STRICT_TRANS_TABLES` 가 있어야 한다. 12.3.3 기본값: `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`(실측). 이 명세의 길이·범위 보장(1264·1406)은 strict 모드 전제다.
-- **격리 수준 READ COMMITTED(D-042)**: 앱 연결 풀이 명시한다(서버 설정에 기대지 않음). 깊이 1 가드(P-01)의 동시성 안전은 이 격리 수준에서 다시 확인했다 — `DepthGuardConcurrencyTest` 두 방향 모두 뒤쪽 세션이 실제 `LOCK WAIT` 에 들어간 뒤 앞쪽 커밋을 보고 1451/1452 로 실패한다(FK 검사는 격리 수준과 무관하게 잠금 읽기를 쓴다).
+- **격리 수준 READ COMMITTED(D-042)**: 앱 연결 풀이 명시한다(서버 설정에 기대지 않음). 부모 FK 가드의 동시성 안전은 이 격리 수준에서 다시 확인했다 — `DepthGuardConcurrencyTest`(V11 뒤 — 깊이 1 장치는 V11 이 지웠다, P-01·D-128): 커밋 전 부모를 가리키는 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 모두 뒤쪽 세션이 실제 `LOCK WAIT` 에 들어간 뒤 앞쪽을 끝낸다(FK 검사는 격리 수준과 무관하게 잠금 읽기를 쓴다).
 - `check_constraint_checks = 1`, `foreign_key_checks = 1`(기본값, 실측) — 앱은 끄지 않는다.
 - JDBC 세션 `time_zone = '+00:00'`(D-007a). `lower_case_table_names = 0`(리눅스 컨테이너 기본, 실측) — SQL 의 테이블 이름은 이 문서와 **정확히 같은 대소문자**로 쓴다(특히 `SPRING_SESSION`).
 - DB 기본 문자셋·콜레이션 `utf8mb4` / `utf8mb4_uca1400_ai_ci` — Spring Session 테이블이 이것을 상속한다(`SchemaSnapshotTest` 가 전 테이블 콜레이션을 단언).
@@ -134,9 +134,9 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | 워크스페이스당 위키 페이지 | 2,000 | 살아 있는 + 휴지통 페이지(워크스페이스 행 잠금 뒤 — ADR-013 §3.3) | `uq_wiki_pages__workspace_id_id` | D-123 · FR-355 |
 | 위키 페이지당 파일 | 100 | 그 페이지의 삭제되지 않은 파일 | `ix_wiki_files__workspace_id_page_id_created_at` | D-125 · FR-355 |
 | 위키 페이지 깊이 | 10 | 루트 = 1, 하위 트리 포함(행 사이 성질 — `WikiTreeRules`) | — | D-123 · FR-355 |
-| 부모 Task 당 하위 Task | 200 | 보관된 하위 Task 포함 | `ix_tasks__project_id_parent_task_id_parent_depth`(V11 뒤 `ix_tasks__project_id_parent_task_id_wbs_position` — §2.16.1) | D-049 |
-| Task 트리 깊이(WBS) — V11 뒤 | 5단계(깊이 0..4) | 새 부모의 깊이 + 1 + 옮기는 하위 트리 높이(행 사이 성질 — `TaskHierarchy`, 단계별 순회 ≤ 4 문장) | `ix_tasks__project_id_parent_task_id_wbs_position` | D-128 · FR-367 |
-| Task 당 보관되지 않은 자손(WBS) — V11 뒤 | 1,999 | 새 사슬의 뿌리의 보관되지 않은 자손 — 뿌리를 포함한 하위 트리 ≤ 2,000(생성·다른 뿌리의 트리로 이동해 들어올 때 — 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음) | `ix_tasks__project_id_archived_at_parent_task_id_wbs_position`(골격) | D-128 · FR-367 |
+| 부모 Task 당 하위 Task | 200 | 보관된 하위 Task 포함 | `ix_tasks__project_id_parent_task_id_wbs_position`(V11 — 그 전 `ix_tasks__project_id_parent_task_id_parent_depth`, §2.16.1) | D-049 |
+| Task 트리 깊이(WBS) | 5단계(깊이 0..4) — 카드 WBS-04 부터. V11(WBS-02) 뒤 DB 는 깊이를 강제하지 않고(§2.16 비고), 그때까지 앱 규칙은 깊이 1(`TaskService.requireValidParent` — 부모는 최상위, 하위를 가진 Task 는 하위가 될 수 없음) | 새 부모의 깊이 + 1 + 옮기는 하위 트리 높이(행 사이 성질 — `TaskHierarchy`, 단계별 순회 ≤ 4 문장) | `ix_tasks__project_id_parent_task_id_wbs_position` | D-128 · FR-367 |
+| Task 당 보관되지 않은 자손(WBS) — 카드 WBS-04 부터 | 1,999 | 새 사슬의 뿌리의 보관되지 않은 자손 — 뿌리를 포함한 하위 트리 ≤ 2,000(생성·다른 뿌리의 트리로 이동해 들어올 때 — 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음) | `ix_tasks__project_id_archived_at_parent_task_id_wbs_position`(골격) | D-128 · FR-367 |
 | 최상위 댓글당 대댓글 | 500 | 삭제된 대댓글 포함 | `ix_task_comments__task_id_parent_comment_id_created_at` | D-049 |
 | Task 당 의존성 | 100 | 선행 + 후행(보관된 상대 포함) | `uq_task_dependencies__predecessor_task_id_successor_task_id` + `ix_task_dependencies__project_id_successor_task_id` | D-049 |
 | Task 참여자 | 50 | 요청 목록의 길이(본문만으로 판정 → 400) | — | D-047 |
@@ -818,15 +818,13 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 ### 2.16 `tasks`
 
 - **목적**: Task — 개인 Todo·팀 Task 의 단일 정식 모델(D-014). 리스트·칸반·타임라인이 모두 이 테이블을 본다.
-- **소유 모듈**: `task` · **마이그레이션**: V5 · **version**: 있음 (D-009)
+- **소유 모듈**: `task` · **마이그레이션**: V5 · V11(WBS — 깊이 장치 삭제·`wbs_position`, §2.16.1) · **version**: 있음 (D-009)
 
 | 컬럼 | 타입 | NULL | 기본값 | 설명 |
 |---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | — | PK. UUIDv7 — 애플리케이션 생성(D-006). DB 기본값 없음 |
 | `project_id` | `UUID` | NOT NULL | — | 소속 프로젝트(불변 — 프로젝트 간 이동 미지원) |
-| `parent_task_id` | `UUID` | NULL | NULL | 부모 Task(같은 프로젝트, 깊이 1 — D-017) |
-| `depth` | `TINYINT` | NOT NULL | `0` | 계층 깊이: 0 = 최상위, 1 = 하위 Task. `parent_task_id` 와 CHECK 로 일치 — 앱이 설정 |
-| `parent_depth` | `TINYINT` | NOT NULL | `0` | FK 전용 상수 0 — '부모는 최상위'를 복합 FK 로 강제. 앱은 쓰지 않음(DEFAULT). API 비노출 |
+| `parent_task_id` | `UUID` | NULL | NULL | 부모 Task(같은 프로젝트 — 복합 FK). 깊이·순환은 V11 부터 앱 불변식(D-128·D-133 — 지금 앱 규칙은 깊이 1) |
 | `status_id` | `UUID` | NOT NULL | — | 현재 상태(같은 프로젝트) |
 | `status_category` | `VARCHAR(20)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | 상태 `category` 사본 — 복합 FK 로 일치 강제(D-015 보강). 읽기 전용으로 노출 가능(`statusCategory`) |
 | `title` | `VARCHAR(200)` | NOT NULL | — | 제목(≤200자) |
@@ -836,6 +834,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `start_date` | `DATE` | NULL | NULL | 시작일 |
 | `due_date` | `DATE` | NULL | NULL | 마감일(지연·마감 임박 판정 대상) |
 | `position` | `BIGINT` | NOT NULL | — | 칸반 열(같은 `status_id`) 안 순서 — 간격 기반 정수(§4). **API 미노출·서버만 채움(D-041 C-02)** |
+| `wbs_position` | `BIGINT` | NOT NULL | — | 형제(같은 `project_id`·`parent_task_id`, 보관 포함) 사이 순서 — 간격 65,536, 순서는 (`wbs_position`, `id`)(같은 값 허용). 생성·부모 변경 = 형제 맨 뒤(최댓값 + 65,536, 없으면 65,536). **API 미노출·서버만 채움**(V11, D-130) |
 | `completed_at` | `DATETIME(6)` | NULL | NULL | DONE 진입 시각, 나가면 NULL(D-015) — CHECK 로 `status_category` 와 일치 강제 |
 | `archived_at` | `DATETIME(6)` | NULL | NULL | 보관 시각(D-018). NULL = 활성 |
 | `archived_by` | `UUID` | NULL | NULL | 보관한 사용자(`archived_at` 과 짝) |
@@ -852,7 +851,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 |---|---|---|---|
 | `fk_tasks__projects` | `(project_id)` → `projects(id)` | RESTRICT / RESTRICT | Task 는 물리 삭제하지 않는다(보관 — D-018) |
 | `fk_tasks__project_members` | `(project_id, assignee_id)` → `project_members(project_id, user_id)` | RESTRICT / RESTRICT | 담당자는 그 프로젝트 구성원(D-019·D-020, 실측 1452). 복합 FK 라 SET NULL 불가(부록 E02) → 구성원 제거 전 앱이 배정 해제(D-019a) |
-| `fk_tasks__tasks__parent` | `(project_id, parent_task_id, parent_depth)` → `tasks(project_id, id, depth)` | RESTRICT / RESTRICT | 같은 프로젝트 + 부모는 최상위(D-017). `parent_task_id` NULL 이면 검사 생략 |
+| `fk_tasks__tasks__parent` | `(project_id, parent_task_id)` → `tasks(project_id, id)` | RESTRICT / RESTRICT | 같은 프로젝트(D-019 — V11 이 다시 만듦, 참조 키 `uq_tasks__project_id_id`). `parent_task_id` NULL 이면 검사 생략. 깊이는 앱(D-128) |
 | `fk_tasks__users__archived_by` | `(archived_by)` → `users(id)` | RESTRICT / RESTRICT | 사용자는 MVP 에서 물리 삭제하지 않는다 — RESTRICT 는 실수로 인한 삭제를 막는 안전망 |
 | `fk_tasks__users__created_by` | `(created_by)` → `users(id)` | RESTRICT / RESTRICT | 사용자는 MVP 에서 물리 삭제하지 않는다 — RESTRICT 는 실수로 인한 삭제를 막는 안전망 |
 | `fk_tasks__workflow_statuses` | `(project_id, status_id, status_category)` → `workflow_statuses(project_id, id, category)` | RESTRICT / RESTRICT | 같은 프로젝트의 상태(필수 시나리오 4, 실측 1452) + 카테고리 사본 일치(실측 1452). 참조 Task 가 있으면 상태 `category` 변경 차단(ON UPDATE RESTRICT, 실측 1451) |
@@ -862,7 +861,6 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | 이름 | 컬럼 | 목적 |
 |---|---|---|
 | `uq_tasks__project_id_id` | `(project_id, id)` | Task 하위 테이블(참여자·의존성·활동·필드 값·마일스톤 연결·알림)의 `(project_id, task_id)` 복합 FK 참조 키 + FK(project_id) 자식 |
-| `uq_tasks__project_id_id_depth` | `(project_id, id, depth)` | 하위 Task 의 부모 FK 참조 키(부모 depth = 0 강제) |
 
 - **CHECK**
 
@@ -872,15 +870,14 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ck_tasks__archived_via_parent_bool` | `archived_via_parent in (0,1)` | BOOLEAN(TINYINT) 에 0/1 외 값 금지 — 없으면 7 같은 값도 저장된다(실측) |
 | `ck_tasks__archived_via_parent_scope` | `archived_via_parent = 0 or archived_at is not null and parent_task_id is not null` | 부모 경유 보관 표시는 보관된 하위 Task 에만(D-018) |
 | `ck_tasks__completed_at_matches_category` | `status_category = 'DONE' = (completed_at is not null)` | `completed_at` 은 DONE 일 때만, DONE 이면 반드시(D-015, 실측 4025) |
-| `ck_tasks__depth` | `depth = if(parent_task_id is null,0,1)` | `depth` 는 부모 유무와 일치(0/1) |
 | `ck_tasks__description_length` | `description is null or char_length(description) <= 20000` | 길이 상한(문자 수, 이모지 포함 1글자 = 1) |
 | `ck_tasks__not_own_parent` | `parent_task_id is null or parent_task_id <> id` | 자기 자신 참조 금지 |
-| `ck_tasks__parent_depth` | `parent_depth = 0` | FK 전용 상수(항상 0) |
 | `ck_tasks__position_range` | `position between -9007199254740991 and 9007199254740991` | JS 안전 정수 범위(±2^53−1) — JSON 으로 노출해도 정밀도 손실 없음(실측 4025) |
 | `ck_tasks__priority` | `priority in ('NONE','LOW','MEDIUM','HIGH','URGENT')` | 허용 코드 목록 — 컬럼이 `utf8mb4_nopad_bin` 이라 소문자·끝 공백 위장도 거부(테스트 INV-32·nopad) · 목록 = 계약 `Priority`(`ContractEnumAlignmentTest`) |
 | `ck_tasks__schedule` | `start_date is null or due_date is null or start_date <= due_date` | 시작일 ≤ 마감일(D-022) |
 | `ck_tasks__status_category` | `status_category in ('NOT_STARTED','IN_PROGRESS','DONE','CANCELLED')` | 허용 코드 목록 — 컬럼이 `utf8mb4_nopad_bin` 이라 소문자·끝 공백 위장도 거부(테스트 INV-32·nopad) · 목록 = 계약 `StatusCategory`(`ContractEnumAlignmentTest`) |
 | `ck_tasks__title_not_blank` | `char_length(trim(title)) > 0` | 공백만 있는 값 금지(앱은 유니코드 공백까지 검증) |
+| `ck_tasks__wbs_position_range` | `wbs_position between -9007199254740991 and 9007199254740991` | `position` 과 같은 JS 안전 정수 범위(V11, D-130) |
 
 - **인덱스**
 
@@ -894,11 +891,12 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ix_tasks__project_id_archived_at_created_at` | `(project_id, archived_at, created_at)` | **리스트 기본 정렬** `createdAt,desc` → `id` desc(Q12) — InnoDB 보조 인덱스 끝에 PK(`id`)가 붙어 역방향 스캔으로 filesort 없이 page 0 을 20행만 읽는다(스파이크 실측 0.03ms vs 인덱스 없음 6.3ms). Queen 결정 D-051 로 V5 첫 커밋 전에 추가 |
 | `ix_tasks__project_id_archived_at_status_id_position` | `(project_id, archived_at, status_id, position)` | **보드**: 활성 Task 를 상태·순서대로(ref, filesort 없음, 커버링 — 실측) + 리스트 기본·상태 필터 + 진행률(status_id 별 COUNT, 커버링) |
 | `ix_tasks__project_id_assignee_id` | `(project_id, assignee_id)` | FK(→project_members) 자식 + 프로젝트 안 담당자 필터 + 구성원 제거 시 배정 해제 대상(D-019a) |
-| `ix_tasks__project_id_parent_task_id_parent_depth` | `(project_id, parent_task_id, parent_depth)` | FK(부모) 자식 + 하위 Task 목록·부모 보관/복원 시 하위 조회(실측: ref) |
+| `ix_tasks__project_id_archived_at_parent_task_id_wbs_position` | `(project_id, archived_at, parent_task_id, wbs_position)` | **골격 문장**(D-130 — `WHERE project_id = ? AND archived_at IS NULL`, `FORCE INDEX`, 카드 WBS-07 이 쓴다). 대표 규모 실측(WBS-02, 2026-12-06): 활성 2,500 프로젝트 ref 2,500행 · `status_category` 기본 키 조회 포함 서버 1.67 ms(인덱스만 0.29 ms) — 30 ms 기준 아래라 `status_category` 를 더하지 않았다. 쓰기 비용(같은 날, 측정 DB 에서만 이 인덱스 있음 → 없음 → 있음, P101 활성 1,000행 묶음 문장 5회 중앙값): 생성 INSERT +1.5 ms/1,000행(+7.9%)·보관(인덱스 키 변경) +1.2 ms(+8.2%)·시작/마감 +3.1%·상태 +2.7%·제목 −17.8%(인덱스를 건드리지 않음 — 잡음 폭) |
+| `ix_tasks__project_id_parent_task_id_wbs_position` | `(project_id, parent_task_id, wbs_position)` | FK(부모) 자식 + 하위 Task 목록·자식 수(`FORCE INDEX`)·형제 맨 뒤 값·부모 보관/복원 시 하위 조회(V11 — 옛 `ix_tasks__project_id_parent_task_id_parent_depth` 를 잇는다. 지우면 InnoDB 가 FK 를 위해 같은 앞부분의 인덱스를 스스로 만들므로 늘어난 인덱스가 아니라 쓰기 비용을 따로 재지 않았다) |
 | `ix_tasks__project_id_status_id_status_category` | `(project_id, status_id, status_category)` | FK(→workflow_statuses) 자식 + 상태 보관 시 그 상태의 Task 일괄 이동(`project_id = ? AND status_id = ?`) |
 
 - **비고**
-  - **계층 깊이 1(D-017)을 DB 가 강제(D-041 P-01)**: `depth`(0=최상위, 1=하위, `parent_task_id` 와 CHECK 로 일치) + FK 전용 상수 `parent_depth = 0` + 부모 FK `(project_id, parent_task_id, parent_depth) → tasks(project_id, id, depth)`. 그 결과 하위의 하위(1452), 하위가 있는 Task 를 하위로 만들기(1451), 다른 프로젝트 부모(1452), 자기 자신(4025)이 모두 막힌다. 두 세션이 동시에 '자식 추가'와 '부모를 하위로 변경'을 해도 한쪽이 1451 로 실패한다(실측). 앱은 `depth` 만 설정하면 된다.
+  - **계층 깊이 — V11 부터 앱 불변식**(D-128·D-133): V5 는 깊이 1(D-017)을 `depth`·`parent_depth`·복합 부모 FK 로 DB 가 강제했다(D-041 P-01). V11 이 그 장치를 지웠다 — `ON UPDATE RESTRICT` 로는 하위 트리를 옮길 수 없다. DB 는 같은 프로젝트(부모 FK)·자기 자신 금지(`ck_tasks__not_own_parent`)만 강제하고(INV-14, `DepthGuardConcurrencyTest` — 커밋 전 부모·부모 이동과의 경쟁), 깊이·순환·한도는 잠금 아래 앱이 판정한다(WBS-02 시점 앱 규칙은 깊이 1 — `TaskService.requireValidParent`).
   - **상태 카테고리 사본(D-041 P-02)**: `status_category` 를 복합 FK 로 상태와 일치시켜, 대시보드·지연 판정이 조인 없이 미완료(NOT_STARTED/IN_PROGRESS)만 거르고, `completed_at` 이 `DONE` 과 정확히 일치함을 CHECK 로 강제한다. 상태 변경 UPDATE 는 `status_id`·`status_category`·`completed_at`·`position` 을 함께 바꾼다.
   - 보관된 Task 는 읽기 전용(D-018)이지만 **구성원 제거 정리(D-019a)는 보관된 Task 의 담당자·참여자·USER 값도 바꿔야** FK 가 풀린다 → 그 시스템 정리 경로는 `TASK_ARCHIVED` 검사의 예외로 둔다(D-041 P-03 확정).
   - 프로젝트 간 이동은 지원하지 않는다(`project_id` 불변 — 모든 하위 행이 같은 project_id 를 복합 FK 로 갖고 있다).
@@ -906,9 +904,9 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
   - `position` 규칙은 §4 — **현재 계약은 열 안 수동 순서를 MVP 범위 밖으로 두고 `sort` 파라미터로 정렬한다**(계약 `BoardSort` 기본: `priority,desc` → `dueDate,asc` → `createdAt,asc` → `id`). 그래서 MVP 에서 `position` 은 서버가 생성·상태 변경 시 열 끝 값으로만 채운다(§4·§8). 제목 검색 `q` 는 §5.
 
 
-#### 2.16.1 V11 설계 — WBS 다단계 트리 (계획 — 카드 WBS-02 가 `V11__task_hierarchy_multi_level.sql` 로 만든다, D-128~D-130)
+#### 2.16.1 V11 설계 — WBS 다단계 트리 (카드 WBS-02 가 `V11__task_hierarchy_multi_level.sql` 로 만들었다, D-128~D-130)
 
-> 위 표는 V1~V10 을 적용한 **지금** 스키마다(실측 생성). 이 절은 V11 의 설계이고, WBS-02 가 마이그레이션을 쓰고 위 표를 다시 생성할 때 이 절을 실측 값으로 바꾼다. 커밋되면 고칠 수 없으므로 V11 의 모든 컬럼·제약을 한 파일에 넣는다(빠진 것은 V12). V10(위키)이 모든 DB 에 먼저 닿는다.
+> 위 표는 V1~V11 을 적용한 스키마다(WBS-02, 2026-12-06 — `SchemaSnapshotTest`: `tasks` 컬럼 21·인덱스 13·FK 6·CHECK 12, 합계 296·137·79·105). 이 절은 V11 의 설계와 순서이고, 마이그레이션은 이 순서 그대로다(골격 인덱스는 대표 규모 실측 1.67 ms 로 넓히지 않았다). 커밋되면 고칠 수 없으므로 V11 의 모든 컬럼·제약을 한 파일에 넣는다(빠진 것은 V12). V10(위키)이 모든 DB 에 먼저 닿는다.
 
 | 바뀌는 것 | V11 뒤 | 이유 |
 |---|---|---|
@@ -1015,7 +1013,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 ### 2.19 `task_activities`
 
 - **목적**: Task 화면에 보이는 변경 이력(D-027). 원 변경과 같은 트랜잭션에서 기록한다.
-- **소유 모듈**: `task` · **마이그레이션**: V5 · **version**: 없음 (추가 전용)
+- **소유 모듈**: `task` · **마이그레이션**: V5 · V11(`ck_task_activities__cause` 7값 — §2.16.1) · **version**: 없음 (추가 전용)
 
 | 컬럼 | 타입 | NULL | 기본값 | 설명 |
 |---|---|---|---|---|
@@ -1026,7 +1024,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `type` | `VARCHAR(50)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | 활동 유형(계약 `TaskActivityType` — CHECK 는 형식만) |
 | `field` | `VARCHAR(30)` `COLLATE utf8mb4_nopad_bin` | NULL | NULL | 바뀐 항목 코드(계약 `TaskActivityField`) — `type = 'UPDATED'` 일 때만 있고 `UPDATED` 면 반드시 있다(CHECK, D-048 A-21) |
 | `custom_field_id` | `UUID` | NULL | NULL | `field = 'CUSTOM_FIELD'` 일 때 그 필드 ID(그 외 NULL — CHECK). 이력이라 FK 없음 |
-| `cause` | `VARCHAR(50)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | `'USER'` | 활동 원인(계약 `TaskActivityCause`, D-044·D-048 A-02): `USER`(행위자가 직접 바꿈 — 기본값), `MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`. NULL 없음 |
+| `cause` | `VARCHAR(50)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | `'USER'` | 활동 원인(계약 `TaskActivityCause`, D-044·D-048 A-02): `USER`(행위자가 직접 바꿈 — 기본값), `MEMBER_REMOVED`, `ROLE_CHANGED`, `STATUS_ARCHIVED`, `PARENT_ARCHIVED`, `PARENT_RESTORED`, `SUBTASK_ROLLUP`(V11 — 요약 날짜 집계, D-129). NULL 없음 |
 | `old_value` | `JSON` | NULL | NULL | 이전 값(임의 JSON) |
 | `new_value` | `JSON` | NULL | NULL | 이후 값(임의 JSON) |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | 기록 시각 |
@@ -1043,7 +1041,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 
 | 이름 | 식 (서버가 정규화한 형태) | 의미 |
 |---|---|---|
-| `ck_task_activities__cause` | `cause in ('USER','MEMBER_REMOVED','ROLE_CHANGED','STATUS_ARCHIVED','PARENT_ARCHIVED','PARENT_RESTORED')` | 계약 `TaskActivityCause` 6값만(D-048 A-02 — V11 이 `SUBTASK_ROLLUP` 을 더해 7값, D-129·§2.16.1) — 컬럼이 `utf8mb4_nopad_bin` 이라 소문자·끝 공백 위장도 거부(테스트 INV-39), 계약과의 일치는 `ContractEnumAlignmentTest` |
+| `ck_task_activities__cause` | `cause in ('USER','MEMBER_REMOVED','ROLE_CHANGED','STATUS_ARCHIVED','PARENT_ARCHIVED','PARENT_RESTORED','SUBTASK_ROLLUP')` | 계약 `TaskActivityCause` 7값만(D-048 A-02 의 6값 + V11 의 `SUBTASK_ROLLUP` — D-129·§2.16.1) — 컬럼이 `utf8mb4_nopad_bin` 이라 소문자·끝 공백 위장도 거부(테스트 INV-39), 계약과의 일치는 `ContractEnumAlignmentTest` |
 | `ck_task_activities__custom_field_pair` | `field <=> 'CUSTOM_FIELD' = (custom_field_id is not null)` | `field = 'CUSTOM_FIELD'` ⇔ `custom_field_id` 있음 — null-safe `<=>` 로 NULL field 도 처리(실측 A09·A10) |
 | `ck_task_activities__description_without_values` | `field <=> 'DESCRIPTION' = 0 or old_value is null and new_value is null` | `field = 'DESCRIPTION'` 이면 `old_value`·`new_value` 는 SQL NULL — 본문을 두 벌 저장하지 않는다(D-044) |
 | `ck_task_activities__field_format` | `field is null or field regexp '^[A-Z][A-Z0-9_]*$'` | UPPER_SNAKE 형식 또는 NULL(실측 A11: 소문자 거부) |
@@ -1855,7 +1853,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | Q8b | 전체 알림 최신순 | `WHERE recipient_id=? ORDER BY created_at DESC LIMIT 20` | `ix_notifications__recipient_id_created_at` | ref, filesort 없음 |
 | Q9 | 워크스페이스 감사 로그 | `WHERE workspace_id=? ORDER BY created_at DESC LIMIT 50` | `ix_audit_logs__workspace_id_created_at` | ref, filesort 없음 |
 | Q10 | 구성원 제거 정리 — 담당 Task | `WHERE project_id=? AND assignee_id=?` | `ix_tasks__project_id_assignee_id` | ref |
-| Q11 | 하위 Task | `WHERE project_id=? AND parent_task_id=?` | `ix_tasks__project_id_parent_task_id_parent_depth` | ref |
+| Q11 | 하위 Task | `WHERE project_id=? AND parent_task_id=?` | `ix_tasks__project_id_parent_task_id_wbs_position`(V11 — 그 전 `…_parent_depth`) | ref |
 | — | 댓글 스레드 | `WHERE task_id=? AND parent_comment_id IS NULL ORDER BY created_at` | `ix_task_comments__task_id_parent_comment_id_created_at` | (설계 — 볼륨 측정 안 함) |
 | — | 첨부 목록 | `WHERE task_id=? AND comment_id IS NULL ORDER BY created_at` | `ix_attachments__task_id_comment_id_created_at` | (설계 — 볼륨 측정 안 함) |
 | — | 접근 가능한 프로젝트 집합 | `project_members WHERE user_id=?` ∪ `workspace_members WHERE user_id=? AND role IN ('OWNER','ADMIN')` | `ix_project_members__user_id`, `ix_workspace_members__user_id` | (설계) |
@@ -1910,7 +1908,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | V8 | `V8__create_comment_and_attachment_tables.sql` | collaboration, attachment | `task_comments` → `attachments` | tasks, users | 6 |
 | V9 | `V9__create_notification_tables.sql` | notification | `notifications` | users, projects, tasks, task_comments | 6 |
 | V10 | `V10__create_wiki_tables.sql` | wiki, attachment | `wiki_pages` → `wiki_files` | workspaces, users | 9(위키 — 카드 W3, ADR-013 §3.2. WBS 는 V11 — 모든 DB 에 V10 이 먼저) |
-| V11(계획) | `V11__task_hierarchy_multi_level.sql` | task | (새 테이블 없음) `tasks` 변경 + `task_activities` CHECK — §2.16.1 | tasks, task_activities | 9(WBS — 카드 WBS-02, D-128. WBS-14 전 공유·배포 DB 적용 금지, 배포 전 서버 DB 덤프) |
+| V11 | `V11__task_hierarchy_multi_level.sql` | task | (새 테이블 없음) `tasks` 변경(① `wbs_position`·범위 CHECK·채움 ② 부모 날짜 채움 ③ 깊이 장치 삭제 ④ 새 인덱스 둘·새 부모 FK) + ⑤ `task_activities` CHECK — §2.16.1 | tasks, task_activities | 9(WBS — 카드 WBS-02, D-128. WBS-14 전 공유·배포 DB 적용 금지, 배포 전 서버 DB 덤프) |
 
 - 모든 Phase 가 첫날부터 전체 스키마 위에서 동작한다(모듈·Phase 로 나눈 것은 리뷰 단위와 소유를 드러내기 위함). 순서는 FK 의존 순서와 같다.
 - 각 파일 머리에 정본 문서·규칙·"커밋 후 수정 금지"를 주석으로 적었다. 파일에는 `CREATE TABLE` 만 있다(데이터 시드 없음 — 기본 상태 4종·기본 프로젝트는 앱이 만든다, D-012).
@@ -1927,16 +1925,17 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 
 | 클래스 | 건수 | 확인하는 것 |
 |---|---|---|
-| `MigrationHistoryTest` | 2 | ① 애플리케이션 DB: Spring Boot Flyway 가 V1~V10 을 순서대로 성공 적용(`flyway_schema_history` 10행, 실패 0) ② **빈 DB**(root 로 새 DB 생성 → 앱 사용자에게만 권한)에 앱 사용자 권한으로 Flyway 실행 → 10개 성공(현재 버전 10, `flyway_schema_history` 10행 모두 성공)·`validate` 통과·테이블 36개·두 번째 실행은 할 일 없음 |
-| `MigrationFilesTest` | 4 | 파일이 정확히 V1~V10, Spring Session 블록 SHA-256 = jar 원문, 금지 구문 없음(`utf8mb4_bin`, `SET NULL`, `ON UPDATE CASCADE`, `CURRENT_TIMESTAMP`/`NOW(`, `USE`·`CREATE DATABASE`, `DROP/INSERT/UPDATE/DELETE`, 검사 끄기), 업무 테이블 34개 옵션 명시 |
-| `SchemaSnapshotTest` | 5 | ④ 테이블 36개와 테이블별 [컬럼·인덱스·FK·CHECK] 개수(합계 **297·137·79·106** — V10 이 15+12 · 8+5 · 6+3 · 7+5 를 더했다), 엔진·콜레이션(nopad **39**개 정확한 목록, utf8mb4_bin 은 JSON 5개뿐), FK 규칙(RESTRICT **77** + CASCADE 2, 이름 스키마 유일), 자동 `fk_` 인덱스 0, 생성 컬럼 3개 |
+| `MigrationHistoryTest` | 2 | ① 애플리케이션 DB: Spring Boot Flyway 가 V1~V11 을 순서대로 성공 적용(`flyway_schema_history` 11행, 실패 0 — V11 은 V10 뒤) ② **빈 DB**(root 로 새 DB 생성 → 앱 사용자에게만 권한)에 앱 사용자 권한으로 Flyway 실행 → 11개 성공(현재 버전 11, `flyway_schema_history` 11행 모두 성공)·`validate` 통과·테이블 36개·두 번째 실행은 할 일 없음 |
+| `MigrationFilesTest` | 5 | 파일이 정확히 V1~V11, Spring Session 블록 SHA-256 = jar 원문, 금지 구문 없음(`utf8mb4_bin`, `SET NULL`, `ON UPDATE CASCADE`, `CURRENT_TIMESTAMP`/`NOW(`, `USE`·`CREATE DATABASE`, `TRUNCATE`·`RENAME`·임시 테이블, 검사 끄기, V1~V10 은 `DROP/INSERT/UPDATE/DELETE` 도), V11 은 `tasks`·`task_activities` 의 ALTER 와 `tasks` 채우기 UPDATE 셋뿐(version·`updated_at` 대입 없음), 업무 테이블 34개 옵션 명시 |
+| `SchemaSnapshotTest` | 5 | ④ 테이블 36개와 테이블별 [컬럼·인덱스·FK·CHECK] 개수(합계 **296·137·79·105** — V10 이 15+12 · 8+5 · 6+3 · 7+5 를 더했고, V11 이 `tasks` 를 컬럼 −2+1 · 인덱스 −2+2 · FK 다시 만듦 · CHECK −2+1), 엔진·콜레이션(nopad **39**개 정확한 목록, utf8mb4_bin 은 JSON 5개뿐), FK 규칙(RESTRICT **77** + CASCADE 2, 이름 스키마 유일), 자동 `fk_` 인덱스 0, 생성 컬럼 3개 |
 | `IdentityWorkspaceConstraintsTest` | 12 | INV-01~07, 29~32, 36 |
-| `TaskConstraintsTest` | 15 | INV-08~16, 31~35, 38 |
+| `TaskConstraintsTest` | 15 | INV-08~16, 31~35, 38 — V11 뒤 INV-14 는 같은 프로젝트 부모(1452/1451)·자기 참조(4025)·DB 가 깊이 2 를 받음, INV-35 에 `wbs_position` 범위 |
 | `CustomFieldConstraintsTest` | 8 | INV-17~22, 34, 35 |
 | `CollaborationConstraintsTest` | 14 | INV-23~28, 31, 34, 37, **39~43**(P0-T08-DB: INV-39 재정의 — `cause` 계약 6값·NOT NULL·기본 `USER`, INV-41 `field` ⇔ `UPDATED`, INV-42 삭제된 댓글 본문 NULL, INV-43 첨부 1바이트 이상) |
 | `ContractEnumAlignmentTest` | 1 | (P0-T08-DB) DB 코드 CHECK 14개의 허용 목록 = 계약 enum(`TaskActivityCause`·`Priority`·`StatusCategory`·`NotificationType` 등) — 계약 파일은 빌드가 `taskflow.contract.path` 로 넘김, 없으면 건너뜀(통과 아님) |
 | `MemberRemovalOrderTest` | 2 | D-019a·P-03 절차: 프로젝트 구성원(담당 — 보관된 Task 포함 — · 참여 · USER 값을 모두 정리해야 삭제), 워크스페이스 구성원(프로젝트 멤버십 · 소유권 · 팀 소속 정리 후 삭제) |
-| `DepthGuardConcurrencyTest` | 2 | INV-14 동시성(READ COMMITTED, D-042): 두 방향 모두 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽 커밋 → 1451/1452. 이 테스트만 실제로 커밋하고 끝에 지운다 |
+| `DepthGuardConcurrencyTest` | 4 | INV-14 동시성(READ COMMITTED, D-042) — V11 뒤 남은 DB 가드(같은 프로젝트·자기 참조, WBS-02 가 다시 씀): 커밋 전 부모 아래 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽을 끝낸다 · 자기 참조 INSERT·UPDATE 4025. 이 테스트만 실제로 커밋하고 끝에 지운다 |
+| `TaskHierarchyMigrationTest` | 2 | (WBS-02) AC-378: V11 뒤 구조(깊이 컬럼 없음·`wbs_position` NOT NULL·새 부모 FK·새 인덱스 둘·`SUBTASK_ROLLUP` 허용) · AC-379: 새 DB 를 Flyway `target 10` 까지 → 한 단계 부모들(한쪽 날짜만 있는 자식·보관된 부모의 함께/스스로 보관된 자식 포함) → V11: 형제 순서 65,536 × (created_at, id) 순위·부모 날짜·다른 컬럼과 활동·알림 그대로 |
 | `NopadCollationTest` | 3 | ③ D-041 P-08 재검증: 끝 공백 코드 값 4025 거부, 끝 공백만 다른 키 공존·`=` 구분, 서버 비교 동작 고정 |
 | `WikiSchemaMigrationTest` | 5 | (카드 W3) INV-44~48: 다른 워크스페이스의 부모 1452·`parent_id = id` 4025·워크스페이스 변경 1451/1452 · 휴지통 세 컬럼 조합 4025·다른 워크스페이스의 묶음 뿌리 1452 · 본문 `JSON_VALID`·정확히 1,048,576 바이트 통과 / +1 바이트·한글로 넘긴 바이트 4025·`content` 기본값 없음 1364·제목·`position`·`content_schema` · 위키 파일의 같은 워크스페이스 페이지 1452·저장 키·MIME·크기·삭제 짝 · 영구 삭제 순서 — 테스트가 실행하는 순서(파일 → 잎부터 → 다른 묶음 루트로 → 남은 자식 → 뿌리의 휴지통 표시를 비운 뒤 → 뿌리 삭제 — 뿌리의 자기 참조도 1451; 서비스의 순서는 §2.35·INV-48) |
 | `InvariantCoverageTest` | 1 | `@DisplayName` 의 INV 번호로 INV-01~INV-48 이 모두 테스트되는지 확인(불변식을 추가하면 숫자와 테스트를 함께 늘린다) |
@@ -1980,7 +1979,7 @@ P0-T08-DB 회차(E~H)는 `./gradlew test --tests 'com.taskflow.migration.*'` 로
 | D-014 | 개인 Todo 전용 테이블 없음 — PERSONAL 워크스페이스 프로젝트의 `tasks` |
 | D-015·D-015a | 상태 카테고리·한영 이름·기본 1개·전환 규칙·`completed_at`, 카테고리 불변(D-041 P-02) |
 | D-016 | `priority` VARCHAR + CHECK, 기본 `NONE` |
-| D-017 | 부모 같은 프로젝트(복합 FK) + 깊이 1 DB 강제(D-041 P-01) |
+| D-017 | ~~부모 같은 프로젝트(복합 FK) + 깊이 1 DB 강제(D-041 P-01)~~ — **Superseded by D-128**: V11(WBS-02)이 깊이 장치를 지웠다. 같은 프로젝트는 부모 FK `(project_id, parent_task_id) → tasks(project_id, id)`, 깊이·순환은 앱 불변식 |
 | D-018·D-018a | Task `archived_at`·`archived_by`·`archived_via_parent` + CHECK, 프로젝트·상태·필드·옵션·마일스톤 보관, 워크스페이스 보관 컬럼은 미사용(P2) |
 | D-019·D-019a·D-019b | 복합 키·FK 전부 `(project_id, id)` 순서(D-041 P-07), 구성원 제거 정리 순서(P-03, `erd-v1.md` §6.3), 소유자는 워크스페이스 구성원(FK) + 명시적 MANAGER(앱) |
 | D-020 | 담당자 복합 FK, `task_participants` PK `(task_id, user_id)` |
@@ -2001,7 +2000,7 @@ P0-T08-DB 회차(E~H)는 `./gradlew test --tests 'com.taskflow.migration.*'` 로
 
 | ID | 제안 | 결정 | 구현 |
 |---|---|---|---|
-| P-01 | Task 깊이 1을 DB 가 강제(`depth`·`parent_depth`·자기 참조 FK) | 수락 | V5, 테스트 INV-14·동시성 |
+| P-01 | Task 깊이 1을 DB 가 강제(`depth`·`parent_depth`·자기 참조 FK) | 수락 → **V11 이 걷어냄**(D-128 — 하위 트리 이동이 불가능해서) | V5 → V11, 테스트 INV-14·동시성(V11 뒤 같은 프로젝트·자기 참조) |
 | P-02 | `tasks.status_category` 사본 + 복합 FK, `completed_at ⇔ DONE`, 카테고리 불변 | 수락(D-015a) | V5, INV-11·INV-12 |
 | P-03 | 구성원 제거에 USER 값 삭제·보관된 Task 포함·소유권 이전·팀 소속 삭제 | 수락 → D-019a 보강 | `MemberRemovalOrderTest` |
 | P-04 | `version` 6개 테이블 추가 + C-01: 그 수정 요청도 `version` 필수 | 수락 | V1~V3 |

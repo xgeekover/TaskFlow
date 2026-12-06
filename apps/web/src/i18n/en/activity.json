@@ -47,7 +47,8 @@
     "ROLE_CHANGED": "Unassigned automatically because the role became Viewer",
     "STATUS_ARCHIVED": "Moved automatically because a status was archived",
     "PARENT_ARCHIVED": "Archived together with its parent task",
-    "PARENT_RESTORED": "Restored together with its parent task"
+    "PARENT_RESTORED": "Restored together with its parent task",
+    "SUBTASK_ROLLUP": "Recalculated automatically from its subtasks’ dates"
   },
   "causeLabel": "Cause: {{cause}}"
 }

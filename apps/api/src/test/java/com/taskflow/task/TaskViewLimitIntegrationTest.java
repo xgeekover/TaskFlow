@@ -140,8 +140,9 @@ class TaskViewLimitIntegrationTest extends IntegrationTest {
             int count = counts.getOrDefault(category, 0);
             for (int i = 0; i < count; i++, n++) {
                 String at = "'" + SQL_TIME.format(base.plusSeconds(n)) + "'";
-                rows.add("('%s', '%s', '%s', '%s', '대량 %04d', %d, %s, '%s', %s, %s)".formatted(ids.newId(), world.p1Id(),
-                        statuses.get(category), category, n, 65_536L * (i + 1), category.equals("DONE") ? at : "NULL",
+                rows.add("('%s', '%s', '%s', '%s', '대량 %04d', %d, %d, %s, '%s', %s, %s)".formatted(ids.newId(), world.p1Id(),
+                        statuses.get(category), category, n, 65_536L * (i + 1), 65_536L * (n + 1),
+                        category.equals("DONE") ? at : "NULL",
                         world.pmember1().id(), at, at));
             }
         }
@@ -149,8 +150,8 @@ class TaskViewLimitIntegrationTest extends IntegrationTest {
             StringJoiner values = new StringJoiner(", ");
             rows.subList(from, Math.min(from + 500, rows.size())).forEach(values::add);
             jdbc.sql("""
-                    INSERT INTO tasks (id, project_id, status_id, status_category, title, position, completed_at, created_by,
-                                       created_at, updated_at)
+                    INSERT INTO tasks (id, project_id, status_id, status_category, title, position, wbs_position, completed_at,
+                                       created_by, created_at, updated_at)
                     VALUES\s""" + values).update();
         }
     }

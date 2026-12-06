@@ -54,6 +54,12 @@ public interface TaskRepository {
     OptionalLong maxPosition(UUID projectId, UUID statusId);
 
     /**
+     * 형제 묶음의 {@code wbs_position} 최댓값 — 같은 부모({@code parentTaskId} null = 최상위)의 Task, <b>보관된 것 포함</b>(D-130). 형제가
+     * 없으면 비어 있다. 잠그지 않는다(동시 생성 둘이 같은 값을 얻을 수 있다 — 순서는 ({@code wbs_position}, {@code id})라 합법).
+     */
+    OptionalLong maxWbsPosition(UUID projectId, UUID parentTaskId);
+
+    /**
      * 그 상태의 <b>보관되지 않은</b> Task ID — {@code id} 오름차순, 잠그지 않는다(상태 보관의 일괄 이동 대상 — D-046: 보관된 Task 는
      * 원래 상태를 유지한다). 잠금은 이 목록으로 {@link #lockByIds} 를 부른다(기본 키 범위만 잠근다 — ADR-011 §3.4 ④).
      */
@@ -63,7 +69,6 @@ public interface TaskRepository {
 
     /**
      * 행 전체를 {@code task} 의 값으로 바꾸고 {@code version} 을 1 올린다 — {@code WHERE id = ? AND version = ?}(D-009). 0행이면 false.
-     * {@code depth} 는 부모 유무로 정한다.
      */
     boolean update(Task task, long expectedVersion, Instant updatedAt);
 
