@@ -62,6 +62,13 @@ public interface TaskRepository {
      */
     List<ChildRow> findChildRows(UUID projectId, Collection<UUID> parentTaskIds, ChildScope scope);
 
+    /**
+     * 한 단계의 자식 <b>전부</b>(보관 포함, 잠그지 않는 일관 읽기): 부모가 {@code parentTaskIds} 중 하나인 Task 의 (id, 부모, 보관 여부) —
+     * {@code id} 오름차순. 하위 트리 걷기(높이·보관되지 않은 행 수·ID 집합 — 부모 변경의 깊이·자손·의존성 규칙, D-128·D-131)와 뿌리의
+     * 보관되지 않은 자손 수(생성의 자손 한도)에 쓴다 — 단계마다 한 문장(재귀 CTE 없음, D-130). 부모 인덱스를 {@code FORCE INDEX} 로 고정한다.
+     */
+    List<NodeRow> findChildNodes(UUID projectId, Collection<UUID> parentTaskIds);
+
     /** 그 부모의 하위 Task 수 — <b>보관된 것 포함</b>(D-049 상한의 계수 기준). */
     int countChildren(UUID projectId, UUID parentTaskId);
 
@@ -144,6 +151,10 @@ public interface TaskRepository {
 
     /** 한 단계 연쇄가 잠그기 전에 읽는 자식 행 — 상태는 복원이 상태 행을 Task 행보다 먼저 공유 잠금하는 데 쓴다. */
     record ChildRow(UUID id, UUID parentTaskId, UUID statusId) {
+    }
+
+    /** 하위 트리 걷기의 한 행 — {@link #findChildNodes}. */
+    record NodeRow(UUID id, UUID parentTaskId, boolean archived) {
     }
 
     /** 옮겨 갈 상태(복원의 기본 상태 대체 — D-046). */

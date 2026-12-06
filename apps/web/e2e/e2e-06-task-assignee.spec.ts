@@ -15,6 +15,7 @@ import {
   apiWriteProblem,
   createCustomField,
   createProject,
+  createTask,
   createTeamWorkspace,
   getTask,
   newAccount,
@@ -345,25 +346,35 @@ test.describe('E2E-06 task and assignee', () => {
         return ((await created.json()) as { id: string }).id;
       });
 
-      await test.step('a subtask cannot have subtasks (depth 1): no such control, and the server refuses', async () => {
-        await page.getByRole('link', { name: subtaskTitle, exact: true }).click();
-        await expect(page).toHaveURL(`/tasks/${subtaskId}`);
-        await expect(page.getByRole('heading', { level: 1, name: subtaskTitle })).toBeVisible();
-        await expect(page.getByText(t('task:subtasks.depthNote'))).toBeVisible();
-        await expect(page.getByRole('region', { name: t('task:subtasks.title') })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: t('task:subtasks.add') })).toHaveCount(0);
-        await checkScreen(page, 'subtask details');
+      const nestedTitle = `${subtaskTitle} 2`;
+      const nestedId = await test.step(
+        "a subtask's screen has no child controls yet (WBS-09), and the server accepts a child of a subtask (WBS-04, D-128)",
+        async () => {
+          // The detail page still offers children on top-level tasks only — the multi-level screen is WBS-09.
+          await page.getByRole('link', { name: subtaskTitle, exact: true }).click();
+          await expect(page).toHaveURL(`/tasks/${subtaskId}`);
+          await expect(page.getByRole('heading', { level: 1, name: subtaskTitle })).toBeVisible();
+          await expect(page.getByText(t('task:subtasks.depthNote'))).toBeVisible();
+          await expect(page.getByRole('region', { name: t('task:subtasks.title') })).toHaveCount(0);
+          await expect(page.getByRole('button', { name: t('task:subtasks.add') })).toHaveCount(0);
+          await checkScreen(page, 'subtask details');
 
-        // With the required values, so that the parent is the only thing wrong with the request.
-        const nested = await apiWriteProblem(
-          page.request,
-          'POST',
-          `/projects/${project.id}/tasks`,
-          { title: `${subtaskTitle} 2`, parentTaskId: subtaskId, customFieldValues: subtaskValues },
-          422,
-        );
-        expect(nested.code).toBe('INVALID_PARENT_TASK');
-      });
+          // The server takes any task of the project as a parent (up to 5 levels — D-128), so a client that ignores
+          // the screen gets a third level. With the required values, as for every task of this project.
+          const nested = await createTask(page.request, project.id, {
+            title: nestedTitle,
+            parentTaskId: subtaskId,
+            customFieldValues: [...subtaskValues],
+          });
+          expect(nested.parentTaskId).toBe(subtaskId);
+          // Root first: the top-level task, then the subtask (contract `Task.ancestors`).
+          expect(nested.ancestors.map((ancestor) => [ancestor.id, ancestor.title])).toEqual([
+            [taskId, title],
+            [subtaskId, subtaskTitle],
+          ]);
+          return nested.id;
+        },
+      );
 
       await test.step('the API has what the screens showed', async () => {
         const task = await getTask(page.request, taskId);
@@ -385,8 +396,13 @@ test.describe('E2E-06 task and assignee', () => {
           ['customer_note', note],
           ['story_points', POINTS],
         ]);
+        // `subtaskCount` and `subtasks` are the direct children: the third-level task is the subtask's, not the root's.
         const subtask = await getTask(page.request, subtaskId);
-        expect(subtask.subtasks).toEqual([]);
+        expect(subtask.ancestors.map((ancestor) => ancestor.id)).toEqual([taskId]);
+        expect(subtask.subtaskCount).toBe(1);
+        expect(subtask.subtasks.map((child) => [child.id, child.title, child.parentTaskId])).toEqual([
+          [nestedId, nestedTitle, subtaskId],
+        ]);
         expect(subtask.customFieldValues.map((value) => [value.fieldKey, value.value])).toEqual([
           ['customer_note', subtaskNote],
           ['story_points', 1],

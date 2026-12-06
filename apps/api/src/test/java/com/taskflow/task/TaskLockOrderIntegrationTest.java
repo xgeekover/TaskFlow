@@ -28,12 +28,10 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.assertj.core.api.SoftAssertions;
@@ -56,9 +54,10 @@ import org.springframework.test.web.servlet.MockMvc;
  * 상한 — 잠금을 기다리지 않는 요청은 곧바로 끝난다). 두 Task 의 부모 맞바꾸기는 {@code TaskAccessSecurityTest}.
  *
  * <ul>
- *   <li>세 Task 의 고리 부모 지정(A→B·B→C·C→A).</li>
- *   <li>새 부모 지정 ↔ 그 부모의 보관 연쇄. 하위를 다른 부모로 옮기기 ↔ 이전 부모의 보관 연쇄(잠금 집합 = 자기 + 새 부모).</li>
- *   <li>"자기의 하위를 부모로"(잘못된 요청) ↔ 자기의 보관 연쇄 — 새 부모 사전 판정.</li>
+ *   <li>(WBS-04 — D-133 ⓐ: 부모 변경의 첫 잠금은 {@code projects} 행 {@code FOR UPDATE}) 세 Task 의 고리 부모 지정(A→B·B→C·C→A) —
+ *       차례로 판정되어 마지막 하나만 순환으로 422.</li>
+ *   <li>새 부모 지정 ↔ 그 부모의 보관 연쇄. 하위를 다른 부모로 옮기기 ↔ 이전 부모의 보관 연쇄. "자기의 하위를 부모로"(순환) ↔ 자기의 보관
+ *       연쇄 — 부모 변경은 보관이 쥔 {@code projects} 공유 잠금 뒤에서 Task 행을 하나도 쥐지 않고 기다린다.</li>
  *   <li>하위 Task 복원의 상태 행 공유 잠금 → Task 행 순서.</li>
  *   <li>(WBS-03 — D-133) 옮겨져 조상 {@code id} 가 자손보다 큰 쌍의 마일스톤 연결 ↔ 조상의 보관 연쇄(AC-381(c) — 깊이 단계마다 한 문장),
  *       옮겨진 4단계 사슬의 보관 연쇄 ∥ 잎 일정 변경 ∥ 마일스톤 연결 50회(AC-381(b) — 배리어 경쟁).</li>
@@ -105,16 +104,16 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * (P3-FIX-B1 c) 최상위 A·B·C 에 "A 를 B 아래로"·"B 를 C 아래로"·"C 를 A 아래로" 가 동시에 오면 정확히 하나만 200 이고,
-     * 나머지 둘은 422 {@code INVALID_PARENT_TASK}(먼저 커밋된 쪽 때문에 새 부모가 하위가 됐거나 자기가 하위를 갖게 됐다 — 자기 행은
-     * 아무도 바꾸지 않으므로 409 는 없다) — 500 은 없다. 끝난 뒤 부모 링크는 정확히 하나, 그 부모는 최상위다(깊이 1 — D-017, 순환 없음).
+     * (P3-FIX-B1 c → WBS-04) 최상위 A·B·C 에 "A 를 B 아래로"·"B 를 C 아래로"·"C 를 A 아래로" 가 동시에 오면 500 없이 둘은 200, 마지막
+     * 하나는 422 {@code INVALID_PARENT_TASK}(앞의 둘이 만든 사슬에서 새 부모가 자기 하위 트리 안 — 순환. 자기 행은 아무도 바꾸지 않으므로
+     * 409 는 없다). 깊이 1 규칙(D-017)은 걷혔으므로(D-128) 끝에 세 Task 는 길이 3 의 사슬(깊이 0·1·2)이고 순환이 없다.
      *
-     * <p>결정적 순서: blocker 가 세 행을 모두 쥔 채로 세 요청을 보낸다. 옛 순서(새 부모 → 자기)라면 셋이 각자 새 부모(B·C·A)를 기다리다
-     * blocker 가 놓는 순간 함께 얻고, 이어서 자기(A·B·C) — 서로가 쥔 행 — 를 기다려 고리 교착이 난다. 지금은 셋 모두 자기·새 부모 중
-     * 작은 {@code id} 부터 잠그므로 고리가 생기지 않는다.
+     * <p>결정적 순서: blocker 가 세 행을 모두 쥔 채로 세 요청을 보낸다. 첫 요청은 {@code projects} 행 배타 잠금을 쥐고 자기 행(A)을 기다리고,
+     * 나머지 둘은 {@code projects} 행을 기다린다(D-133 ⓐ — 모양 변경끼리 차례로). 옛 순서(새 부모 → 자기)라면 셋이 각자 새 부모를 쥐고
+     * 자기를 기다려 고리 교착이 났다(P3-S-01).
      */
     @Test
-    void threeTasksNamingEachOtherAsParentInACycleLeaveExactlyOneLink() throws Exception {
+    void threeTasksNamingEachOtherAsParentInACycleLeaveAChainWithoutACycle() throws Exception {
         String a = createTask(world.pmember1(), world.p1(), "고리 A");
         String b = createTask(world.pmember1(), world.p1(), "고리 B");
         String c = createTask(world.pmember1(), world.p1(), "고리 C");
@@ -123,11 +122,11 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
         List<ApiResponse> responses = new ArrayList<>();
         try (Blocker blocker = Blocker.lockTasks(dataSource, a, b, c)) {
             Future<ApiResponse> aUnderB = reparent(world.pmember1(), a, b);
-            LockWaits.awaitAtLeast(1, "\"A 를 B 아래로\" 가 blocker 를 기다려야 한다");
+            LockWaits.awaitAtLeast(1, "\"A 를 B 아래로\" 가 projects 배타 잠금을 쥐고 A 행(blocker)을 기다려야 한다");
             Future<ApiResponse> bUnderC = reparent(world.manager1(), b, c);
-            LockWaits.awaitAtLeast(2, "\"B 를 C 아래로\" 가 blocker 를 기다려야 한다");
+            LockWaits.awaitAtLeast(2, "\"B 를 C 아래로\" 가 projects 행을 기다려야 한다");
             Future<ApiResponse> cUnderA = reparent(world.owner1(), c, a);
-            LockWaits.awaitAtLeast(3, "\"C 를 A 아래로\" 가 blocker 를 기다려야 한다");
+            LockWaits.awaitAtLeast(3, "\"C 를 A 아래로\" 가 projects 행을 기다려야 한다");
             blocker.release();
             for (Future<ApiResponse> response : List.of(aUnderB, bUnderC, cUnderA)) {
                 responses.add(response.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
@@ -136,7 +135,8 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(responses).extracting(ApiResponse::status).as("500 없음 — 본문: %s", bodies(responses))
-                .containsExactlyInAnyOrder(200, 422, 422);
+                .containsExactlyInAnyOrder(200, 200, 422);
+        softly.assertThat(responses.getFirst().status()).as("A 를 B 아래로 — 먼저 잠근 요청").isEqualTo(200);
         responses.stream().filter(response -> response.status() == 422).forEach(response -> softly
                 .assertThat(response.code()).as("본문: %s", response.body()).isEqualTo("INVALID_PARENT_TASK"));
         softly.assertAll();
@@ -144,17 +144,16 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
         Map<String, String> parents = parentsOf(a, b, c);
         List<String> children = parents.entrySet().stream().filter(entry -> entry.getValue() != null)
                 .map(Map.Entry::getKey).toList();
-        assertThat(children).as("부모 링크는 정확히 하나: %s", parents).hasSize(1);
-        String parent = parents.get(children.getFirst());
-        assertThat(parents.get(parent)).as("그 부모는 최상위 — 깊이 1, 순환 없음: %s", parents).isNull();
-        assertThat(depth(children.getFirst())).isEqualTo(1);
-        assertThat(depth(parent)).isZero();
+        assertThat(children).as("부모 링크는 정확히 둘 — 길이 3 의 사슬: %s", parents).hasSize(2);
+        assertThat(List.of(depth(a), depth(b), depth(c))).as("깊이 0·1·2, 순환 없음: %s", parents)
+                .containsExactlyInAnyOrder(0, 1, 2);
     }
 
     /**
-     * (P3-FIX-B1 d) 새 부모 지정 ↔ 그 부모의 보관 연쇄(부모 → 하위): X(id 가 작다)를 P 아래로 옮기는 요청이 X 를 쥔 채 P 를 기다리고,
-     * 먼저 P 를 얻은 보관은 P 의 하위를 잠근다. X 는 아직 P 의 하위가 아니므로 보관 연쇄가 X 를 기다리지 않아 고리가 생기지 않는다 —
-     * 보관 200(하위도 함께), 부모 변경 409 {@code PARENT_ARCHIVED}, X 는 최상위·활성 그대로.
+     * (P3-FIX-B1 d → WBS-04) 새 부모 지정 ↔ 그 부모의 보관 연쇄(부모 → 하위): P 보관이 {@code projects} 공유 잠금을 쥐고 P 행(blocker)을
+     * 기다리는 동안 X 를 P 아래로 옮기는 요청은 {@code projects} 행 배타 잠금을 기다리며 Task 행을 하나도 쥐지 않는다(blocker 가 X 를
+     * {@code NOWAIT} 로 곧바로 잠근다 — D-133 ⓐ). 놓으면 보관 200(하위도 함께) 뒤 부모 변경이 보관된 P 를 보고 409 {@code PARENT_ARCHIVED},
+     * X 는 최상위·활성 그대로.
      */
     @Test
     void assigningANewParentWhileThatParentIsBeingArchivedNeverDeadlocks() throws Exception {
@@ -171,7 +170,8 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
                     .post(taskPath(p) + "/archive", Map.of("version", parentVersion)));
             LockWaits.awaitAtLeast(1, "P 보관이 P 행을 기다려야 한다");
             Future<ApiResponse> move = reparent(world.pmember1(), x, p);
-            LockWaits.awaitAtLeast(2, "부모 변경이 P 행을 기다려야 한다(X 를 쥔 채로)");
+            LockWaits.awaitAtLeast(2, "부모 변경이 projects 행(보관의 공유 잠금 뒤)을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(x); // 부모 변경이 X 를 쥐고 기다린다면 즉시 실패
             blocker.release();
             archived = archive.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             moved = move.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -187,13 +187,14 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * (P3-FIX-B1 d) "자기의 하위를 자기 부모로"(잘못된 요청 — 하위 Task 는 부모가 될 수 없다) ↔ 자기의 보관 연쇄: c(id 가 작다)가 P 의
-     * 하위일 때 "P 를 c 아래로" 와 P 보관이 겹친다. 자기·새 부모를 {@code id} 오름차순으로 잠근 <b>뒤에야</b> 판정한다면 부모 변경이 c 를 쥔
-     * 채 P 를 기다리고, 먼저 P 를 얻은 보관 연쇄는 c 를 기다려 교착이 난다("하위 → 부모"와 "부모 → 하위"). 새 부모 사전 판정이 잠금
-     * 없이 422 로 끝내므로 교착이 없다 — 부모 변경은 보관이 P 를 기다리는 동안 이미 422 {@code INVALID_PARENT_TASK}, 보관 200.
+     * (P3-FIX-B1 d → WBS-04) "자기의 하위를 자기 부모로"(순환) ↔ 자기의 보관 연쇄: c(id 가 작다)가 P 의 하위일 때 "P 를 c 아래로" 와 P 보관이
+     * 겹친다. WBS-03 까지는 자기·새 부모를 잠그기 전에 판정해(사전 판정) "하위 → 부모"·"부모 → 하위" 교착을 피했다. 지금은 부모 변경의 첫
+     * 잠금이 {@code projects} 행 배타 잠금이라(D-133 ⓐ) 부모 변경은 보관의 공유 잠금 뒤에서 Task 행을 하나도 쥐지 않고 기다린다(blocker 가
+     * c 를 {@code NOWAIT} 로 곧바로 잠근다) — 교착이 생길 수 없다. 놓으면 보관 200(c 도 함께), 부모 변경은 보관된 자기(P)를 보고 409
+     * {@code TASK_ARCHIVED}.
      */
     @Test
-    void makingATaskTheSubtaskOfItsOwnChildWhileItIsBeingArchivedFailsWithoutWaiting() throws Exception {
+    void makingATaskTheSubtaskOfItsOwnChildWhileItIsBeingArchivedWaitsWithoutHoldingTaskRows() throws Exception {
         String c = createTask(world.pmember1(), world.p1(), "하위가 될 c");
         String p = createTask(world.pmember1(), world.p1(), "부모 P");
         TaskApi.patch(world.pmember1(), c, Map.of("parentTaskId", p)).expectStatus(200);
@@ -202,22 +203,21 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
         ApiResponse archived;
         ApiResponse rejected;
-        boolean finishedWithoutWaiting;
         try (Blocker blocker = Blocker.lockTasks(dataSource, p)) {
             Future<ApiResponse> archive = pool.submit(() -> world.manager1().browser()
                     .post(taskPath(p) + "/archive", Map.of("version", parentVersion)));
             LockWaits.awaitAtLeast(1, "P 보관이 P 행을 기다려야 한다");
-            Future<ApiResponse> invalid = reparent(world.pmember1(), p, c);
-            finishedWithoutWaiting = finishesWithin(invalid, 15);
-            blocker.release(); // 기다리고 있었다면(사전 판정이 없다면) 여기서 교착이 드러난다
+            Future<ApiResponse> invalid = reparent(world.pmember1(), p, parentVersion, c);
+            LockWaits.awaitAtLeast(2, "부모 변경이 projects 행(보관의 공유 잠금 뒤)을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(c); // 부모 변경이 c 를 쥐고 기다린다면 즉시 실패 — 그 순서가 보관 연쇄와 교착이었다
+            blocker.release();
             rejected = invalid.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             archived = archive.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         }
 
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(finishedWithoutWaiting).as("잘못된 부모 변경은 잠금을 기다리지 않고 끝난다(사전 판정)").isTrue();
-        softly.assertThat(rejected.status()).as("부모 변경 — 본문: %s", rejected.body()).isEqualTo(422);
-        softly.assertThat(rejected.code()).isEqualTo("INVALID_PARENT_TASK");
+        softly.assertThat(rejected.status()).as("부모 변경 — 본문: %s", rejected.body()).isEqualTo(409);
+        softly.assertThat(rejected.code()).isEqualTo("TASK_ARCHIVED");
         softly.assertThat(archived.status()).as("보관 — 본문: %s", archived.body()).isEqualTo(200);
         softly.assertAll();
         assertThat(TaskApi.get(world.pmember1(), c).jsonMap()).containsEntry("parentTaskId", p)
@@ -255,13 +255,13 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * (P3-FIX-B1 d) 부모 변경이 잠그는 Task 행은 자기와 새 부모뿐이다 — 이전 부모도, 같은 프로젝트의 다른 Task 도 잠그지 않는다. X 가 P
-     * 의 하위일 때 "X 를 Q 아래로" 와 P 보관이 겹쳐도 부모 변경은 blocker 가 쥔 P 를 기다리지 않고 200 으로 끝난다. 잠금 문장이 프로젝트의
-     * Task 를 훑으며 잠근다면({@code project_id} 앞부분 {@code ref} 계획 — {@code JdbcTaskRepository.lockByIds}) X 를 쥔 채 P 를
-     * 기다리고, 먼저 P 를 얻은 보관 연쇄는 X 를 기다려 교착이 난다. 이어서 보관 200 — X 는 이미 P 의 하위가 아니므로 함께 보관되지 않는다.
+     * (P3-FIX-B1 d → WBS-04) X 가 P 의 하위일 때 "X 를 Q 아래로" 와 P 보관이 겹친다. 부모 변경은 {@code projects} 행 배타 잠금이 첫 잠금이라
+     * (D-133 ⓐ) 보관의 공유 잠금 뒤에서 기다리고, 그동안 Task 행을 하나도 쥐지 않는다(blocker 가 X·Q 를 {@code NOWAIT} 로 곧바로 잠근다 —
+     * WBS-03 까지는 자기·새 부모만 잠가 이전 부모 P 를 기다리지 않는 것이 핵심이었다). 놓으면 보관 200 이 먼저 커밋되어 X 는 P 와 함께
+     * 보관되고({@code archivedViaParent}), 부모 변경은 보관된 X 를 보고 409 {@code TASK_ARCHIVED} — 교착·5xx 없음.
      */
     @Test
-    void movingASubtaskAwayWhileItsOldParentIsBeingArchivedLocksOnlyItselfAndTheNewParent() throws Exception {
+    void movingASubtaskAwayWhileItsOldParentIsBeingArchivedWaitsForTheArchiveWithoutHoldingTaskRows() throws Exception {
         String x = createTask(world.pmember1(), world.p1(), "옮겨 갈 X");
         String p = createTask(world.pmember1(), world.p1(), "이전 부모 P");
         String q = createTask(world.pmember1(), world.p1(), "새 부모 Q");
@@ -273,25 +273,26 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
         ApiResponse moved;
         ApiResponse archived;
-        boolean finishedWithoutWaiting;
         try (Blocker blocker = Blocker.lockTasks(dataSource, p)) {
             Future<ApiResponse> archive = pool.submit(() -> world.manager1().browser()
                     .post(taskPath(p) + "/archive", Map.of("version", parentVersion)));
             LockWaits.awaitAtLeast(1, "P 보관이 P 행을 기다려야 한다");
             Future<ApiResponse> move = reparent(world.pmember1(), x, movingVersion, q);
-            finishedWithoutWaiting = finishesWithin(move, 15);
-            blocker.release(); // 기다리고 있었다면(잠금 집합이 넓다면) 여기서 교착이 드러난다
+            LockWaits.awaitAtLeast(2, "부모 변경이 projects 행(보관의 공유 잠금 뒤)을 기다려야 한다");
+            blocker.lockTaskWithoutWaiting(x); // 부모 변경이 자기 행을 쥐고 기다린다면 즉시 실패
+            blocker.lockTaskWithoutWaiting(q); // 새 부모 행도 쥐지 않는다
+            blocker.release();
             moved = move.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             archived = archive.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         }
 
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(finishedWithoutWaiting).as("부모 변경은 이전 부모 P 를 기다리지 않는다").isTrue();
-        softly.assertThat(moved.status()).as("부모 변경 — 본문: %s", moved.body()).isEqualTo(200);
         softly.assertThat(archived.status()).as("보관 — 본문: %s", archived.body()).isEqualTo(200);
+        softly.assertThat(moved.status()).as("부모 변경 — 본문: %s", moved.body()).isEqualTo(409);
+        softly.assertThat(moved.code()).as("부모 변경 — 본문: %s", moved.body()).isEqualTo("TASK_ARCHIVED");
         softly.assertAll();
-        assertThat(TaskApi.get(world.pmember1(), x).jsonMap()).containsEntry("parentTaskId", q)
-                .containsEntry("archived", false);
+        assertThat(TaskApi.get(world.pmember1(), x).jsonMap()).containsEntry("parentTaskId", p)
+                .containsEntry("archived", true).containsEntry("archivedViaParent", true);
         assertThat(TaskApi.get(world.pmember1(), p).jsonMap()).containsEntry("archived", true);
     }
 
@@ -346,11 +347,11 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
 
     /**
      * WBS-03 cycle 1 리뷰 R1 (D-133, {@code LockWaits} 결정적 경우): X 가 P 의 하위(깊이 1 — SQL 픽스처), Q 는 최상위, {@code id} 순서
-     * X &lt; Q. "X 를 Q 아래로"(PATCH) ∥ 마일스톤 연결 {Q, X}. blocker 가 Q 를 쥔 채 연결을, 이어서 부모 변경을 보내 둘 다 Q 를 기다리게
-     * 한다. 부모 변경은 (깊이, {@code id}) 순({@code TaskHierarchyLocks.lockByDepth} — 새 부모 Q(깊이 0) → 자기 X(깊이 1))이라 Q 를
-     * 기다리는 동안 X 를 쥐지 않는다 — blocker 가 X 를 {@code NOWAIT} 로 곧바로 잠근다. 자기·새 부모를 한 문장({@code id} 순)으로 잠그던
-     * 옛 순서라면 부모 변경이 X 를 먼저 쥐고 Q 를 기다려(NOWAIT 실패), blocker 를 놓는 순간 Q 를 얻은 연결이 X 를 기다리며 1213 → 500 이
-     * 난다. 지금은 어느 쪽이 Q 를 먼저 얻든 둘 다 200 — X 는 Q 의 하위, 연결은 Q·X 둘 다(연결은 Task 행을 바꾸지 않는다 — D-064).
+     * X &lt; Q. "X 를 Q 아래로"(PATCH) ∥ 마일스톤 연결 {Q, X}. blocker 가 Q 를 쥔 채 연결을(연결은 {@code projects} 공유 잠금을 쥐고 Q 를
+     * 기다린다), 이어서 부모 변경을 보낸다. WBS-04 부터 부모 변경의 첫 잠금은 {@code projects} 행 배타 잠금이라(D-133 ⓐ) 연결의 공유 잠금
+     * 뒤에서 기다리고 X 를 쥐지 않는다 — blocker 가 X 를 {@code NOWAIT} 로 곧바로 잠근다(WBS-03 에서는 (깊이, {@code id}) 순 두 행 잠금이
+     * 같은 성질을 냈다). 자기·새 부모를 한 문장({@code id} 순)으로 잠그던 옛 순서라면 부모 변경이 X 를 먼저 쥐고 Q 를 기다려 1213 → 500 이
+     * 났다. 둘 다 200 — X 는 Q 의 하위, 연결은 Q·X 둘 다(연결은 Task 행을 바꾸지 않는다 — D-064).
      */
     @Test
     void movingASubtaskUnderATopLevelTaskWithALargerIdLocksTheNewParentFirstSoAMilestoneLinkOfBothNeverDeadlocks()
@@ -370,7 +371,7 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
             Future<ApiResponse> link = pool.submit(() -> MilestoneApi.link(world.owner1(), milestone, q, x));
             LockWaits.awaitAtLeast(1, "마일스톤 연결이 깊이 0 단계의 Q 행을 기다려야 한다");
             Future<ApiResponse> move = reparent(world.pmember1(), x, q);
-            LockWaits.awaitAtLeast(2, "부모 변경이 새 부모 Q 행을 기다려야 한다");
+            LockWaits.awaitAtLeast(2, "부모 변경이 projects 행(연결의 공유 잠금 뒤)을 기다려야 한다");
             blocker.lockTaskWithoutWaiting(x); // 부모 변경이 X 를 먼저 쥐었다면(한 문장 id 순) 즉시 실패 — 그 순서는 연결과 1213
             blocker.release();
             linked = link.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -485,16 +486,6 @@ class TaskLockOrderIntegrationTest extends IntegrationTest {
     private Future<ApiResponse> reparent(RegisteredUser actor, String task, long version, String newParent) {
         return pool.submit(() -> actor.browser().patch(taskPath(task),
                 Map.of("version", version, "parentTaskId", newParent)));
-    }
-
-    private static boolean finishesWithin(Future<ApiResponse> response, long seconds)
-            throws InterruptedException, ExecutionException {
-        try {
-            response.get(seconds, TimeUnit.SECONDS);
-            return true;
-        } catch (TimeoutException waiting) {
-            return false;
-        }
     }
 
     /** DB 가 정렬한 {@code id} 순서(MariaDB {@code UUID} 정렬 — 잠금 문장의 {@code ORDER BY id} 와 같다). */

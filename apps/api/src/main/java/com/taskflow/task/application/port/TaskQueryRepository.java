@@ -27,8 +27,15 @@ public interface TaskQueryRepository {
     /** 상세 재료 — 없으면 비어 있다. */
     Optional<TaskDetailRow> findDetail(UUID taskId);
 
-    /** 하위 Task 요약 — 보관된 것 포함, {@code createdAt} 오름차순 → {@code id}(계약 {@code Task.subtasks}). */
+    /** 하위 Task 요약 — 보관된 것 포함, 형제 순서 ({@code wbs_position}, {@code id})(계약 {@code Task.subtasks} — D-130·D-131). */
     List<TaskSummaryRow> findSubtasks(UUID projectId, UUID parentTaskId);
+
+    /**
+     * 조상 사슬 — 뿌리 → … → {@code parentTaskId} 순서의 {@code TaskRef} 재료(계약 {@code Task.ancestors}, D-131). 부모 사슬만 따라가며
+     * 단계마다 한 행 한 문장(기본 키 점 읽기 — 깊이 5 라 많아야 4 문장, 프로젝트 크기와 무관 — AC-388). {@code parentTaskId} 가 null 이면
+     * 빈 목록. 잠그지 않는다.
+     */
+    List<AncestorRow> findAncestors(UUID projectId, UUID parentTaskId);
 
     /** 프로젝트의 Task 페이지 — 필터·정렬(허용 목록의 열만 SQL 에 들어간다)·마지막 키 {@code id}. */
     PageResult<TaskSummaryRow> page(TaskScope scope, int page, int size, List<TaskSort> sort);
@@ -211,6 +218,10 @@ public interface TaskQueryRepository {
             StatusCategory statusCategory, String statusNameKo, String statusNameEn, String statusColor, String title,
             UUID assigneeId, String assigneeName, Priority priority, LocalDate startDate, LocalDate dueDate,
             Instant completedAt, Instant archivedAt, long version, Instant createdAt, Instant updatedAt) {
+    }
+
+    /** {@link #findAncestors} 한 행 — 계약 {@code TaskRef} 재료. */
+    record AncestorRow(UUID id, String title, StatusCategory statusCategory, Instant archivedAt) {
     }
 
     /** 계약 {@code Task}(상세) 재료. */

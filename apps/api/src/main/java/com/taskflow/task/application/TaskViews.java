@@ -57,7 +57,7 @@ public final class TaskViews {
      * 계약 {@code TaskSummary} — 리스트·하위 Task·보드·타임라인·(Phase 7) 대시보드가 공유하는 요약. {@code overdue}·{@code dueSoon}
      * 은 요청한 사용자의 시간대로 본 "오늘" 기준이다(D-007·D-026a).
      *
-     * @param subtaskCount 보관되지 않은 하위 Task 수(하위 Task 자신은 항상 0)
+     * @param subtaskCount 보관되지 않은 자식 수(어느 깊이든 — D-131)
      */
     public record TaskSummaryView(UUID id, UUID projectId, ProjectRef project, UUID parentTaskId, TaskRef parentTask,
             UUID statusId, StatusRef status, String title, UUID assigneeId, UserRef assignee, Priority priority,
@@ -87,17 +87,20 @@ public final class TaskViews {
      * 계약 {@code Task}(상세) = 요약 + 아래.
      *
      * @param participants      참여자(표시 이름 → 사용자 {@code id} 순) — 참여자 등록은 권한을 주지 않는다(D-020)
-     * @param subtasks          하위 Task(보관된 것 포함, {@code createdAt} 오름차순 → {@code id}, 최대 200개 — D-049). 하위 Task 의
-     *                          상세에서는 빈 목록
+     * @param ancestors         조상 — 뿌리 → … → 부모 순서의 {@code TaskRef}(최상위면 빈 목록 — D-131). 부모 사슬만 읽어 채운다(쓰기 응답도
+     *                          같다 — 프로젝트 골격을 읽지 않는다)
+     * @param subtasks          자식(보관된 것 포함, 형제 순서 ({@code wbs_position}, {@code id}), 최대 200개 — D-049·D-130). 어느 깊이의
+     *                          Task 든 자식이 있으면 담는다
      * @param customFieldValues 값이 있는 <b>활성</b> 필드만(필드 순서) — 보관된 필드의 값은 보존되지만 나오지 않고, 필드를 복원하면
      *                          다시 나온다(D-021)
      */
     public record TaskDetailView(TaskSummaryView summary, String description, List<UserRef> participants,
-            List<TaskSummaryView> subtasks, List<CustomFieldValueView> customFieldValues, UserRef archivedBy,
-            boolean archivedViaParent, UserRef createdBy) {
+            List<TaskRef> ancestors, List<TaskSummaryView> subtasks, List<CustomFieldValueView> customFieldValues,
+            UserRef archivedBy, boolean archivedViaParent, UserRef createdBy) {
 
         public TaskDetailView {
             participants = List.copyOf(participants);
+            ancestors = List.copyOf(ancestors);
             subtasks = List.copyOf(subtasks);
             customFieldValues = List.copyOf(customFieldValues);
         }

@@ -7,13 +7,27 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * Task 규칙 — 상한(D-047·D-049), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011·D-069), 완료 시각(D-015),
+ * Task 규칙 — 상한(D-047·D-049·D-128 트리 깊이·자손), 일정(D-022), 의존성과 일정의 어긋남(D-022), 보드·타임라인 응답 상한(D-011·D-069), 완료 시각(D-015),
  * 지연·마감 임박(D-026a), 칸반 열 안 순서(스키마 명세 §4). 순수 Java(D-029).
  */
 public final class TaskPolicies {
 
     /** 부모 Task 당 하위 Task — <b>보관된 하위 Task 포함</b>(계약 README §4.1, D-049). 넘으면 422 {@code LIMIT_EXCEEDED}. */
     public static final int MAX_SUBTASKS_PER_PARENT = 200;
+
+    /**
+     * Task 트리의 최대 단계 수 — 깊이 0..4(최상위 = 깊이 0 = 1단계, D-128·FR-367). 옮기거나 만드는 Task 의 하위 트리 가장 깊은 곳이 이
+     * 안에 들어야 한다(새 부모 깊이 + 1 + 하위 트리 높이 ≤ {@code MAX_DEPTH - 1}). 넘으면 422 {@code INVALID_PARENT_TASK}(트리 모양 규칙 —
+     * {@code LIMIT_EXCEEDED} 아님). 판정은 {@link TaskHierarchy}.
+     */
+    public static final int MAX_DEPTH = 5;
+
+    /**
+     * Task 당 <b>보관되지 않은</b> 자손 — 뿌리를 포함한 하위 트리 ≤ 2,000 = {@link #MAX_VIEW_TASKS}(D-128): 한 하위 트리가 늘 보드·타임라인·
+     * 트리 한 응답에 들고 보관 연쇄 크기가 묶인다. 생성·이동해 들어올 때 새 사슬의 <b>뿌리</b> 기준으로 본다(뿌리가 지키면 사슬의 모든 Task 가
+     * 지킨다) — 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않는다. 넘으면 422 {@code LIMIT_EXCEEDED}.
+     */
+    public static final int MAX_ACTIVE_DESCENDANTS = 1_999;
 
     /** Task 참여자 — 요청 목록 길이(본문만으로 판정 → 400 {@code TOO_LONG}, D-047). */
     public static final int MAX_PARTICIPANTS = 50;

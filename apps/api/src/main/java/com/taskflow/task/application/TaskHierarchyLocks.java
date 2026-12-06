@@ -24,10 +24,10 @@ import org.springframework.stereotype.Component;
  * 순). 깊이는 저장하지 않으므로(D-128) 잠그기 <b>전에</b> 잠그지 않는 읽기로 부모 사슬을 따라 구한다.
  *
  * <h2>사슬이 안정한 이유</h2>
- * 잠그지 않고 읽은 사슬은 이 쓰기가 도는 동안 바뀌지 않는다고 본다 — 모양 변경(부모 변경·이동)이 {@code projects} 행 배타 잠금을 첫
- * 잠금으로 쥐고(WBS-04·WBS-05, D-133 ⓐ) 다른 Task 쓰기는 같은 행을 공유 잠금하기 때문이다. WBS-04 전(이 카드)에는 앱 규칙이 깊이 1 이라
- * 부모 변경은 자식이 없는 Task 만 옮기고, 그 Task 의 사슬 위쪽(부모)은 바뀌지 않는다. 연쇄의 아래쪽은 부모를 잠근 뒤 읽으므로 새로
- * 들어오는 자식이 없다(생성·부모 변경·복원은 부모 행을 잠근다) — 잠근 뒤 다시 걸러 빠져나간 행만 뺀다.
+ * 잠그지 않고 읽은 사슬은 이 쓰기가 도는 동안 바뀌지 않는다 — 모양 변경({@code updateTask} 의 부모 변경 — WBS-04, {@code moveTask} —
+ * WBS-05)이 {@code projects} 행 배타 잠금을 첫 잠금으로 쥐고(D-133 ⓐ) 다른 Task 쓰기는 모두 같은 행을 공유 잠금하기 때문이다(공유
+ * 잠금을 쥔 동안에는 어떤 Task 의 부모도 바뀌지 않는다). 연쇄의 아래쪽은 부모를 잠근 뒤 읽으므로 새로 들어오는 자식이 없다(생성·복원은
+ * 부모 사슬을 잠근다 — 부모 변경은 배타 잠금 아래라 끼어들지 못한다) — 잠근 뒤 다시 걸러 빠져나간 행만 뺀다.
  *
  * <h2>여러 행 잠금 호출자 (2026-12-06 — {@code grep -rn 'lockByIds\|lockByDepth' apps/api/src/main})</h2>
  * <table>
@@ -44,17 +44,27 @@ import org.springframework.stereotype.Component;
  *       {@code changeRole} 이 {@code projects} 행 {@code FOR UPDATE}</td></tr>
  *   <tr><td>{@code TaskAttachments.lockForAttachmentWrite}·{@code TaskMilestoneLinks.lockForUnlinking}</td><td>한 행</td>
  *       <td>면제 — 한 행</td></tr>
- *   <tr><td>{@code TaskService.lockSelfAndNewParent}({@code updateTask} 부모 변경)</td><td>자기·새 부모 두 행(부모가 그대로면
- *       자기 한 행 — {@code lockById})</td>
- *       <td><b>깊이 단계마다</b> — {@link #lockByDepth}(최상위끼리는 한 문장 {@code id} 순 — P3-S-01 그대로, 하위 Task 를 최상위
- *       아래로 옮기면 새 부모 → 자기). WBS-04 가 부모 변경을 {@code projects} 행 {@code FOR UPDATE} 아래로 옮긴다</td></tr>
+ *   <tr><td>{@code TaskService.update} 부모 변경(WBS-04)</td><td>자기 한 행({@code lockById})</td>
+ *       <td>면제 — 첫 잠금이 {@code projects} 행 {@code FOR UPDATE}(D-133 ⓐ — WBS-03 의 {@code lockByDepth} 두 행 잠금을 대신한다).
+ *       새 부모·사슬·하위 트리는 잠그지 않고 읽는다(얼어 있는 트리)</td></tr>
+ *   <tr><td>{@code TaskService.create}(부모가 있는 생성 — WBS-04)</td><td>사슬 뿌리 → … → 부모</td>
+ *       <td><b>단계마다 한 행</b> — {@link #lockChain}(뿌리를 먼저 잠가 같은 트리의 생성끼리 자손 1,999 판정을 직렬화)</td></tr>
  * </table>
  * {@code projects} 행 배타 잠금 아래의 호출자는 다른 Task 쓰기가 모두 그 행을 공유 잠금하므로 끼어들 수 없어 면제다. 앞으로 생기는
  * 여러 행 호출자는 배타 잠금 아래가 아니면 {@link #lockByDepth} 를 쓴다. 깊이와 상관없이 여러 행을 한 문장({@code id} 순)으로 잠그면
  * 깊이 단계별로 잠그는 호출자와 엇갈린다 — 부모 변경이 그랬다(자기 {@code id} 가 새 부모보다 작은 하위 Task 를 최상위 새 부모 아래로
- * 옮기기 ∥ 마일스톤 연결 {새 부모, 자기} → 1213, WBS-03 cycle 1 리뷰 R1 — {@code TaskLockOrderIntegrationTest}). 부모 변경이 잠그기
- * 전에 읽은 깊이는 같은 Task 를 옮기는 다른 부모 변경과 겹칠 때만 낡을 수 있고, 그때는 잠근 뒤의 부모 판정이 422 로 거른다 — 그
- * 창은 WBS-04 의 {@code projects} 행 배타 잠금이 닫는다.
+ * 옮기기 ∥ 마일스톤 연결 {새 부모, 자기} → 1213, WBS-03 cycle 1 리뷰 R1 — {@code TaskLockOrderIntegrationTest}).
+ *
+ * <h2>잠그기 전에 읽은 깊이가 낡는 창 (WBS-03 리뷰 c2 N1 — WBS-04 에서 닫힘)</h2>
+ * WBS-03 까지는 부모 변경이 {@code projects} 행을 공유로만 쥐고 자기·새 부모를 (깊이, {@code id}) 순으로 잠갔다. 그래서 잠그기 전에 읽은
+ * 깊이는 그 Task <b>또는</b> 새 부모를 옮기는 다른 부모 변경과 겹치면 낡을 수 있었고, 여러 행 잠금(마일스톤 연결)이 끼면 세 요청이
+ * 1213 으로 끝날 수 있었다 — T2 "X → 최상위" 가 X 를 쥠, T1 "X → Q" 가 낡은 깊이로 Q·X 순서를 계획, T2 커밋, T3 연결 {Q, X} 가 새 깊이(X
+ * 깊이 0)로 X·Q 를 한 문장에 잠금. WBS-04 부터 부모 변경은 {@code projects} 행 <b>배타</b> 잠금을 첫 잠금으로 쥐므로 그 창이 닫혔다: 공유
+ * 잠금을 쥔 쓰기(생성·보관·복원·일정 변경·마일스톤 연결 {@code lockForLinking})가 깊이를 읽는 동안에는 어떤 부모도 바뀌지 않고, 부모
+ * 변경 자신은 다른 Task 쓰기가 모두 빠진 뒤에 트리를 읽는다({@code TaskHierarchyConcurrencyIntegrationTest} 가 그 세 요청을 그대로
+ * 재현한다 — 1213·5xx 없음). 남는 것: {@code lockForLinking}·{@link #lockByDepth} 는 여전히 {@code projects} 행을 <b>공유</b>로만 쥔 채
+ * 깊이를 잠금 없이 구한다 — 그 깊이가 낡지 않는 근거는 오직 "모양 변경은 배타 잠금" 이라는 규칙이다. {@code moveTask}(WBS-05)를 비롯해
+ * 부모를 바꾸는 새 경로는 반드시 {@code projects} 행 배타 잠금을 첫 잠금으로 쥐어야 한다(D-133).
  */
 @Component
 public class TaskHierarchyLocks {
@@ -96,9 +106,19 @@ public class TaskHierarchyLocks {
      * @return 잠근 조상 행(뿌리 → 부모). 사슬의 행이 없어졌으면(정상 경로에서는 없다 — Task 는 지워지지 않는다) 그 행은 빠진다
      */
     public List<Task> lockAncestors(UUID projectId, UUID taskId) {
-        UUID parentId = tasks.parentIds(projectId, List.of(taskId)).get(taskId);
+        return lockChain(projectId, tasks.parentIds(projectId, List.of(taskId)).get(taskId));
+    }
+
+    /**
+     * {@code nodeId} 까지의 사슬(뿌리 → … → {@code nodeId}, 자기 포함)을 조상 → 자손으로 잠근다 — 잠그지 않고 읽고 단계마다 한 행
+     * {@code FOR UPDATE}(D-133 ⓑ). 부모가 있는 생성이 새 부모까지의 사슬을 잠그는 데 쓴다 — 뿌리를 먼저 잠가 같은 트리 아래의 생성끼리
+     * 자손 1,999 판정을, 부모 행으로 자식 200 판정을 직렬화한다. {@code nodeId} 가 null 이면 아무것도 잠그지 않는다.
+     *
+     * @return 잠근 행(뿌리 → {@code nodeId}). 사슬의 행이 없어졌으면(정상 경로에서는 없다) 그 행은 빠진다
+     */
+    public List<Task> lockChain(UUID projectId, UUID nodeId) {
         List<Task> locked = new ArrayList<>();
-        for (UUID ancestorId : ancestorIds(projectId, parentId)) {
+        for (UUID ancestorId : ancestorIds(projectId, nodeId)) {
             tasks.lockById(projectId, ancestorId).ifPresent(locked::add);
         }
         return locked;

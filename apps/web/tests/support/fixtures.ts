@@ -289,6 +289,7 @@ export function task(overrides: Partial<Task> = {}): Task {
     description: '화면 흐름을 정리한다.',
     participantIds: [],
     participants: [],
+    ancestors: [],
     subtasks: [],
     customFieldValues: [],
     archivedBy: null,

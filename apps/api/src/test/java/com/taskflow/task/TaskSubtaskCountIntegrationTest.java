@@ -31,12 +31,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * {@code TaskSummary.subtaskCount} — 보관되지 않은 하위 Task 수(하위 Task 자신은 0)가 모든 Task 투영(리스트·보관 리스트·보드·타임라인·
- * 상세·상세의 하위 목록·쓰기 응답)에서 같다(D-069 P5-S-05). 수는 요약 행마다 도는 상관 서브쿼리가 아니라 응답의 최상위 Task 묶음에 대한
- * 집계 <b>한 문장</b>으로 센다: 고치기 전 서브쿼리는 하위 Task 인덱스 통계가 뭉개진 테이블(부모 없는 Task 다수)에서 행마다 tasks 를 전부
+ * {@code TaskSummary.subtaskCount} — 보관되지 않은 자식 수(어느 깊이의 Task 든 — WBS-04, D-131)가 모든 Task 투영(리스트·보관 리스트·
+ * 보드·타임라인·상세·상세의 하위 목록·쓰기 응답)에서 같다(D-069 P5-S-05). 수는 요약 행마다 도는 상관 서브쿼리가 아니라 응답의 Task 묶음에
+ * 대한 집계 <b>한 문장</b>으로 센다: 고치기 전 서브쿼리는 하위 Task 인덱스 통계가 뭉개진 테이블(부모 없는 Task 다수)에서 행마다 tasks 를 전부
  * 훑어 활성 2만 Task 의 보드·타임라인·리스트가 수십 초였다(security-review.md P5-3, 측정은 P5-T07 성능 시나리오). 여기서는 값과 문장의
- * 모양을 고정한다 — 응답마다 집계 문장이 정확히 하나, 하위 Task 인덱스를 {@code FORCE INDEX} 로 고정(통계와 무관한 계획), 최상위 Task 가
- * 없으면 문장 없음.
+ * 모양을 고정한다 — 응답마다 집계 문장이 정확히 하나, 하위 Task 인덱스를 {@code FORCE INDEX} 로 고정(통계와 무관한 계획). 깊이 1 규칙(D-017)이
+ * 걷혀(D-128) 하위 Task 의 상세도 자기와 자식의 수를 같은 한 문장으로 묻는다.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TaskSubtaskCountIntegrationTest extends IntegrationTest {
@@ -56,10 +56,12 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
     private String withThree;
     private String archivedParent;
     private String firstSubtask;
+    /** 자식이 있는 하위 Task(깊이 1 — D-1, 자식 D-1-a). */
+    private String subtaskWithChild;
 
     /**
      * 부모 A(하위 3 — 하나는 따로 보관 → 2), 부모 B(하위 1 — B 를 보관해 하위도 함께 보관 → 보관 리스트에서 0), 부모 D(하위 2, 하나는 다른
-     * 상태 열), 하위 없는 C(0). 하위 Task 는 모두 0.
+     * 상태 열), 하위 없는 C(0). 하위 Task 는 D-1(자식 D-1-a — 다단계, WBS-04) 말고는 모두 0.
      */
     @BeforeAll
     void seed() {
@@ -77,6 +79,8 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
         String withTwo = createTask(actor, world.p1(), "부모 D");
         String d1 = createSubtask(actor, world.p1(), withTwo, "D-1");
         String d2 = createSubtask(actor, world.p1(), withTwo, "D-2");
+        subtaskWithChild = d1;
+        String d1a = createSubtask(actor, world.p1(), d1, "D-1-a");
         TaskApi.changeStatus(actor, d2, WorkflowApi.statusId(world.manager1(), world.p1(), "In Progress"))
                 .expectStatus(200);
 
@@ -88,7 +92,8 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
         expected.put(archivedViaParent, 0);
         expected.put(none, 0);
         expected.put(withTwo, 2);
-        expected.put(d1, 0);
+        expected.put(d1, 1);
+        expected.put(d1a, 0);
         expected.put(d2, 0);
         archived.addAll(List.of(archivedSubtask, archivedParent, archivedViaParent));
     }
@@ -112,6 +117,10 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
                 .containsOnlyKeys(subtasksOf(detail)).allSatisfy((id, count) -> assertThat(count).isZero());
         softly.assertThat(TaskApi.get(world.viewer1(), firstSubtask).<Integer>json("$.subtaskCount"))
                 .as("하위 Task 의 상세").isZero();
+        ApiResponse nested = TaskApi.get(world.viewer1(), subtaskWithChild);
+        softly.assertThat(nested.<Integer>json("$.subtaskCount")).as("자식이 있는 하위 Task 의 상세(다단계)").isEqualTo(1);
+        softly.assertThat(counts(nested.json("$.subtasks"))).as("그 자식 목록").containsOnlyKeys(subtasksOf(nested))
+                .allSatisfy((id, count) -> assertThat(count).isZero());
         softly.assertThat(TaskApi.get(world.viewer1(), archivedParent).<Integer>json("$.subtaskCount"))
                 .as("보관된 부모 — 함께 보관된 하위는 세지 않는다").isZero();
         softly.assertThat(TaskApi.patch(actor, withThree, Map.of("title", "부모 A 고침")).expectStatus(200)
@@ -119,22 +128,22 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
         softly.assertAll();
     }
 
-    /** 응답마다 집계 문장은 하나(묶음 크기와 무관 — E-19), 하위 Task 인덱스를 고정하고, 최상위 Task 가 없으면 묻지 않는다. */
+    /**
+     * 응답마다 집계 문장은 하나(묶음 크기와 무관 — E-19), 하위 Task 인덱스를 고정한다. 하위 Task 의 상세도 같다 — 다단계 트리라(D-128) 어느
+     * Task 든 자식이 있을 수 있어 묻는다(WBS-04 전에는 깊이 1 이라 묻지 않았다).
+     */
     @Test
     void eachResponseCountsSubtasksWithOnePinnedAggregate() throws Exception {
         SoftAssertions softly = new SoftAssertions();
         for (String path : List.of(tasksPath(world.p1()) + "?size=100", tasksPath(world.p1()) + "?archived=true",
-                boardPath(world.p1()), timelinePath(world.p1()), taskPath(withThree))) {
+                boardPath(world.p1()), timelinePath(world.p1()), taskPath(withThree), taskPath(firstSubtask),
+                taskPath(subtaskWithChild))) {
             Measured<ApiResponse> measured = SqlStatementCounter.measure(() -> world.viewer1().browser().get(path));
             softly.assertThat(measured.result().status()).as(path).isEqualTo(200);
             List<String> aggregates = measured.statements().stream().filter(sql -> sql.startsWith(AGGREGATE)).toList();
             softly.assertThat(aggregates).as("%s — 집계 문장 하나", path).hasSize(1);
             softly.assertThat(aggregates).as("%s — 하위 Task 인덱스 고정", path).allMatch(sql -> sql.contains(PINNED_INDEX));
         }
-        Measured<ApiResponse> subtaskOnly = SqlStatementCounter.measure(
-                () -> world.viewer1().browser().get(taskPath(firstSubtask)));
-        softly.assertThat(subtaskOnly.statements()).as("하위 Task 의 상세 — 하위가 있을 수 없어 묻지 않는다")
-                .noneMatch(sql -> sql.startsWith(AGGREGATE));
         softly.assertAll();
     }
 

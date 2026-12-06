@@ -36,6 +36,12 @@ final class TaskErrors {
         return new DomainException(ErrorCode.LIMIT_EXCEEDED, "The parent task already has the maximum number of subtasks.");
     }
 
+    /** 새 뿌리의 보관되지 않은 자손 1,999(D-128 — {@code TaskPolicies.MAX_ACTIVE_DESCENDANTS})를 넘는 생성·부모 변경. */
+    static DomainException descendantLimitExceeded() {
+        return new DomainException(ErrorCode.LIMIT_EXCEEDED,
+                "The task tree already has the maximum number of active descendants.");
+    }
+
     static DomainException assigneeNotAllowed() {
         return new DomainException(ErrorCode.ASSIGNEE_NOT_ALLOWED, ErrorCode.ASSIGNEE_NOT_ALLOWED.defaultDetail());
     }

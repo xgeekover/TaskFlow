@@ -553,16 +553,14 @@ class TaskAccessSecurityTest extends IntegrationTest {
 
     /**
      * 최상위 Task A·B 에 "A 의 부모 = B" 와 "B 의 부모 = A" 가 동시에 오면 하나는 성공하고 다른 하나는 422 {@code INVALID_PARENT_TASK}
-     * 여야 한다 — 먼저 커밋된 쪽이 상대의 새 부모를 하위 Task 로 만들었다(상대 자신의 행은 바뀌지 않으므로 409 는 나오지 않는다). 500 이
-     * 아니다(README §2.2 "동시 수정 경쟁은 DB 오류를 노출하지 않는다", ADR-011 §3.4 "같은 종류는 id 오름차순으로 잠근다"). 고치기 전
-     * {@code TaskService.update} 는 <b>새 부모 → 자기 자신</b> 순서로 Task 행을 잠가 두 요청의 잠금 순서가 서로 반대였다(P3-S-01 —
-     * 1213 교착 → 500). 지금은 자기·새 부모를 한 문장으로 {@code id} 오름차순 잠근다. 셋 이상의 고리·보관 연쇄와의 경쟁은
-     * {@code TaskLockOrderIntegrationTest}.
+     * 여야 한다 — 먼저 커밋된 쪽 때문에 상대의 새 부모가 상대의 자식이 되어 순환이다(상대 자신의 행은 바뀌지 않으므로 409 는 나오지
+     * 않는다). 500 이 아니다(README §2.2 "동시 수정 경쟁은 DB 오류를 노출하지 않는다"). 고치기 전 {@code TaskService.update} 는 <b>새 부모 →
+     * 자기 자신</b> 순서로 Task 행을 잠가 두 요청의 잠금 순서가 서로 반대였다(P3-S-01 — 1213 교착 → 500). WBS-04 부터 부모 변경(모양
+     * 변경)의 첫 잠금은 {@code projects} 행 {@code FOR UPDATE} 라(D-133 ⓐ) 두 요청은 그 행에서 차례로 판정된다. 셋 이상의 고리·보관
+     * 연쇄와의 경쟁은 {@code TaskLockOrderIntegrationTest}, 다단계 순환 경쟁은 {@code TaskHierarchyConcurrencyIntegrationTest}.
      *
-     * <p>결정적 재현: 별도 연결이 B 행을 잠근 채로 ① "A 아래로" ② "B 아래로"를 차례로 보내고, 둘 다 잠금 대기(LOCK WAIT)에 들어간
-     * 것을 root 관찰 연결로 확인한 뒤 B 를 놓는다. 옛 순서라면 ①은 B 를, ②는 A 를 쥔 뒤 B 를 기다리다가 FIFO 로 ①이 B 를 얻고 A 를
-     * 기다려 ②와 서로를 기다린다(MariaDB 1213). 지금은 둘 다 작은 {@code id} 행부터 잠그므로 ②는 ①이 쥔 그 행에서 기다리고 고리가
-     * 생기지 않는다. 타이밍 운에 기대지 않는다({@link LockWaits}).
+     * <p>결정적 재현: 별도 연결이 프로젝트 행을 {@code FOR UPDATE} 로 쥔 채로 ① "A 아래로" ② "B 아래로"를 차례로 보내고, 둘 다 잠금
+     * 대기(LOCK WAIT)에 들어간 것을 root 관찰 연결로 확인한 뒤 놓는다. 타이밍 운에 기대지 않는다({@link LockWaits}).
      */
     @Test
     void swappingTwoTasksParentsConcurrentlyNeverAnswers500() throws Exception {
@@ -573,15 +571,13 @@ class TaskAccessSecurityTest extends IntegrationTest {
         try (Connection blocker = dataSource.getConnection()) {
             blocker.setAutoCommit(false);
             try {
-                try (PreparedStatement lock = blocker.prepareStatement(
-                        "SELECT id FROM tasks WHERE project_id = ? AND id = ? FOR UPDATE")) {
+                try (PreparedStatement lock = blocker.prepareStatement("SELECT id FROM projects WHERE id = ? FOR UPDATE")) {
                     lock.setString(1, world.project);
-                    lock.setString(2, b);
                     lock.executeQuery().close();
                 }
                 Future<ApiResponse> aUnderB = pool.submit(() -> world.member.browser().patch(taskPath(a),
                         Map.of("version", 0, "parentTaskId", b)));
-                LockWaits.awaitAtLeast(1, "\"A 아래로\" 요청이 B 행을 기다려야 한다");
+                LockWaits.awaitAtLeast(1, "\"A 아래로\" 요청이 프로젝트 행을 기다려야 한다");
                 Future<ApiResponse> bUnderA = pool.submit(() -> world.manager.browser().patch(taskPath(b),
                         Map.of("version", 0, "parentTaskId", a)));
                 LockWaits.awaitAtLeast(2, "\"B 아래로\" 요청도 잠금을 기다려야 한다");
@@ -608,7 +604,7 @@ class TaskAccessSecurityTest extends IntegrationTest {
         softly.assertAll();
         String parentOfA = TaskApi.get(world.member, a).json("$.parentTaskId");
         String parentOfB = TaskApi.get(world.member, b).json("$.parentTaskId");
-        assertThat(parentOfA == null || parentOfB == null).as("깊이 1(D-017) — 서로의 부모가 되지 않는다").isTrue();
+        assertThat(parentOfA == null || parentOfB == null).as("순환 없음 — 서로의 부모가 되지 않는다").isTrue();
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────

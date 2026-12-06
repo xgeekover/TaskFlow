@@ -2073,10 +2073,13 @@ paths:
           (구성원 행이 없는 워크스페이스 OWNER/ADMIN)는 422 `ASSIGNEE_NOT_ALLOWED`(D-020, FR-182).
         - `participantIds`: 프로젝트 구성원(역할 무관) — 아니면 422 `PARTICIPANT_NOT_ALLOWED`. 최대 50명, 목록 안 중복은 400.
           담당자와 겹쳐도 된다(D-020).
-        - `parentTaskId`: 같은 프로젝트의 **최상위** Task 여야 한다 — 없음·다른 프로젝트·하위 Task 면 422 `INVALID_PARENT_TASK`
-          (D-017, FR-047), 보관된 부모 → 409 `PARENT_ARCHIVED`(D-018).
-          부모 Task 당 하위 Task 는 최대 200개(보관된 하위 Task 포함 — `Task.subtasks` 가 보관된 것도 담으므로) → 넘으면 422
-          `LIMIT_EXCEEDED`(D-049). 이 오퍼레이션의 `LIMIT_EXCEEDED` 는 이 상한에만 쓴다 — 프로젝트의 활성 Task 수는 제한하지 않는다(D-048 A-04).
+        - `parentTaskId`: 같은 프로젝트의 어느 Task 든 부모가 된다(다단계 WBS 트리 — 최대 **5단계**, 깊이 0..4, D-128·FR-367). 없음·다른
+          프로젝트(같은 본문 — 존재를 드러내지 않고, 남의 행 잠금을 기다리지 않는다, D-133)·깊이 4 인 부모 아래(6단계)면 422
+          `INVALID_PARENT_TASK`, 보관된 부모 → 409 `PARENT_ARCHIVED`(D-018). 부모 Task 당 자식은 최대 200개(보관된 자식 포함 —
+          `Task.subtasks` 가 보관된 것도 담으므로, D-049), 그리고 새 Task 가 들어가는 트리의 **뿌리**(최상위 조상)당 보관되지 않은 자손은
+          최대 1,999개(뿌리를 포함한 하위 트리 ≤ 2,000 — D-128) → 넘으면 422 `LIMIT_EXCEEDED`. 판정 순서는 `INVALID_PARENT_TASK` →
+          `PARENT_ARCHIVED` → `LIMIT_EXCEEDED`(자식 → 자손). 새 Task 는 형제 맨 뒤에 놓인다(D-130). 이 오퍼레이션의 `LIMIT_EXCEEDED` 는 이
+          두 상한에만 쓴다 — 프로젝트의 활성 Task 수는 제한하지 않는다(D-048 A-04).
         - 일정 `startDate ≤ dueDate` → 422 `INVALID_SCHEDULE`.
         - `customFieldValues`: 활성 필수 필드가 모두 있어야 한다 → 422 `CUSTOM_FIELD_REQUIRED`(`fieldErrors` 에 빠진 필드).
           그 밖의 필드 오류(모두 422, D-021): `CUSTOM_FIELD_NOT_IN_PROJECT`(이 프로젝트의 **활성** 필드가 아님 — 없음·다른 프로젝트·
@@ -2119,7 +2122,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`INVALID_STATUS` · `ASSIGNEE_NOT_ALLOWED` · `PARTICIPANT_NOT_ALLOWED` · `INVALID_PARENT_TASK` · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(부모 Task 당 하위 Task 200개)'
+          description: '`INVALID_STATUS` · `ASSIGNEE_NOT_ALLOWED` · `PARTICIPANT_NOT_ALLOWED` · `INVALID_PARENT_TASK`(없음·다른 프로젝트·6단계) · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(부모 Task 당 자식 200개 · 뿌리당 보관되지 않은 자손 1,999개)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — 사용자마다 `task-create:user` 기본 60회/1분(설정값 — README §1.3, D-093). 하위 Task·빠른 추가 등 Task 를 만드는 모든 요청이 이 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·경로·쿼리·본문 형식의 404·400·415) 바로 뒤, 리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다'
@@ -2163,8 +2166,16 @@ paths:
         - `statusId` 변경은 `PATCH /tasks/{taskId}/status` 와 같은 규칙(전환 규칙 422 `TRANSITION_NOT_ALLOWED`, `completedAt` 갱신).
         - `startDate`·`dueDate` 는 변경 후 값 기준으로 `startDate ≤ dueDate` 검사(422 `INVALID_SCHEDULE`).
         - `assigneeId`·`customFieldValues` 의 규칙과 오류(오류 위치 `fieldErrors[].field` 규칙 포함 — D-050)는 생성과 같다.
-        - `parentTaskId`: 생성과 같은 규칙 + 하위 Task 를 가진 Task 는 부모를 가질 수 없고 자기 자신도 불가(422 `INVALID_PARENT_TASK`).
-          부모를 바꿔 새 부모의 하위 Task(보관된 것 포함)가 200개를 넘게 되면 422 `LIMIT_EXCEEDED`(D-049).
+        - `parentTaskId`(부모 변경 — 하위 트리가 함께 간다, `null` = 최상위로): 새 부모의 없음·다른 프로젝트는 생성과 같은 422
+          `INVALID_PARENT_TASK`(같은 본문, 어느 잠금보다도 앞에 판정 — D-133. 그래서 역할 403 바로 뒤, 409 `PROJECT_ARCHIVED`·
+          `TASK_ARCHIVED`·`VERSION_CONFLICT` 보다 먼저다 — D-131 판정 순서). 부모 변경은 모양 변경이라 프로젝트 안의 다른 Task 쓰기와 차례로
+          판정된다(D-133). 트리 규칙(판정 순서 — D-131): 자기 자신·자기 자손 아래(순환)·깊이 초과(새 부모 깊이 + 1 + 옮기는 하위 트리의
+          높이 > 4 — 5단계, 보관된 자손 포함) 422 `INVALID_PARENT_TASK` → 보관된 새 부모 409 `PARENT_ARCHIVED` → 새 부모의 자식(보관 포함)
+          200개 초과 422 `LIMIT_EXCEEDED`(D-049) → 하위 트리가 **다른 뿌리의 트리로 들어갈 때만** 새 뿌리의 보관되지 않은 자손 + 하위
+          트리의 보관되지 않은 행 > 1,999 이면 422 `LIMIT_EXCEEDED`(같은 뿌리 안의 부모 변경·최상위로 옮기기는 뿌리의 자손 수를 늘리지
+          않아 보지 않는다 — D-128) → 새로 조상이 되는 Task(새 조상 가운데 지금 조상이 아닌 것)와 옮기는 하위 트리 사이에 의존성이
+          있으면 422 `INVALID_PARENT_TASK`(이동하면 조상–자손 간선이 된다 — D-131, 하위 트리 안의 간선은 막지 않는다). 옮긴 Task 는 새
+          형제 맨 뒤(D-130), 자손 행은 바뀌지 않는다(version 그대로).
         - `customFieldValues`: **보낸 필드만** 바뀐다(`value: null` = 값 삭제). 이 배열을 보냈을 때만 "제출 후 상태"에
           활성 필수 필드가 모두 있는지 검사한다(422 `CUSTOM_FIELD_REQUIRED`) — 보내지 않은 수정(제목 등)은 막지 않는다(D-021).
         - 바뀐 필드마다 활동 이력 `UPDATED`(D-027). 담당자가 바뀌면 새 담당자에게 `TASK_ASSIGNED`.
@@ -2201,7 +2212,7 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`INVALID_STATUS` · `TRANSITION_NOT_ALLOWED` · `ASSIGNEE_NOT_ALLOWED` · `INVALID_PARENT_TASK` · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(새 부모의 하위 Task 200개)'
+          description: '`INVALID_STATUS` · `TRANSITION_NOT_ALLOWED` · `ASSIGNEE_NOT_ALLOWED` · `INVALID_PARENT_TASK`(없음·다른 프로젝트·자기 자신·순환·깊이 5 초과·새 조상–하위 트리 의존성) · `INVALID_SCHEDULE` · `CUSTOM_FIELD_NOT_IN_PROJECT` · `CUSTOM_FIELD_TYPE_MISMATCH` · `CUSTOM_FIELD_OPTION_INVALID` · `CUSTOM_FIELD_REQUIRED` · `CUSTOM_FIELD_VALUE_INVALID` · `LIMIT_EXCEEDED`(새 부모의 자식 200개 · 다른 뿌리로 들어갈 때 뿌리당 보관되지 않은 자손 1,999개)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /tasks/{taskId}/archive:
@@ -5085,13 +5096,13 @@ components:
         | `PROJECT_OWNER_NOT_MANAGER` | 422 | 프로젝트 소유자는 항상 명시적 MANAGER 다(D-019b) — MANAGER 가 아닌 사람에게 소유권을 넘기거나, 현재 소유자를 강등·제거하려 함(먼저 소유권 이전). 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 보장한다 | `updateProject`, `updateProjectMember`, `removeProjectMember`, `removeWorkspaceMember` |
         | `PERSONAL_WORKSPACE_RESTRICTED` | 422 | PERSONAL 워크스페이스(와 그 프로젝트)에서 허용되지 않는 동작 — 구성원 추가·역할 변경·제거, 팀 생성(D-013) | 워크스페이스·프로젝트 구성원, `createTeam`, `addProjectMembersFromTeam` |
         | `TEAM_NOT_IN_WORKSPACE` | 422 | 팀이 없거나 프로젝트의 워크스페이스에 속하지 않음 | `createProject`, `updateProject`, `addProjectMembersFromTeam` |
-        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355), 그리고 워크스페이스 첨부 저장 용량 할당량(D-092 — Task·댓글 첨부와 위키 파일 바이트의 합). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
+        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), Task 트리 뿌리당 보관되지 않은 자손 1,999개(D-128), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355), 그리고 워크스페이스 첨부 저장 용량 할당량(D-092 — Task·댓글 첨부와 위키 파일 바이트의 합). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
         | `INVALID_STATUS` | 422 | 지정한 상태가 이 프로젝트의 **활성** 상태가 아님(없음·다른 프로젝트·보관됨 — D-015·D-019) | Task 생성·수정·상태 변경, `archiveWorkflowStatus`(대체 상태), `replaceWorkflowTransitions` |
         | `INVALID_DEFAULT_STATUS` | 422 | 기본 상태 규칙 위반 — 저장된 DONE/CANCELLED 상태를 기본으로 지정, 기본 상태 보관(D-015). 생성 요청 안의 `isDefault=true` + DONE/CANCELLED 조합은 `VALIDATION_FAILED`(D-048 A-16 ①) | `updateWorkflowStatus`, `archiveWorkflowStatus` |
         | `STATUS_REPLACEMENT_REQUIRED` | 422 | 보관되지 않은 Task 가 남은 상태를 대체 상태 없이 보관하려 함(D-015) | `archiveWorkflowStatus` |
         | `LAST_ACTIVE_STATUS` | 422 | 프로젝트의 마지막 활성 상태를 보관하려 함(`INVALID_DEFAULT_STATUS` 보다 먼저 검사 — D-015) | `archiveWorkflowStatus` |
         | `TRANSITION_NOT_ALLOWED` | 422 | 전환 규칙 강제 중 허용되지 않은 상태 전환(D-015) | `changeTaskStatus`, `updateTask` |
-        | `INVALID_PARENT_TASK` | 422 | 부모 Task 규칙 위반 — 없음·다른 프로젝트·자기 자신·하위 Task 를 부모로, 하위를 가진 Task 를 하위로(D-017). 자기 자신 지정도 422(FR-047 — 원칙 ①의 승인된 예외 E-3, D-049) | `createTask`, `updateTask` |
+        | `INVALID_PARENT_TASK` | 422 | 부모 Task 규칙 위반(다단계 트리 — D-128·D-131) — 없음·다른 프로젝트(같은 본문)·자기 자신·자기 자손 아래(순환)·깊이 5 초과(새 부모 깊이 + 1 + 하위 트리 높이 > 4)·부모를 바꾸면 조상–자손이 되는 의존성. 자기 자신 지정도 422(FR-047 — 원칙 ①의 승인된 예외 E-3, D-049) | `createTask`, `updateTask` |
         | `ASSIGNEE_NOT_ALLOWED` | 422 | 담당자가 프로젝트의 명시적 MANAGER/MEMBER 구성원이 아님 — 비구성원·VIEWER·암묵적 MANAGER(D-020) | Task 생성·수정 |
         | `PARTICIPANT_NOT_ALLOWED` | 422 | 참여자가 프로젝트 구성원이 아님(역할 무관 — D-020) | `createTask`, `replaceTaskParticipants` |
         | `INVALID_SCHEDULE` | 422 | `startDate > dueDate`(D-022) — 두 날짜가 모두 요청에 있어도 422(원칙 ①의 승인된 예외 E-3, D-049) | Task·프로젝트 생성·수정, `changeTaskSchedule` |
@@ -6804,7 +6815,7 @@ components:
           type: integer
           format: int32
           minimum: 0
-          description: 보관되지 않은 하위 Task 수(하위 Task 자신은 항상 0).
+          description: 보관되지 않은 자식 수 — 어느 깊이의 Task 든(다단계 트리 — D-128·D-131). 자식이 없으면 0.
         archived:
           type: boolean
           description: '`archivedAt != null` 과 같다(편의 필드).'
@@ -6836,7 +6847,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/TaskSummary'
         - type: object
-          required: [description, participantIds, participants, subtasks, customFieldValues, archivedBy, archivedViaParent, createdBy]
+          required: [description, participantIds, participants, ancestors, subtasks, customFieldValues, archivedBy, archivedViaParent, createdBy]
           properties:
             description:
               type: [string, 'null']
@@ -6853,9 +6864,15 @@ components:
               description: '`participantIds` 와 같은 순서의 표시용 요약.'
               items:
                 $ref: '#/components/schemas/UserSummary'
+            ancestors:
+              type: array
+              description: 조상 — 뿌리 → … → 부모 순서(최상위 Task 는 빈 배열, 최대 4개 — 5단계, D-128·D-131). 부모 사슬만 읽어 채운다 — `Task` 를 돌려주는 쓰기 응답도 같다(프로젝트 전체를 읽지 않는다).
+              maxItems: 4
+              items:
+                $ref: '#/components/schemas/TaskRef'
             subtasks:
               type: array
-              description: 하위 Task(보관된 것 포함, 생성순 — `createdAt` 오름차순 → `id`, 최대 200개 — D-049). 하위 Task 의 상세에서는 빈 배열(깊이 1 — D-017).
+              description: 자식(보관된 것 포함, 형제 순서 — (`wbs_position`, `id`) — 서버만 아는 형제 순서이고 생성·부모 변경은 맨 뒤, D-130·D-131, 최대 200개 — D-049). 어느 깊이의 Task 든 자식이 있으면 담는다.
               items:
                 $ref: '#/components/schemas/TaskSummary'
             customFieldValues:

@@ -103,10 +103,10 @@ final class TaskResponses {
     }
 
     /** 계약 {@code Task}(상세) = {@code TaskSummary} + 아래 필드. */
-    @JsonPropertyOrder({"summary", "description", "participantIds", "participants", "subtasks", "customFieldValues",
-            "archivedBy", "archivedViaParent", "createdBy"})
+    @JsonPropertyOrder({"summary", "description", "participantIds", "participants", "ancestors", "subtasks",
+            "customFieldValues", "archivedBy", "archivedViaParent", "createdBy"})
     record TaskResponse(@JsonUnwrapped TaskSummaryResponse summary, String description, List<UUID> participantIds,
-            List<UserSummaryResponse> participants, List<TaskSummaryResponse> subtasks,
+            List<UserSummaryResponse> participants, List<TaskRefResponse> ancestors, List<TaskSummaryResponse> subtasks,
             List<CustomFieldValueResponse> customFieldValues, UserSummaryResponse archivedBy, boolean archivedViaParent,
             UserSummaryResponse createdBy) {
 
@@ -114,6 +114,8 @@ final class TaskResponses {
             return new TaskResponse(TaskSummaryResponse.from(view.summary()), view.description(),
                     view.participants().stream().map(UserRef::id).toList(),
                     view.participants().stream().map(UserSummaryResponse::from).toList(),
+                    view.ancestors().stream().map(ancestor -> new TaskRefResponse(ancestor.id(), ancestor.title(),
+                            ancestor.statusCategory(), ancestor.archived())).toList(),
                     view.subtasks().stream().map(TaskSummaryResponse::from).toList(),
                     CustomFieldValueResponse.from(view.customFieldValues()),
                     UserSummaryResponse.from(view.archivedBy()), view.archivedViaParent(),

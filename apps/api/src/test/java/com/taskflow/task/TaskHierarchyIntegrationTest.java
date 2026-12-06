@@ -26,8 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 하위 Task(깊이 1 — D-017, 하위 200 — D-049)와 보관·복원 연쇄(D-018·D-046) — 계약 {@code createTask}·{@code updateTask}(부모)·
- * {@code archiveTask}·{@code restoreTask}, AC-046·AC-048~AC-051·AC-054.
+ * 하위 Task(다단계 5단계 — D-128, 자식 200 — D-049)와 보관·복원 연쇄(D-018·D-046) — 계약 {@code createTask}·{@code updateTask}(부모)·
+ * {@code archiveTask}·{@code restoreTask}·{@code getTask}({@code ancestors}·{@code subtasks} 순서), AC-046·AC-048~AC-051·AC-054·AC-386(a).
  */
 class TaskHierarchyIntegrationTest extends IntegrationTest {
 
@@ -47,12 +47,15 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * AC-046: (a) 다른 프로젝트 부모 (a′) 없는 부모 (b) 하위 Task 를 부모로 (c) 자기 자신 (d) 하위를 가진 Task 를 하위로 — 모두 422
-     * {@code INVALID_PARENT_TASK}, 변화 없음. (a)·(a′) 는 같은 응답(다른 프로젝트 Task 의 존재를 드러내지 않음). (e) 201.
+     * AC-046(WBS-04 — D-128 이 D-017 깊이 1 을 대체): (a) 다른 프로젝트 부모 (a′) 없는 부모 (c) 자기 자신 (c′) 자기 자손 아래(순환) — 422
+     * {@code INVALID_PARENT_TASK}, 변화 없음. (a)·(a′) 는 같은 응답(다른 프로젝트 Task 의 존재를 드러내지 않음). 깊이 1 규칙은 걷혔다 —
+     * (b) 하위 Task 를 부모로 생성 201, (d) 자식을 가진 Task 를 다른 Task 아래로 200(하위 트리가 함께 간다). (e) subtaskCount 는 보관되지
+     * 않은 자식 수(어느 깊이든).
      */
     @Test
     @Tag("AC-046")
-    void parentRulesKeepTheHierarchyOneLevelDeepWithinAProject() {
+    @Tag("AC-380")
+    void parentRulesWithinAProjectAllowManyLevelsButRejectForeignSelfAndCycles() {
         ProjectWorld world = ProjectWorld.create(api, "hparent");
         String t1 = createTask(world.pmember1(), world.p1(), "T1");
         String s1 = createSubtask(world.pmember1(), world.p1(), t1, "S1");
@@ -67,20 +70,33 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 Map.of("title", "a", "parentTaskId", UUID.randomUUID().toString()))
                 .expectProblem(422, "INVALID_PARENT_TASK");
         assertThat(otherProject.problemWithoutTraceAndInstance()).isEqualTo(missing.problemWithoutTraceAndInstance());
-        world.pmember1().browser().post(tasksPath(world.p1()), Map.of("title", "b", "parentTaskId", s1))
+        ApiResponse foreignOnUpdate = world.pmember1().browser().patch(taskPath(t9), Map.of("parentTaskId", x, "version", 0))
                 .expectProblem(422, "INVALID_PARENT_TASK");
+        ApiResponse missingOnUpdate = world.pmember1().browser()
+                .patch(taskPath(t9), Map.of("parentTaskId", UUID.randomUUID().toString(), "version", 0))
+                .expectProblem(422, "INVALID_PARENT_TASK");
+        assertThat(foreignOnUpdate.problemWithoutTraceAndInstance())
+                .isEqualTo(missingOnUpdate.problemWithoutTraceAndInstance());
         world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", t1, "version", 0))
                 .expectProblem(422, "INVALID_PARENT_TASK");
-        world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", t9, "version", 0))
-                .expectProblem(422, "INVALID_PARENT_TASK");
-        world.pmember1().browser().patch(taskPath(t9), Map.of("parentTaskId", s1, "version", 0))
+        world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", s1, "version", 0)) // 자기 자식 아래 — 순환
                 .expectProblem(422, "INVALID_PARENT_TASK");
         assertThat(taskCount(world.p1Id())).isEqualTo(before);
         assertThat(TaskApi.version(world.pmember1(), t1)).isZero();
         assertThat(TaskApi.version(world.pmember1(), t9)).isZero();
 
+        // 깊이 1 규칙은 걷혔다(D-128): 하위 Task 아래 생성 201, 자식을 가진 T1 을 T9 아래로 200 — S1 이 따라와 깊이 2
+        String grandchild = createSubtask(world.pmember1(), world.p1(), s1, "S1 의 자식");
+        assertThat(depth(grandchild)).isEqualTo(2);
+        TaskApi.patch(world.pmember1(), t1, Map.of("parentTaskId", t9)).expectStatus(200);
+        assertThat(depth(t1)).isEqualTo(1);
+        assertThat(depth(grandchild)).as("하위 트리가 함께 간다").isEqualTo(3);
+        assertThat(TaskApi.version(world.pmember1(), s1)).as("자손 행은 바뀌지 않는다").isZero();
+
         createSubtask(world.pmember1(), world.p1(), t1, "e");
         assertThat(TaskApi.get(world.pmember1(), t1).<Integer>json("$.subtaskCount")).isEqualTo(2);
+        assertThat(TaskApi.get(world.pmember1(), s1).<Integer>json("$.subtaskCount")).as("깊이 2 Task 의 자식 수")
+                .isEqualTo(1);
     }
 
     /** 부모 이동·해제 — 활동 이력 PARENT_TASK({"id","title"} 또는 null), 하위가 된 Task 의 깊이(DB 의 부모 사슬)는 1. */
@@ -115,7 +131,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
     /**
      * 형제 순서 {@code wbs_position}(V11, D-130 — FR-368): 생성은 형제 묶음 맨 뒤(최댓값 + 65,536, <b>보관된 형제도</b> 센다, 형제가 없으면
      * 65,536 — 최상위는 프로젝트마다, 하위는 부모마다), {@code updateTask} 의 부모 변경도 새 묶음 맨 뒤. 부모를 바꾸지 않는 수정은 그대로.
-     * 지금 {@code subtasks} 순서(createdAt, id)는 바뀌지 않는다(WBS-04 가 바꾼다).
+     * {@code subtasks} 는 ({@code wbs_position}, {@code id}) 순이다(WBS-04 — 이 픽스처에서는 생성순과 같다).
      */
     @Test
     void wbsPositionGoesToTheEndOfTheSiblingGroupOnCreateAndParentChange() {
@@ -149,7 +165,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
         assertThat(wbsPosition(moving)).as("하위가 없던 T2 아래 — 65,536").isEqualTo(65_536L);
 
         assertThat(TaskApi.get(world.pmember1(), t1).<List<String>>json("$.subtasks[*].title"))
-                .as("subtasks 순서는 그대로 createdAt 순").containsExactly("S1", "S2", "S3");
+                .as("subtasks 는 (wbs_position, id) 순").containsExactly("S1", "S2", "S3");
     }
 
     /**
@@ -359,7 +375,7 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 .as("기본 상태 열의 끝에 차례로 놓인다").isEqualTo(2);
     }
 
-    /** 하위 Task 를 개별로 보관해도 부모는 그대로, 하위의 하위는 없다(깊이 1 — 하위 Task 상세의 subtasks 는 빈 배열). */
+    /** 하위 Task 를 개별로 보관해도 부모는 그대로(자식이 없는 하위 Task 상세의 subtasks 는 빈 배열). */
     @Test
     void archivingASubtaskAloneLeavesTheParent() {
         ProjectWorld world = ProjectWorld.create(api, "hsub");
@@ -372,11 +388,55 @@ class TaskHierarchyIntegrationTest extends IntegrationTest {
                 .containsEntry("version", 0);
         assertThat(parent.<Boolean>json("$.subtasks[0].archived")).isTrue();
 
-        // 보관된 하위만 있어도 "하위를 가진 Task" 다 — 하위가 될 수 없다(422 — V11 부터 깊이 1 은 앱만 지킨다, D-128)
+        // 보관된 자식만 가진 T1 도 다른 Task 아래로 옮길 수 있다(WBS-04 — 깊이 1 규칙은 걷혔다, D-128). 보관된 S1 도 깊이 2 로 따라간다
         String t9 = createTask(world.pmember1(), world.p1(), "T9");
-        world.pmember1().browser().patch(taskPath(t1), Map.of("parentTaskId", t9, "version", 0))
-                .expectProblem(422, "INVALID_PARENT_TASK");
-        assertThat(depth(t1)).isZero();
+        TaskApi.patch(world.pmember1(), t1, Map.of("parentTaskId", t9)).expectStatus(200);
+        assertThat(depth(t1)).isEqualTo(1);
+        assertThat(depth(s1)).isEqualTo(2);
+    }
+
+    /**
+     * AC-386(a) (WBS-04 — D-131): 형제 1.1·1.2·1.3 의 {@code subtasks} 는 ({@code wbs_position}, {@code id}) 순 — 생성순과 다르게 SQL 로
+     * 1.1 을 맨 뒤로, 1.2·1.3 을 같은 값으로 두면 1.2/1.3 은 {@code id} 순, 1.1 이 마지막. 깊이 3 Task 의 {@code getTask} 는
+     * {@code ancestors} 셋(뿌리 → 부모), 그 아래 {@code createTask} 응답은 넷, 최상위는 빈 배열. 부모 변경({@code updateTask}) 응답도 새
+     * 사슬로 채운다. 보관된 조상은 {@code archived=true} 로 보인다.
+     */
+    @Test
+    @Tag("AC-386")
+    void detailListsAncestorsRootFirstAndSubtasksInSiblingOrder() {
+        ProjectWorld world = ProjectWorld.create(api, "hanc");
+        String root = createTask(world.pmember1(), world.p1(), "1");
+        String c1 = createSubtask(world.pmember1(), world.p1(), root, "1.1");
+        String c2 = createSubtask(world.pmember1(), world.p1(), root, "1.2");
+        String c3 = createSubtask(world.pmember1(), world.p1(), root, "1.3");
+        jdbc.sql("UPDATE tasks SET wbs_position = 900000 WHERE id = :t").param("t", UUID.fromString(c1)).update();
+        jdbc.sql("UPDATE tasks SET wbs_position = 100000 WHERE id IN (:ids)")
+                .param("ids", List.of(UUID.fromString(c2), UUID.fromString(c3))).update();
+        assertThat(TaskApi.get(world.viewer1(), root).<List<String>>json("$.subtasks[*].title"))
+                .as("(wbs_position, id) — 1.2·1.3 같은 값은 id(생성) 순, 1.1 은 맨 뒤").containsExactly("1.2", "1.3", "1.1");
+        assertThat(TaskApi.get(world.viewer1(), root).<List<Object>>json("$.ancestors")).as("최상위").isEmpty();
+
+        String d2 = createSubtask(world.pmember1(), world.p1(), c1, "1.1.1");
+        String d3 = createSubtask(world.pmember1(), world.p1(), d2, "1.1.1.1");
+        ApiResponse depth3 = TaskApi.get(world.viewer1(), d3);
+        assertThat(depth3.<List<String>>json("$.ancestors[*].id")).containsExactly(root, c1, d2);
+        assertThat(depth3.<List<String>>json("$.ancestors[*].title")).containsExactly("1", "1.1", "1.1.1");
+        assertThat(depth3.<List<Boolean>>json("$.ancestors[*].archived")).containsOnly(false);
+        assertThat(depth3.<List<String>>json("$.ancestors[*].statusCategory")).containsOnly("NOT_STARTED");
+
+        ApiResponse created = world.pmember1().browser().post(tasksPath(world.p1()),
+                Map.of("title", "1.1.1.1.1", "parentTaskId", d3)).expectStatus(201);
+        assertThat(created.<List<String>>json("$.ancestors[*].id")).as("쓰기 응답 — 부모 사슬").containsExactly(root, c1, d2, d3);
+        assertThat(created.<List<Object>>json("$.subtasks")).isEmpty();
+
+        ApiResponse moved = TaskApi.patch(world.pmember1(), d3, Map.of("parentTaskId", c2)).expectStatus(200);
+        assertThat(moved.<List<String>>json("$.ancestors[*].id")).as("부모 변경 응답 — 새 사슬").containsExactly(root, c2);
+        assertThat(moved.<List<String>>json("$.subtasks[*].title")).containsExactly("1.1.1.1.1");
+
+        TaskApi.archive(world.pmember1(), root).expectStatus(200);
+        ApiResponse archivedChain = TaskApi.get(world.viewer1(), created.json("$.id"));
+        assertThat(archivedChain.<List<Boolean>>json("$.ancestors[*].archived")).as("보관된 조상").containsOnly(true);
+        assertThat(archivedChain.<List<String>>json("$.ancestors[*].id")).containsExactly(root, c2, d3);
     }
 
     // ── 도우미 ─────────────────────────────────────────────────────────────────────

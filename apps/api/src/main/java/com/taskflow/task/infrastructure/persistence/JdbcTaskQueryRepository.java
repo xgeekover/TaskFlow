@@ -11,12 +11,15 @@ import com.taskflow.workflow.domain.StatusCategory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -127,13 +130,49 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     public List<TaskSummaryRow> findSubtasks(UUID projectId, UUID parentTaskId) {
         return jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + """
                  WHERE t.project_id = :projectId AND t.parent_task_id = :parentId
-                 ORDER BY t.created_at, t.id
+                 ORDER BY t.wbs_position, t.id
                 """)
                 .param("projectId", projectId)
                 .param("parentId", parentTaskId)
                 .query((rs, rowNum) -> mapSummary(rs))
                 .list();
     }
+
+    /** 단계마다 기본 키 점 읽기 한 문장 — 그 행의 {@code TaskRef} 재료와 다음 부모를 함께 읽는다. 순환 방어 상한은 깊이 5 의 여유분. */
+    @Override
+    public List<AncestorRow> findAncestors(UUID projectId, UUID parentTaskId) {
+        ArrayDeque<AncestorRow> chain = new ArrayDeque<>();
+        Set<UUID> seen = new HashSet<>();
+        UUID current = parentTaskId;
+        while (current != null) {
+            if (!seen.add(current) || seen.size() > MAX_ANCESTOR_STEPS) {
+                throw new IllegalStateException("Task 부모 사슬에 순환이 있거나 너무 깊다: " + parentTaskId);
+            }
+            UUID[] next = new UUID[1];
+            List<AncestorRow> row = jdbc.sql("""
+                    SELECT id, parent_task_id, title, status_category, archived_at FROM tasks
+                     WHERE project_id = :projectId AND id = :id
+                    """)
+                    .param("projectId", projectId)
+                    .param("id", current)
+                    .query((rs, rowNum) -> {
+                        next[0] = JdbcValues.getUuid(rs, "parent_task_id");
+                        return new AncestorRow(JdbcValues.getUuid(rs, "id"), rs.getString("title"),
+                                StatusCategory.valueOf(rs.getString("status_category")),
+                                JdbcValues.getInstant(rs, "archived_at"));
+                    })
+                    .list();
+            if (row.isEmpty()) {
+                break; // 정상 경로에서는 없다 — Task 는 지워지지 않는다
+            }
+            chain.addFirst(row.getFirst());
+            current = next[0];
+        }
+        return List.copyOf(chain);
+    }
+
+    /** {@link #findAncestors} 의 순환 방어 상한 — 트리는 5단계(D-128)라 정상 경로에서는 닿지 않는다. */
+    private static final int MAX_ANCESTOR_STEPS = 64;
 
     /**
      * 리스트 기본 정렬(스키마 명세 §3 Q12 — 계약 {@code listTasks} 기본 {@code createdAt,desc} → {@code id desc})을 받치는 인덱스(D-051).

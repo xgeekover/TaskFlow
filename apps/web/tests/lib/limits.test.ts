@@ -235,8 +235,8 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     constraint('ReplaceTaskParticipantsRequest', 'participantIds', 'maxItems'),
   ],
   subtasksPerTaskMax: () => [
-    stated(operation('createTask').description, /하위 Task 는 최대 ([\d,]+)개/),
-    stated(operation('updateTask').description, /하위 Task\(보관된 것 포함\)가 ([\d,]+)개를 넘게/),
+    stated(operation('createTask').description, /부모 Task 당 자식은 최대 ([\d,]+)개/),
+    stated(operation('updateTask').description, /새 부모의 자식\(보관 포함\) ([\d,]+)개 초과/),
   ],
   statusNameMax: () =>
     ['CreateWorkflowStatusRequest', 'UpdateWorkflowStatusRequest'].flatMap((schema) => [

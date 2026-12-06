@@ -84,13 +84,19 @@ class TaskViewAssembler {
         this.settings = settings;
     }
 
-    /** 상세 — 하위 Task(보관 포함)·참여자·활성 필드 값을 함께. 없으면 404. */
+    /**
+     * 상세 — 조상(뿌리 → 부모)·자식(보관 포함, ({@code wbs_position}, {@code id}) 순)·참여자·활성 필드 값을 함께. 없으면 404. 조상은
+     * 부모 사슬만 단계마다 한 문장으로 읽는다 — 상세를 돌려주는 쓰기 응답도 이 메서드라 프로젝트 골격을 읽지 않는다(D-131·AC-388).
+     */
     TaskDetailView detail(UUID viewerId, UUID taskId) {
         TaskDetailRow row = queries.findDetail(taskId).orElseThrow(TaskErrors::notFound);
         LocalDate today = today(viewerId);
         TaskSummaryRow summary = row.summary();
-        List<TaskSummaryRow> subtaskRows = summary.parentTaskId() != null ? List.of()
-                : queries.findSubtasks(summary.projectId(), summary.id());
+        List<TaskRef> ancestors = queries.findAncestors(summary.projectId(), summary.parentTaskId()).stream()
+                .map(ancestor -> new TaskRef(ancestor.id(), ancestor.title(), ancestor.statusCategory(),
+                        ancestor.archivedAt() != null))
+                .toList();
+        List<TaskSummaryRow> subtaskRows = queries.findSubtasks(summary.projectId(), summary.id());
         List<TaskSummaryRow> shown = Stream.concat(Stream.of(summary), subtaskRows.stream()).toList();
         Lookups lookups = lookups(today, summary.projectId(), shown);
         List<TaskSummaryView> subtasks = subtaskRows.stream().map(subtask -> summary(subtask, lookups)).toList();
@@ -98,7 +104,7 @@ class TaskViewAssembler {
         List<CustomFieldValueView> values = customFieldValues.valuesFor(List.of(summary.id()))
                 .getOrDefault(summary.id(), List.of());
         return new TaskDetailView(summary(summary, lookups), row.description(),
-                tasks.participants(summary.projectId(), summary.id()), subtasks, values, archivedBy,
+                tasks.participants(summary.projectId(), summary.id()), ancestors, subtasks, values, archivedBy,
                 row.archivedViaParent(), new UserRef(row.createdById(), row.createdByName()));
     }
 
@@ -185,7 +191,7 @@ class TaskViewAssembler {
     /**
      * 여러 프로젝트에 걸친 Task 요약 — 대시보드({@link TaskDashboardQueries} — D-081)의 내 업무·지연 목록. 리스트·보드·타임라인과
      * <b>같은 투영</b>({@link #summary})이고 표시 재료도 묶음마다 한 번씩이다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번 — 여러
-     * 프로젝트가 섞여도 된다), 보관되지 않은 하위 Task 수(프로젝트를 가로지르는 집계 한 문장 — 최상위 Task 만 묻는다, D-017). 사용자 정의
+     * 프로젝트가 섞여도 된다), 보관되지 않은 자식 수(프로젝트를 가로지르는 집계 한 문장 — 어느 깊이든 묻는다, D-131). 사용자 정의
      * 필드 값은 없다(계약 {@code TaskSummary}).
      *
      * @param today 요청자 시간대의 오늘({@link TaskCounting#today}) — 같은 응답의 다른 판정과 같은 값
@@ -195,8 +201,8 @@ class TaskViewAssembler {
             return List.of();
         }
         Map<UUID, List<UUID>> parentsByProject = new LinkedHashMap<>();
-        rows.stream().filter(row -> row.parentTaskId() == null).forEach(row -> parentsByProject
-                .computeIfAbsent(row.projectId(), projectId -> new ArrayList<>()).add(row.id()));
+        rows.forEach(row -> parentsByProject.computeIfAbsent(row.projectId(), projectId -> new ArrayList<>())
+                .add(row.id()));
         Map<UUID, Integer> subtaskCounts = parentsByProject.isEmpty() ? Map.of()
                 : queries.activeSubtaskCountsAcrossProjects(parentsByProject);
         Lookups lookups = new Lookups(today, milestonesOf(rows.stream().map(TaskSummaryRow::id).toList()),
@@ -223,16 +229,16 @@ class TaskViewAssembler {
 
     /**
      * 응답 하나에 담긴 Task 묶음의 표시 재료 — 묶음마다 한 번씩만 조회한다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번)과 보관되지 않은
-     * 하위 Task 수(집계 한 문장 — D-069 P5-S-05). 하위 Task 수는 <b>최상위</b> Task 만 묻는다 — 하위 Task 는 하위를 가질 수 없어(깊이 1 —
-     * D-017, 스키마 복합 FK) 0 이다. 같은 프로젝트의 Task 묶음이다(모든 Task 투영이 한 프로젝트 범위).
+     * 자식 수(집계 한 문장 — D-069 P5-S-05). 다단계 트리라(D-128) 묶음의 <b>모든</b> Task 를 묻는다. 같은 프로젝트의 Task 묶음이다(모든
+     * Task 투영이 한 프로젝트 범위).
      */
     private Lookups lookups(LocalDate today, UUID projectId, Collection<TaskSummaryRow> shown) {
-        List<UUID> parents = shown.stream().filter(row -> row.parentTaskId() == null).map(TaskSummaryRow::id).toList();
+        List<UUID> parents = shown.stream().map(TaskSummaryRow::id).toList();
         Map<UUID, Integer> subtaskCounts = parents.isEmpty() ? Map.of() : queries.activeSubtaskCounts(projectId, parents);
         return new Lookups(today, milestonesOf(shown.stream().map(TaskSummaryRow::id).toList()), subtaskCounts);
     }
 
-    /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, 최상위 Task 마다 보관되지 않은 하위 Task 수. */
+    /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, Task 마다 보관되지 않은 자식 수. */
     private record Lookups(LocalDate today, Map<UUID, MilestoneRef> milestones, Map<UUID, Integer> subtaskCounts) {
     }
 

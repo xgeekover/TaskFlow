@@ -230,8 +230,10 @@ class TaskSubtreeCascadeIntegrationTest extends IntegrationTest {
     /**
      * 묶음 복원의 상태 대체에서 옮길 상태가 DONE 카테고리일 때의 {@code completed_at}(WBS-03 cycle 1 리뷰 R2 —
      * {@code JdbcTaskRepository.restoreViaParent} 의 {@code CASE WHEN status_category = 'DONE' AND completed_at IS NOT NULL THEN
-     * completed_at ELSE :at END} 와 SET 의 왼쪽→오른쪽 평가 순서). 프로젝트 기본 상태는 API({@code StatusCategory.canBeDefault})로도
-     * DB({@code ck_workflow_statuses__default_active_open})로도 DONE 카테고리가 될 수 없어 이 갈래는 HTTP 로 닿지 않는다 — 그래서 포트를
+     * completed_at ELSE :at END}). 이 결과는 SET 평가 순서에 기대지 않는다 — V5 {@code ck_tasks__completed_at_matches_category} 가
+     * DONE 카테고리의 행은 늘 완료 시각이 있고 그 밖은 없게 하므로 옛 카테고리와 옛 완료 시각이 같은 정보다(WBS-03 리뷰 c2 N2).
+     * 프로젝트 기본 상태는 API({@code StatusCategory.canBeDefault})로도 DB({@code ck_workflow_statuses__default_active_open})로도
+     * DONE 카테고리가 될 수 없어 이 갈래는 HTTP 로 닿지 않는다 — 그래서 포트를
      * 직접 부르고 활성 DONE 상태를 옮길 상태로 넘긴다. r → a → {wasDone(DONE 상태 — 완료 시각 있음), wasOpen(IN_PROGRESS — 없음),
      * stays(기본 상태 — 옮기지 않음)} 를 API 로 보관한 뒤 a 의 자식 단계를 한 문장으로 복원: wasDone 은 완료 시각을 그대로 두고(옛
      * 카테고리 DONE), wasOpen 은 복원 시각을 받고, 둘 다 옮길 상태·카테고리·위치로. stays 는 상태·위치·완료 시각이 그대로. 셋 모두 보관

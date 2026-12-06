@@ -8,6 +8,7 @@ import static com.taskflow.support.api.TaskApi.tasksPath;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
+import com.taskflow.support.TaskTreeFixture;
 import com.taskflow.support.api.ApiResponse;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
@@ -45,6 +46,60 @@ class TaskCreateIntegrationTest extends IntegrationTest {
         api = new TestApi(mockMvc);
     }
 
+    /**
+     * AC-380(a) 생성 (WBS-04 — D-128): 사슬 1 → 1.1 → 1.1.1 → 1.1.1.1 → 1.1.1.1.1 을 {@code createTask} 로 — 5단계까지 201, 6단계는 422
+     * {@code INVALID_PARENT_TASK} 이고 변화 없음. 각 응답의 {@code parentTaskId}·{@code ancestors} 크기는 그 깊이.
+     */
+    @Test
+    @Tag("AC-380")
+    void aTaskChainGrowsToFiveLevelsAndTheSixthLevelIsRejected() {
+        ProjectWorld world = ProjectWorld.create(api, "tdepth");
+        String parent = createTask(world.pmember1(), world.p1(), "1");
+        for (int depth = 1; depth <= 4; depth++) {
+            ApiResponse created = createTask(world.pmember1(), world.p1(), "깊이 " + depth, Map.of("parentTaskId", parent));
+            assertThat(created.<String>json("$.parentTaskId")).isEqualTo(parent);
+            assertThat(created.<List<Object>>json("$.ancestors")).as("깊이 %d", depth).hasSize(depth);
+            parent = created.json("$.id");
+        }
+        long before = taskCount(world.p1Id());
+        world.pmember1().browser().post(tasksPath(world.p1()), Map.of("title", "6단계", "parentTaskId", parent))
+                .expectProblem(422, "INVALID_PARENT_TASK");
+        assertThat(taskCount(world.p1Id())).as("변화 없음").isEqualTo(before);
+        assertThat(TaskApi.get(world.pmember1(), parent).<Integer>json("$.subtaskCount")).isZero();
+    }
+
+    /**
+     * AC-380(a) 생성 — 뿌리의 보관되지 않은 자손 1,999(D-128 — 뿌리를 포함한 하위 트리 ≤ 2,000): 자손 1,998 인 뿌리 R(SQL 픽스처 — 두 단계,
+     * 부모마다 자식 &lt; 200) 아래 깊은 곳의 생성은 201(1,999번째), 다음은 422 {@code LIMIT_EXCEEDED}(2,000번째 — 대상 부모는 자식이 200
+     * 보다 적고 깊이도 맞아 자손 한도만이 이유다, WBS-01 L1) 이고 변화 없음. 보관된 자손은 세지 않는다 — 하나를 보관하면 다시 201. 다른
+     * 뿌리 아래 생성은 R 의 자손 수와 무관하다.
+     */
+    @Test
+    @Tag("AC-380")
+    void aRootHoldsAtMostOneThousandNineHundredNinetyNineActiveDescendants() {
+        ProjectWorld world = ProjectWorld.create(api, "tdesc");
+        String root = createTask(world.pmember1(), world.p1(), "R");
+        List<String> levelOne = TaskTreeFixture.insertActiveDescendants(jdbc, root, 1_998);
+        String target = levelOne.getLast(); // 깊이 1, 자식 < 200
+        assertThat(childCount(target)).as("전제: 대상 부모의 자식 < 200").isLessThan(200);
+
+        String nineteenNinetyNine = createTask(world.pmember1(), world.p1(), "1,999번째", Map.of("parentTaskId", target))
+                .json("$.id");
+        long before = taskCount(world.p1Id());
+        ApiResponse rejected = world.pmember1().browser()
+                .post(tasksPath(world.p1()), Map.of("title", "2,000번째", "parentTaskId", nineteenNinetyNine))
+                .expectProblem(422, "LIMIT_EXCEEDED");
+        assertThat(rejected.body()).contains("active descendants");
+        world.pmember1().browser().post(tasksPath(world.p1()), Map.of("title", "2,000번째", "parentTaskId", root))
+                .expectProblem(422, "LIMIT_EXCEEDED");
+        assertThat(taskCount(world.p1Id())).as("변화 없음").isEqualTo(before);
+
+        TaskApi.archive(world.pmember1(), nineteenNinetyNine).expectStatus(200);
+        createTask(world.pmember1(), world.p1(), "보관 뒤 다시 1,999번째", Map.of("parentTaskId", target));
+        String otherRoot = createTask(world.pmember1(), world.p1(), "다른 뿌리");
+        createTask(world.pmember1(), world.p1(), "다른 뿌리 아래", Map.of("parentTaskId", otherRoot));
+    }
+
     /** 가입 연쇄 끝까지(D-053): 가입 → PERSONAL 워크스페이스 → 기본 프로젝트 "내 할 일" → 기본 상태 4종 → 개인 Todo 생성(AC-041). */
     @Test
     @Tag("AC-041")
@@ -65,7 +120,8 @@ class TaskCreateIntegrationTest extends IntegrationTest {
                 .containsEntry("archived", false).containsEntry("archivedAt", null).containsEntry("completedAt", null)
                 .containsEntry("milestone", null).containsEntry("subtaskCount", 0)
                 .containsEntry("customFieldValues", List.of()).containsEntry("participantIds", List.of())
-                .containsEntry("subtasks", List.of()).containsEntry("archivedViaParent", false)
+                .containsEntry("ancestors", List.of()).containsEntry("subtasks", List.of())
+                .containsEntry("archivedViaParent", false)
                 .containsEntry("archivedBy", null);
         assertThat(created.<String>json("$.status.nameKo")).isEqualTo("할 일");
         assertThat(created.<String>json("$.status.category")).isEqualTo("NOT_STARTED");
@@ -400,5 +456,10 @@ class TaskCreateIntegrationTest extends IntegrationTest {
                     assertThat(error.get("field")).isEqualTo(field);
                     assertThat(error.get("code")).isEqualTo(code);
                 });
+    }
+
+    private long childCount(String parentId) {
+        return jdbc.sql("SELECT COUNT(*) FROM tasks WHERE parent_task_id = :t").param("t", UUID.fromString(parentId))
+                .query(Long.class).single();
     }
 }

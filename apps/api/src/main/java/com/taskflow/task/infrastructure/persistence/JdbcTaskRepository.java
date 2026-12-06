@@ -143,6 +143,25 @@ public class JdbcTaskRepository implements TaskRepository {
                 .list();
     }
 
+    /**
+     * 부모 FK 인덱스({@code ix_tasks__project_id_parent_task_id_wbs_position})의 (프로젝트, 부모) 점 범위들 — {@code FORCE INDEX} 로 고정
+     * (D-130 고정 규칙 — 한 단계가 자식 수천 행일 수 있다). 잠그지 않는다.
+     */
+    @Override
+    public List<NodeRow> findChildNodes(UUID projectId, Collection<UUID> parentTaskIds) {
+        if (parentTaskIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT id, parent_task_id, archived_at FROM tasks"
+                        + " FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)"
+                        + " WHERE project_id = :projectId AND parent_task_id IN (:parentIds) ORDER BY id")
+                .param("projectId", projectId)
+                .param("parentIds", List.copyOf(parentTaskIds))
+                .query((rs, rowNum) -> new NodeRow(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_task_id"),
+                        JdbcValues.getInstant(rs, "archived_at") != null))
+                .list();
+    }
+
     @Override
     public int countChildren(UUID projectId, UUID parentTaskId) {
         return jdbc.sql("""
