@@ -18,6 +18,7 @@ import {
   type TaskListParams,
   taskListParams,
   TASKS_PAGE_SIZE,
+  type TaskTreeParams,
   type TaskViewFilters,
   type TimelineParams,
 } from './keys';
@@ -32,6 +33,9 @@ export type StatusCategory = components['schemas']['StatusCategory'];
 export type UserSummary = components['schemas']['UserSummary'];
 export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
 export type UpdateTaskRequest = components['schemas']['UpdateTaskRequest'];
+export type TaskTree = components['schemas']['TaskTree'];
+export type TaskTreeNode = components['schemas']['TaskTreeNode'];
+export type TaskProgress = components['schemas']['TaskProgress'];
 
 /** Contract `Priority`, lowest to highest (D-016). */
 export const PRIORITIES = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const satisfies readonly Priority[];
@@ -43,6 +47,7 @@ export {
   type TaskListParams,
   taskListParams,
   TASKS_PAGE_SIZE,
+  type TaskTreeParams,
   type TaskViewFilters,
   type TimelineParams,
 };
@@ -87,6 +92,32 @@ export function projectTasksQuery(projectId: string, params: TaskListParams) {
               sort: values(params.sort),
               page: params.page,
               size: params.size,
+            },
+          },
+          signal,
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * A project's active tasks as a tree (contract `getTaskTree`, D-131): WBS pre-order, at most 2,000 nodes (`truncated`
+ * past that), and with filters the matching nodes plus their ancestors as context (`matched=false`).
+ */
+export function projectTaskTreeQuery(projectId: string, params: TaskTreeParams) {
+  return queryOptions({
+    queryKey: taskKeys.tree(projectId, params),
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET('/projects/{projectId}/task-tree', {
+          params: {
+            path: { projectId },
+            query: {
+              ...viewFilterQuery(params),
+              statusId: values(params.statusIds),
+              dueAfter: params.dueAfter ?? undefined,
+              dueBefore: params.dueBefore ?? undefined,
             },
           },
           signal,

@@ -20,6 +20,7 @@ import {
   NO_VIEW_FILTERS,
   type TaskListParams,
   taskListParams,
+  type TaskTreeParams,
   type TaskViewFilters,
 } from './keys';
 
@@ -34,6 +35,16 @@ export type CheckedParam = FilterParam | 'sort';
 export const SORT_PARAM = 'sort';
 /** Custom field columns shown in the list (FR-086), by `fieldKey`. Display only — never sent to the API. */
 export const COLUMN_PARAM = 'column';
+
+/**
+ * The list's layout (D-132, WBS-09): `tree` — the WBS treegrid, the default, so it has no parameter — or `flat`, the
+ * paged table (`mode=flat`). Lenient like `page`: any other value is the default.
+ */
+export const MODE_PARAM = 'mode';
+
+export const LIST_MODES = ['tree', 'flat'] as const;
+
+export type ListMode = (typeof LIST_MODES)[number];
 
 /** The option of the assignee filter that stands for `unassigned=true` (a UUID can never look like this). */
 export const UNASSIGNED_OPTION = 'unassigned';
@@ -189,8 +200,12 @@ function sameSort(keys: readonly SortKey[], other: readonly SortKey[]): boolean 
 }
 
 export interface ListSearch {
+  /** Tree (default) or flat table — the archived view is always the flat table (`getTaskTree` has no `archived`). */
+  mode: ListMode;
   /** What `listTasks` is asked for (`page` 0-based). Only to be sent while `invalid` is empty. */
   params: TaskListParams;
+  /** What `getTaskTree` is asked for in tree mode: the same filters, without sort, page and `archived`. */
+  treeParams: TaskTreeParams;
   /** The order as the sort control shows it: the URL's keys, or the server default. */
   sortKeys: readonly SortKey[];
   /** The custom field columns asked for, by `fieldKey` (unknown keys are ignored by the table). */
@@ -207,10 +222,13 @@ export function readListSearch(search: URLSearchParams): ListSearch {
   const dueAfter = reader.date('dueAfter');
   const dueBefore = reader.date('dueBefore');
   const sort = reader.sort();
+  const archived = readArchived(search);
   return {
+    mode: archived ? 'flat' : readMode(search),
+    treeParams: { ...filters, statusIds, dueAfter, dueBefore },
     params: taskListParams({
       ...filters,
-      archived: readArchived(search),
+      archived,
       statusIds,
       dueAfter,
       dueBefore,
@@ -221,6 +239,16 @@ export function readListSearch(search: URLSearchParams): ListSearch {
     columns: [...new Set(search.getAll(COLUMN_PARAM))],
     invalid: reader.invalid,
   };
+}
+
+/** The layout asked for in the URL: `mode=flat`, or the tree for anything else (lenient, like `page`). */
+export function readMode(search: URLSearchParams): ListMode {
+  return search.get(MODE_PARAM) === 'flat' ? 'flat' : 'tree';
+}
+
+/** Another layout: the tree (the default) leaves no parameter; the page starts again, filters stay. */
+export function withMode(search: URLSearchParams, mode: ListMode): URLSearchParams {
+  return withValues(withoutParams(search, [PAGE_PARAM]), MODE_PARAM, mode === 'flat' ? ['flat'] : []);
 }
 
 export interface BoardSearch {

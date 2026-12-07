@@ -44,6 +44,7 @@ interface Setup {
 }
 
 const MEMBERS = [meAsProjectMember(), projectMember(), VIEWER_MEMBER];
+const DERIVED_NOTE = '하위 업무가 있어 날짜는 하위 업무들의 날짜로 정해집니다. 여기서 바꿀 수 없습니다.';
 
 async function openTask({ shown = task(), inProject = project(), members = MEMBERS, path, account = USER }: Setup = {}) {
   const api = installFakeApi({ user: account, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
@@ -315,7 +316,7 @@ describe('participants (FR-183, D-020, D-047)', () => {
   });
 });
 
-describe('subtasks are one level deep (D-017, FR-047)', () => {
+describe('subtasks at any level (D-128, FR-047, WBS-09)', () => {
   beforeEach(async () => {
     await changeLanguage('ko');
   });
@@ -343,22 +344,134 @@ describe('subtasks are one level deep (D-017, FR-047)', () => {
     });
   });
 
-  it('offers no "add subtask" on a subtask and links its parent', async () => {
-    await openTask({
+  it('shows and adds the children of a subtask, with every ancestor in the breadcrumb (WBS-09, D-128)', async () => {
+    const rootId = '0192f5d0-0000-7000-8000-0000000000e1';
+    const grandchild = taskSummary({ id: '0192f5d0-0000-7000-8000-0000000000e3', title: '오류 문구', depth: 3 });
+    const { api, user } = await openTask({
       shown: task({
         id: SUBTASK_ID,
         title: '입력 검증',
+        depth: 2,
+        wbsCode: '1.1.1',
         parentTaskId: TASK_ID,
         parentTask: { id: TASK_ID, title: '로그인 화면 설계', statusCategory: 'NOT_STARTED', archived: false },
+        ancestors: [
+          { id: rootId, title: '모바일 출시', statusCategory: 'IN_PROGRESS', archived: false },
+          { id: TASK_ID, title: '로그인 화면 설계', statusCategory: 'NOT_STARTED', archived: false },
+        ],
+        subtasks: [grandchild],
+        subtaskCount: 1,
       }),
     });
     await editor();
 
-    expect(screen.queryByRole('button', { name: '하위 업무 추가' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: '하위 업무' })).not.toBeInTheDocument();
-    expect(screen.getByText('하위 업무 아래에는 다시 하위 업무를 만들 수 없습니다.')).toBeInTheDocument();
-    const parentLinks = screen.getAllByRole('link', { name: '로그인 화면 설계' });
-    expect(parentLinks.every((link) => link.getAttribute('href') === `/tasks/${TASK_ID}`)).toBe(true);
+    const breadcrumbs = screen.getByRole('navigation', { name: '업무 위치' });
+    expect(within(breadcrumbs).getByRole('link', { name: '모바일 출시' })).toHaveAttribute('href', `/tasks/${rootId}`);
+    expect(within(breadcrumbs).getByRole('link', { name: '로그인 화면 설계' })).toHaveAttribute('href', `/tasks/${TASK_ID}`);
+    expect(breadcrumbs).toHaveTextContent(/모바일 출시.*로그인 화면 설계.*입력 검증/);
+    const section = screen.getByRole('region', { name: '하위 업무' });
+    expect(within(section).getByRole('link', { name: '오류 문구' })).toHaveAttribute('href', `/tasks/${grandchild.id}`);
+    expect(screen.queryByText('하위 업무 아래에는 다시 하위 업무를 만들 수 없습니다.')).not.toBeInTheDocument();
+
+    const created = task({ id: '0192f5d0-0000-7000-8000-0000000000e4', title: '빈 값', parentTaskId: SUBTASK_ID });
+    api.on('POST', '/projects/:projectId/tasks', json(created, 201));
+    await user.click(within(section).getByRole('button', { name: '하위 업무 추가' }));
+    const dialog = await screen.findByRole('dialog', { name: '하위 업무 추가' });
+    expect(dialog).toHaveTextContent('상위 업무: 입력 검증');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled());
+    await user.type(within(dialog).getByRole('textbox', { name: '제목' }), '빈 값');
+    await user.click(within(dialog).getByRole('button', { name: '만들기' }));
+
+    expect(await screen.findByText("'빈 값' 하위 업무를 만들었습니다.")).toBeInTheDocument();
+    expect(api.callsTo('POST', '/projects/:projectId/tasks')[0]?.body).toEqual({
+      title: '빈 값',
+      priority: 'NONE',
+      parentTaskId: SUBTASK_ID,
+    });
+  });
+
+  it('offers no "add subtask" at level 5 and says why, the children still listed (D-128)', async () => {
+    // Children of a level-5 task can only be archived ones moved there before (the server refuses new ones).
+    const child = taskSummary({ id: '0192f5d0-0000-7000-8000-0000000000e5', title: '보관된 하위', archived: true });
+    await openTask({
+      shown: task({
+        id: SUBTASK_ID,
+        title: '가장 깊은 업무',
+        depth: 4,
+        wbsCode: '1.1.1.1.1',
+        parentTaskId: TASK_ID,
+        subtasks: [child],
+      }),
+    });
+    await editor();
+
+    const section = screen.getByRole('region', { name: '하위 업무' });
+    expect(within(section).queryByRole('button', { name: '하위 업무 추가' })).not.toBeInTheDocument();
+    expect(within(section).getByText('5단계 업무에는 하위 업무를 더 만들 수 없습니다.')).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: '보관된 하위' })).toBeInTheDocument();
+  });
+
+  it("shows a summary task's dates read-only with the reason and never sends them (D-129, SCHEDULE_DERIVED)", async () => {
+    const summary = task({
+      startDate: '2026-11-02',
+      dueDate: '2026-11-20',
+      subtaskCount: 2,
+      progress: { done: 1, total: 2 },
+    });
+    const { api, user } = await openTask({ shown: summary });
+    api.on('PATCH', '/tasks/:taskId', (call) => json({ ...summary, ...(call.body as object), version: 4 }));
+    const title = await editor();
+
+    const start = within(infoRegion()).getByLabelText('시작일');
+    const due = within(infoRegion()).getByLabelText('마감일');
+    for (const input of [start, due]) {
+      expect(input).toHaveAttribute('readonly');
+      expect(input).toHaveAccessibleDescription(DERIVED_NOTE);
+    }
+    expect(start).toHaveValue('2026-11-02');
+    await user.clear(title);
+    await user.type(title, '로그인 화면 다시 설계');
+    await user.click(within(infoRegion()).getByRole('button', { name: '저장' }));
+
+    await waitFor(() => expect(api.callsTo('PATCH', '/tasks/:taskId')).toHaveLength(1));
+    expect(api.callsTo('PATCH', '/tasks/:taskId')[0]?.body).toEqual({ version: 3, title: '로그인 화면 다시 설계' });
+  });
+
+  it('shows a 422 SCHEDULE_DERIVED at the start date and reloads the task (a leaf that became a summary meanwhile)', async () => {
+    const leaf = task({ startDate: null, dueDate: null });
+    const { api, user } = await openTask({ shown: leaf });
+    api.on('PATCH', '/tasks/:taskId', problem(422, 'SCHEDULE_DERIVED'));
+    await editor();
+    // Someone added a subtask in the meantime: the server now derives this task's dates.
+    api.on('GET', '/tasks/:taskId', json({ ...leaf, subtaskCount: 1, progress: { done: 0, total: 1 } }));
+    const loads = api.callsTo('GET', '/tasks/:taskId').length;
+    const start = within(infoRegion()).getByLabelText('시작일');
+
+    await user.type(start, '2026-11-03');
+    await user.click(within(infoRegion()).getByRole('button', { name: '저장' }));
+
+    await waitFor(() =>
+      expect(start).toHaveAccessibleDescription(
+        expect.stringContaining('하위 Task 가 있는 Task 의 날짜는 하위 Task 들의 날짜로 정해져 직접 바꿀 수 없습니다.'),
+      ),
+    );
+    // The date was sent (the task was a leaf when it was loaded) …
+    expect(api.callsTo('PATCH', '/tasks/:taskId')[0]?.body).toEqual({ version: 3, startDate: '2026-11-03' });
+    // … and the task is loaded again: now a summary, its dates read-only with the reason.
+    await waitFor(() => expect(api.callsTo('GET', '/tasks/:taskId').length).toBeGreaterThan(loads));
+    await waitFor(() => expect(within(infoRegion()).getByLabelText('시작일')).toHaveAttribute('readonly'));
+    expect(within(infoRegion()).getByLabelText('시작일')).toHaveAccessibleDescription(
+      expect.stringContaining(DERIVED_NOTE),
+    );
+  });
+
+  it("keeps a leaf's dates editable, without the summary note", async () => {
+    await openTask({ shown: task({ startDate: '2026-11-02' }) });
+    await editor();
+
+    const start = within(infoRegion()).getByLabelText('시작일');
+    expect(start).not.toHaveAttribute('readonly');
+    expect(screen.queryByText(DERIVED_NOTE)).not.toBeInTheDocument();
   });
 });
 

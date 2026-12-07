@@ -20,6 +20,7 @@
   "archivedBadge": "Archived",
   "parentLabel": "Parent task: {{title}}",
   "noDate": "—",
+  "emptyCell": "—",
   "list": {
     "title": "Tasks",
     "create": "New task",
@@ -40,7 +41,12 @@
     "total_other": "{{count}} tasks in total",
     "columnStart": "Start date",
     "overviewNote": "Filters, sorting and custom field columns are in the task list.",
-    "openList": "Open the task list"
+    "openList": "Open the task list",
+    "modeLabel": "Layout",
+    "modeTree": "Tree",
+    "modeFlat": "Flat list",
+    "columnWbs": "WBS code",
+    "modeArchivedNote": "Archived tasks are shown as a flat list."
   },
   "quickAdd": {
     "label": "Add a to-do",
@@ -74,7 +80,8 @@
     "subtaskLimitExceeded": "A task can have at most {{subtasksPerTaskMax}} subtasks (archived ones included).",
     "customFieldsLoading": "Loading custom fields…",
     "customFieldsFailed": "The custom fields could not be loaded, so the task cannot be created yet.",
-    "statusTransitionsHint": "Transition rules are on: from '{{name}}' only the allowed statuses can be chosen."
+    "statusTransitionsHint": "Transition rules are on: from '{{name}}' only the allowed statuses can be chosen.",
+    "scheduleDerived": "This task has subtasks, so its dates come from theirs and can't be changed here."
   },
   "detail": {
     "breadcrumbs": "Task location",
@@ -105,7 +112,7 @@
     "count_one": "{{count}} subtask (archived ones included)",
     "count_other": "{{count}} subtasks (archived ones included)",
     "limitReached": "A task can have at most {{subtasksPerTaskMax}} subtasks, archived ones included.",
-    "depthNote": "A subtask can't have subtasks of its own."
+    "depthLimit": "A task at level 5 can't have subtasks."
   },
   "archive": {
     "action": "Archive",
@@ -180,6 +187,21 @@
     "columns": "Custom field columns",
     "columnsHint": "Choose the fields to show in the table as well.",
     "columnsEmpty": "No fields to choose"
+  },
+  "tree": {
+    "caption": "Task tree",
+    "columnProgress": "Progress",
+    "progress": "{{done}} of {{total}} done",
+    "expand": "Expand {{title}}",
+    "collapse": "Collapse {{title}}",
+    "rowMenu": "Row menu of {{title}}",
+    "addChild": "Add subtask",
+    "context": "Parent (outside the filters)",
+    "truncated": "The tree is large, so only its first {{max}} tasks are shown. Narrow it down with the filters.",
+    "instructions": "Up and Down arrows move between rows, Right and Left arrows expand and collapse, Enter opens the task. Home and End go to the first and last row.",
+    "instructionsWithMenu": "Up and Down arrows move between rows, Right and Left arrows expand and collapse, Enter opens the task. Home and End go to the first and last row, Shift+F10 opens the row menu (level-5 rows have none).",
+    "matched_one": "{{count}} task matches",
+    "matched_other": "{{count}} tasks match"
   },
   "board": {
     "description": "See the flow of work by status, and change a status with a card's 'Change status' menu.",

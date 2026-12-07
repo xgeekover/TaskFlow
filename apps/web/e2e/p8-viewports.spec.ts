@@ -922,7 +922,8 @@ test.describe('P8-T12 viewports', () => {
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
 
-        await page.goto(`/projects/${projectId}/list`);
+        // Pages are the flat table's (`mode=flat` — the tree, the default, has none: D-132).
+        await page.goto(`/projects/${projectId}/list?mode=flat`);
         const pages = main.getByRole('navigation', { name: t('task:list.pagination') });
         await expect(pages).toBeVisible();
         const controls = pages.getByRole('button');

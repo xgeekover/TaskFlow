@@ -178,7 +178,9 @@ test.describe('E2E-02 personal to-do', () => {
       const listPath = `/projects/${projectId}/list`;
       const filteredPath = `${listPath}?statusId=${doneStatus?.id ?? ''}`;
       const statusFilter = page.getByRole('combobox', { name: t('task:filters.status'), exact: true });
-      const rows = taskTable.getByRole('row').filter({ has: page.getByRole('rowheader') });
+      // The list opens as the WBS tree (D-132, WBS-09): a row per task, as the table had.
+      const taskTree = page.getByRole('treegrid', { name: t('task:tree.caption') });
+      const rows = taskTree.getByRole('row').filter({ has: page.getByRole('rowheader') });
 
       const openId = await test.step('the task list: another to-do, added there and left open', async () => {
         await page
@@ -206,8 +208,8 @@ test.describe('E2E-02 personal to-do', () => {
         await expect(rows).toHaveCount(1);
         await expect(rows.first()).toContainText(title);
         await expect(rows.first()).toContainText(done);
-        await expect(taskTable.getByRole('link', { name: open, exact: true })).toHaveCount(0);
-        await expect(page.getByText(t('task:list.total', { count: 1 }), { exact: true })).toBeVisible();
+        await expect(taskTree.getByRole('link', { name: open, exact: true })).toHaveCount(0);
+        await expect(page.getByText(t('task:tree.matched', { count: 1 }), { exact: true })).toBeVisible();
         await checkScreen(page, 'task list filtered to done');
       });
 

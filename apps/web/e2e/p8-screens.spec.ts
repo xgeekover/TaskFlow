@@ -160,7 +160,8 @@ const PROJECT_VIEWS = [
     scr: 'SCR-09',
     view: 'list',
     titleKey: 'pages:projectTaskList.title',
-    query: 'tasks',
+    // The list opens as the WBS tree (D-132, WBS-09): its main query is `getTaskTree`.
+    query: 'task-tree',
     data: (main: Locator, seed: SeededProjects) => main.getByRole('rowheader', { name: seed.title }),
     empty: 'task:list.emptyTitle',
   },

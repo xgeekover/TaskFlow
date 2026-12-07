@@ -111,7 +111,8 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
             to: workspaceProjectsPath(project.workspaceId),
           },
           { label: project.name, to: projectPath(project.id) },
-          ...(task.parentTask ? [{ label: task.parentTask.title, to: taskPath(task.parentTask.id) }] : []),
+          // Every ancestor, root first (`Task.ancestors` — D-131, WBS-09), so a task at any level shows where it is.
+          ...task.ancestors.map((ancestor) => ({ label: ancestor.title, to: taskPath(ancestor.id) })),
           { label: task.title },
         ]}
       />
@@ -220,13 +221,9 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
         <TaskMilestone task={task} editable={editable} />
       </Section>
 
-      {task.parentTaskId === null ? (
-        <Section id="task-subtasks" title={t('subtasks.title')}>
-          <TaskSubtasks task={task} canAdd={editable} />
-        </Section>
-      ) : (
-        <Text size="sm">{t('subtasks.depthNote')}</Text>
-      )}
+      <Section id="task-subtasks" title={t('subtasks.title')}>
+        <TaskSubtasks task={task} canAdd={editable} />
+      </Section>
 
       <Section id="task-dependencies" title={tDependency('title')}>
         <TaskDependencies task={task} editable={editable} />

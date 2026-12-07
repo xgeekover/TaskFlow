@@ -220,7 +220,8 @@ test.describe('E2E-07 kanban status change', () => {
           .getByRole('link', { name: t('project:detail.viewList'), exact: true })
           .click();
         await expect(page).toHaveURL(`/projects/${project.id}/list`);
-        const table = page.getByRole('table', { name: t('task:list.tableCaption') });
+        // The list opens as the WBS tree (D-132, WBS-09) — the same tasks, a row each.
+        const table = page.getByRole('treegrid', { name: t('task:tree.caption') });
         const rows = table.getByRole('row').filter({ has: page.getByRole('rowheader') });
         await expect(rows).toHaveCount(4);
         for (const [status, titles] of expected) {

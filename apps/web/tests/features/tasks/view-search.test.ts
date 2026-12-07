@@ -16,6 +16,7 @@ import {
   withAssigneeChoice,
   withArchived,
   withFilter,
+  withMode,
   withoutInvalid,
   withSort,
 } from '@/features/tasks/view-search';
@@ -247,5 +248,42 @@ describe('board filters in the URL (FR-066 — the list\'s meaning)', () => {
     expect(viewFilterSearch(params).toString()).toBe(
       `assigneeId=${PERSON}&priority=HIGH&q=${encodeURIComponent('결제')}`,
     );
+  });
+});
+
+describe('list layout in the URL (D-132, WBS-09)', () => {
+  it('is the tree by default and for any unknown value; flat only for mode=flat', () => {
+    expect(readListSearch(new URLSearchParams()).mode).toBe('tree');
+    expect(readListSearch(new URLSearchParams('mode=flat')).mode).toBe('flat');
+    expect(readListSearch(new URLSearchParams('mode=FLAT')).mode).toBe('tree');
+    expect(readListSearch(new URLSearchParams('mode=cards')).mode).toBe('tree');
+    expect(readListSearch(new URLSearchParams('mode=flat')).invalid).toEqual([]);
+  });
+
+  it('is always flat in the archived view (the tree has only the active tasks)', () => {
+    expect(readListSearch(new URLSearchParams('archived=true')).mode).toBe('flat');
+  });
+
+  it('keeps the tree out of the address, drops the page and keeps the filters on a switch (round trip)', () => {
+    const flat = withMode(new URLSearchParams('priority=HIGH&page=3'), 'flat');
+    expect(flat.toString()).toBe('priority=HIGH&mode=flat');
+    const tree = withMode(flat, 'tree');
+    expect(tree.toString()).toBe('priority=HIGH');
+    expect(readListSearch(flat).mode).toBe('flat');
+    expect(readListSearch(tree).mode).toBe('tree');
+  });
+
+  it('asks the tree for the same filters as the list, without sort and page', () => {
+    const state = readListSearch(new URLSearchParams(`priority=HIGH&statusId=${A}&dueAfter=2026-10-01&sort=title&page=2`));
+    expect(state.treeParams).toEqual({
+      assigneeIds: [],
+      unassigned: false,
+      priorities: ['HIGH'],
+      milestoneId: null,
+      q: null,
+      statusIds: [A],
+      dueAfter: '2026-10-01',
+      dueBefore: null,
+    });
   });
 });

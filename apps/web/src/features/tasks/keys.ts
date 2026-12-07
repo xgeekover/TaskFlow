@@ -84,6 +84,16 @@ export interface BoardParams extends TaskViewFilters {
 /** `getTimeline` state: the shared filters. */
 export type TimelineParams = TaskViewFilters;
 
+/**
+ * `getTaskTree` state (D-131, WBS-09): the list's filters without sort, page and `archived` — the tree is the active
+ * tasks in WBS pre-order.
+ */
+export interface TaskTreeParams extends TaskViewFilters {
+  statusIds: readonly string[];
+  dueAfter: string | null;
+  dueBefore: string | null;
+}
+
 export const taskKeys = {
   all: ['tasks'] as const,
   /** Every task list (SCR-09, the project screen's list, a milestone's linked tasks). */
@@ -99,6 +109,10 @@ export const taskKeys = {
   projectTimelines: (projectId: string) => [...taskKeys.timelines(), projectId] as const,
   timeline: (projectId: string, params: TimelineParams) =>
     [...taskKeys.projectTimelines(projectId), params] as const,
+  /** Task trees (SCR-09 tree mode — `getTaskTree`, WBS-09). Under `all`, so every task write refreshes them too. */
+  trees: () => [...taskKeys.all, 'tree'] as const,
+  projectTrees: (projectId: string) => [...taskKeys.trees(), projectId] as const,
+  tree: (projectId: string, params: TaskTreeParams) => [...taskKeys.projectTrees(projectId), params] as const,
   detail: (taskId: string) => [...taskKeys.all, 'detail', taskId] as const,
   /**
    * `listTaskDependencies` of one task (P5-T04). Nested under the task's detail, so refreshing a task refreshes its

@@ -33,6 +33,8 @@ type CustomFieldDefinition = components['schemas']['CustomFieldDefinition'];
 type CurrentUser = components['schemas']['CurrentUser'];
 
 const LIST = `/projects/${PROJECT_ID}/list`;
+/** The paged table (`mode=flat` — the tree is the default, D-132): what the tests of this suite are about. */
+const FLAT = `${LIST}?mode=flat`;
 const LOGIN_ID = '0192f5d0-0000-7000-8000-000000000701';
 const PAYMENT_ID = '0192f5d0-0000-7000-8000-000000000702';
 const CARD_ID = '0192f5d0-0000-7000-8000-000000000703';
@@ -118,7 +120,7 @@ async function openList({
   shown = project(),
   tasks = listTasks(),
   fields = [],
-  path = LIST,
+  path = FLAT,
   account = USER,
   prepare,
 }: Setup = {}) {
@@ -177,7 +179,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, label: string, .
   }
 }
 
-describe('task list (SCR-09, FR-081~085)', () => {
+describe('task list, flat mode (SCR-09, FR-081~085)', () => {
   beforeEach(async () => {
     await changeLanguage('ko');
   });
@@ -228,7 +230,7 @@ describe('task list (SCR-09, FR-081~085)', () => {
   });
 
   it('reads the same state back from a reloaded or shared address and fills the controls (FR-084, AC-087)', async () => {
-    const path = `${LIST}?statusId=${STATUS_IDS.todo}&priority=NONE&sort=createdAt,asc&page=2`;
+    const path = `${LIST}?mode=flat&statusId=${STATUS_IDS.todo}&priority=NONE&sort=createdAt,asc&page=2`;
     const { api } = await openList({ tasks: manyTasks(), path });
 
     expect(await rowTitles()).toEqual(['업무 21', '업무 22', '업무 23', '업무 24', '업무 25']);
@@ -251,12 +253,12 @@ describe('task list (SCR-09, FR-081~085)', () => {
 
     await user.click(screen.getByRole('button', { name: '2페이지' }));
 
-    await waitFor(() => expect(router.state.location.search).toBe('?page=2'));
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&page=2'));
     expect(lastListQuery(api).get('page')).toBe('1');
     await waitFor(async () => expect(await rowTitles()).toEqual(['업무 05', '업무 04', '업무 03', '업무 02', '업무 01']));
 
     await choose(user, '우선순위', '없음');
-    await waitFor(() => expect(router.state.location.search).toBe('?priority=NONE'));
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&priority=NONE'));
     expect(lastListQuery(api).get('page')).toBe('0');
   });
 
@@ -283,11 +285,11 @@ describe('task list (SCR-09, FR-081~085)', () => {
     await choose(user, '정렬 기준 1', '만든 시각');
     await choose(user, '정렬 방향 1', '내림차순');
     // Back at the server default: no `sort` in the address at all.
-    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat'));
   });
 
   it('names a wrong condition of a hand-edited address and restores just that, without asking the server (SCR-09)', async () => {
-    const { api, router, user } = await openList({ path: `${LIST}?sort=description,asc&priority=HIGH` });
+    const { api, router, user } = await openList({ path: `${LIST}?mode=flat&sort=description,asc&priority=HIGH` });
 
     expect(await screen.findByText('주소의 조건을 쓸 수 없습니다')).toBeInTheDocument();
     expect(screen.getByText('주소에 올바르지 않은 값이 있습니다: 정렬. 기본값으로 되돌리면 업무를 볼 수 있습니다.')).toBeInTheDocument();
@@ -295,14 +297,14 @@ describe('task list (SCR-09, FR-081~085)', () => {
 
     await user.click(screen.getByRole('button', { name: '기본값으로 복구' }));
 
-    expect(router.state.location.search).toBe('?priority=HIGH');
+    expect(router.state.location.search).toBe('?mode=flat&priority=HIGH');
     expect(await rowTitles()).toEqual(['로그인 화면 설계']);
     expect(screen.getByRole('heading', { level: 2, name: '업무' })).toHaveFocus();
   });
 
   it('shows a 400 the screen could not foresee the same way, naming the parameter the server named', async () => {
     const { router, user } = await openList({
-      path: `${LIST}?q=${encodeURIComponent('보고서')}`,
+      path: `${LIST}?mode=flat&q=${encodeURIComponent('보고서')}`,
       // A rule the screen does not check itself.
       prepare: (api) =>
         api.on('GET', '/projects/:projectId/tasks', (call) =>
@@ -315,7 +317,7 @@ describe('task list (SCR-09, FR-081~085)', () => {
     expect(await screen.findByText(/주소에 올바르지 않은 값이 있습니다: 검색어\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '기본값으로 복구' }));
 
-    expect(router.state.location.search).toBe('');
+    expect(router.state.location.search).toBe('?mode=flat');
     expect(await screen.findByText('아직 업무가 없습니다')).toBeInTheDocument();
   });
 
@@ -336,13 +338,13 @@ describe('task list (SCR-09, FR-081~085)', () => {
   });
 
   it('says nothing matches the filters and resets them, the archived view and order staying (AC-089)', async () => {
-    const { router, user } = await openList({ path: `${LIST}?priority=LOW&unassigned=true&sort=title,asc` });
+    const { router, user } = await openList({ path: `${LIST}?mode=flat&priority=LOW&unassigned=true&sort=title,asc` });
 
     expect(await screen.findByText('조건에 맞는 업무가 없습니다')).toBeInTheDocument();
     expect(screen.getByText('필터를 바꾸거나 초기화하세요.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '필터 초기화' }));
 
-    expect(router.state.location.search).toBe('?sort=title%2Casc');
+    expect(router.state.location.search).toBe('?mode=flat&sort=title%2Casc');
     expect(await rowTitles()).toEqual(['결제 연동', '로그인 화면 설계', '카드 등록']);
     expect(screen.getByRole('heading', { level: 2, name: '업무' })).toHaveFocus();
     expect(screen.queryByRole('button', { name: '필터 초기화' })).not.toBeInTheDocument();
@@ -354,7 +356,7 @@ describe('task list (SCR-09, FR-081~085)', () => {
 
     await user.type(screen.getByRole('searchbox', { name: '제목 검색' }), '결제{Enter}');
 
-    await waitFor(() => expect(router.state.location.search).toBe(`?q=${encodeURIComponent('결제')}`));
+    await waitFor(() => expect(router.state.location.search).toBe(`?mode=flat&q=${encodeURIComponent('결제')}`));
     expect(lastListQuery(api).get('q')).toBe('결제');
     await waitFor(async () => expect(await rowTitles()).toEqual(['결제 연동']));
   });
@@ -366,7 +368,7 @@ describe('task list (SCR-09, FR-081~085)', () => {
     await user.type(screen.getByLabelText('마감일(부터)'), '2026-10-20');
     await user.type(screen.getByLabelText('마감일(까지)'), '2026-10-31');
 
-    await waitFor(() => expect(router.state.location.search).toBe('?dueAfter=2026-10-20&dueBefore=2026-10-31'));
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&dueAfter=2026-10-20&dueBefore=2026-10-31'));
     expect(lastListQuery(api).get('dueAfter')).toBe('2026-10-20');
     expect(lastListQuery(api).get('dueBefore')).toBe('2026-10-31');
     await waitFor(async () => expect(await rowTitles()).toEqual(['로그인 화면 설계']));
@@ -380,19 +382,19 @@ describe('task list (SCR-09, FR-081~085)', () => {
 
     await user.click(screen.getByRole('radio', { name: '보관된 업무' }));
 
-    await waitFor(() => expect(router.state.location.search).toBe('?archived=true'));
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&archived=true'));
     expect(lastListQuery(api).get('archived')).toBe('true');
     await waitFor(async () => expect(await rowTitles()).toEqual(['옛 업무']));
     expect(rowOf('옛 업무')).toHaveTextContent('보관됨');
   });
 
   it('offers the first page when the address points past the last one', async () => {
-    const { router, user } = await openList({ path: `${LIST}?page=5` });
+    const { router, user } = await openList({ path: `${LIST}?mode=flat&page=5` });
 
     expect(await screen.findByText('이 페이지에는 업무가 없습니다.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '첫 페이지로' }));
 
-    expect(router.state.location.search).toBe('');
+    expect(router.state.location.search).toBe('?mode=flat');
     expect(await rowTitles()).toHaveLength(3);
   });
 
@@ -406,7 +408,7 @@ describe('task list (SCR-09, FR-081~085)', () => {
     await user.click(options[0] ?? document.body);
 
     expect(await screen.findByRole('columnheader', { name: '스토리 포인트' })).toBeInTheDocument();
-    expect(router.state.location.search).toBe('?column=points');
+    expect(router.state.location.search).toBe('?mode=flat&column=points');
     expect(rowOf('결제 연동')).toHaveTextContent('1,234.5');
   });
 
@@ -453,6 +455,77 @@ describe('task list (SCR-09, FR-081~085)', () => {
   });
 });
 
+describe('task list layout — tree or flat, in the URL (D-132, AC-390(a))', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  it('opens as the tree, switches to the flat table and back, and a reload keeps the layout', async () => {
+    const { api, router, user } = await openList({ path: LIST });
+
+    const tree = await screen.findByRole('treegrid', { name: '업무 트리' });
+    expect(within(tree).getByRole('link', { name: '카드 등록' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '트리' })).toBeChecked();
+    expect(api.callsTo('GET', '/projects/:projectId/tasks')).toHaveLength(0);
+
+    await user.click(screen.getByRole('radio', { name: '평평한 목록' }));
+
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat'));
+    expect(await rowTitles()).toEqual(['카드 등록', '결제 연동', '로그인 화면 설계']);
+    expect(screen.queryByRole('treegrid')).not.toBeInTheDocument();
+    // The flat table is today's table plus the WBS code column.
+    expect(screen.getByRole('columnheader', { name: 'WBS 코드' })).toBeInTheDocument();
+    expect(within(rowOf('카드 등록')).getAllByRole('cell')[0]).toHaveTextContent('1');
+
+    await user.click(screen.getByRole('radio', { name: '트리' }));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(await screen.findByRole('treegrid', { name: '업무 트리' })).toBeInTheDocument();
+  });
+
+  it('reads the flat layout from a reloaded address, the filters staying across a switch', async () => {
+    const { api, router, user } = await openList({ path: `${LIST}?mode=flat&priority=HIGH&page=1` });
+
+    expect(await rowTitles()).toEqual(['로그인 화면 설계']);
+    expect(screen.getByRole('radio', { name: '평평한 목록' })).toBeChecked();
+    expect(lastListQuery(api).getAll('priority')).toEqual(['HIGH']);
+
+    await user.click(screen.getByRole('radio', { name: '트리' }));
+
+    await waitFor(() => expect(router.state.location.search).toBe('?priority=HIGH'));
+    const tree = await screen.findByRole('treegrid', { name: '업무 트리' });
+    expect(api.callsTo('GET', '/projects/:projectId/task-tree').at(-1)?.query.getAll('priority')).toEqual(['HIGH']);
+    expect(within(tree).getByRole('link', { name: '로그인 화면 설계' })).toBeInTheDocument();
+  });
+
+  it('treats an unknown layout as the tree, and a wrong sort does not keep the tree from showing', async () => {
+    await openList({ path: `${LIST}?mode=cards&sort=description,asc` });
+
+    expect(await screen.findByRole('treegrid', { name: '업무 트리' })).toBeInTheDocument();
+    expect(screen.queryByText('주소의 조건을 쓸 수 없습니다')).not.toBeInTheDocument();
+  });
+
+  it('shows the archived tasks as the flat table, without the layout choice', async () => {
+    const { user } = await openList({ path: LIST });
+    await screen.findByRole('treegrid', { name: '업무 트리' });
+
+    await user.click(screen.getByRole('radio', { name: '보관된 업무' }));
+
+    expect(await rowTitles()).toEqual(['옛 업무']);
+    expect(screen.getByText('보관된 업무는 평평한 목록으로 보입니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: '트리' })).not.toBeInTheDocument();
+  });
+
+  it('tells an empty project from an empty filter in the tree too', async () => {
+    await openList({ path: LIST, tasks: [] });
+    expect(await screen.findByText('아직 업무가 없습니다')).toBeInTheDocument();
+  });
+
+  it('says nothing matches in the tree when the filters leave no task', async () => {
+    await openList({ path: `${LIST}?q=${encodeURIComponent('없는 제목')}` });
+    expect(await screen.findByText('조건에 맞는 업무가 없습니다')).toBeInTheDocument();
+  });
+});
+
 describe('task list in English', () => {
   beforeEach(async () => {
     await changeLanguage('en');
@@ -463,6 +536,7 @@ describe('task list in English', () => {
 
     const table = await screen.findByRole('table', { name: 'Task list' });
     expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'WBS code',
       'Title',
       'Status',
       'Assignee',

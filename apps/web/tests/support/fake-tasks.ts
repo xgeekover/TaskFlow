@@ -5,6 +5,8 @@ import { PROJECT_ID, task as taskFixture, workflowStatuses } from './fixtures';
 
 type TaskListItem = components['schemas']['TaskListItem'];
 type TaskListItemPage = components['schemas']['TaskListItemPage'];
+type TaskTree = components['schemas']['TaskTree'];
+type TaskTreeNode = components['schemas']['TaskTreeNode'];
 type Task = components['schemas']['Task'];
 type Board = components['schemas']['Board'];
 type StatusRef = components['schemas']['StatusRef'];
@@ -31,6 +33,8 @@ export interface FakeTasksOptions {
   transitions?: WorkflowTransition[];
   /** The board's response limit (2,000 in the contract — D-011); a small one lets a test see `truncated`. */
   boardLimit?: number;
+  /** The tree's response limit (2,000 in the contract — D-130), context rows counted; small to see `truncated`. */
+  treeLimit?: number;
   /** Status changes are refused with 403 `ACCESS_DENIED` (a viewer, or a role that changed meanwhile). */
   denyWrites?: boolean;
 }
@@ -138,6 +142,49 @@ function matchesList(task: TaskListItem, query: URLSearchParams): boolean {
   return matchesViewFilters(task, query);
 }
 
+/**
+ * `getTaskTree` (D-131): the active tasks in WBS pre-order — siblings in the order of `tasks` — with `depth`, `wbsCode`
+ * and `subtaskCount` worked out from the parent links; with filters, the matching tasks plus their ancestors
+ * (`matched=false`); cut after `limit` nodes in pre-order (`truncated`).
+ */
+function taskTree(tasks: readonly TaskListItem[], query: URLSearchParams, projectId: string, limit: number): TaskTree {
+  const active = tasks.filter((task) => !task.archived);
+  const children = new Map<string | null, TaskListItem[]>();
+  const ids = new Set(active.map((task) => task.id));
+  for (const task of active) {
+    const parent = task.parentTaskId !== null && ids.has(task.parentTaskId) ? task.parentTaskId : null;
+    children.set(parent, [...(children.get(parent) ?? []), task]);
+  }
+  const ordered: { task: TaskListItem; depth: number; wbsCode: string; parents: string[] }[] = [];
+  const walk = (parent: string | null, depth: number, prefix: string, parents: string[]) => {
+    (children.get(parent) ?? []).forEach((task, index) => {
+      const wbsCode = prefix === '' ? String(index + 1) : `${prefix}.${index + 1}`;
+      ordered.push({ task, depth, wbsCode, parents });
+      walk(task.id, depth + 1, wbsCode, [...parents, task.id]);
+    });
+  };
+  walk(null, 0, '', []);
+  const filters = ['statusId', 'assigneeId', 'unassigned', 'priority', 'dueAfter', 'dueBefore', 'q', 'milestoneId'];
+  const filtered = filters.some((name) => query.has(name));
+  const matching = new Set(ordered.filter(({ task }) => matchesList(task, query)).map(({ task }) => task.id));
+  const shown = new Set(matching);
+  for (const { task, parents } of ordered) {
+    if (matching.has(task.id)) {
+      parents.forEach((id) => shown.add(id));
+    }
+  }
+  const nodes: TaskTreeNode[] = ordered
+    .filter(({ task }) => !filtered || shown.has(task.id))
+    .map(({ task, depth, wbsCode }) => ({
+      ...task,
+      depth,
+      wbsCode,
+      subtaskCount: children.get(task.id)?.length ?? 0,
+      matched: !filtered || matching.has(task.id),
+    }));
+  return { projectId, today: '2026-11-01', nodes: nodes.slice(0, limit), truncated: nodes.length > limit };
+}
+
 /** `sort` keys → comparator: missing dates last in either direction, `id` last in the direction of the last key. */
 function comparator(
   sort: readonly string[],
@@ -241,6 +288,14 @@ export function installTasks(api: FakeApi, options: FakeTasksOptions = {}): Fake
       totalPages: Math.ceil(matching.length / size),
     };
     return json(body);
+  });
+
+  api.on('GET', '/projects/:projectId/task-tree', (call: ApiCall) => {
+    const refused = checkQuery(call.query, LIST_SORT);
+    if (refused) {
+      return refused;
+    }
+    return json(taskTree(state.tasks, call.query, projectId, options.treeLimit ?? 2000));
   });
 
   api.on('GET', '/projects/:projectId/board', (call: ApiCall) => {

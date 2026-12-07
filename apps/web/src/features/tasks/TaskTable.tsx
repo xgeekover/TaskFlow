@@ -20,6 +20,8 @@ interface TaskTableProps {
   caption: string;
   /** The list view's start date column (SCR-09). */
   withStartDate?: boolean;
+  /** The list view's WBS code column (SCR-09 flat mode — D-132); archived tasks have none (`wbsCode` null). */
+  withWbsCode?: boolean;
   /** Custom field columns (FR-086), in the fields' order. */
   fields?: readonly CustomFieldDefinition[];
   /** The order the rows are in; its first key marks its column (`aria-sort`). */
@@ -42,7 +44,14 @@ const SORTED_COLUMNS: Partial<Record<ListSortField, Column>> = {
  * parent (FR-081), status by name and type icon, assignee or "unassigned", priority with icon and text, due date with
  * the "overdue"/"due soon" labels (FR-262) — none of it by colour alone (NFR-084).
  */
-export function TaskTable({ tasks, caption, withStartDate = false, fields = [], sortKeys = [] }: TaskTableProps) {
+export function TaskTable({
+  tasks,
+  caption,
+  withStartDate = false,
+  withWbsCode = false,
+  fields = [],
+  sortKeys = [],
+}: TaskTableProps) {
   const { t } = useTranslation('task');
   const { t: tField } = useTranslation('customField');
   const formatters = useFormatters();
@@ -67,6 +76,7 @@ export function TaskTable({ tasks, caption, withStartDate = false, fields = [], 
         <Table.Caption>{caption}</Table.Caption>
         <Table.Thead>
           <Table.Tr>
+            {withWbsCode ? <Table.Th scope="col">{t('list.columnWbs')}</Table.Th> : null}
             <Table.Th scope="col" aria-sort={ariaSort('title')}>
               {t('list.columnTitle')}
             </Table.Th>
@@ -95,6 +105,7 @@ export function TaskTable({ tasks, caption, withStartDate = false, fields = [], 
         <Table.Tbody>
           {tasks.map((task) => (
             <Table.Tr key={task.id}>
+              {withWbsCode ? <Table.Td style={{ whiteSpace: 'nowrap' }}>{task.wbsCode ?? t('emptyCell')}</Table.Td> : null}
               <Table.Th scope="row" fw={500}>
                 <Stack gap={2}>
                   <Group gap="xs" wrap="wrap">

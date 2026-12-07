@@ -1,0 +1,10 @@
+/*
+ * The list's treegrid (SCR-09 tree mode, D-132 — TaskTreeGrid). The focusable element is the row (one tab stop, a
+ * roving tabindex), and its ring is the app's scheme-aware focus token (`--tf-focus-ring`, providers/theme.ts — NFR-083,
+ * WCAG 1.4.11, D-121), drawn inside the row like the wiki tree's (wiki-tree.css): the scroller clips what lies outside.
+ */
+
+.tf-tree-scroller tr[tabindex]:focus-visible {
+  outline: 2px solid var(--tf-focus-ring);
+  outline-offset: -2px;
+}

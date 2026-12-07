@@ -348,22 +348,26 @@ test.describe('E2E-06 task and assignee', () => {
 
       const nestedTitle = `${subtaskTitle} 2`;
       const nestedId = await test.step(
-        "a subtask's screen has no child controls yet (WBS-09), and the server accepts a child of a subtask (WBS-04, D-128)",
+        "a subtask's screen has the subtasks region with its add control and the ancestor breadcrumb, and lists a child of the subtask the API created (WBS-09, WBS-04, D-128)",
         async () => {
-          // The detail page still offers children on top-level tasks only — the multi-level screen is WBS-09.
           await page.getByRole('link', { name: subtaskTitle, exact: true }).click();
           await expect(page).toHaveURL(`/tasks/${subtaskId}`);
           await expect(page.getByRole('heading', { level: 1, name: subtaskTitle })).toBeVisible();
-          await expect(page.getByText(t('task:subtasks.depthNote'))).toBeVisible();
-          await expect(page.getByRole('region', { name: t('task:subtasks.title') })).toHaveCount(0);
-          await expect(page.getByRole('button', { name: t('task:subtasks.add') })).toHaveCount(0);
-          await checkScreen(page, 'subtask details');
+          // Where it is: the workspace, the project, every ancestor root first (`Task.ancestors`), then itself.
+          const breadcrumbs = page.getByRole('navigation', { name: t('task:detail.breadcrumbs') });
+          await expect(breadcrumbs.getByRole('link')).toHaveText([workspace.name, project.name, title]);
+          await expect(breadcrumbs.getByRole('link', { name: title, exact: true })).toHaveAttribute('href', `/tasks/${taskId}`);
+          await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(subtaskTitle);
+          // The child controls at level 2 too (no more "a subtask can't have subtasks" — D-128 replaced D-017).
+          const subtasks = page.getByRole('region', { name: t('task:subtasks.title') });
+          await expect(subtasks.getByText(t('task:subtasks.empty'))).toBeVisible();
+          await expect(subtasks.getByRole('button', { name: t('task:subtasks.add'), exact: true })).toBeEnabled();
+          await expect(page.getByText(t('task:subtasks.depthLimit'))).toHaveCount(0);
 
-          // The server takes any task of the project as a parent (up to 5 levels — D-128), so a client that ignores
-          // the screen gets a third level. With the required values, as for every task of this project.
-          // A task with children is a summary: its dates are its children's range, stored and read-only (D-129 —
-          // WBS-06). The subtask added above has no dates, so the root's dates were cleared; the third-level task
-          // carries the root's old range, which rolls up through the subtask to the root again.
+          // The server takes any task of the project as a parent (up to 5 levels — D-128). With the required values, as
+          // for every task of this project. A task with children is a summary: its dates are its children's range,
+          // stored and read-only (D-129 — WBS-06). The subtask added above has no dates, so the root's dates were
+          // cleared; the third-level task carries the root's old range, which rolls up through the subtask to the root.
           const nested = await createTask(page.request, project.id, {
             title: nestedTitle,
             parentTaskId: subtaskId,
@@ -377,6 +381,40 @@ test.describe('E2E-06 task and assignee', () => {
             [taskId, title],
             [subtaskId, subtaskTitle],
           ]);
+
+          // The subtask's screen lists it, and is a summary now: its dates read-only, with the reason (D-129).
+          await page.reload();
+          await expect(page.getByRole('heading', { level: 1, name: subtaskTitle })).toBeVisible();
+          const nestedRow = subtasks
+            .getByRole('table', { name: t('task:subtasks.tableCaption') })
+            .getByRole('row')
+            .filter({ hasText: nestedTitle });
+          await expect(nestedRow).toHaveCount(1);
+          await expect(nestedRow.getByRole('link', { name: nestedTitle, exact: true })).toHaveAttribute(
+            'href',
+            `/tasks/${nested.id}`,
+          );
+          await expect(subtasks.getByText(t('task:subtasks.count', { count: 1 }))).toBeVisible();
+          const derivedStart = page
+            .getByRole('region', { name: t('task:detail.infoTitle') })
+            .getByLabel(t('task:form.startDate'), { exact: true });
+          await expect(derivedStart).toHaveValue(START_DATE);
+          await expect(derivedStart).toHaveAttribute('readonly');
+          await expect(derivedStart).toHaveAccessibleDescription(t('task:form.scheduleDerived'));
+          await checkScreen(page, 'subtask details');
+
+          // Level 3: both ancestors in the breadcrumb, root first, and still a place to add children.
+          await nestedRow.getByRole('link', { name: nestedTitle, exact: true }).click();
+          await expect(page).toHaveURL(`/tasks/${nested.id}`);
+          await expect(page.getByRole('heading', { level: 1, name: nestedTitle })).toBeVisible();
+          await expect(breadcrumbs.getByRole('link')).toHaveText([workspace.name, project.name, title, subtaskTitle]);
+          await expect(breadcrumbs.getByRole('link', { name: subtaskTitle, exact: true })).toHaveAttribute(
+            'href',
+            `/tasks/${subtaskId}`,
+          );
+          await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(nestedTitle);
+          await expect(subtasks.getByRole('button', { name: t('task:subtasks.add'), exact: true })).toBeEnabled();
+          await checkScreen(page, 'third-level task details');
           return nested.id;
         },
       );

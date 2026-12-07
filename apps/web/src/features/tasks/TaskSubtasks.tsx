@@ -11,27 +11,32 @@ import type { Task } from './api';
 import { DueDate, TaskStatusBadge } from './TaskBadges';
 import { TaskFormModal } from './TaskFormModal';
 import { taskPath } from './paths';
+import { canAddChild } from './tree-model';
 
 interface TaskSubtasksProps {
-  /** A top-level task (subtasks have none — depth 1, D-017). */
+  /** A task at any level (D-128 — up to level 5). */
   task: Task;
   /** May add subtasks: MEMBER or above, task and project not archived. */
   canAdd: boolean;
 }
 
 /**
- * Subtasks of a top-level task, archived ones included (contract `Task.subtasks`, creation order). A parent has at
- * most 200 subtasks, archived ones counted (D-049), so adding stops there with an explanation.
+ * The children of a task at any level, archived ones included (contract `Task.subtasks`, sibling order — D-130). A
+ * parent has at most 200 children, archived ones counted (D-049), so adding stops there with an explanation; a task at
+ * level 5 (depth 4 — D-128) can have none, so it offers no "add" but says why.
  */
 export function TaskSubtasks({ task, canAdd }: TaskSubtasksProps) {
   const { t } = useTranslation('task');
   const [opened, { open, close }] = useDisclosure(false);
   const limitReached = task.subtasks.length >= LIMITS.subtasksPerTaskMax;
+  // An archived task has no depth (null); it cannot be added to anyway (`canAdd` is false).
+  const deepest = !canAddChild((task.depth ?? 0) + 1);
 
   return (
     <Stack gap="md">
       {task.subtasks.length > 0 ? <Text size="sm">{t('subtasks.count', { count: task.subtasks.length })}</Text> : null}
-      {canAdd ? (
+      {canAdd && deepest ? <Text size="sm">{t('subtasks.depthLimit')}</Text> : null}
+      {canAdd && !deepest ? (
         <Stack gap={4} align="flex-start">
           <Button variant="default" onClick={open} disabled={limitReached}>
             {t('subtasks.add')}

@@ -201,10 +201,12 @@ export async function pageOverflow(page: Page): Promise<{ scrollWidth: number; c
 
 /**
  * The areas that scroll sideways on their own by design (NFR-103): the board's columns (`TaskBoard` `#board-columns`),
- * the gantt (`GanttChart` `.tf-gantt-scroller`) and wide tables (Mantine `Table.ScrollContainer` — a ScrollArea whose
- * viewport scrolls). `layoutProblems` exempts controls inside these, and only these, from "outside the window".
+ * the gantt (`GanttChart` `.tf-gantt-scroller`), wide tables (Mantine `Table.ScrollContainer` — a ScrollArea whose
+ * viewport scrolls) and the list's task tree (`TaskTreeGrid` `.tf-tree-scroller` — a virtualised treegrid, D-132).
+ * `layoutProblems` exempts controls inside these, and only these, from "outside the window".
  */
-const INNER_SCROLLERS = '#board-columns, .tf-gantt-scroller, .mantine-TableScrollContainer-scrollContainer .mantine-ScrollArea-viewport';
+const INNER_SCROLLERS =
+  '#board-columns, .tf-gantt-scroller, .mantine-TableScrollContainer-scrollContainer .mantine-ScrollArea-viewport, .tf-tree-scroller';
 
 /**
  * No sideways scrolling of the whole page — the board and the gantt scroll inside their own area (NFR-103): neither the

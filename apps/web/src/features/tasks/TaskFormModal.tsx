@@ -82,7 +82,7 @@ interface TaskFormModalProps {
   opened: boolean;
   onClose: () => void;
   projectId: string;
-  /** Creating a subtask of this task. The parent is fixed: subtasks cannot have subtasks (depth 1 — D-017). */
+  /** Creating a child of this task (at any level up to 5 — D-128). The parent is fixed here; moving is the tree's. */
   parent?: { id: string; title: string } | null;
   onCreated: (task: Task) => void;
 }

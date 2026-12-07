@@ -36,8 +36,16 @@ function formValues(task: Task): EditTaskValues {
   };
 }
 
-/** Changed form fields → PATCH fields: an emptied description, assignee or date is sent as `null` (clears it). */
-function toUpdateRequest(version: number, changes: ChangedFields<EditTaskValues>): UpdateTaskRequest {
+/**
+ * Changed form fields → PATCH fields: an emptied description, assignee or date is sent as `null` (clears it). A summary
+ * task's dates are never sent — they come from its children and the server refuses them even unchanged (422
+ * `SCHEDULE_DERIVED`, D-129).
+ */
+function toUpdateRequest(
+  version: number,
+  changes: ChangedFields<EditTaskValues>,
+  summary: boolean,
+): UpdateTaskRequest {
   return {
     version,
     ...(changes.title === undefined ? {} : { title: changes.title }),
@@ -45,8 +53,8 @@ function toUpdateRequest(version: number, changes: ChangedFields<EditTaskValues>
     ...(changes.statusId === undefined ? {} : { statusId: changes.statusId }),
     ...(changes.assigneeId === undefined ? {} : { assigneeId: changes.assigneeId || null }),
     ...(changes.priority === undefined ? {} : { priority: changes.priority }),
-    ...(changes.startDate === undefined ? {} : { startDate: changes.startDate || null }),
-    ...(changes.dueDate === undefined ? {} : { dueDate: changes.dueDate || null }),
+    ...(summary || changes.startDate === undefined ? {} : { startDate: changes.startDate || null }),
+    ...(summary || changes.dueDate === undefined ? {} : { dueDate: changes.dueDate || null }),
   };
 }
 
@@ -81,6 +89,8 @@ export function TaskEditForm({ task, editable, statuses, members, transitions }:
   const { isDirty, errors } = form.formState;
   const server = useMemo(() => ({ version: task.version, values: formValues(task) }), [task]);
   const baseRef = useEditBase(server, isDirty, form.reset);
+  // A summary task (it has active children): its dates are derived, shown read-only and never sent (D-129).
+  const summary = task.subtaskCount > 0;
 
   const allowed = useMemo(() => allowedTargets(transitions, task.statusId), [transitions, task.statusId]);
   const statusOptions = useMemo(() => {
@@ -102,7 +112,7 @@ export function TaskEditForm({ task, editable, statuses, members, transitions }:
 
   const save = (version: number, changes: ChangedFields<EditTaskValues>) => {
     setFormError(null);
-    update.mutate(toUpdateRequest(version, changes), {
+    update.mutate(toUpdateRequest(version, changes, summary), {
       onSuccess: (saved) => {
         const values = formValues(saved);
         baseRef.current = { version: saved.version, values };
@@ -120,7 +130,11 @@ export function TaskEditForm({ task, editable, statuses, members, transitions }:
           return;
         }
         setConflictChanges(null);
-        if (isApiError(error, 'TASK_ARCHIVED') || isApiError(error, 'PARENT_ARCHIVED')) {
+        if (
+          isApiError(error, 'TASK_ARCHIVED') ||
+          isApiError(error, 'PARENT_ARCHIVED') ||
+          isApiError(error, 'SCHEDULE_DERIVED')
+        ) {
           void queryClient.invalidateQueries({ queryKey: taskKeys.detail(task.id) });
         }
         if (isApiError(error, 'ACCESS_DENIED') || isApiError(error, 'PROJECT_ARCHIVED')) {
@@ -143,6 +157,7 @@ export function TaskEditForm({ task, editable, statuses, members, transitions }:
             TRANSITION_NOT_ALLOWED: 'statusId',
             ASSIGNEE_NOT_ALLOWED: 'assigneeId',
             INVALID_SCHEDULE: 'dueDate',
+            SCHEDULE_DERIVED: 'startDate',
           },
         });
         if (!shownAtFields) {
@@ -271,18 +286,22 @@ export function TaskEditForm({ task, editable, statuses, members, transitions }:
             <TextInput
               type="date"
               label={t('form.startDate')}
+              description={summary ? t('form.scheduleDerived') : undefined}
               min={LIMITS.dateMin}
               max={LIMITS.dateMax}
               disabled={disabled}
+              readOnly={summary}
               error={translate(errors.startDate?.message)}
               {...form.register('startDate')}
             />
             <TextInput
               type="date"
               label={t('form.dueDate')}
+              description={summary ? t('form.scheduleDerived') : undefined}
               min={LIMITS.dateMin}
               max={LIMITS.dateMax}
               disabled={disabled}
+              readOnly={summary}
               error={translate(errors.dueDate?.message)}
               {...form.register('dueDate')}
             />

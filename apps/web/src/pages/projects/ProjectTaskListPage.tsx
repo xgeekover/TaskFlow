@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Group,
   MultiSelect,
@@ -18,15 +19,17 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError, isApiError } from '@/api/errors';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { InfoIcon } from '@/components/icons';
 import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { LabelledPagination } from '@/components/LabelledPagination';
 import { Section } from '@/components/Section';
+import { useFormatters } from '@/features/account/use-formatters';
 import { customFieldsQuery } from '@/features/custom-fields/api';
 import { activeDefinitions } from '@/features/custom-fields/values';
 import { type Project, projectMembersQuery, workflowStatusesQuery } from '@/features/projects/api';
 import { canWriteTasks, isPersonalProject } from '@/features/projects/permissions';
 import { ProjectViewLayout, ProjectViewRoute } from '@/features/projects/ProjectViewLayout';
-import { projectTasksQuery } from '@/features/tasks/api';
+import { projectTasksQuery, projectTaskTreeQuery, type TaskTree } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
 import { InvalidAddressNotice } from '@/features/tasks/InvalidAddressNotice';
 import { QuickAddTask } from '@/features/tasks/QuickAddTask';
@@ -34,17 +37,21 @@ import { TaskFilterBar } from '@/features/tasks/TaskFilterBar';
 import { TaskFormModal } from '@/features/tasks/TaskFormModal';
 import { TaskSortControl } from '@/features/tasks/TaskSortControl';
 import { TaskTable } from '@/features/tasks/TaskTable';
+import { TaskTreeGrid } from '@/features/tasks/TaskTreeGrid';
 import {
   type CheckedParam,
   hasFilters,
   invalidFromFieldErrors,
+  type ListMode,
   readListSearch,
   shownColumns,
   withArchived,
   withColumns,
+  withMode,
   withoutInvalid,
   withSort,
 } from '@/features/tasks/view-search';
+import { LIMITS } from '@/lib/limits';
 import { notifySuccess } from '@/lib/notify';
 import { PAGE_PARAM, withParam } from '@/lib/search-params';
 
@@ -56,10 +63,12 @@ function focusResults() {
 }
 
 /**
- * SCR-09 task list: a project's tasks as a table to filter, sort and page through (FR-081~085) — all of it in the URL,
- * so a reload or a shared address shows the same (AC-087). Subtasks are listed with their parent's title; a row's
- * title opens the task (SCR-14); MEMBER and above get "new task" (VIEWER does not — AC-089). Custom field columns can
- * be added (FR-086). A hand-edited address the server would refuse (400) is named, with the way back to the defaults.
+ * SCR-09 task list: a project's tasks as a WBS tree (the default — D-132, WBS-09) or as a flat table to sort and page
+ * through (`mode=flat`), both filtered (FR-081~085) — all of it in the URL, so a reload or a shared address shows the
+ * same (AC-087, AC-390). The archived tasks are always the flat table (the tree is the active tasks). In the flat table
+ * subtasks are listed with their parent's title and a WBS code column; a row's title opens the task (SCR-14); MEMBER and
+ * above get "new task" (VIEWER does not — AC-089). Custom field columns can be added to the flat table (FR-086). A
+ * hand-edited address the server would refuse (400) is named, with the way back to the defaults.
  */
 export function ProjectTaskListPage() {
   return <ProjectViewRoute>{(project) => <TaskListView project={project} />}</ProjectViewRoute>;
@@ -77,22 +86,62 @@ function TaskListView({ project }: { project: Project }) {
   const fields = useQuery(customFieldsQuery(project.id));
   const definitions = useMemo(() => activeDefinitions(fields.data ?? []), [fields.data]);
   const columns = shownColumns(definitions, state.columns);
-  const tasks = useQuery({ ...projectTasksQuery(project.id, state.params), enabled: state.invalid.length === 0 });
+  const { mode } = state;
+  // The tree has no order: a wrong `sort` in the address does not keep it from showing (it stays for the flat table).
+  const addressInvalid = mode === 'tree' ? state.invalid.filter((name) => name !== 'sort') : state.invalid;
+  const tasks = useQuery({
+    ...projectTasksQuery(project.id, state.params),
+    enabled: mode === 'flat' && addressInvalid.length === 0,
+  });
+  const tree = useQuery({
+    ...projectTaskTreeQuery(project.id, state.treeParams),
+    enabled: mode === 'tree' && addressInvalid.length === 0,
+  });
+  const shownError = mode === 'tree' ? tree.error : tasks.error;
   const [createOpened, { open: openCreate, close: closeCreate }] = useDisclosure(false);
   const canWrite = canWriteTasks(project);
   const filtered = hasFilters(searchParams);
 
   // A 400 the address checks did not foresee names its parameters too (`fieldErrors[].field`).
-  const serverInvalid: CheckedParam[] = isApiError(tasks.error, 'VALIDATION_FAILED')
-    ? invalidFromFieldErrors(tasks.error.fieldErrors.map((error) => error.field))
+  const serverInvalid: CheckedParam[] = isApiError(shownError, 'VALIDATION_FAILED')
+    ? invalidFromFieldErrors(shownError.fieldErrors.map((error) => error.field))
     : [];
-  const invalid = state.invalid.length > 0 ? state.invalid : serverInvalid;
+  const invalid = addressInvalid.length > 0 ? addressInvalid : serverInvalid;
   const update = (next: URLSearchParams) => setSearchParams(next, { replace: true });
 
   // Access lost after the project loaded (removed meanwhile): the same "not found or no access" screen.
-  if (tasks.error instanceof ApiError && tasks.error.status === 404) {
+  if (shownError instanceof ApiError && shownError.status === 404) {
     return <InaccessiblePanel />;
   }
+
+  const emptyFiltered = (
+    <Paper withBorder p="md">
+      <Stack gap={4}>
+        <Title order={3} size="h5">
+          {t('listView.emptyFilteredTitle')}
+        </Title>
+        <Text size="sm">{t('listView.emptyFilteredDescription')}</Text>
+      </Stack>
+    </Paper>
+  );
+  const emptyProject = (
+    <Paper withBorder p="md">
+      <Stack gap={4}>
+        <Title order={3} size="h5">
+          {t('list.emptyTitle')}
+        </Title>
+        {canWrite ? <Text size="sm">{t('list.emptyDescription')}</Text> : null}
+      </Stack>
+    </Paper>
+  );
+  const loading = (
+    <Stack gap="xs" role="status">
+      <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
+      {[0, 1, 2].map((index) => (
+        <Skeleton key={index} height={36} aria-hidden="true" />
+      ))}
+    </Stack>
+  );
 
   return (
     <ProjectViewLayout project={project} view="list" title={tPages('projectTaskList.title')}>
@@ -127,24 +176,40 @@ function TaskListView({ project }: { project: Project }) {
         />
       </Section>
 
-      <Section id="task-order" title={t('sort.title')}>
-        <TaskSortControl keys={state.sortKeys} onChange={(keys) => update(withSort(searchParams, keys))} />
-        {definitions.length > 0 ? (
-          <MultiSelect
-            label={t('listView.columns')}
-            description={t('listView.columnsHint')}
-            data={definitions.map((definition) => ({ value: definition.fieldKey, label: definition.name }))}
-            value={columns.map((definition) => definition.fieldKey)}
-            onChange={(fieldKeys) => update(withColumns(searchParams, fieldKeys))}
-            clearable
-            clearButtonProps={{ 'aria-label': tCommon('actions.clear') }}
-            nothingFoundMessage={t('listView.columnsEmpty')}
-            maw={480}
-          />
+      {mode === 'flat' ? (
+        <Section id="task-order" title={t('sort.title')}>
+          <TaskSortControl keys={state.sortKeys} onChange={(keys) => update(withSort(searchParams, keys))} />
+          {definitions.length > 0 ? (
+            <MultiSelect
+              label={t('listView.columns')}
+              description={t('listView.columnsHint')}
+              data={definitions.map((definition) => ({ value: definition.fieldKey, label: definition.name }))}
+              value={columns.map((definition) => definition.fieldKey)}
+              onChange={(fieldKeys) => update(withColumns(searchParams, fieldKeys))}
+              clearable
+              clearButtonProps={{ 'aria-label': tCommon('actions.clear') }}
+              nothingFoundMessage={t('listView.columnsEmpty')}
+              maw={480}
+            />
         ) : null}
       </Section>
+      ) : null}
 
       <Section id={RESULTS_ID} title={t('list.title')}>
+        {state.params.archived ? (
+          <Text size="sm">{t('list.modeArchivedNote')}</Text>
+        ) : (
+          <SegmentedControl
+            aria-label={t('list.modeLabel')}
+            value={mode}
+            onChange={(value) => update(withMode(searchParams, value === 'flat' ? 'flat' : 'tree'))}
+            data={(['tree', 'flat'] as const satisfies readonly ListMode[]).map((value) => ({
+              value,
+              label: t(value === 'tree' ? 'list.modeTree' : 'list.modeFlat'),
+            }))}
+            style={{ alignSelf: 'flex-start' }}
+          />
+        )}
         {invalid.length > 0 ? (
           <InvalidAddressNotice
             invalid={invalid}
@@ -153,13 +218,28 @@ function TaskListView({ project }: { project: Project }) {
               focusResults();
             }}
           />
+        ) : mode === 'tree' ? (
+          tree.isPending ? (
+            loading
+          ) : tree.isError ? (
+            <ErrorAlert error={tree.error} onRetry={() => void tree.refetch()} />
+          ) : tree.data.nodes.length === 0 ? (
+            filtered ? (
+              emptyFiltered
+            ) : (
+              emptyProject
+            )
+          ) : (
+            <TreeResults
+              projectId={project.id}
+              tree={tree.data}
+              canWrite={canWrite}
+              filtered={filtered}
+              busy={tree.isPlaceholderData}
+            />
+          )
         ) : tasks.isPending ? (
-          <Stack gap="xs" role="status">
-            <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
-            {[0, 1, 2].map((index) => (
-              <Skeleton key={index} height={36} aria-hidden="true" />
-            ))}
-          </Stack>
+          loading
         ) : tasks.isError ? (
           <ErrorAlert error={tasks.error} onRetry={() => void tasks.refetch()} />
         ) : tasks.data.items.length === 0 ? (
@@ -171,25 +251,11 @@ function TaskListView({ project }: { project: Project }) {
               </Button>
             </Stack>
           ) : filtered ? (
-            <Paper withBorder p="md">
-              <Stack gap={4}>
-                <Title order={3} size="h5">
-                  {t('listView.emptyFilteredTitle')}
-                </Title>
-                <Text size="sm">{t('listView.emptyFilteredDescription')}</Text>
-              </Stack>
-            </Paper>
+            emptyFiltered
           ) : state.params.archived ? (
             <Text>{t('list.emptyArchived')}</Text>
           ) : (
-            <Paper withBorder p="md">
-              <Stack gap={4}>
-                <Title order={3} size="h5">
-                  {t('list.emptyTitle')}
-                </Title>
-                {canWrite ? <Text size="sm">{t('list.emptyDescription')}</Text> : null}
-              </Stack>
-            </Paper>
+            emptyProject
           )
         ) : (
           <Stack gap="sm" aria-busy={tasks.isPlaceholderData}>
@@ -198,6 +264,7 @@ function TaskListView({ project }: { project: Project }) {
               tasks={tasks.data.items}
               caption={t('list.tableCaption')}
               withStartDate
+              withWbsCode
               fields={columns}
               sortKeys={state.sortKeys}
             />
@@ -223,5 +290,38 @@ function TaskListView({ project }: { project: Project }) {
         }}
       />
     </ProjectViewLayout>
+  );
+}
+
+/**
+ * The tree mode's results: how many tasks there are (or match the filters — context rows are not counted), the notice
+ * of a tree cut at the response limit (`truncated` — its first 2,000 nodes in pre-order), and the treegrid.
+ */
+function TreeResults({
+  projectId,
+  tree,
+  canWrite,
+  filtered,
+  busy,
+}: {
+  projectId: string;
+  tree: TaskTree;
+  canWrite: boolean;
+  filtered: boolean;
+  busy: boolean;
+}) {
+  const { t } = useTranslation('task');
+  const { number } = useFormatters();
+  const matched = tree.nodes.filter((node) => node.matched).length;
+  return (
+    <Stack gap="sm" aria-busy={busy}>
+      <Text size="sm">{filtered ? t('tree.matched', { count: matched }) : t('list.total', { count: matched })}</Text>
+      {tree.truncated ? (
+        <Alert color="gray" variant="light" icon={<InfoIcon />}>
+          <Text size="sm">{t('tree.truncated', { max: number(LIMITS.viewTasksMax) })}</Text>
+        </Alert>
+      ) : null}
+      <TaskTreeGrid projectId={projectId} nodes={tree.nodes} canWrite={canWrite} />
+    </Stack>
   );
 }
