@@ -2,16 +2,20 @@ package com.taskflow.task.presentation.rest;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.taskflow.project.application.ProjectViews.TaskCountsView;
 import com.taskflow.task.application.TaskViews.BoardColumnView;
 import com.taskflow.task.application.TaskViews.BoardView;
 import com.taskflow.task.application.TaskViews.DependencyEdgeView;
+import com.taskflow.task.application.TaskViews.TaskTreeNodeView;
+import com.taskflow.task.application.TaskViews.TaskTreeView;
 import com.taskflow.task.application.TaskViews.TimelineMilestoneView;
 import com.taskflow.task.application.TaskViews.TimelineView;
 import com.taskflow.task.application.TaskViews.TimelineWarningType;
 import com.taskflow.task.application.TaskViews.TimelineWarningView;
 import com.taskflow.task.domain.DependencyType;
 import com.taskflow.task.presentation.rest.TaskResponses.StatusRefResponse;
+import com.taskflow.task.presentation.rest.TaskResponses.CustomFieldValueResponse;
 import com.taskflow.task.presentation.rest.TaskResponses.TaskSummaryResponse;
 import com.taskflow.workflow.domain.WorkflowTransition;
 import java.time.Instant;
@@ -119,6 +123,27 @@ final class TaskViewResponses {
                     view.dependencies().stream().map(DependencyEdgeResponse::from).toList(),
                     view.milestones().stream().map(MilestoneResponse::from).toList(),
                     view.warnings().stream().map(TimelineWarningResponse::from).toList(), view.truncated());
+        }
+    }
+
+    /** 계약 {@code TaskTree}(D-131). */
+    @JsonPropertyOrder({"projectId", "today", "nodes", "truncated"})
+    record TaskTreeResponse(UUID projectId, LocalDate today, List<TaskTreeNodeResponse> nodes, boolean truncated) {
+
+        static TaskTreeResponse from(TaskTreeView view) {
+            return new TaskTreeResponse(view.projectId(), view.today(),
+                    view.nodes().stream().map(TaskTreeNodeResponse::from).toList(), view.truncated());
+        }
+    }
+
+    /** 계약 {@code TaskTreeNode} = {@code TaskListItem}({@code TaskSummary} + {@code customFieldValues}) + {@code matched}. */
+    @JsonPropertyOrder({"summary", "customFieldValues", "matched"})
+    record TaskTreeNodeResponse(@JsonUnwrapped TaskSummaryResponse summary,
+            List<CustomFieldValueResponse> customFieldValues, boolean matched) {
+
+        static TaskTreeNodeResponse from(TaskTreeNodeView view) {
+            return new TaskTreeNodeResponse(TaskSummaryResponse.from(view.item().summary()),
+                    CustomFieldValueResponse.from(view.item().customFieldValues()), view.matched());
         }
     }
 }

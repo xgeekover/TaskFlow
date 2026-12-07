@@ -271,6 +271,18 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         assertThat(leaf.read("$.progress", Object.class)).as("잎 — progress null").isNull();
         assertThat(leaf.read("$.ancestors.length()", Integer.class)).as("조상 넷").isEqualTo(4);
         record(project.label, detail, "기록", "depth 4 · wbsCode " + tree.leafCode() + " · progress null · 조상 4");
+        // WBS-08 — getTaskTree: 필터 없음(활성 트리 전체 2,000 — 상한 그대로) · leafOnly=true(잎 + 조상 맥락 = 다시 2,000)
+        Sample treeAll = measure("getTaskTree", RECORD_WARMUP, RECORD_RUNS, 200,
+                i -> browser.get(TaskApi.treePath(project.project)));
+        record(project.label, treeAll, verdict(treeAll), checkTree(treeAll.last(), false) + "; "
+                + checkHierarchy(treeAll.last(), "$.nodes[*]"));
+        Sample treeLeaves = measure("getTaskTree leafOnly=true", RECORD_WARMUP, RECORD_RUNS, 200,
+                i -> browser.get(TaskApi.treePath(project.project) + "?leafOnly=true"));
+        record(project.label, treeLeaves, verdict(treeLeaves), checkTree(treeLeaves.last(), true) + "; "
+                + checkHierarchy(treeLeaves.last(), "$.nodes[*]"));
+        report.note(String.format(Locale.ROOT, "5단계 트리 2,000 (WBS-08): getTaskTree p95 %s ms · getTaskTree leafOnly=true p95 %s ms"
+                        + " — 골격 한 문장 + (필터면) id 문장 + 창의 행 문장 (D-130·D-131).",
+                PerformanceReport.ms(treeAll.latency().p95()), PerformanceReport.ms(treeLeaves.latency().p95())));
         report.note(String.format(Locale.ROOT, "5단계 트리 2,000 (WBS-07): getBoard p95 %s ms · getTimeline p95 %s ms · listTasks size=100"
                         + " p95 %s ms · getTask(깊이 4 잎) p95 %s ms — 골격 문장 한 번으로 depth·wbsCode·progress·subtaskCount (D-130).",
                 PerformanceReport.ms(board.latency().p95()), PerformanceReport.ms(timeline.latency().p95()),
@@ -279,13 +291,18 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
             soft.assertThat(board.latency().p95()).as("AC-389 getBoard p95 (ms) — 5단계 2,000").isLessThan(NFR_123_P95_MS);
             soft.assertThat(timeline.latency().p95()).as("AC-389 getTimeline p95 (ms) — 5단계 2,000").isLessThan(NFR_123_P95_MS);
             soft.assertThat(list.latency().p95()).as("AC-389 listTasks p95 (ms) — 5단계 2,000 (NFR-122)").isLessThan(NFR_122_P95_MS);
+            soft.assertThat(treeAll.latency().p95()).as("AC-389 getTaskTree p95 (ms) — 5단계 2,000").isLessThan(NFR_123_P95_MS);
+            soft.assertThat(treeLeaves.latency().p95()).as("AC-389 getTaskTree leafOnly p95 (ms) — 5단계 2,000")
+                    .isLessThan(NFR_123_P95_MS);
         });
     }
 
     /**
      * 계획 가드 (AC-388·AC-389 — D-130 고정 규칙): 5단계 트리의 보드·타임라인·리스트·깊이 4 잎 상세와 활성 20,000 프로젝트의 보드·타임라인·
      * 리스트가 보낸 {@code tasks} SELECT 의 계획(ANALYZE) — 전체 훑기 0, 고정한 인덱스 그대로. 골격 문장(골격 인덱스 고정)은 요청마다 정확히
-     * 하나, 타임라인의 "id 만 거른 문장"은 리스트 개수와 같은 인덱스를 고정하고 행 문장은 기본 키로 읽는다.
+     * 하나, 타임라인의 "id 만 거른 문장"은 리스트 개수와 같은 인덱스를 고정하고 행 문장은 기본 키로 읽는다. {@code rootTaskId}(D-131)는
+     * 뿌리를 주어 하위 트리 2,000 ID 전부가 {@code t.id IN (…)} 으로 가는 가장 큰 경우를 트리·보드·타임라인·리스트에서 본다(WBS-08 리뷰
+     * R2 — 큰 IN 목록이 보드 계획을 뒤집지 않는지).
      */
     @Test
     @Order(7)
@@ -299,6 +316,17 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         requests.put("5단계 2,000 getTimeline", TaskApi.timelinePath(treeProject));
         requests.put("5단계 2,000 listTasks size=100", TaskApi.tasksPath(treeProject) + "?size=100");
         requests.put("5단계 2,000 getTask (깊이 4 잎)", TaskApi.taskPath(tree.leaf().toString()));
+        requests.put("5단계 2,000 getTaskTree", TaskApi.treePath(treeProject));
+        requests.put("5단계 2,000 getTaskTree leafOnly", TaskApi.treePath(treeProject) + "?leafOnly=true");
+        requests.put("5단계 2,000 listTasks rootTaskId·leafOnly", TaskApi.tasksPath(treeProject) + "?size=100&rootTaskId="
+                + tree.root() + "&leafOnly=true");
+        requests.put("5단계 2,000 getBoard leafOnly", TaskApi.boardPath(treeProject) + "?leafOnly=true");
+        requests.put("5단계 2,000 getTaskTree rootTaskId", TaskApi.treePath(treeProject) + "?rootTaskId=" + tree.root());
+        requests.put("5단계 2,000 getBoard rootTaskId", TaskApi.boardPath(treeProject) + "?rootTaskId=" + tree.root());
+        requests.put("5단계 2,000 getTimeline rootTaskId", TaskApi.timelinePath(treeProject) + "?rootTaskId="
+                + tree.root());
+        requests.put("활성 20,000 getTaskTree", TaskApi.treePath(large.project));
+        requests.put("활성 20,000 getTaskTree leafOnly", TaskApi.treePath(large.project) + "?leafOnly=true");
         requests.put("활성 20,000 getBoard", TaskApi.boardPath(large.project));
         requests.put("활성 20,000 getTimeline", TaskApi.timelinePath(large.project));
         requests.put("활성 20,000 listTasks size=100", TaskApi.tasksPath(large.project) + "?size=100");
@@ -313,6 +341,22 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
                         .anyMatch(sql -> sql.startsWith("SELECT t.id FROM tasks t FORCE INDEX (" + LIST_COUNT_INDEX + ")"));
                 softly.assertThat(statements).as("%s — 창의 행 문장은 기본 키 고정", request.getKey())
                         .anyMatch(sql -> sql.contains("FROM tasks t FORCE INDEX (PRIMARY)"));
+            }
+            if (request.getKey().contains("getTaskTree")) {
+                softly.assertThat(statements).as("%s — 창의 행 문장은 기본 키 고정 (WBS-08)", request.getKey())
+                        .anyMatch(sql -> sql.contains("FROM tasks t FORCE INDEX (PRIMARY)"));
+                softly.assertThat(statements.stream().anyMatch(sql -> sql.startsWith("SELECT t.id FROM tasks t FORCE INDEX ("
+                        + LIST_COUNT_INDEX + ")"))).as("%s — 필터가 있을 때만 id 문장", request.getKey())
+                        .isEqualTo(request.getKey().contains("leafOnly") || request.getKey().contains("rootTaskId"));
+            }
+            if (request.getKey().contains("rootTaskId")) {
+                softly.assertThat(statements).as("%s — 하위 트리는 t.id IN (…) (D-131)", request.getKey())
+                        .anyMatch(sql -> sql.contains("t.id IN ("));
+            }
+            if (request.getKey().contains("leafOnly")) {
+                softly.assertThat(statements).as("%s — leafOnly 는 부모 인덱스 고정 스칼라 하위 쿼리 (D-069 P5-S-05)", request.getKey())
+                        .anyMatch(sql -> sql.contains("(SELECT 1 FROM tasks c FORCE INDEX"
+                                + " (ix_tasks__project_id_parent_task_id_wbs_position)") && sql.contains("LIMIT 1) IS NULL"));
             }
             for (String sql : statements) {
                 if (QueryPlans.taskAliases(sql).isEmpty()) {
@@ -416,6 +460,23 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         }
         int[] root = tree.progress().get(tree.root());
         return String.format(Locale.ROOT, "계층 값 %,d 건 일치 (요약 %,d · 뿌리 progress %d/%d)", tasks.size(), summaries, root[0], root[1]);
+    }
+
+    /**
+     * 트리(WBS-08) — 노드 = 활성 2,000 전부(전위 순서의 depth), 잘리지 않음. {@code leafOnly} 면 맥락({@code matched=false}) = 요약 수(시드에서
+     * 보관되지 않은 자식이 있는 Task), 아니면 모두 {@code matched}.
+     */
+    private String checkTree(HttpBrowser.Response response, boolean leafOnly) {
+        DocumentContext json = response.json();
+        List<Integer> depths = json.read("$.nodes[*].depth");
+        List<Integer> expected = wbsPreorder(tree.project().active, TaskRow::id, TaskRow::parentId, TaskRow::wbsPosition).stream()
+                .map(row -> tree.depths().get(row.id())).toList();
+        assertThat(depths).as("트리 depth — 전위 순서").containsExactlyElementsOf(expected);
+        assertThat(json.read("$.truncated", Boolean.class)).as("트리 truncated").isFalse();
+        List<Boolean> matched = json.read("$.nodes[*].matched");
+        long context = matched.stream().filter(value -> !value).count();
+        assertThat(context).as("맥락 행").isEqualTo(leafOnly ? tree.progress().size() : 0);
+        return String.format(Locale.ROOT, "노드 %,d 전위 일치 · 맥락 %,d", depths.size(), context);
     }
 
     /** 타임라인의 {@code depth} 열 — 전위 순서 그대로(시드의 깊이). */

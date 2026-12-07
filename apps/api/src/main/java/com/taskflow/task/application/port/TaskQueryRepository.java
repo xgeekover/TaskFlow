@@ -53,12 +53,16 @@ public interface TaskQueryRepository {
     List<TaskSummaryRow> boardRows(TaskScope scope, Collection<UUID> statusIds, List<TaskSort> sort, int limit);
 
     /**
-     * 타임라인 후보 — 리스트와 같은 조건(같은 {@link TaskScope} SQL)에 맞는 Task 의 {@code id} 만, 순서 없이 전부(D-130 "id 만 거른 문장").
-     * 순서(전위)와 응답 상한(앞 2,000)은 호출자가 골격({@link #skeleton})으로 정하고 행은 {@link #summariesByIds} 로 읽는다.
+     * 타임라인·트리 후보 — 리스트와 같은 조건(같은 {@link TaskScope} SQL)에 맞는 Task 의 {@code id} 만, 순서 없이 전부(D-130 "id 만 거른
+     * 문장"). 순서(전위)와 응답 상한(앞 2,000)은 호출자가 골격({@link #skeleton})으로 정하고 행은 {@link #summariesByIds} 로 읽는다.
      */
     List<UUID> timelineIds(TaskScope scope);
 
-    /** 그 프로젝트의 Task 요약 — {@code ids} 에 있는 것만(순서 없음, 없는 ID 는 빠진다). 묶음 크기와 무관하게 한 문장. */
+    /**
+     * 그 프로젝트의 <b>보관되지 않은</b> Task 요약 — {@code ids} 에 있는 것만(순서 없음, 없는·보관된 ID 는 빠진다). 묶음 크기와 무관하게 한
+     * 문장. 보관 조건을 다시 거는 것은 ID 문장(또는 골격)과 이 문장 사이에 보관된 Task 가 창에 섞이지 않게 하려는 것이다(READ COMMITTED —
+     * 문장마다 최신 커밋, WBS-07 리뷰 R1).
+     */
     List<TaskSummaryRow> summariesByIds(UUID projectId, Collection<UUID> ids);
 
     /**
@@ -219,14 +223,32 @@ public interface TaskQueryRepository {
      * 조회 범위 — 프로젝트 + 필터 + 마일스톤 필터를 풀어 둔 Task ID 집합. 마일스톤 연결은 milestone 모듈 소유라 task 의 SQL 은 그 테이블을
      * 읽지 않고(overview §3.4 R1), 조회 SPI 가 준 ID 집합으로만 거른다(D-064).
      *
-     * @param onlyTaskIds null 이면 제한 없음, 비어 있으면 결과 없음(일치하는 Task 가 없는 필터 — README §3 "빈 결과")
+     * <p>{@code rootTaskId}(D-131)도 같은 식으로 푼다 — 그 Task 의 하위 트리를 요청의 골격({@link #skeleton} → {@link TaskTree#subtree})에서
+     * 구한 ID 집합({@code subtreeTaskIds})이다. 없는·다른 프로젝트의 ID 는 골격에 없어 빈 집합(존재를 드러내지 않는 빈 결과).
+     *
+     * <p>{@code filter.rootTaskId()} 가 있는데 {@code subtreeTaskIds} 가 null 이면 {@link IllegalArgumentException} — null 은 "제한
+     * 없음"이라 하위 트리 조건이 조용히 빠져 프로젝트 전체가 나온다(WBS-08 리뷰 R4). 하위 트리를 풀지 않는 호출자는 {@code rootTaskId}
+     * 없는 필터를 쓴다.
+     *
+     * @param onlyTaskIds    null 이면 제한 없음, 비어 있으면 결과 없음(일치하는 Task 가 없는 필터 — README §3 "빈 결과")
+     * @param subtreeTaskIds {@code rootTaskId} 의 하위 트리 — null 이면 제한 없음(그때 {@code rootTaskId} 는 null 이어야 한다), 비어
+     *                       있으면 결과 없음
      */
-    record TaskScope(UUID projectId, TaskFilter filter, Set<UUID> onlyTaskIds) {
+    record TaskScope(UUID projectId, TaskFilter filter, Set<UUID> onlyTaskIds, Set<UUID> subtreeTaskIds) {
 
         public TaskScope {
             Objects.requireNonNull(projectId, "projectId");
             Objects.requireNonNull(filter, "filter");
+            if (filter.rootTaskId() != null && subtreeTaskIds == null) {
+                throw new IllegalArgumentException("rootTaskId 가 있는 필터는 하위 트리 ID 집합(subtreeTaskIds)을 함께 준다");
+            }
             onlyTaskIds = onlyTaskIds == null ? null : Set.copyOf(onlyTaskIds);
+            subtreeTaskIds = subtreeTaskIds == null ? null : Set.copyOf(subtreeTaskIds);
+        }
+
+        /** {@code rootTaskId} 없는 범위 — {@code filter.rootTaskId()} 가 있으면 {@link IllegalArgumentException}. */
+        public TaskScope(UUID projectId, TaskFilter filter, Set<UUID> onlyTaskIds) {
+            this(projectId, filter, onlyTaskIds, null);
         }
     }
 

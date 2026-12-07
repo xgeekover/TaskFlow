@@ -239,7 +239,8 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
 
     /**
      * AC-388 (WBS-07 — D-130·D-131): Task 20·100·2,000 개를 5단계 트리로 묶은 세 프로젝트에서 같은 요청이 같은 수의 문장을 낸다 — 읽기
-     * ({@code listTasks}·{@code getBoard}·{@code getTimeline}·깊이 4 잎의 {@code getTask})는 골격 문장이 정확히 하나, 깊이 4 잎의 쓰기 응답
+     * ({@code listTasks}·{@code getBoard}·{@code getTimeline}·깊이 4 잎의 {@code getTask}·WBS-08 의 {@code getTaskTree} 와 {@code rootTaskId}·
+     * {@code leafOnly} 필터)는 골격 문장이 정확히 하나, 깊이 4 잎의 쓰기 응답
      * ({@code changeTaskSchedule}·{@code moveTask})은 골격도 프로젝트 범위 훑기도 없다(사슬 문장만). 사슬(뿌리 → 깊이 4 잎 L, 그 형제 L2)은
      * API 로, 나머지(날짜 없는 Task — 요약 날짜 불변식을 깨지 않는다)는 빠르게 SQL 로 넣는다(앱이 만들 수 있는 행 — 깊이 ≤ 4, 자식 4, 자손
      * 340 — DI-4). 쓰기는 같은 순서로 세 프로젝트에 같은 일을 한다(예열 한 번 뒤 측정).
@@ -258,6 +259,13 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
             reads.put("getBoard", () -> lead.browser().get(path + "/board"));
             reads.put("getTimeline", () -> lead.browser().get(path + "/timeline"));
             reads.put("getTask (깊이 4)", () -> TaskApi.get(lead, tree.leaf()));
+            // WBS-08: 트리(필터 없음 — 전체, q — 맞는 깊이 4 형제 + 조상 맥락 넷), rootTaskId·leafOnly 를 건 리스트·보드·타임라인
+            reads.put("getTaskTree", () -> lead.browser().get(path + "/task-tree"));
+            reads.put("getTaskTree (q 맥락)", () -> lead.browser().get(path + "/task-tree?q=" + "형제"));
+            reads.put("listTasks (rootTaskId·leafOnly)", () -> lead.browser().get(path + "/tasks?size=20&rootTaskId="
+                    + tree.root() + "&leafOnly=true"));
+            reads.put("getBoard (rootTaskId)", () -> lead.browser().get(path + "/board?rootTaskId=" + tree.root()));
+            reads.put("getTimeline (leafOnly)", () -> lead.browser().get(path + "/timeline?leafOnly=true"));
             for (Map.Entry<String, java.util.function.Supplier<ApiResponse>> read : reads.entrySet()) {
                 read.getValue().get().expectStatus(200);
                 record(counts, statements, read.getKey(), SqlStatementCounter.measure(() -> read.getValue().get()));

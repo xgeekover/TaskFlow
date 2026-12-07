@@ -265,4 +265,29 @@ class TaskBoardIntegrationTest extends IntegrationTest {
     private static List<String> ids(RegisteredUser viewer, String path) {
         return viewer.browser().get(path).expectStatus(200).json("$.columns[0].tasks[*].id");
     }
+
+    /**
+     * WBS-08 (D-131): 보드의 {@code rootTaskId}·{@code leafOnly} 는 리스트와 같은 Task 집합이고 열의 {@code taskCount} 도 그 조건으로
+     * 센다. 없는 ID 는 빈 보드(열은 그대로, 개수 0).
+     */
+    @Test
+    @Tag("AC-386")
+    void rootTaskIdAndLeafOnlyMeanTheSameAsInTheList() {
+        ProjectWorld world = ProjectWorld.create(api, "bdroot");
+        RegisteredUser actor = world.pmember1();
+        String a = createTask(actor, world.p1(), "A");
+        String a1 = createSubtask(actor, world.p1(), a, "A1");
+        createSubtask(actor, world.p1(), a1, "A1a");
+        createTask(actor, world.p1(), "B");
+        for (String query : List.of("rootTaskId=" + a1, "leafOnly=true", "rootTaskId=" + a + "&leafOnly=true",
+                "leafOnly=false", "rootTaskId=" + UUID.randomUUID())) {
+            List<String> list = actor.browser().get(tasksPath(world.p1()) + "?size=100&" + query).expectStatus(200)
+                    .json("$.items[*].id");
+            ApiResponse board = actor.browser().get(boardPath(world.p1()) + "?" + query).expectStatus(200);
+            assertThat(board.<List<String>>json("$.columns[*].tasks[*].id")).as("보드 [%s]", query)
+                    .containsExactlyInAnyOrderElementsOf(list);
+            assertThat(board.<List<Integer>>json("$.columns[*].taskCount").stream().mapToInt(Integer::intValue).sum())
+                    .as("열 개수 [%s]", query).isEqualTo(list.size());
+        }
+    }
 }

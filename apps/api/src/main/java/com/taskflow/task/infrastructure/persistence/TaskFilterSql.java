@@ -11,7 +11,7 @@ import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Task 조건 SQL(WHERE) — 리스트·보드·타임라인이 <b>함께 쓰는 하나의 조건 빌더</b>(뷰 간 일관성: 같은 필터면 같은 SQL 이라 같은 Task
+ * Task 조건 SQL(WHERE) — 리스트·보드·타임라인·트리가 <b>함께 쓰는 하나의 조건 빌더</b>(뷰 간 일관성: 같은 필터면 같은 SQL 이라 같은 Task
  * 집합 — Phase 5 게이트, {@code TaskViewConsistencyIntegrationTest}). 별칭 {@code t} 는 {@code tasks}.
  *
  * <ul>
@@ -19,6 +19,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  *       했다.</li>
  *   <li>마일스톤 필터: 조회 SPI 가 준 Task ID 집합({@link TaskScope#onlyTaskIds()})으로 {@code t.id IN (…)} — 비면 {@code FALSE}(결과
  *       없음). task 의 SQL 은 마일스톤 테이블을 읽지 않는다(D-064, overview §3.4 R1).</li>
+ *   <li>{@code rootTaskId}(D-131): 골격에서 구한 하위 트리 ID 집합({@link TaskScope#subtreeTaskIds()})으로 {@code t.id IN (…)} — 비면
+ *       {@code FALSE}. {@code leafOnly}: 보관되지 않은 자식이 없는 행만 — 부모 인덱스 고정 {@code LIMIT 1} 스칼라 하위 쿼리({@link #LEAF_ONLY} —
+ *       뜻은 {@code NOT EXISTS}, 상관 하위 쿼리는 계획이 뒤집힌 적이 있다, D-069 P5-S-05).</li>
  *   <li>필터끼리는 AND, 같은 필터의 여러 값은 {@code IN}(OR). {@code unassigned} 는 담당자 필터와 같은 차원의 OR(FR-082). 마감 범위는
  *       경계 포함이고 마감일 없는 Task 를 뺀다. {@code q} 는 제목 콜레이션(uca1400_ai_ci — 대소문자·악센트 무시) LIKE 이고
  *       {@code \ % _} 를 이스케이프한다(스키마 명세 §5).</li>
@@ -26,6 +29,18 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * 값은 모두 바인딩한다(SQL 문자열에 사용자 입력이 들어가지 않는다).
  */
 final class TaskFilterSql {
+
+    /**
+     * {@code leafOnly=true} 조건 — 보관되지 않은 자식이 없다(뜻은 {@code NOT EXISTS}). 자식 읽기는 부모 인덱스
+     * {@code (project_id, parent_task_id, wbs_position)} 로 고정한다(D-069 P5-S-05·D-130 고정 규칙 — 행마다 그 Task 의 자식 범위 하나를 보고
+     * 첫 행에서 멈춘다). <b>{@code NOT EXISTS} 로 쓰지 않는다</b>: MariaDB 는 상관 {@code NOT EXISTS} 를 {@code NOT IN} 으로 바꾸고
+     * (exists_to_in) 그 하위 쿼리를 구체화(MATERIALIZED)해 {@code FORCE INDEX} 를 버리고 {@code tasks} 전체(모든 테넌트)를 읽었다 —
+     * perfTest 계획 가드가 잡았다(WBS-08, 5단계 2,000 프로젝트 · rows 35,098). {@code LIMIT 1} 스칼라 하위 쿼리는 그렇게 바뀌지 않고
+     * 종속 하위 쿼리로 돌아 고정한 인덱스를 지킨다({@link JdbcTaskQueryRepository#siblingRankSubquery} 와 같은 모양).
+     */
+    static final String LEAF_ONLY = " AND (SELECT 1 FROM tasks c FORCE INDEX"
+            + " (ix_tasks__project_id_parent_task_id_wbs_position) WHERE c.project_id = t.project_id"
+            + " AND c.parent_task_id = t.id AND c.archived_at IS NULL LIMIT 1) IS NULL";
 
     private final StringBuilder where = new StringBuilder();
     private final Map<String, Object> params = new LinkedHashMap<>();
@@ -51,6 +66,17 @@ final class TaskFilterSql {
                 sql.where.append(" AND t.id IN (:onlyTaskIds)");
                 sql.params.put("onlyTaskIds", List.copyOf(scope.onlyTaskIds()));
             }
+        }
+        if (scope.subtreeTaskIds() != null) {
+            if (scope.subtreeTaskIds().isEmpty()) {
+                sql.where.append(" AND FALSE");
+            } else {
+                sql.where.append(" AND t.id IN (:subtreeTaskIds)");
+                sql.params.put("subtreeTaskIds", List.copyOf(scope.subtreeTaskIds()));
+            }
+        }
+        if (filter.leafOnly()) {
+            sql.where.append(LEAF_ONLY);
         }
         if (!filter.statusIds().isEmpty()) {
             sql.where.append(" AND t.status_id IN (:statusIds)");

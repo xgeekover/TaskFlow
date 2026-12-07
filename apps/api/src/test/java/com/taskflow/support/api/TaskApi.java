@@ -98,6 +98,10 @@ public final class TaskApi {
         return "/api/v1/projects/" + projectId + "/timeline";
     }
 
+    public static String treePath(String projectId) {
+        return "/api/v1/projects/" + projectId + "/task-tree";
+    }
+
     public static String dependenciesPath(String taskId) {
         return taskPath(taskId) + "/dependencies";
     }
@@ -140,5 +144,9 @@ public final class TaskApi {
 
     public static ApiResponse timeline(RegisteredUser viewer, String projectId) {
         return viewer.browser().get(timelinePath(projectId)).expectStatus(200);
+    }
+
+    public static ApiResponse tree(RegisteredUser viewer, String projectId) {
+        return viewer.browser().get(treePath(projectId)).expectStatus(200);
     }
 }

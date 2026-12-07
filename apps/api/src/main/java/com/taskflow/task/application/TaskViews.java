@@ -166,10 +166,14 @@ public final class TaskViews {
      * @param search      제목 부분 일치(대소문자 무시) 또는 null
      * @param dueBefore   {@code dueDate ≤ dueBefore}(마감일 없는 Task 제외) 또는 null
      * @param dueAfter    {@code dueDate ≥ dueAfter}(마감일 없는 Task 제외) 또는 null
+     * @param rootTaskId  그 Task 와 그 하위 트리만(D-131 — 프로젝트 골격(D-130)의 하위 트리 집합으로 거른다) 또는 null. 없는·보관된·다른
+     *                    프로젝트의 ID 는 골격에 없어 빈 결과다(존재를 드러내지 않는다 — {@code milestoneId} 와 같다, D-064). 골격은
+     *                    보관되지 않은 행이라 {@code archived=true} 와 함께 주면 늘 빈 결과다
+     * @param leafOnly    true = 보관되지 않은 자식이 없는 Task 만(D-131 — 부모 인덱스를 고정한 "자식 없음" 하위 쿼리, D-069 P5-S-05). false = 조건 없음
      */
     public record TaskFilter(boolean archived, Set<UUID> statusIds, Set<StatusCategory> statusCategories,
             Set<UUID> assigneeIds, boolean unassigned, Set<Priority> priorities, LocalDate dueBefore,
-            LocalDate dueAfter, UUID milestoneId, String search) {
+            LocalDate dueAfter, UUID milestoneId, String search, UUID rootTaskId, boolean leafOnly) {
 
         public TaskFilter {
             statusIds = statusIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(statusIds));
@@ -179,11 +183,29 @@ public final class TaskViews {
             priorities = priorities == null || priorities.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(priorities));
         }
 
+        /** 계층 필터({@code rootTaskId}·{@code leafOnly}) 없는 필터 — WBS-08 전의 호출자(테스트 포함). */
+        public TaskFilter(boolean archived, Set<UUID> statusIds, Set<StatusCategory> statusCategories,
+                Set<UUID> assigneeIds, boolean unassigned, Set<Priority> priorities, LocalDate dueBefore,
+                LocalDate dueAfter, UUID milestoneId, String search) {
+            this(archived, statusIds, statusCategories, assigneeIds, unassigned, priorities, dueBefore, dueAfter,
+                    milestoneId, search, null, false);
+        }
+
         /** 보드·타임라인의 필터(계약 {@code getBoard}·{@code getTimeline} 파라미터) — 보관되지 않은 Task, 상태·마감 범위 필터 없음. */
         public static TaskFilter ofView(Set<UUID> assigneeIds, boolean unassigned, Set<Priority> priorities,
-                UUID milestoneId, String search) {
+                UUID milestoneId, String search, UUID rootTaskId, boolean leafOnly) {
             return new TaskFilter(false, Set.of(), Set.of(), assigneeIds, unassigned, priorities, null, null,
-                    milestoneId, search);
+                    milestoneId, search, rootTaskId, leafOnly);
+        }
+
+        /**
+         * 범위({@code archived}) 밖의 조건이 하나라도 있는가 — 트리({@code getTaskTree})가 "필터 없음"(활성 트리의 전위 앞부분, 모두
+         * {@code matched}) 과 "필터 있음"(맞는 노드 + 조상 맥락)을 가른다(D-131). {@code unassigned=false}·{@code leafOnly=false} 는 조건이 아니다.
+         */
+        public boolean hasConditions() {
+            return !statusIds.isEmpty() || !statusCategories.isEmpty() || !assigneeIds.isEmpty() || unassigned
+                    || !priorities.isEmpty() || dueBefore != null || dueAfter != null || milestoneId != null
+                    || search != null || rootTaskId != null || leafOnly;
         }
     }
 
@@ -301,6 +323,49 @@ public final class TaskViews {
     public record TimelineMilestoneView(UUID id, UUID projectId, String name, String description, LocalDate dueDate,
             String status, TaskCountsView taskCounts, Instant archivedAt, long version, Instant createdAt,
             Instant updatedAt) {
+    }
+
+    /**
+     * Task 트리 조회 조건(계약 {@code getTaskTree} — D-131): {@code listTasks} 와 같은 필터(정렬·페이지·{@code archived} 없음 — 보관되지
+     * 않은 Task 만) + {@code rootTaskId}·{@code leafOnly}.
+     */
+    public record TaskTreeQuery(UUID projectId, TaskFilter filter) {
+
+        public TaskTreeQuery {
+            Objects.requireNonNull(projectId, "projectId");
+            Objects.requireNonNull(filter, "filter");
+            if (filter.archived()) {
+                throw new IllegalArgumentException("트리는 보관되지 않은 Task 만 본다");
+            }
+        }
+    }
+
+    /**
+     * 계약 {@code TaskTreeNode} = 리스트 항목({@code TaskListItem}) + {@code matched}.
+     *
+     * @param matched 필터에 맞는 노드면 true, 맞는 노드의 조상이라 맥락으로 온 노드면 false(필터가 없으면 모두 true)
+     */
+    public record TaskTreeNodeView(TaskListItemView item, boolean matched) {
+
+        public TaskTreeNodeView {
+            Objects.requireNonNull(item, "item");
+        }
+    }
+
+    /**
+     * 계약 {@code TaskTree}(D-131).
+     *
+     * @param today     요청한 사용자 시간대의 오늘(D-007)
+     * @param nodes     WBS 전위 순서 — 필터 없음이면 활성 트리, 필터 있음이면 맞는 노드 + 그 조상(맥락 — {@code matched=false})
+     * @param truncated 노드가 응답 상한(2,000 — 맥락 행도 센다, D-130)을 넘어 전위 앞부분만 담았는가
+     */
+    public record TaskTreeView(UUID projectId, LocalDate today, List<TaskTreeNodeView> nodes, boolean truncated) {
+
+        public TaskTreeView {
+            Objects.requireNonNull(projectId, "projectId");
+            Objects.requireNonNull(today, "today");
+            nodes = List.copyOf(nodes);
+        }
     }
 
     /**

@@ -7,6 +7,7 @@ import static com.taskflow.support.api.TaskApi.createTask;
 import static com.taskflow.support.api.TaskApi.dependency;
 import static com.taskflow.support.api.TaskApi.tasksPath;
 import static com.taskflow.support.api.TaskApi.timelinePath;
+import static com.taskflow.support.api.TaskApi.treePath;
 import static com.taskflow.support.api.WorkflowApi.createStatus;
 import static com.taskflow.support.api.WorkflowApi.statusId;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,14 +38,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 리스트·칸반·간트 간 데이터 일관성 (Phase 5 게이트 — 원본 §11, 테스트 전략 §13.6 "뷰 일관성"·TS-12, CLAUDE.md §2 "같은 Task 를 다르게
- * 보여 줄 뿐"). 같은 시드·같은 필터에서 {@code listTasks}(전 페이지)의 비보관 Task = {@code getBoard} 열의 합집합 = {@code getTimeline}
- * 항목(일정 없는 Task 포함)이고, Task 마다 요약({@code TaskSummary} — 상태·날짜·담당자·지연 표시까지)이 셋에서 같다. 보관된 Task 는 셋 다
- * 빠진다. 보드 카드는 자기 상태의 열에만 있고 열 개수의 합 = 리스트의 {@code totalElements}.
+ * 리스트·칸반·간트·트리 간 데이터 일관성 (Phase 5 게이트 — 원본 §11, 테스트 전략 §13.6 "뷰 일관성"·TS-12, CLAUDE.md §2 "같은 Task 를
+ * 다르게 보여 줄 뿐"). 같은 시드·같은 필터에서 {@code listTasks}(전 페이지)의 비보관 Task = {@code getBoard} 열의 합집합 = {@code getTimeline}
+ * 항목(일정 없는 Task 포함) = {@code getTaskTree} 의 {@code matched=true} 노드(WBS-08 — {@code matched=false} 는 맞는 노드의 조상 맥락)이고,
+ * Task 마다 요약({@code TaskSummary} — 상태·날짜·담당자·지연 표시까지)이 넷에서 같다. 보관된 Task 는 넷 다 빠진다. 보드 카드는 자기 상태의
+ * 열에만 있고 열 개수의 합 = 리스트의 {@code totalElements}.
  *
- * <p>마일스톤 필터({@code milestoneId} — D-064: 조회 SPI 가 준 Task ID 집합으로 거른다)도 같다: 세 뷰가 같은 집합이고 그 집합은 마일스톤에
- * 연결된 Task 에서 보관된 것을 뺀 것이다(보관된 마일스톤의 연결도 그대로 거른다). 다른 프로젝트의 마일스톤·임의 UUID 는 셋 다 빈
- * 결과. 요약의 {@code milestone} 도 셋에서 같다.
+ * <p>마일스톤 필터({@code milestoneId} — D-064: 조회 SPI 가 준 Task ID 집합으로 거른다)도 같다: 네 뷰가 같은 집합이고 그 집합은 마일스톤에
+ * 연결된 Task 에서 보관된 것을 뺀 것이다(보관된 마일스톤의 연결도 그대로 거른다). 다른 프로젝트의 마일스톤·임의 UUID 는 넷 다 빈
+ * 결과. 요약의 {@code milestone} 도 넷에서 같다.
  */
 @Tag("TS-12")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -131,9 +133,10 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
 
     /**
      * AC-384 (WBS-07 — D-129): 잎이 DONE 2·IN_PROGRESS 1·CANCELLED 1·보관 1 인 요약 S → {@code progress = {2, 3}}, 잎이 모두 CANCELLED 인
-     * 요약 C → {@code {0, 0}}, 잎 L → null — 리스트·보드·타임라인·상세(읽기)·상세를 돌려주는 쓰기 응답이 같은 값이다(트리는 WBS-08).
+     * 요약 C → {@code {0, 0}}, 잎 L → null — 리스트·트리({@code getTaskTree} — WBS-08)·보드·타임라인·상세(읽기)·상세를 돌려주는 쓰기
+     * 응답이 같은 값이고, 보관된 잎은 어느 뷰에도 없다. 트리 노드는 리스트 항목(필드 값 포함) + {@code matched=true} 다.
      * AC-386(b): 코드는 보관되지 않은 형제의 ({@code wbs_position}, {@code id}) 순, 1.2 를 보관하면 1.3 이 1.2 가 된다, 보관된 Task 와
-     * 대시보드 목록의 코드·깊이·진척은 null. 세 뷰의 다른 요약 필드는 위 테스트가 같은 값임을 본다.
+     * 대시보드 목록의 코드·깊이·진척은 null. 네 뷰의 다른 요약 필드는 아래 테스트가 같은 값임을 본다.
      */
     @Test
     @Tag("AC-384")
@@ -173,19 +176,32 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         Map<String, Map<String, Object>> timeline = new HashMap<>();
         TaskApi.timeline(actor, p).<List<Map<String, Object>>>json("$.tasks[*]")
                 .forEach(bar -> timeline.put((String) bar.get("id"), bar));
+        Map<String, Map<String, Object>> treeView = new HashMap<>();
+        TaskApi.tree(actor, p).<List<Map<String, Object>>>json("$.nodes[*]")
+                .forEach(node -> treeView.put((String) node.get("id"), node));
         Map<String, Object> written = TaskApi.patch(actor, s, Map.of("version", TaskApi.version(actor, s),
                 "priority", "HIGH")).expectStatus(200).json("$");
 
         SoftAssertions softly = new SoftAssertions();
-        for (Map<String, Map<String, Object>> view : List.of(list, board, timeline)) {
-            softly.assertThat(view.get(s)).containsEntry("progress", summaryProgress).containsEntry("depth", 0)
-                    .containsEntry("wbsCode", "1").containsEntry("subtaskCount", 4);
-            softly.assertThat(view.get(c)).containsEntry("progress", cancelledProgress).containsEntry("wbsCode", "2");
-            softly.assertThat(view.get(l)).containsEntry("progress", null).containsEntry("wbsCode", "3")
-                    .containsEntry("subtaskCount", 0);
-            softly.assertThat(view.get(leaves.get(2))).containsEntry("progress", null).containsEntry("depth", 1)
-                    .containsEntry("wbsCode", "1.3");
-        }
+        Map<String, Map<String, Map<String, Object>>> views = new LinkedHashMap<>();
+        views.put("리스트", list);
+        views.put("보드", board);
+        views.put("타임라인", timeline);
+        views.put("트리", treeView);
+        views.forEach((name, view) -> {
+            softly.assertThat(view.get(s)).as("%s S", name).containsEntry("progress", summaryProgress)
+                    .containsEntry("depth", 0).containsEntry("wbsCode", "1").containsEntry("subtaskCount", 4);
+            softly.assertThat(view.get(c)).as("%s C", name).containsEntry("progress", cancelledProgress)
+                    .containsEntry("depth", 0).containsEntry("wbsCode", "2");
+            softly.assertThat(view.get(l)).as("%s L", name).containsEntry("progress", null).containsEntry("depth", 0)
+                    .containsEntry("wbsCode", "3").containsEntry("subtaskCount", 0);
+            softly.assertThat(view.get(leaves.get(2))).as("%s S 잎 1.3", name).containsEntry("progress", null)
+                    .containsEntry("depth", 1).containsEntry("wbsCode", "1.3");
+            softly.assertThat(view).as("%s — 보관된 잎 없음", name).doesNotContainKey(leaves.getLast());
+        });
+        softly.assertThat(treeView.keySet()).as("필터 없는 트리 = 리스트(맥락 없음)").isEqualTo(list.keySet());
+        list.forEach((id, item) -> softly.assertThat(treeView.get(id)).as("트리 노드 %s = 리스트 항목 + matched", id)
+                .containsAllEntriesOf(item).containsEntry("matched", true));
         ApiResponse detail = TaskApi.get(actor, s);
         softly.assertThat(detail.<Map<String, Object>>json("$.progress")).as("상세(읽기)").isEqualTo(summaryProgress);
         softly.assertThat(detail.<List<String>>json("$.subtasks[*].wbsCode")).as("상세의 자식 — 보관된 자식은 null")
@@ -202,6 +218,13 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         softly.assertThat(TaskApi.get(actor, leaves.get(2)).<String>json("$.wbsCode")).isEqualTo("1.2");
         softly.assertThat(TaskApi.timeline(actor, p).<List<String>>json("$.tasks[?(@.id == '" + leaves.get(2)
                 + "')].wbsCode")).containsExactly("1.2");
+        ApiResponse treeAfter = TaskApi.tree(actor, p);
+        softly.assertThat(treeAfter.<List<String>>json("$.nodes[?(@.id == '" + leaves.get(2) + "')].wbsCode"))
+                .as("트리 — 1.3 이 1.2").containsExactly("1.2");
+        softly.assertThat(treeAfter.<List<String>>json("$.nodes[*].id")).as("트리 — 보관된 1.2 없음")
+                .doesNotContain(leaves.get(1), leaves.getLast());
+        softly.assertThat(treeAfter.<List<Map<String, Object>>>json("$.nodes[?(@.id == '" + s + "')].progress"))
+                .as("트리 — S 의 진척").containsExactly(Map.of("done", 1, "total", 2));
         softly.assertThat(actor.browser().get(tasksPath(p) + "?archived=true").expectStatus(200)
                 .<List<String>>json("$.items[*].wbsCode")).as("보관 목록").isNotEmpty().containsOnlyNulls();
         softly.assertThat(TaskApi.get(actor, s).<Map<String, Object>>json("$.progress")).as("DONE 잎 하나가 보관됐다")
@@ -215,12 +238,17 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         softly.assertAll();
     }
 
-    /** 같은 필터면 세 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤(+ 조합). */
+    /**
+     * 같은 필터면 네 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤(+ 조합). 트리(WBS-08)는
+     * {@code matched=true} 노드가 그 집합이고 요약도 같다. {@code matched=false} 노드는 리스트에 없는 맥락(트리에 있는 다른 노드의
+     * 부모)이며 필터가 없으면 없다. 보관된 Task 는 맥락으로도 나오지 않는다.
+     */
     @Test
-    void theListTheBoardAndTheTimelineShowTheSameTasks() {
+    void theListTheBoardTheTimelineAndTheTreeShowTheSameTasks() {
         String pm = world.pmember1().id().toString();
         String mgr = world.manager1().id().toString();
         SoftAssertions softly = new SoftAssertions();
+        int contextNodes = 0;
         for (String query : List.of("", "assigneeId=" + pm, "unassigned=true", "assigneeId=" + pm + "&unassigned=true",
                 "assigneeId=" + pm + "&assigneeId=" + mgr, "priority=HIGH&priority=URGENT", "q=보고서", "q=report",
                 "assigneeId=" + mgr + "&priority=LOW", "unassigned=true&q=점검", "milestoneId=" + UUID.randomUUID(),
@@ -230,21 +258,46 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
             Map<String, Map<String, Object>> list = listAllPages(query);
             Map<String, Map<String, Object>> board = boardCards(query, softly);
             Map<String, Map<String, Object>> timeline = timelineTasks(query);
+            Map<String, Map<String, Object>> tree = treeNodes(query);
+            Map<String, Map<String, Object>> matched = new LinkedHashMap<>();
+            Set<String> context = new LinkedHashSet<>();
+            Set<String> parents = new LinkedHashSet<>();
+            tree.forEach((id, node) -> {
+                parents.add((String) node.get("parentTaskId"));
+                if (Boolean.TRUE.equals(node.get("matched"))) {
+                    Map<String, Object> summary = new LinkedHashMap<>(node);
+                    summary.remove("matched");
+                    matched.put(id, summary);
+                } else {
+                    context.add(id);
+                }
+            });
 
             softly.assertThat(board.keySet()).as("[%s] 보드 = 리스트", query).isEqualTo(list.keySet());
             softly.assertThat(timeline.keySet()).as("[%s] 타임라인 = 리스트", query).isEqualTo(list.keySet());
+            softly.assertThat(matched.keySet()).as("[%s] 트리 matched=true = 리스트", query).isEqualTo(list.keySet());
             softly.assertThat(list.keySet()).as("[%s] 보관 Task 제외", query).doesNotContainAnyElementsOf(archived);
+            softly.assertThat(tree.keySet()).as("[%s] 트리 — 보관 Task 제외(맥락 포함)", query)
+                    .doesNotContainAnyElementsOf(archived);
+            softly.assertThat(context).as("[%s] 트리 맥락 = 트리에 있는 노드의 부모", query).isSubsetOf(parents);
+            if (query.isEmpty()) {
+                softly.assertThat(context).as("필터 없는 트리에는 맥락이 없다").isEmpty();
+            }
+            contextNodes += context.size();
             for (String id : list.keySet()) {
                 softly.assertThat(board.get(id)).as("[%s] %s 의 보드 카드 = 리스트 요약", query, id).isEqualTo(list.get(id));
                 softly.assertThat(timeline.get(id)).as("[%s] %s 의 타임라인 막대 = 리스트 요약", query, id)
                         .isEqualTo(list.get(id));
+                softly.assertThat(matched.get(id)).as("[%s] %s 의 트리 노드 = 리스트 요약", query, id)
+                        .isEqualTo(list.get(id));
             }
         }
         softly.assertAll();
+        assertThat(contextNodes).as("전제: 어떤 필터는 맞지 않는 부모를 맥락(matched=false)으로 보인다").isPositive();
     }
 
     /**
-     * 마일스톤 필터의 집합 = 그 마일스톤에 연결한 Task − 보관된 Task(세 뷰 모두 — 위 테스트가 셋이 같음을 본다), 보관된 마일스톤도
+     * 마일스톤 필터의 집합 = 그 마일스톤에 연결한 Task − 보관된 Task(네 뷰 모두 — 위 테스트가 넷이 같음을 본다), 보관된 마일스톤도
      * 연결대로. 다른 프로젝트의 마일스톤은 빈 결과. 필터 없는 리스트에서 Task 마다 {@code milestone} 이 연결한 마일스톤(이름 포함)이다.
      */
     @Test
@@ -281,9 +334,10 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         assertThat(listAllPages("")).hasSize(24);
         assertThat(listAllPages("archived=true").keySet()).containsExactlyInAnyOrderElementsOf(archived);
         assertThat(timelineTasks("").keySet()).doesNotContainAnyElementsOf(archived);
+        assertThat(treeNodes("").keySet()).doesNotContainAnyElementsOf(archived);
     }
 
-    // ── 세 뷰 읽기 ─────────────────────────────────────────────────────────────────
+    // ── 네 뷰 읽기 ─────────────────────────────────────────────────────────────────
 
     /** 리스트 전 페이지(size 7 — 페이지 경계를 여러 번 넘긴다) → id → 요약({@code TaskListItem} 에서 필드 값을 뺀 {@code TaskSummary}). */
     private Map<String, Map<String, Object>> listAllPages(String query) {
@@ -331,6 +385,22 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
             assertThat(tasks.put((String) task.get("id"), task)).as("타임라인 중복 없음").isNull();
         }
         return tasks;
+    }
+
+    /**
+     * 트리 노드(잘리지 않음, 중복 없음) → id → 노드({@code TaskTreeNode} 에서 필드 값을 뺀 {@code TaskSummary} + {@code matched}) — 리스트
+     * 요약과 같은 모양으로 비교한다.
+     */
+    private Map<String, Map<String, Object>> treeNodes(String query) {
+        ApiResponse tree = world.viewer1().browser().get(treePath(world.p1()) + "?" + query).expectStatus(200);
+        assertThat(tree.<Boolean>json("$.truncated")).isFalse();
+        Map<String, Map<String, Object>> nodes = new LinkedHashMap<>();
+        for (Map<String, Object> node : tree.<List<Map<String, Object>>>json("$.nodes")) {
+            Map<String, Object> summary = new LinkedHashMap<>(node);
+            summary.remove("customFieldValues");
+            assertThat(nodes.put((String) node.get("id"), summary)).as("트리 중복 없음").isNull();
+        }
+        return nodes;
     }
 
     @SuppressWarnings("unchecked")

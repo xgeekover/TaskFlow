@@ -106,6 +106,8 @@ public class TaskController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dueAfter,
             @RequestParam(required = false) UUID milestoneId,
             @RequestParam(name = "q", required = false) @CodePointLength(min = 1, max = 100) String search,
+            @RequestParam(required = false) UUID rootTaskId,
+            @RequestParam(defaultValue = "false") boolean leafOnly,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             HttpServletRequest request) {
@@ -119,7 +121,7 @@ public class TaskController {
         TaskFilter filter = new TaskFilter(archived, new LinkedHashSet<>(statusIds),
                 categories.isEmpty() ? Set.of() : EnumSet.copyOf(categories), new LinkedHashSet<>(assigneeIds),
                 unassigned, priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), dueBefore, dueAfter,
-                milestoneId, search);
+                milestoneId, search, rootTaskId, leafOnly);
         TaskPageQuery query = new TaskPageQuery(projectId, filter, page, size, parseSort(sort));
         return PageResponse.of(queries.list(Actors.require(actor).userId(), query), TaskListItemResponse::from);
     }
@@ -217,11 +219,30 @@ public class TaskController {
      * {@code assigneeId}(UUID, 최대 50, 중복 400)·{@code priority}(최대 5, 중복 400)는 원래 값으로 읽고, {@code unassigned}·
      * {@code milestoneId}·{@code q} 는 핸들러 인자로 받은 값이다(검사는 Spring 바인딩 — 리스트와 같다).
      */
-    static TaskFilter viewFilter(HttpServletRequest request, boolean unassigned, UUID milestoneId, String search) {
+    static TaskFilter viewFilter(HttpServletRequest request, boolean unassigned, UUID milestoneId, String search,
+            UUID rootTaskId, boolean leafOnly) {
         List<UUID> assigneeIds = uuidList(request, "assigneeId", MAX_ID_FILTERS);
         List<Priority> priorities = EnumListParameters.read(request, "priority", Priority.class, MAX_PRIORITY_FILTERS);
         return TaskFilter.ofView(new LinkedHashSet<>(assigneeIds), unassigned,
-                priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), milestoneId, search);
+                priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), milestoneId, search, rootTaskId,
+                leafOnly);
+    }
+
+    /**
+     * 트리의 필터(계약 {@code getTaskTree} — {@code listTasks} 와 같은 이름·같은 검사·같은 의미, {@code archived} 없음 — 보관되지 않은 Task):
+     * 반복 {@code statusId}·{@code statusCategory}·{@code assigneeId}·{@code priority} 는 원래 값으로 읽고 나머지는 핸들러 인자다.
+     */
+    static TaskFilter treeFilter(HttpServletRequest request, boolean unassigned, LocalDate dueBefore,
+            LocalDate dueAfter, UUID milestoneId, String search, UUID rootTaskId, boolean leafOnly) {
+        List<UUID> statusIds = uuidList(request, "statusId", MAX_ID_FILTERS);
+        List<StatusCategory> categories = EnumListParameters.read(request, "statusCategory", StatusCategory.class,
+                MAX_CATEGORY_FILTERS);
+        List<UUID> assigneeIds = uuidList(request, "assigneeId", MAX_ID_FILTERS);
+        List<Priority> priorities = EnumListParameters.read(request, "priority", Priority.class, MAX_PRIORITY_FILTERS);
+        return new TaskFilter(false, new LinkedHashSet<>(statusIds),
+                categories.isEmpty() ? Set.of() : EnumSet.copyOf(categories), new LinkedHashSet<>(assigneeIds),
+                unassigned, priorities.isEmpty() ? Set.of() : EnumSet.copyOf(priorities), dueBefore, dueAfter,
+                milestoneId, search, rootTaskId, leafOnly);
     }
 
     /**

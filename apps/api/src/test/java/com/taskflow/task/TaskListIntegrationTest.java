@@ -344,4 +344,44 @@ class TaskListIntegrationTest extends IntegrationTest {
     private static void assertQueryError(ApiResponse response, String field, String code) {
         TaskCreateIntegrationTest.assertField(response, field, code);
     }
+
+    /**
+     * WBS-08 (D-131): {@code rootTaskId} = 그 Task 와 하위 트리(보관된 자식 빼고), {@code leafOnly=true} = 보관되지 않은 자식이 없는 Task
+     * (유일한 자식이 보관된 부모도 잎). 둘을 함께 걸면 하위 트리의 잎. 없는·다른 프로젝트 ID 는 빈 페이지(개수 0), 보관 범위
+     * ({@code archived=true})와 함께면 골격이 보관되지 않은 트리라 빈 페이지. 필터로 걸러도 항목의 깊이·코드는 트리의 값이다.
+     */
+    @Test
+    @Tag("AC-386")
+    void rootTaskIdAndLeafOnlyFilterTheList() {
+        ProjectWorld world = ProjectWorld.create(api, "lsroot");
+        RegisteredUser actor = world.pmember1();
+        String a = createTask(actor, world.p1(), "A");
+        String a1 = TaskApi.createSubtask(actor, world.p1(), a, "A1");
+        String a1a = TaskApi.createSubtask(actor, world.p1(), a1, "A1a");
+        String a1gone = TaskApi.createSubtask(actor, world.p1(), a1, "A1 보관");
+        String b = createTask(actor, world.p1(), "B");
+        String bGone = TaskApi.createSubtask(actor, world.p1(), b, "B 보관");
+        TaskApi.archive(actor, a1gone).expectStatus(200);
+        TaskApi.archive(actor, bGone).expectStatus(200);
+        String base = tasksPath(world.p1()) + "?size=100&sort=title,asc";
+
+        ApiResponse subtree = actor.browser().get(base + "&rootTaskId=" + a1).expectStatus(200);
+        assertThat(subtree.<List<String>>json("$.items[*].id")).containsExactly(a1, a1a);
+        assertThat(subtree.<List<String>>json("$.items[*].wbsCode")).containsExactly("1.1", "1.1.1");
+        assertThat(actor.browser().get(base + "&leafOnly=true").expectStatus(200).<List<String>>json("$.items[*].id"))
+                .containsExactly(a1a, b);
+        assertThat(actor.browser().get(base + "&rootTaskId=" + a + "&leafOnly=true").expectStatus(200)
+                .<List<String>>json("$.items[*].id")).containsExactly(a1a);
+        assertThat(actor.browser().get(base + "&leafOnly=false").expectStatus(200).<Integer>json("$.totalElements"))
+                .isEqualTo(4);
+        for (String empty : List.of(UUID.randomUUID().toString(), a1gone)) {
+            ApiResponse none = actor.browser().get(base + "&rootTaskId=" + empty).expectStatus(200);
+            assertThat(none.<List<Object>>json("$.items")).isEmpty();
+            assertThat(none.<Integer>json("$.totalElements")).isZero();
+        }
+        assertThat(actor.browser().get(base + "&archived=true&rootTaskId=" + a).expectStatus(200)
+                .<List<Object>>json("$.items")).as("골격은 보관되지 않은 트리").isEmpty();
+        assertThat(actor.browser().get(base + "&archived=true&leafOnly=true").expectStatus(200)
+                .<List<String>>json("$.items[*].id")).as("보관된 잎").containsExactlyInAnyOrder(a1gone, bGone);
+    }
 }

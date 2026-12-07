@@ -300,7 +300,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
 
     /**
      * ID 묶음의 요약 행 — 기본 키로 고정(읽는 행 = 묶음 크기 — 묶음이 {@code eq_range_index_dive_limit} 200 을 넘으면 계획이 통계로 정해지므로,
-     * {@link #countsByTask} 와 같은 이유 — D-071). 타임라인의 창(전위 앞 2,000)을 읽는다.
+     * {@link #countsByTask} 와 같은 이유 — D-071). 타임라인·트리의 창(전위 앞 2,000)을 읽는다. 보관 조건을 다시 건다 — ID 문장(골격)과 이
+     * 문장 사이에 보관된 Task 가 창에 나오지 않는다(WBS-07 리뷰 R1).
      */
     @Override
     public List<TaskSummaryRow> summariesByIds(UUID projectId, Collection<UUID> ids) {
@@ -308,7 +309,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
             return List.of();
         }
         return jdbc.sql("SELECT " + SUMMARY_COLUMNS + "  FROM tasks t FORCE INDEX (PRIMARY)\n" + SUMMARY_JOINS
-                        + " WHERE t.project_id = :projectId AND t.id IN (:ids)")
+                        + " WHERE t.project_id = :projectId AND t.id IN (:ids) AND t.archived_at IS NULL")
                 .param("projectId", projectId)
                 .param("ids", List.copyOf(ids))
                 .query((rs, rowNum) -> mapSummary(rs))

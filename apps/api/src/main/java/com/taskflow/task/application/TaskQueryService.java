@@ -9,6 +9,8 @@ import com.taskflow.task.application.TaskViews.TaskActivityView;
 import com.taskflow.task.application.TaskViews.TaskDetailView;
 import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
+import com.taskflow.task.application.TaskViews.TaskTreeQuery;
+import com.taskflow.task.application.TaskViews.TaskTreeView;
 import com.taskflow.task.application.TaskViews.TimelineQuery;
 import com.taskflow.task.application.TaskViews.TimelineView;
 import com.taskflow.task.application.port.TaskActivityRepository;
@@ -23,7 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Task 조회 (계약 {@code getTask}·{@code listTasks}·{@code getBoard}·{@code getTimeline}·{@code listTaskActivities}) — task 의 공개 조회 API. 읽기 권한은 소속
+ * Task 조회 (계약 {@code getTask}·{@code listTasks}·{@code getBoard}·{@code getTimeline}·{@code getTaskTree}·{@code listTaskActivities}) — task 의 공개 조회 API. 읽기 권한은 소속
  * 프로젝트의 것을 상속한다(D-013 — VIEWER 포함). 참여자 등록은 권한을 주지 않는다(D-020): 판정은 {@link ProjectAccessService} 만 본다.
  * 리스트·보드·타임라인은 같은 Task 모델·같은 필터 의미를 쓴다(뷰 간 일관성 — 표현은 {@link TaskViewAssembler}).
  */
@@ -88,6 +90,16 @@ public class TaskQueryService {
     public TimelineView timeline(UUID viewerId, TimelineQuery query) {
         projectAccess.requireRead(viewerId, query.projectId());
         return assembler.timeline(viewerId, query);
+    }
+
+    /**
+     * Task 트리(계약 {@code getTaskTree} — D-131) — 프로젝트를 읽을 수 있으면(VIEWER 포함, 보관된 프로젝트도 읽기로). 아니면 404(없는
+     * 프로젝트와 같은 본문). {@code rootTaskId} 가 없는·다른 프로젝트의 ID 면 빈 트리다(존재 오라클 없음).
+     */
+    @Transactional(readOnly = true)
+    public TaskTreeView tree(UUID viewerId, TaskTreeQuery query) {
+        projectAccess.requireRead(viewerId, query.projectId());
+        return assembler.tree(viewerId, query);
     }
 
     /**

@@ -2028,6 +2028,8 @@ paths:
         - 항목마다 담당자 표시 이름·상태(카테고리 포함)·마일스톤·활성 필드 값이 들어 있어 N+1 호출이 필요 없다.
         - 필터·정렬은 모두 동작한다(D-057). `milestoneId` 는 그 마일스톤에 연결된 Task 만 — 없는 마일스톤·다른 프로젝트의 마일스톤 ID 는
           빈 결과다(존재를 드러내지 않는다, D-064).
+        - `rootTaskId`·`leafOnly`(D-131 — 보드·타임라인·트리와 같은 의미): 그 Task 와 하위 트리만 · 보관되지 않은 자식이 없는 Task 만.
+          `rootTaskId` 는 보관되지 않은 트리에서 찾으므로 `archived=true` 와 함께 주면 빈 결과다.
       x-taskflow-status: implemented
       x-taskflow-phase: 3
       security:
@@ -2043,6 +2045,8 @@ paths:
         - $ref: '#/components/parameters/TaskDueAfterQuery'
         - $ref: '#/components/parameters/TaskMilestoneIdQuery'
         - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/TaskRootTaskIdQuery'
+        - $ref: '#/components/parameters/TaskLeafOnlyQuery'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
         - $ref: '#/components/parameters/TaskSort'
@@ -2482,6 +2486,8 @@ paths:
         - $ref: '#/components/parameters/TaskPriorityQuery'
         - $ref: '#/components/parameters/TaskMilestoneIdQuery'
         - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/TaskRootTaskIdQuery'
+        - $ref: '#/components/parameters/TaskLeafOnlyQuery'
         - $ref: '#/components/parameters/BoardSort'
       responses:
         '200':
@@ -2575,6 +2581,8 @@ paths:
         - $ref: '#/components/parameters/TaskPriorityQuery'
         - $ref: '#/components/parameters/TaskMilestoneIdQuery'
         - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/TaskRootTaskIdQuery'
+        - $ref: '#/components/parameters/TaskLeafOnlyQuery'
       responses:
         '200':
           description: 타임라인
@@ -2582,6 +2590,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Timeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /projects/{projectId}/task-tree:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+    get:
+      tags: [task]
+      operationId: getTaskTree
+      summary: Task 트리 (WBS 트리그리드)
+      description: |
+        프로젝트에 접근할 수 있으면 조회한다(VIEWER 포함, 보관된 프로젝트도 읽기). 보관되지 않은 Task 를 **WBS 전위 순서**(D-131 — 뿌리들의
+        형제 순서 → 각 뿌리 아래 깊이 우선, 형제 순서는 서버의 (`wbs_position`, `id`) — `wbsCode` 의 순서와 같다)로 돌려준다.
+        - 필터는 `listTasks` 와 같은 이름·같은 검사·같은 의미다(정렬·페이지·`archived` 없음) + `rootTaskId`·`leafOnly`.
+        - **필터 없음**: 활성 트리의 전위 앞부분 — 노드는 모두 `matched=true`.
+        - **필터 있음**: 필터에 맞는 노드(`matched=true`)와 그 조상(맥락 — `matched=false`)을 전위 순서로. 부모가 필터에서 빠져도 자식은
+          자기 `depth`·`wbsCode`·자리를 그대로 갖는다.
+        - **응답 상한 2,000 노드**(D-011·D-130) — 필터가 있어도 같고 **맥락(조상) 행도 센다**. 넘으면 전위 순서의 앞부분 2,000 만 담고
+          `truncated=true`(앞부분이라 담긴 노드의 조상은 늘 담겨 있다). 데이터 상한이 아니다.
+        - `rootTaskId` 가 없는·보관된·다른 프로젝트의 Task ID 면 빈 트리다(존재를 드러내지 않는다 — `milestoneId` 와 같다, D-064).
+        - 항목은 리스트 항목(`TaskListItem` — 활성 필드 값 포함) + `matched`. `today` 는 사용자 시간대 기준 오늘(D-007).
+      x-taskflow-status: implemented
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/TaskStatusIdQuery'
+        - $ref: '#/components/parameters/TaskStatusCategoryQuery'
+        - $ref: '#/components/parameters/TaskAssigneeIdQuery'
+        - $ref: '#/components/parameters/TaskUnassignedQuery'
+        - $ref: '#/components/parameters/TaskPriorityQuery'
+        - $ref: '#/components/parameters/TaskDueBeforeQuery'
+        - $ref: '#/components/parameters/TaskDueAfterQuery'
+        - $ref: '#/components/parameters/TaskMilestoneIdQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/TaskRootTaskIdQuery'
+        - $ref: '#/components/parameters/TaskLeafOnlyQuery'
+      responses:
+        '200':
+          description: Task 트리
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskTree'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4808,6 +4865,26 @@ components:
       schema:
         type: string
         format: uuid
+    TaskRootTaskIdQuery:
+      name: rootTaskId
+      in: query
+      required: false
+      description: |
+        이 Task 와 그 하위 트리(보관되지 않은 것)만(D-131). 없는·보관된·다른 프로젝트의 Task ID 는 빈 결과다(존재를 드러내지 않는다 —
+        `milestoneId` 와 같다, D-064). 빈 값·형식 밖은 400 `VALIDATION_FAILED`(`INVALID_FORMAT`).
+      schema:
+        type: string
+        format: uuid
+    TaskLeafOnlyQuery:
+      name: leafOnly
+      in: query
+      required: false
+      description: |
+        `true` 면 보관되지 않은 자식이 없는 Task(잎)만(D-131). `false`(기본)는 조건 없음. 값은 `true`·`false` 만 — 그 밖의 값·빈 값은
+        400 `VALIDATION_FAILED`(`INVALID_FORMAT`, D-069 P5-S-03).
+      schema:
+        type: boolean
+        default: false
     # ── 정렬 (D-011 — `field` 또는 `field,asc|desc`, 반복 가능, 앞이 우선. 마지막 키는 항상 `id` — D-045 P-09·D-048 A-22) ──
     ProjectSort:
       name: sort
@@ -7443,6 +7520,39 @@ components:
             응답 상한을 넘어 일부가 이 응답에서 빠졌으면 true — Task 응답 상한(2,000건 — D-011)을 넘어 일부 Task 가 빠졌거나(빠진 Task 의
             의존성 간선·경고도 함께 빠진다), 의존성 간선 응답 상한(5,000건 — D-069)을 넘어 일부 간선이 빠졌다(`warnings` 는 담긴 간선에서만
             계산하므로 빠진 간선의 경고도 없다). 데이터 상한이 아니다(D-048 A-04).
+    TaskTreeNode:
+      description: 트리 노드 = 리스트 항목(`TaskListItem` — `TaskSummary` + 활성 필드 값) + `matched`(D-131).
+      allOf:
+        - $ref: '#/components/schemas/TaskListItem'
+        - type: object
+          required: [matched]
+          properties:
+            matched:
+              type: boolean
+              description: 필터에 맞는 노드면 true, 맞는 노드의 조상이라 맥락으로 담긴 노드면 false. 필터가 없으면 모두 true.
+    TaskTree:
+      type: object
+      description: Task 트리(D-131 — `getTaskTree`).
+      required: [projectId, today, nodes, truncated]
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        today:
+          type: string
+          format: date
+          description: 요청한 사용자 시간대 기준 오늘(D-007).
+        nodes:
+          type: array
+          maxItems: 2000
+          description: |
+            WBS 전위 순서의 노드 — 필터가 없으면 활성 트리, 있으면 맞는 노드와 그 조상(`matched=false`). 응답 상한 2,000(맥락 행 포함 —
+            D-130)을 넘으면 전위 순서의 앞부분만(`truncated=true`).
+          items:
+            $ref: '#/components/schemas/TaskTreeNode'
+        truncated:
+          type: boolean
+          description: 노드가 응답 상한 2,000(맥락 행 포함)을 넘어 전위 순서의 앞부분만 담았으면 true. 데이터 상한이 아니다(D-048 A-04).
     # ───────────────────────────── milestone ─────────────────────────────
     MilestoneStatus:
       type: string

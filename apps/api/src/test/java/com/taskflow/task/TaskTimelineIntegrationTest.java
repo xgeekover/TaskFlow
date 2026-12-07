@@ -216,4 +216,29 @@ class TaskTimelineIntegrationTest extends IntegrationTest {
         int version = user.browser().get("/api/v1/auth/me").expectStatus(200).json("$.version");
         user.browser().patch("/api/v1/auth/me", Map.of("timeZone", zone, "version", version)).expectStatus(200);
     }
+
+    /**
+     * WBS-08 (D-131): 타임라인의 {@code rootTaskId}·{@code leafOnly} 는 리스트와 같은 Task 집합이고 순서는 그대로 WBS 전위다 — 부모가
+     * 빠진 잎도 자기 코드·전위 자리를 지킨다(WBS-07 리뷰 R4). 없는 ID 는 빈 타임라인.
+     */
+    @Test
+    @Tag("AC-386")
+    void rootTaskIdAndLeafOnlyKeepTheWbsPreOrder() {
+        ProjectWorld world = ProjectWorld.create(api, "tlroot");
+        RegisteredUser actor = world.pmember1();
+        String a = createTask(actor, world.p1(), "A");
+        String a1 = createSubtask(actor, world.p1(), a, "A1");
+        String a1a = createSubtask(actor, world.p1(), a1, "A1a");
+        String a2 = createSubtask(actor, world.p1(), a, "A2");
+        String b = createTask(actor, world.p1(), "B");
+        ApiResponse leaves = actor.browser().get(timelinePath(world.p1()) + "?leafOnly=true").expectStatus(200);
+        assertThat(leaves.<List<String>>json("$.tasks[*].id")).containsExactly(a1a, a2, b);
+        assertThat(leaves.<List<String>>json("$.tasks[*].wbsCode")).containsExactly("1.1.1", "1.2", "2");
+        assertThat(actor.browser().get(timelinePath(world.p1()) + "?rootTaskId=" + a1).expectStatus(200)
+                .<List<String>>json("$.tasks[*].id")).containsExactly(a1, a1a);
+        assertThat(actor.browser().get(timelinePath(world.p1()) + "?rootTaskId=" + a + "&leafOnly=true").expectStatus(200)
+                .<List<String>>json("$.tasks[*].id")).containsExactly(a1a, a2);
+        assertThat(actor.browser().get(timelinePath(world.p1()) + "?rootTaskId=" + UUID.randomUUID()).expectStatus(200)
+                .<List<Object>>json("$.tasks")).isEmpty();
+    }
 }

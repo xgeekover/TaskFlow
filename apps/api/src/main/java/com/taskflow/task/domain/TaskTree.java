@@ -20,7 +20,10 @@ import java.util.UUID;
  * <ul>
  *   <li><b>형제 순서</b>: ({@code wbsPosition}, {@code id}) — 같은 {@code wbsPosition} 도 합법이다(D-130). {@code id} 는 부호 없는 바이트
  *       순서({@link #ID_ORDER})로 비교한다 — 앱의 ID 는 UUIDv7 이고 MariaDB {@code UUID} 타입은 v7 을 바꿔 적지 않아 DB 의
- *       {@code ORDER BY id} 와 같은 순서다(쓰기 응답의 사슬 문장은 같은 순서를 SQL 로 센다 — D-131).</li>
+ *       {@code ORDER BY id} 와 같은 순서다(쓰기 응답의 사슬 문장은 같은 순서를 SQL 로 센다 — D-131). <b>전제: ID 는 UUID v6 이상(앱은
+ *       v7)</b> — MariaDB {@code UUID} 타입은 v1~v5 의 시간 필드를 바꿔 적어 저장 순서가 바이트 순서와 달라진다. 그런 ID 가 같은
+ *       {@code wbsPosition} 의 형제로 섞이면 읽기의 코드와 쓰기 응답의 코드가 어긋날 수 있다({@code TaskTreeIntegrationTest} 가 v7 의
+ *       같은 값 형제로 둘을 맞춘다 — WBS-07 리뷰 R5).</li>
  *   <li><b>전위 순서</b>: 뿌리들(형제 순서) → 각 뿌리 아래 깊이 우선. {@link #preorder()} 는 타임라인 순서와 잘림(앞 2,000)의 기준이다.</li>
  *   <li><b>깊이</b>: 뿌리 0 … 최대 4(D-128). <b>WBS 코드</b>: 단계마다 형제 순서의 1부터의 순번을 점으로 잇는다(예 {@code 2.1.3}).</li>
  *   <li><b>자식 수</b>: 보관되지 않은 자식 수(계약 {@code subtaskCount}). 자식이 없으면 잎, 있으면 요약.</li>
@@ -144,6 +147,12 @@ public final class TaskTree {
     public String wbsCode(UUID id) {
         Entry entry = entries.get(id);
         return entry == null ? null : entry.code;
+    }
+
+    /** 트리 안의 부모 — 뿌리이거나 트리에 없으면 null. */
+    public UUID parent(UUID id) {
+        Entry entry = entries.get(id);
+        return entry == null || entry.depth == 0 ? null : entry.node.parentTaskId();
     }
 
     /** 보관되지 않은 자식 수 — 트리에 없으면 0. */

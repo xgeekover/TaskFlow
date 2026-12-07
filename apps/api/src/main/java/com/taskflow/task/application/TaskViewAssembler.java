@@ -17,6 +17,9 @@ import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskPageQuery;
 import com.taskflow.task.application.TaskViews.TaskRef;
 import com.taskflow.task.application.TaskViews.TaskSummaryView;
+import com.taskflow.task.application.TaskViews.TaskTreeNodeView;
+import com.taskflow.task.application.TaskViews.TaskTreeQuery;
+import com.taskflow.task.application.TaskViews.TaskTreeView;
 import com.taskflow.task.application.TaskViews.TimelineMilestoneView;
 import com.taskflow.task.application.TaskViews.TimelineQuery;
 import com.taskflow.task.application.TaskViews.TimelineView;
@@ -43,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -153,7 +157,9 @@ class TaskViewAssembler {
                 level.add(child.id());
             }
         }
-        for (int below = 1; !level.isEmpty() && below < TaskPolicies.MAX_DEPTH; below++) {
+        // 자식(깊이 depth + 1)은 이미 있다 — 단계 below 는 깊이 depth + 1 + below 를 읽고, 그 깊이는 최대 MAX_DEPTH - 1(D-128)이다.
+        // 그래서 below < MAX_DEPTH - 1 - depth 까지만 묻는다(마지막 깊이 아래의 빈 문장 없음 — WBS-07 리뷰 R2).
+        for (int below = 1; !level.isEmpty() && below < TaskPolicies.MAX_DEPTH - 1 - depth; below++) {
             List<TaskTree.Node> next = queries.activeChildren(projectId, level);
             nodes.addAll(next);
             level = next.stream().map(TaskTree.Node::id).toList();
@@ -187,10 +193,11 @@ class TaskViewAssembler {
     /** 목록 페이지 — 항목마다 활성 필드 값(페이지 전체를 한 번에 조회). */
     PageResult<TaskListItemView> page(UUID viewerId, TaskPageQuery query) {
         LocalDate today = today(viewerId);
-        PageResult<TaskSummaryRow> rows = queries.page(scope(query.projectId(), query.filter()), query.page(),
+        TaskTree tree = TaskTree.of(queries.skeleton(query.projectId()));
+        PageResult<TaskSummaryRow> rows = queries.page(scope(query.projectId(), query.filter(), tree), query.page(),
                 query.size(), query.sort());
         List<UUID> ids = rows.items().stream().map(TaskSummaryRow::id).toList();
-        Lookups lookups = lookups(today, rows.items(), skeleton(query.projectId()));
+        Lookups lookups = lookups(today, rows.items(), Hierarchy.of(tree));
         Map<UUID, List<CustomFieldValueView>> values = ids.isEmpty() ? Map.of() : customFieldValues.valuesFor(ids);
         return rows.map(row -> new TaskListItemView(summary(row, lookups), values.getOrDefault(row.id(), List.of())));
     }
@@ -206,13 +213,14 @@ class TaskViewAssembler {
     BoardView board(UUID viewerId, BoardQuery query, List<WorkflowStatusView> columns,
             TransitionConfigView transitions) {
         LocalDate today = today(viewerId);
-        TaskScope scope = scope(query.projectId(), query.filter());
+        TaskTree tree = TaskTree.of(queries.skeleton(query.projectId()));
+        TaskScope scope = scope(query.projectId(), query.filter(), tree);
         List<UUID> statusIds = columns.stream().map(WorkflowStatusView::id).toList();
         Map<UUID, Integer> counts = queries.countByStatus(scope, statusIds);
         List<TaskSummaryRow> rows = queries.boardRows(scope, statusIds, query.sort(), TaskPolicies.MAX_VIEW_TASKS + 1);
         boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
         List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
-        Lookups lookups = lookups(today, shown, skeleton(query.projectId()));
+        Lookups lookups = lookups(today, shown, Hierarchy.of(tree));
         Map<UUID, List<TaskSummaryView>> cards = new HashMap<>();
         for (TaskSummaryRow row : shown) {
             cards.computeIfAbsent(row.statusId(), id -> new ArrayList<>()).add(summary(row, lookups));
@@ -239,7 +247,7 @@ class TaskViewAssembler {
     TimelineView timeline(UUID viewerId, TimelineQuery query) {
         LocalDate today = today(viewerId);
         TaskTree tree = TaskTree.of(queries.skeleton(query.projectId()));
-        List<UUID> ids = new ArrayList<>(queries.timelineIds(scope(query.projectId(), query.filter())));
+        List<UUID> ids = new ArrayList<>(queries.timelineIds(scope(query.projectId(), query.filter(), tree)));
         ids.sort(Comparator.comparingInt((UUID id) -> {
             int index = tree.preorderIndex(id);
             return index < 0 ? Integer.MAX_VALUE : index;
@@ -270,6 +278,61 @@ class TaskViewAssembler {
         Lookups lookups = lookups(today, shown, Hierarchy.of(tree));
         return new TimelineView(query.projectId(), today, shown.stream().map(row -> summary(row, lookups)).toList(),
                 edges, timelineMilestones(query.projectId(), today), warnings, tasksTruncated || edgesTruncated);
+    }
+
+    /**
+     * 트리(계약 {@code getTaskTree} — D-130·D-131). 골격 한 문장으로 만든 {@link TaskTree} 에서 노드를 정한다:
+     * <ul>
+     *   <li><b>필터 없음</b>({@link TaskFilter#hasConditions} 가 false): 활성 트리 전체를 전위 순서로 — 모두 {@code matched}. ID 문장 없음.</li>
+     *   <li><b>필터 있음</b>: 리스트와 같은 조건의 ID 문장({@link TaskQueryRepository#timelineIds} — 같은 {@code TaskFilterSql}) → 맞는 노드와 그
+     *       조상(골격의 부모 사슬 — 맥락, {@code matched=false})의 합집합을 전위 순서로.</li>
+     * </ul>
+     * 응답 상한({@link TaskPolicies#MAX_VIEW_TASKS} — 맥락 행도 센다, D-130)을 넘으면 전위 앞부분과 {@code truncated}. 전위의 앞부분은
+     * 늘 조상이 닫혀 있다(조상이 자손보다 앞). 창의 행은 보관되지 않은 것만 한 문장으로 읽는다({@link TaskQueryRepository#summariesByIds}
+     * — 골격과 그 문장 사이에 보관된 Task 는 빠진다, WBS-07 리뷰 R1). 골격 뒤에 생긴 Task(ID 문장에는 있고 골격에는 없다 — READ
+     * COMMITTED, D-042)는 트리에 넣지 않는다 — 깊이·코드·부모 맥락이 없는 행이 트리를 깨지 않게(다음 읽기에 나온다, 타임라인은 전위 뒤에
+     * 붙인다). 행마다 리스트 항목처럼 활성 필드 값을 한 번에 붙인다. 문장 수는 노드 수와 무관하다(AC-388).
+     */
+    TaskTreeView tree(UUID viewerId, TaskTreeQuery query) {
+        LocalDate today = today(viewerId);
+        UUID projectId = query.projectId();
+        TaskTree tree = TaskTree.of(queries.skeleton(projectId));
+        List<UUID> ordered;
+        Set<UUID> matched;
+        if (!query.filter().hasConditions()) {
+            ordered = tree.preorder();
+            matched = null;
+        } else {
+            matched = new HashSet<>();
+            for (UUID id : queries.timelineIds(scope(projectId, query.filter(), tree))) {
+                if (tree.contains(id)) {
+                    matched.add(id);
+                }
+            }
+            Set<UUID> withContext = new HashSet<>(matched);
+            for (UUID id : matched) {
+                // 이미 든 조상에서 멈춘다 — 그 위는 그 조상이 넣었거나(맥락) 넣을 것이다(맞는 노드) — 전체 O(노드 수)
+                for (UUID up = tree.parent(id); up != null && withContext.add(up); up = tree.parent(up)) {
+                    // 사슬을 올라가며 맥락을 더한다
+                }
+            }
+            ordered = new ArrayList<>(withContext);
+            ordered.sort(Comparator.comparingInt(tree::preorderIndex));
+        }
+        boolean truncated = ordered.size() > TaskPolicies.MAX_VIEW_TASKS;
+        List<UUID> window = truncated ? ordered.subList(0, TaskPolicies.MAX_VIEW_TASKS) : ordered;
+        Map<UUID, TaskSummaryRow> rows = new HashMap<>();
+        queries.summariesByIds(projectId, window).forEach(row -> rows.put(row.id(), row));
+        List<TaskSummaryRow> shown = window.stream().map(rows::get).filter(Objects::nonNull).toList();
+        Lookups lookups = lookups(today, shown, Hierarchy.of(tree));
+        List<UUID> shownIds = shown.stream().map(TaskSummaryRow::id).toList();
+        Map<UUID, List<CustomFieldValueView>> values = shownIds.isEmpty() ? Map.of()
+                : customFieldValues.valuesFor(shownIds);
+        List<TaskTreeNodeView> nodes = shown.stream()
+                .map(row -> new TaskTreeNodeView(new TaskListItemView(summary(row, lookups),
+                        values.getOrDefault(row.id(), List.of())), matched == null || matched.contains(row.id())))
+                .toList();
+        return new TaskTreeView(projectId, today, nodes, truncated);
     }
 
     /**
@@ -318,11 +381,6 @@ class TaskViewAssembler {
      */
     private Lookups lookups(LocalDate today, Collection<TaskSummaryRow> shown, Hierarchy hierarchy) {
         return new Lookups(today, milestonesOf(shown.stream().map(TaskSummaryRow::id).toList()), hierarchy);
-    }
-
-    /** 프로젝트 범위 읽기의 계층 값 — 골격 한 문장(D-130)으로 만든 {@link TaskTree}. */
-    private Hierarchy skeleton(UUID projectId) {
-        return Hierarchy.of(TaskTree.of(queries.skeleton(projectId)));
     }
 
     /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, 계층 값. */
@@ -407,10 +465,15 @@ class TaskViewAssembler {
         return counting.today(userId);
     }
 
-    /** 조회 범위 — 마일스톤 필터가 있으면 그 Task ID 집합으로 푼다(task 의 SQL 은 마일스톤 테이블을 읽지 않는다 — D-064). */
-    private TaskScope scope(UUID projectId, TaskFilter filter) {
+    /**
+     * 조회 범위 — 마일스톤 필터가 있으면 그 Task ID 집합으로 푼다(task 의 SQL 은 마일스톤 테이블을 읽지 않는다 — D-064). {@code rootTaskId}
+     * 는 요청의 골격({@code tree} — 응답마다 한 번 읽은 것)에서 그 하위 트리 집합으로 푼다(D-131): 없는·보관된·다른 프로젝트의 ID 는 골격에
+     * 없어 빈 집합 → 빈 결과(존재를 드러내지 않는다). 골격만 보므로 잠그지도 다른 프로젝트를 읽지도 않는다.
+     */
+    private TaskScope scope(UUID projectId, TaskFilter filter, TaskTree tree) {
         return new TaskScope(projectId, filter,
-                filter.milestoneId() == null ? null : milestoneTaskIds(projectId, filter.milestoneId()));
+                filter.milestoneId() == null ? null : milestoneTaskIds(projectId, filter.milestoneId()),
+                filter.rootTaskId() == null ? null : new HashSet<>(tree.subtree(filter.rootTaskId())));
     }
 
     // ── 마일스톤 자리 (D-064) — 조회 SPI TaskMilestoneLookup 은 이 세 메서드에서만 부른다 ─────────────────────────────
