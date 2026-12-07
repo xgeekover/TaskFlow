@@ -32,6 +32,13 @@ export interface TaskViewFilters {
   milestoneId: string | null;
   /** `q`: the title contains this, ignoring case. */
   q: string | null;
+  /**
+   * `rootTaskId` (D-131, WBS-12): only this task and its active subtree. An unknown, archived or other project's task —
+   * and any task in the archived view — is an empty result (no existence oracle, like `milestoneId`).
+   */
+  rootTaskId: string | null;
+  /** `leafOnly=true` (D-131, WBS-12): only tasks without active children; `false`, the default, is never sent. */
+  leafOnly: boolean;
 }
 
 export const NO_VIEW_FILTERS: TaskViewFilters = {
@@ -40,6 +47,8 @@ export const NO_VIEW_FILTERS: TaskViewFilters = {
   priorities: [],
   milestoneId: null,
   q: null,
+  rootTaskId: null,
+  leafOnly: false,
 };
 
 /** `listTasks` state — what the list view keeps in its URL (CLAUDE.md §4). */
@@ -93,6 +102,14 @@ export interface TaskTreeParams extends TaskViewFilters {
   dueAfter: string | null;
   dueBefore: string | null;
 }
+
+/** The tree without any filter: every active task (up to 2,000 in pre-order) — the top-level picker's source (WBS-12). */
+export const UNFILTERED_TREE_PARAMS: TaskTreeParams = {
+  ...NO_VIEW_FILTERS,
+  statusIds: [],
+  dueAfter: null,
+  dueBefore: null,
+};
 
 export const taskKeys = {
   all: ['tasks'] as const,

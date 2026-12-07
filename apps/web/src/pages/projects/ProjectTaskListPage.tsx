@@ -166,6 +166,7 @@ function TaskListView({ project }: { project: Project }) {
         {statuses.isError ? <ErrorAlert error={statuses.error} onRetry={() => void statuses.refetch()} /> : null}
         {members.isError ? <ErrorAlert error={members.error} onRetry={() => void members.refetch()} /> : null}
         <TaskFilterBar
+          projectId={project.id}
           search={searchParams}
           onChange={update}
           onReset={focusResults}
@@ -173,6 +174,7 @@ function TaskListView({ project }: { project: Project }) {
           members={members.data}
           statuses={statuses.data ?? []}
           withDueRange
+          archived={state.params.archived}
         />
       </Section>
 

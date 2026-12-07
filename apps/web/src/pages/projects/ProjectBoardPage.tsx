@@ -33,7 +33,8 @@ function focusBoard() {
 /**
  * SCR-10 kanban board: the project's active statuses as columns of cards (FR-061·062), moved with the "change status"
  * menu of a card (FR-064, K-3) — optimistically, back with the reason when refused (FR-348). Filters — assignee (with
- * "unassigned"), priority, title search — mean what they mean in the list and live in the URL (FR-066).
+ * "unassigned"), priority, title search, top-level task and leaf tasks only (D-132) — mean what they mean in the list
+ * and live in the URL (FR-066).
  */
 export function ProjectBoardPage() {
   return <ProjectViewRoute>{(project) => <BoardView project={project} />}</ProjectViewRoute>;
@@ -69,6 +70,7 @@ function BoardView({ project }: { project: Project }) {
       <Section id="board-filters" title={t('filters.title')}>
         {members.isError ? <ErrorAlert error={members.error} onRetry={() => void members.refetch()} /> : null}
         <TaskFilterBar
+          projectId={project.id}
           search={searchParams}
           onChange={update}
           onReset={focusBoard}

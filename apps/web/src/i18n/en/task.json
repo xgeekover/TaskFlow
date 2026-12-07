@@ -21,6 +21,11 @@
   "parentLabel": "Parent task: {{title}}",
   "noDate": "—",
   "emptyCell": "—",
+  "summary": {
+    "badge": "Summary",
+    "progress": "Progress {{done}}/{{total}}",
+    "progressNone": "Progress —"
+  },
   "list": {
     "title": "Tasks",
     "create": "New task",
@@ -143,7 +148,13 @@
     "searchHint": "Part of the title, ignoring case (up to {{searchQueryMax}} characters)",
     "searchSubmit": "Search",
     "reset": "Reset filters",
-    "nothingFound": "Nothing matches"
+    "nothingFound": "Nothing matches",
+    "root": "Top-level task",
+    "rootHint": "The chosen task and its subtasks only",
+    "rootArchived": "Archived tasks are not in the tree, so they cannot be filtered by a top-level task.",
+    "rootLoadFailed": "Could not load the top-level tasks",
+    "leafOnly": "Leaf tasks only",
+    "leafOnlyHint": "Only tasks without subtasks"
   },
   "sort": {
     "title": "Sort",
@@ -180,6 +191,8 @@
       "dueAfter": "Due from",
       "dueBefore": "Due until",
       "q": "Search",
+      "rootTaskId": "Top-level task",
+      "leafOnly": "Leaf tasks only",
       "sort": "Sort"
     },
     "pageEmpty": "There are no tasks on this page.",
@@ -245,6 +258,7 @@
     "assignee": "Assignee",
     "priority": "Priority",
     "due": "Due",
+    "wbsCode": "WBS code",
     "statusMenu": "Change status",
     "statusMenuFor": "Change status of '{{title}}'",
     "menuTitle": "Move to",

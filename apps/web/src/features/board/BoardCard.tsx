@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { CalendarIcon, SubtaskIcon, UserIcon } from '@/components/icons';
 import type { StatusRef, TaskSummary } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
-import { DueDate, PriorityBadge } from '@/features/tasks/TaskBadges';
+import { DueDate, PriorityBadge, SummaryBadge } from '@/features/tasks/TaskBadges';
 
 import type { BoardColumn } from './board-cache';
 import { StatusMenu } from './StatusMenu';
@@ -31,9 +31,10 @@ interface BoardCardProps {
 }
 
 /**
- * One card (FR-062): the title (opens the task), a subtask's parent, priority as icon and text, the assignee or
- * "unassigned", the due date with "overdue"/"due soon" labels (FR-262) — each with a spoken name for its value, none
- * told by colour — and the "change status" menu. With the mouse the card can also be dragged by any part that is not
+ * One card (FR-062): its WBS code (D-132, WBS-12), the title (opens the task), a subtask's parent, for a summary task
+ * the "요약" badge with its progress, priority as icon and text, the assignee or "unassigned", the due date with
+ * "overdue"/"due soon" labels (FR-262) — each with a spoken name for its value, none told by colour — and the "change
+ * status" menu. With the mouse the card can also be dragged by any part that is not
  * its link or button (D-067). Memoised: a drag or a menu re-renders the board, not every card.
  */
 export const BoardCard = memo(function BoardCard({
@@ -79,6 +80,12 @@ export const BoardCard = memo(function BoardCard({
       }}
     >
       <Stack gap={6}>
+        {task.wbsCode ? (
+          <Text size="xs">
+            <VisuallyHidden>{`${t('board.wbsCode')}: `}</VisuallyHidden>
+            {task.wbsCode}
+          </Text>
+        ) : null}
         <Anchor component={Link} to={taskPath(task.id)} fw={600} size="sm" draggable={false}>
           {task.title}
         </Anchor>
@@ -88,6 +95,7 @@ export const BoardCard = memo(function BoardCard({
             <Text size="xs">{t('parentLabel', { title: task.parentTask.title })}</Text>
           </Group>
         ) : null}
+        {task.subtaskCount > 0 ? <SummaryBadge progress={task.progress} /> : null}
         <Group gap={6} wrap="nowrap">
           <VisuallyHidden>{t('board.priority')}</VisuallyHidden>
           <PriorityBadge priority={task.priority} />

@@ -21,6 +21,7 @@ import {
   type TaskTreeParams,
   type TaskViewFilters,
   type TimelineParams,
+  UNFILTERED_TREE_PARAMS,
 } from './keys';
 
 export type Task = components['schemas']['Task'];
@@ -59,8 +60,8 @@ function values<T>(items: readonly T[]): T[] | undefined {
 }
 
 /**
- * The query parameters of the filters shared by `listTasks`, `getBoard` and `getTimeline` — the same names and the
- * same meaning in all three (D-064), so the views show the same tasks for the same filter.
+ * The query parameters of the filters shared by `listTasks`, `getBoard`, `getTimeline` and `getTaskTree` — the same
+ * names and the same meaning in all of them (D-064, D-131), so the views show the same tasks for the same filter.
  */
 export function viewFilterQuery(filters: TaskViewFilters) {
   return {
@@ -69,6 +70,8 @@ export function viewFilterQuery(filters: TaskViewFilters) {
     priority: values(filters.priorities),
     milestoneId: filters.milestoneId ?? undefined,
     q: filters.q ?? undefined,
+    rootTaskId: filters.rootTaskId ?? undefined,
+    leafOnly: filters.leafOnly || undefined,
   };
 }
 
@@ -125,6 +128,18 @@ export function projectTaskTreeQuery(projectId: string, params: TaskTreeParams) 
         }),
       ),
     placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * The project's top-level tasks — the choices of the filters' top-level node picker (D-132, WBS-12): the roots of the
+ * unfiltered tree query, in WBS order. The same query (and cache entry) as the list's unfiltered tree; like it, only the
+ * first 2,000 nodes in pre-order, so a project past that may miss its last top-level tasks.
+ */
+export function topLevelTasksQuery(projectId: string) {
+  return queryOptions({
+    ...projectTaskTreeQuery(projectId, UNFILTERED_TREE_PARAMS),
+    select: (tree: TaskTree) => tree.nodes.filter((node) => node.parentTaskId === null),
   });
 }
 

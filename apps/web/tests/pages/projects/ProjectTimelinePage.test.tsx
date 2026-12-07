@@ -40,6 +40,8 @@ interface Setup {
   milestones?: Milestone[];
   truncated?: boolean;
   path?: string;
+  /** Before the page opens: more of the fake server (the filter bar's top-level picker asks for the task tree). */
+  setup?: (api: FakeApi) => void;
 }
 
 const MEMBERS = [meAsProjectMember(), projectMember()];
@@ -62,7 +64,7 @@ function defaultTasks() {
   return { a, b, c, s, n };
 }
 
-async function openTimeline({ shown = project(), tasks, dependencies, milestones = [], truncated, path }: Setup = {}) {
+async function openTimeline({ shown = project(), tasks, dependencies, milestones = [], truncated, path, setup }: Setup = {}) {
   const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on('GET', '/projects/:projectId', json(shown));
   api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
@@ -73,6 +75,7 @@ async function openTimeline({ shown = project(), tasks, dependencies, milestones
     milestones,
     truncated,
   });
+  setup?.(api);
   const view = renderRoute(path ?? `/projects/${PROJECT_ID}/timeline`);
   await screen.findByRole('heading', { level: 1, name: '타임라인(간트 차트)' });
   // The list of tasks without dates is there whenever the timeline is (the chart itself only with dated tasks).
@@ -588,6 +591,32 @@ describe('project timeline (SCR-11)', () => {
         OTHER_MEMBER_ID,
       ]),
     );
+  });
+
+  it('passes the top-level task and leaf-only filters from the URL to the timeline, and keeps them there (D-132, WBS-12)', async () => {
+    const root = '0192f5d0-0000-7000-8000-0000000009a1';
+    const { api, router, user } = await openTimeline({
+      path: `/projects/${PROJECT_ID}/timeline?rootTaskId=${root}&leafOnly=true`,
+      // The picker names the chosen top-level task from the tree.
+      setup: (fake) =>
+        fake.on(
+          'GET',
+          '/projects/:projectId/task-tree',
+          json({ projectId: PROJECT_ID, today: '2026-11-01', nodes: [], truncated: false }),
+        ),
+    });
+
+    const first = api.callsTo('GET', '/projects/:projectId/timeline')[0];
+    expect(first?.query.get('rootTaskId')).toBe(root);
+    expect(first?.query.get('leafOnly')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: '잎 업무만' })).toBeChecked();
+
+    await user.click(screen.getByRole('checkbox', { name: '잎 업무만' }));
+    await waitFor(() => expect(router.state.location.search).toBe(`?rootTaskId=${root}`));
+    await waitFor(() =>
+      expect(api.callsTo('GET', '/projects/:projectId/timeline').at(-1)?.query.has('leafOnly')).toBe(false),
+    );
+    expect(api.callsTo('GET', '/projects/:projectId/timeline').at(-1)?.query.get('rootTaskId')).toBe(root);
   });
 
   it('names a wrong filter in a hand-edited address instead of asking the server (SCR-09 rule)', async () => {

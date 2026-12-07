@@ -50,20 +50,37 @@ export const TREE_MOVE_BLOCKED = {
 } as const satisfies Record<MoveBlock, string>;
 
 /**
- * The tree was asked with filters (any of them): a filtered tree may leave out top-level tasks, so moves there are
- * blocked ({@link groupShown} in `tree-moves`).
+ * When each tree filter narrows the tree. One entry per field of {@link TaskTreeParams} — a mapped type, so a filter
+ * added there without an entry here does not compile (WBS-10 F1): every filter counts for the move guard.
+ */
+const TREE_FILTER_SET: { readonly [K in keyof TaskTreeParams]-?: (value: TaskTreeParams[K]) => boolean } = {
+  assigneeIds: (value) => value.length > 0,
+  unassigned: (value) => value,
+  priorities: (value) => value.length > 0,
+  milestoneId: (value) => value !== null,
+  q: (value) => value !== null && value !== '',
+  rootTaskId: (value) => value !== null,
+  leafOnly: (value) => value,
+  statusIds: (value) => value.length > 0,
+  dueAfter: (value) => value !== null,
+  dueBefore: (value) => value !== null,
+};
+
+/** The fields of {@link TaskTreeParams}, all of them (the keys of {@link TREE_FILTER_SET}). */
+export const TREE_FILTER_FIELDS = Object.keys(TREE_FILTER_SET) as readonly (keyof TaskTreeParams)[];
+
+/**
+ * The tree was asked with filters (any of them — the top-level node and leaf-only ones too): a filtered tree may leave
+ * out top-level tasks, so moves there are blocked ({@link groupShown} in `tree-moves`).
  */
 export function treeHasFilters(params: TaskTreeParams): boolean {
-  return (
-    params.assigneeIds.length > 0 ||
-    params.unassigned ||
-    params.priorities.length > 0 ||
-    params.milestoneId !== null ||
-    (params.q !== null && params.q !== '') ||
-    params.statusIds.length > 0 ||
-    params.dueAfter !== null ||
-    params.dueBefore !== null
-  );
+  return TREE_FILTER_FIELDS.some((field) => isFilterSet(params, field));
+}
+
+function isFilterSet<K extends keyof TaskTreeParams>(params: TaskTreeParams, field: K): boolean {
+  // TypeScript does not correlate `TREE_FILTER_SET[field]` with `params[field]` for a union `K`; the mapped type does.
+  const isSet = TREE_FILTER_SET[field] as (value: TaskTreeParams[K]) => boolean;
+  return isSet(params[field]);
 }
 
 interface MoveVariables {

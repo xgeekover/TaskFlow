@@ -1,7 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
-import { projectTasksQuery } from '@/features/tasks/api';
+import { projectTasksQuery, projectTaskTreeQuery } from '@/features/tasks/api';
+import { boardQuery } from '@/features/board/api';
+import { timelineQuery } from '@/features/timeline/api';
 import { type TaskListParams, taskListParams } from '@/features/tasks/keys';
 import {
   assigneeChoice,
@@ -21,7 +23,7 @@ import {
   withSort,
 } from '@/features/tasks/view-search';
 
-import { installFakeApi } from '../../support/fake-api';
+import { installFakeApi, json } from '../../support/fake-api';
 import { installTasks } from '../../support/fake-tasks';
 import { PROJECT_ID } from '../../support/fixtures';
 
@@ -159,8 +161,11 @@ describe('task list state in the URL (FR-082~084)', () => {
       'dueAfter',
       'dueBefore',
       'q',
+      'rootTaskId',
+      'leafOnly',
       'sort',
     ]);
+    expect(invalidFromFieldErrors(['rootTaskId', 'leafOnly'])).toEqual(['rootTaskId', 'leafOnly']);
   });
 });
 
@@ -238,6 +243,8 @@ describe('board filters in the URL (FR-066 — the list\'s meaning)', () => {
       priorities: ['HIGH'],
       milestoneId: null,
       q: '결제',
+      rootTaskId: null,
+      leafOnly: false,
       sort: [],
     });
   });
@@ -281,9 +288,141 @@ describe('list layout in the URL (D-132, WBS-09)', () => {
       priorities: ['HIGH'],
       milestoneId: null,
       q: null,
+      rootTaskId: null,
+      leafOnly: false,
       statusIds: [A],
       dueAfter: '2026-10-01',
       dueBefore: null,
     });
+  });
+});
+
+describe('hierarchy filters in the URL (D-131, D-132 — WBS-12, AC-390(d))', () => {
+  const ROOT = '0192f5d0-0000-7000-8000-0000000000f1';
+  const OTHER_ROOT = '0192f5d0-0000-7000-8000-0000000000f2';
+
+  it('reads rootTaskId and leafOnly in the list, its tree and the board', () => {
+    const address = search(`rootTaskId=${ROOT}&leafOnly=true&priority=HIGH`);
+
+    const list = readListSearch(address);
+    expect(list.invalid).toEqual([]);
+    expect(list.params).toEqual(taskListParams({ rootTaskId: ROOT, leafOnly: true, priorities: ['HIGH'] }));
+    expect(list.treeParams.rootTaskId).toBe(ROOT);
+    expect(list.treeParams.leafOnly).toBe(true);
+    const board = readBoardSearch(address);
+    expect(board.invalid).toEqual([]);
+    expect(board.params.rootTaskId).toBe(ROOT);
+    expect(board.params.leafOnly).toBe(true);
+  });
+
+  it('survives a reload: what the controls write is read back the same (round trip)', () => {
+    let address = withFilter(search('page=2&q=x'), 'rootTaskId', [ROOT]);
+    address = withFilter(address, 'leafOnly', ['true']);
+    expect(address.toString()).toBe(`q=x&rootTaskId=${ROOT}&leafOnly=true`);
+
+    const reloaded = new URLSearchParams(address.toString());
+    const { params } = readBoardSearch(reloaded);
+    expect(params.rootTaskId).toBe(ROOT);
+    expect(params.leafOnly).toBe(true);
+    // Back to the address from the state (the board's "use the list view" link — FR-067).
+    expect(viewFilterSearch(params).toString()).toBe(`q=x&rootTaskId=${ROOT}&leafOnly=true`);
+    expect(readListSearch(viewFilterSearch(params)).params).toEqual(
+      taskListParams({ q: 'x', rootTaskId: ROOT, leafOnly: true }),
+    );
+
+    // Clearing a control takes its parameter out again.
+    const cleared = withFilter(withFilter(reloaded, 'rootTaskId', []), 'leafOnly', []);
+    expect(cleared.toString()).toBe('q=x');
+    expect(readBoardSearch(cleared).params).toMatchObject({ rootTaskId: null, leafOnly: false });
+  });
+
+  it('merges the same top-level task repeated (D-068), in any letter case', () => {
+    const state = readListSearch(search(`rootTaskId=${ROOT}&rootTaskId=${ROOT.toUpperCase()}`));
+
+    expect(state.invalid).toEqual([]);
+    expect(state.params.rootTaskId).toBe(ROOT);
+  });
+
+  it.each([
+    ['rootTaskId=not-a-uuid', ['rootTaskId']],
+    ['rootTaskId=', ['rootTaskId']],
+    [`rootTaskId=${ROOT}&rootTaskId=${OTHER_ROOT}`, ['rootTaskId']],
+    ['leafOnly=yes', ['leafOnly']],
+    ['leafOnly=', ['leafOnly']],
+    ['leafOnly=TRUE', ['leafOnly']],
+    ['leafOnly=true&leafOnly=false', ['leafOnly']],
+    ['rootTaskId=1&leafOnly=1&priority=SUPER', ['priority', 'rootTaskId', 'leafOnly']],
+  ])('names a value the server would refuse and does not send it: %s', (query, invalid) => {
+    const list = readListSearch(search(query));
+    const board = readBoardSearch(search(query));
+
+    expect([...list.invalid].sort()).toEqual([...invalid].sort());
+    expect([...board.invalid].sort()).toEqual([...invalid].sort());
+    if (invalid.includes('rootTaskId')) {
+      expect(list.params.rootTaskId).toBeNull();
+    }
+  });
+
+  it('restores only the wrong hierarchy condition, from the first page', () => {
+    const address = search(`rootTaskId=oops&leafOnly=true&page=3`);
+
+    expect(withoutInvalid(address, readListSearch(address).invalid).toString()).toBe('leafOnly=true');
+  });
+
+  it('counts both as filters (reset, "no result for the filters"); leafOnly=false is none', () => {
+    expect(hasFilters(search(`rootTaskId=${ROOT}`))).toBe(true);
+    expect(hasFilters(search('leafOnly=true'))).toBe(true);
+    expect(hasFilters(search('leafOnly=false'))).toBe(false);
+    expect(readListSearch(search('leafOnly=false')).params.leafOnly).toBe(false);
+
+    const next = clearFilters(search(`rootTaskId=${ROOT}&leafOnly=true&archived=true&mode=flat&page=2`));
+    expect(next.toString()).toBe('archived=true&mode=flat');
+  });
+
+  it('drops the top-level task on the way into the archived view (it is always empty there — D-131), not out', () => {
+    expect(withArchived(search(`rootTaskId=${ROOT}&leafOnly=true&q=x`), true).toString()).toBe(
+      'leafOnly=true&q=x&archived=true',
+    );
+    expect(withArchived(search(`archived=true&rootTaskId=${ROOT}`), false).toString()).toBe(`rootTaskId=${ROOT}`);
+  });
+});
+
+describe('the hierarchy filters reach every view request (D-131 — listTasks, getBoard, getTimeline, getTaskTree)', () => {
+  const ROOT = '0192f5d0-0000-7000-8000-0000000000f1';
+  const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  it('sends rootTaskId and leafOnly=true from the list, the tree, the board and the timeline', async () => {
+    const api = installFakeApi();
+    installTasks(api);
+    // Only the request is looked at here (the timeline's own fake is `fake-timeline.ts`).
+    api.on('GET', '/projects/:projectId/timeline', () => json({}));
+    const { params, treeParams } = readListSearch(search(`rootTaskId=${ROOT}&leafOnly=true`));
+    const board = readBoardSearch(search(`rootTaskId=${ROOT}&leafOnly=true`)).params;
+
+    await client().fetchQuery(projectTasksQuery(PROJECT_ID, params));
+    await client().fetchQuery(projectTaskTreeQuery(PROJECT_ID, treeParams));
+    await client().fetchQuery(boardQuery(PROJECT_ID, board));
+    await client().fetchQuery(timelineQuery(PROJECT_ID, board)).catch(() => undefined);
+
+    for (const path of [
+      '/projects/:projectId/tasks',
+      '/projects/:projectId/task-tree',
+      '/projects/:projectId/board',
+      '/projects/:projectId/timeline',
+    ]) {
+      const query = api.callsTo('GET', path).at(-1)?.query;
+      expect(query?.get('rootTaskId'), path).toBe(ROOT);
+      expect(query?.get('leafOnly'), path).toBe('true');
+    }
+  });
+
+  it('sends neither without them (leafOnly=false is the default, never sent)', async () => {
+    const api = installFakeApi();
+    installTasks(api);
+    await client().fetchQuery(projectTasksQuery(PROJECT_ID, readListSearch(search('leafOnly=false')).params));
+
+    const query = api.callsTo('GET', '/projects/:projectId/tasks').at(-1)?.query;
+    expect(query?.has('rootTaskId')).toBe(false);
+    expect(query?.has('leafOnly')).toBe(false);
   });
 });

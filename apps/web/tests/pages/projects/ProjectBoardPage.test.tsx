@@ -32,6 +32,7 @@ const LOGIN_ID = '0192f5d0-0000-7000-8000-000000000601';
 const PAYMENT_ID = '0192f5d0-0000-7000-8000-000000000602';
 const RELEASE_ID = '0192f5d0-0000-7000-8000-000000000603';
 const OLD_ID = '0192f5d0-0000-7000-8000-000000000604';
+const CHILD_ID = '0192f5d0-0000-7000-8000-000000000605';
 
 /** P1's board: one card per column but "취소", and an archived task that the board leaves out (AC-061). */
 function boardTasks(): TaskListItem[] {
@@ -407,6 +408,51 @@ describe('kanban board (SCR-10, FR-061·062)', () => {
     expect(router.state.location.search).toBe(`?q=${encodeURIComponent('로그인')}`);
     const area = await screen.findByRole('region', { name: '보드 열' });
     expect(await within(area).findByRole('link', { name: '로그인 화면 설계' })).toBeInTheDocument();
+  });
+
+  it('narrows the board to a top-level task and to leaf tasks from the address, and keeps both there (D-132, WBS-12)', async () => {
+    const { api, router, user } = await openBoard({
+      tasks: [
+        ...boardTasks(),
+        taskListItem({
+          id: CHILD_ID,
+          title: '결제 화면',
+          parentTaskId: PAYMENT_ID,
+          statusId: STATUS_IDS.doing,
+          status: statusRef('doing'),
+        }),
+      ],
+      path: `${BOARD}?rootTaskId=${PAYMENT_ID}&leafOnly=true`,
+    });
+
+    const request = api.callsTo('GET', '/projects/:projectId/board').at(-1);
+    expect(request?.query.get('rootTaskId')).toBe(PAYMENT_ID);
+    expect(request?.query.get('leafOnly')).toBe('true');
+    // PAYMENT_ID's subtree, leaves only: its child, not itself (a summary) nor the other top-level tasks.
+    expect(await within(column('진행 중')).findByRole('link', { name: '결제 화면' })).toBeInTheDocument();
+    expect(within(column('진행 중')).queryByRole('link', { name: '결제 연동' })).not.toBeInTheDocument();
+    expect(within(column('할 일')).queryByRole('listitem')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '잎 업무만' })).toBeChecked();
+
+    await user.click(screen.getByRole('checkbox', { name: '잎 업무만' }));
+    await waitFor(() => expect(router.state.location.search).toBe(`?rootTaskId=${PAYMENT_ID}`));
+    expect(await within(column('진행 중')).findByRole('link', { name: '결제 연동' })).toBeInTheDocument();
+    expect(api.callsTo('GET', '/projects/:projectId/board').at(-1)?.query.has('leafOnly')).toBe(false);
+  });
+
+  it('names a wrong top-level task or leaf-only value in the address without asking the server (D-068)', async () => {
+    const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+    api.on('GET', '/projects/:projectId', json(project()));
+    api.on('GET', '/projects/:projectId/members', json({ items: [meAsProjectMember()] }));
+    installTasks(api, { tasks: boardTasks() });
+    const { router } = renderRoute(`${BOARD}?rootTaskId=nope&leafOnly=yes&q=x`);
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/주소에 올바르지 않은 값이 있습니다: 최상위 업무, 잎 업무만\./)).toBeInTheDocument();
+    expect(api.callsTo('GET', '/projects/:projectId/board')).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: '기본값으로 복구' }));
+    expect(router.state.location.search).toBe('?q=x');
   });
 
   it('shows "not found or no access" for a project I cannot read (D-010)', async () => {

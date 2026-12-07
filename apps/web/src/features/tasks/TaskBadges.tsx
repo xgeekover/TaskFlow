@@ -14,6 +14,7 @@ import {
   PriorityMediumIcon,
   PriorityNoneIcon,
   PriorityUrgentIcon,
+  SubtaskIcon,
 } from '@/components/icons';
 import { useFormatters } from '@/features/account/use-formatters';
 
@@ -110,6 +111,25 @@ export function DueDate({ task }: { task: Pick<TaskSummary, 'dueDate' | 'overdue
           {t('dueSoon')}
         </Badge>
       ) : null}
+    </Group>
+  );
+}
+
+/**
+ * A summary task (one with active subtasks — D-129, WBS-12): a "요약" badge and its progress as text, "진척 2/3" — the
+ * done leaves of the leaves that count (cancelled ones do not). Nothing to count — every leaf cancelled (`{0, 0}`) or no
+ * progress at all — is "진척 —" (D-129), never "0/0". Shape and words, not colour (NFR-235).
+ */
+export function SummaryBadge({ progress }: { progress: TaskSummary['progress'] }) {
+  const { t } = useTranslation('task');
+  return (
+    <Group gap={6} wrap="wrap">
+      <Badge variant="default" tt="none" leftSection={<SubtaskIcon size={12} />}>
+        {t('summary.badge')}
+      </Badge>
+      <Text size="sm">
+        {progress && progress.total > 0 ? t('summary.progress', progress) : t('summary.progressNone')}
+      </Text>
     </Group>
   );
 }

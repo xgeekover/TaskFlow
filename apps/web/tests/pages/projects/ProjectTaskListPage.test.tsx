@@ -388,6 +388,23 @@ describe('task list, flat mode (SCR-09, FR-081~085)', () => {
     expect(rowOf('옛 업무')).toHaveTextContent('보관됨');
   });
 
+  it('filters by a top-level task and leaf tasks from the address, and drops the top-level task in the archived view (D-131, WBS-12)', async () => {
+    const { api, router, user } = await openList({ path: `${LIST}?mode=flat&rootTaskId=${PAYMENT_ID}&leafOnly=true` });
+
+    // 결제 연동's subtree, leaves only: its subtask, not the summary itself.
+    await waitFor(async () => expect(await rowTitles()).toEqual(['카드 등록']));
+    expect(lastListQuery(api).get('rootTaskId')).toBe(PAYMENT_ID);
+    expect(lastListQuery(api).get('leafOnly')).toBe('true');
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '최상위 업무' })).toHaveValue('2 결제 연동'));
+
+    await user.click(screen.getByRole('radio', { name: '보관된 업무' }));
+
+    // An archived task has no top-level task (always empty — D-131): the condition goes, leaf-only stays.
+    await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&leafOnly=true&archived=true'));
+    expect(lastListQuery(api).has('rootTaskId')).toBe(false);
+    expect(screen.getByRole('combobox', { name: '최상위 업무' })).toBeDisabled();
+  });
+
   it('offers the first page when the address points past the last one', async () => {
     const { router, user } = await openList({ path: `${LIST}?mode=flat&page=5` });
 

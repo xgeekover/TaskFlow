@@ -24,8 +24,21 @@ import {
   type TaskViewFilters,
 } from './keys';
 
-/** Parameters whose value narrows the tasks shown (the "filters" a reset clears). */
-export const FILTER_PARAMS = ['statusId', 'assigneeId', 'unassigned', 'priority', 'dueAfter', 'dueBefore', 'q'] as const;
+/**
+ * Parameters whose value narrows the tasks shown (the "filters" a reset clears). `rootTaskId` and `leafOnly` are the
+ * hierarchy filters (D-131, D-132 — WBS-12): a top-level node with its subtree, and leaves only.
+ */
+export const FILTER_PARAMS = [
+  'statusId',
+  'assigneeId',
+  'unassigned',
+  'priority',
+  'dueAfter',
+  'dueBefore',
+  'q',
+  'rootTaskId',
+  'leafOnly',
+] as const;
 
 export type FilterParam = (typeof FILTER_PARAMS)[number];
 
@@ -118,12 +131,35 @@ class Reader {
     return raw[0] ?? null;
   }
 
-  unassigned(): boolean {
-    const value = this.single('unassigned');
+  /** A strict query boolean (D-069 P5-S-03): `true` or `false` only — an empty value is refused too. */
+  private strictBoolean(name: 'unassigned' | 'leafOnly'): boolean {
+    const value = this.single(name);
     if (value !== null && value !== 'true' && value !== 'false') {
-      this.flag('unassigned');
+      this.flag(name);
     }
     return value === 'true';
+  }
+
+  unassigned(): boolean {
+    return this.strictBoolean('unassigned');
+  }
+
+  leafOnly(): boolean {
+    return this.strictBoolean('leafOnly');
+  }
+
+  /**
+   * `rootTaskId`: one task ID. The same ID repeated is merged (D-068); two different ones, or anything that is not a
+   * UUID — an empty value included, which the server refuses (contract `TaskRootTaskIdQuery`) — is wrong.
+   */
+  rootTaskId(): string | null {
+    const raw = this.search.getAll('rootTaskId');
+    const ids = [...new Set(raw.map((value) => value.toLowerCase()))];
+    if (raw.some((value) => !UUID.test(value)) || ids.length > 1) {
+      this.flag('rootTaskId');
+      return null;
+    }
+    return ids[0] ?? null;
   }
 
   /**
@@ -184,6 +220,8 @@ class Reader {
       unassigned: this.unassigned(),
       priorities: this.priorities(),
       q: this.query(),
+      rootTaskId: this.rootTaskId(),
+      leafOnly: this.leafOnly(),
     };
   }
 }
@@ -300,9 +338,13 @@ export function withSort(search: URLSearchParams, keys: readonly SortKey[]): URL
   return withoutParams(withValues(search, SORT_PARAM, items), [PAGE_PARAM]);
 }
 
-/** The archived view is its own list: filters stay, the page starts again. */
+/**
+ * The archived view is its own list: filters stay, the page starts again — except the top-level node, which only
+ * active tasks have (D-131: `rootTaskId` with `archived=true` is always empty), so it is dropped on the way in.
+ */
 export function withArchived(search: URLSearchParams, archived: boolean): URLSearchParams {
-  return withValues(withoutParams(search, [PAGE_PARAM]), ARCHIVED_PARAM, archived ? ['true'] : []);
+  const dropped = archived ? [PAGE_PARAM, 'rootTaskId'] : [PAGE_PARAM];
+  return withValues(withoutParams(search, dropped), ARCHIVED_PARAM, archived ? ['true'] : []);
 }
 
 export function withColumns(search: URLSearchParams, fieldKeys: readonly string[]): URLSearchParams {
@@ -324,6 +366,8 @@ export function viewFilterSearch(filters: TaskViewFilters): URLSearchParams {
   search = withValues(search, 'unassigned', filters.unassigned ? ['true'] : []);
   search = withValues(search, 'priority', filters.priorities);
   search = withValues(search, 'q', filters.q ? [filters.q] : []);
+  search = withValues(search, 'rootTaskId', filters.rootTaskId ? [filters.rootTaskId] : []);
+  search = withValues(search, 'leafOnly', filters.leafOnly ? ['true'] : []);
   return search;
 }
 

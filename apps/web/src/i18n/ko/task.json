@@ -21,6 +21,11 @@
   "parentLabel": "상위 업무: {{title}}",
   "noDate": "—",
   "emptyCell": "—",
+  "summary": {
+    "badge": "요약",
+    "progress": "진척 {{done}}/{{total}}",
+    "progressNone": "진척 —"
+  },
   "list": {
     "title": "업무",
     "create": "새 업무",
@@ -140,7 +145,13 @@
     "searchHint": "제목의 일부, 대소문자 무시(최대 {{searchQueryMax}}자)",
     "searchSubmit": "검색",
     "reset": "필터 초기화",
-    "nothingFound": "일치하는 항목이 없습니다"
+    "nothingFound": "일치하는 항목이 없습니다",
+    "root": "최상위 업무",
+    "rootHint": "고른 업무와 그 하위 업무만",
+    "rootArchived": "보관된 업무는 트리에 없어 최상위 업무로 거를 수 없습니다.",
+    "rootLoadFailed": "최상위 업무를 불러오지 못했습니다",
+    "leafOnly": "잎 업무만",
+    "leafOnlyHint": "하위 업무가 없는 업무만"
   },
   "sort": {
     "title": "정렬",
@@ -177,6 +188,8 @@
       "dueAfter": "마감일(부터)",
       "dueBefore": "마감일(까지)",
       "q": "검색어",
+      "rootTaskId": "최상위 업무",
+      "leafOnly": "잎 업무만",
       "sort": "정렬"
     },
     "pageEmpty": "이 페이지에는 업무가 없습니다.",
@@ -240,6 +253,7 @@
     "assignee": "담당자",
     "priority": "우선순위",
     "due": "마감일",
+    "wbsCode": "WBS 코드",
     "statusMenu": "상태 변경",
     "statusMenuFor": "'{{title}}' 상태 변경",
     "menuTitle": "옮길 상태",

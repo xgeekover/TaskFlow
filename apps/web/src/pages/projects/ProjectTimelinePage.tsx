@@ -32,7 +32,8 @@ function focusFilters() {
 /**
  * SCR-11 timeline (gantt) of a project: the tasks' schedules on a time axis with their dependencies, the milestones and
  * the tasks without dates (FR-101~107, FR-126). The filters are the board's — assignee (with "unassigned"), priority,
- * title search — with the same meaning and in the URL (D-064: the views show the same tasks for the same filter).
+ * title search, top-level task and leaf tasks only (D-132) — with the same meaning and in the URL (D-064: the views
+ * show the same tasks for the same filter).
  */
 export function ProjectTimelinePage() {
   return <ProjectViewRoute>{(project) => <TimelineView project={project} />}</ProjectViewRoute>;
@@ -52,6 +53,8 @@ function TimelineView({ project }: { project: Project }) {
       priorities: state.params.priorities,
       milestoneId: state.params.milestoneId,
       q: state.params.q,
+      rootTaskId: state.params.rootTaskId,
+      leafOnly: state.params.leafOnly,
     }),
     [state.params],
   );
@@ -80,6 +83,7 @@ function TimelineView({ project }: { project: Project }) {
       <Section id="timeline-filters" title={tTask('filters.title')}>
         {members.isError ? <ErrorAlert error={members.error} onRetry={() => void members.refetch()} /> : null}
         <TaskFilterBar
+          projectId={project.id}
           search={searchParams}
           onChange={update}
           onReset={focusFilters}

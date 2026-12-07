@@ -13,6 +13,8 @@ import {
   samePlace,
   subtreeHeight,
 } from '@/features/tasks/tree-moves';
+import { TREE_FILTER_FIELDS, treeHasFilters } from '@/features/tasks/use-tree-moves';
+import { type TaskTreeParams, UNFILTERED_TREE_PARAMS } from '@/features/tasks/keys';
 
 /** A node as `getTaskTree` sends it (only what a move reads). */
 function node(id: string, parentTaskId: string | null, depth: number, wbsCode: string, extra: Partial<MoveNode> = {}) {
@@ -207,6 +209,71 @@ describe('a filtered tree: moves only within fully shown sibling groups (review 
     expect(keyboardMove(index, 'P', 'down')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Q' } });
     expect(keyboardMove(index, 'P1', 'outdent')).toEqual({ target: { parentTaskId: null, afterTaskId: 'P' } });
     expect(dropTarget(index, 'P1', 'R', 'after')).toEqual({ parentTaskId: null, afterTaskId: 'R' });
+  });
+});
+
+describe('every tree filter counts for the move guard (WBS-10 F1 — the hierarchy filters of WBS-12 included)', () => {
+  const ROOT = '0192f5d0-0000-7000-8000-000000000a01';
+  const STATUS = '0192f5d0-0000-7000-8000-000000000a02';
+  const PERSON = '0192f5d0-0000-7000-8000-000000000a03';
+  /** Each field of `TaskTreeParams` set on its own (the record type below wants one per field — a new one must join). */
+  const ONE_FILTER: { [K in keyof TaskTreeParams]-?: Pick<TaskTreeParams, K> } = {
+    assigneeIds: { assigneeIds: [PERSON] },
+    unassigned: { unassigned: true },
+    priorities: { priorities: ['HIGH'] },
+    milestoneId: { milestoneId: '0192f5d0-0000-7000-8000-000000000a04' },
+    q: { q: '보고서' },
+    rootTaskId: { rootTaskId: ROOT },
+    leafOnly: { leafOnly: true },
+    statusIds: { statusIds: [STATUS] },
+    dueAfter: { dueAfter: '2026-10-01' },
+    dueBefore: { dueBefore: '2026-10-31' },
+  };
+  const cases = Object.entries(ONE_FILTER).map(([field, set]) => [field, { ...UNFILTERED_TREE_PARAMS, ...set }] as const);
+
+  /**
+   * The tree such a filter may answer with (codes from the whole tree): the top level is never known to be whole, and
+   * P's group is cut — 3 children, 2 shown.
+   * 1 P
+   *   1.1 P1
+   *   1.3 P3
+   * 2 R
+   */
+  const answer = () => [
+    node('P', null, 0, '1', { subtaskCount: 3 }),
+    node('P1', 'P', 1, '1.1'),
+    node('P3', 'P', 1, '1.3'),
+    node('R', null, 0, '2'),
+  ];
+
+  it('has a case for every field of the tree parameters, and no filter in the unfiltered ones', () => {
+    expect([...TREE_FILTER_FIELDS].sort()).toEqual(Object.keys(ONE_FILTER).sort());
+    expect(Object.keys(UNFILTERED_TREE_PARAMS).sort()).toEqual(Object.keys(ONE_FILTER).sort());
+    expect(treeHasFilters(UNFILTERED_TREE_PARAMS)).toBe(false);
+    // The values that mean "no filter": an empty search, leafOnly=false.
+    expect(treeHasFilters({ ...UNFILTERED_TREE_PARAMS, q: '', leafOnly: false, rootTaskId: null })).toBe(false);
+  });
+
+  it.each(cases)('%s alone is a filtered tree', (_field, params) => {
+    expect(treeHasFilters(params)).toBe(true);
+  });
+
+  it.each(cases)('%s alone blocks top-level moves and moves in a partly shown group', (_field, params) => {
+    const index = moveIndex(answer(), { filtered: treeHasFilters(params) });
+    // The top level: up, down, an outdent into it, drops before or after a top-level row.
+    expect(keyboardMove(index, 'R', 'up')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'P', 'down')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'P1', 'outdent')).toEqual({ blocked: 'hidden' });
+    expect(dropTarget(index, 'P1', 'R', 'after')).toBeNull();
+    // P's group (a hidden 1.2): up, down, an indent or a drop into it.
+    expect(keyboardMove(index, 'P3', 'up')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'P1', 'down')).toEqual({ blocked: 'hidden' });
+    expect(dropTarget(index, 'R', 'P', 'inside')).toBeNull();
+  });
+
+  it('leaves the same tree movable at the top level without filters', () => {
+    const index = moveIndex(answer(), { filtered: treeHasFilters(UNFILTERED_TREE_PARAMS) });
+    expect(keyboardMove(index, 'R', 'up')).toEqual({ target: { parentTaskId: null, afterTaskId: null } });
   });
 });
 

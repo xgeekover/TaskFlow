@@ -88,6 +88,14 @@ function checkQuery(query: URLSearchParams, sortFields: ReadonlySet<string>): Re
   if (q !== null && (Array.from(q).length < 1 || Array.from(q).length > 100)) {
     return invalid('q', q === '' ? 'TOO_SHORT' : 'TOO_LONG');
   }
+  const rootTaskId = query.get('rootTaskId');
+  if (rootTaskId !== null && !UUID.test(rootTaskId)) {
+    return invalid('rootTaskId', 'INVALID_FORMAT');
+  }
+  const leafOnly = query.get('leafOnly');
+  if (leafOnly !== null && leafOnly !== 'true' && leafOnly !== 'false') {
+    return invalid('leafOnly', 'INVALID_FORMAT');
+  }
   const sort = query.getAll('sort');
   if (sort.length > 3) {
     return invalid('sort', 'TOO_LONG');
@@ -102,8 +110,35 @@ function checkQuery(query: URLSearchParams, sortFields: ReadonlySet<string>): Re
   return null;
 }
 
-/** The shared filters (assignee with "unassigned", priority, title, milestone) — the same in the list and the board. */
-function matchesViewFilters(task: TaskListItem, query: URLSearchParams): boolean {
+/**
+ * The hierarchy filters (D-131): `rootTaskId` — that active task and its active subtree (an unknown or archived one,
+ * and any archived task, matches nothing); `leafOnly=true` — no active child.
+ */
+function matchesHierarchy(task: TaskListItem, query: URLSearchParams, tasks: readonly TaskListItem[]): boolean {
+  const rootTaskId = query.get('rootTaskId');
+  if (rootTaskId !== null) {
+    let current: TaskListItem | undefined = task.archived ? undefined : task;
+    const seen = new Set<string>();
+    while (current && current.id !== rootTaskId && !seen.has(current.id)) {
+      seen.add(current.id);
+      const parentId = current.parentTaskId;
+      current = parentId === null ? undefined : tasks.find((other) => other.id === parentId && !other.archived);
+    }
+    if (!current) {
+      return false;
+    }
+  }
+  return query.get('leafOnly') !== 'true' || !tasks.some((other) => other.parentTaskId === task.id && !other.archived);
+}
+
+/**
+ * The shared filters (assignee with "unassigned", priority, title, milestone, top-level node, leaf-only) — the same in
+ * the list, the board and the tree.
+ */
+function matchesViewFilters(task: TaskListItem, query: URLSearchParams, tasks: readonly TaskListItem[]): boolean {
+  if (!matchesHierarchy(task, query, tasks)) {
+    return false;
+  }
   const assignees = query.getAll('assigneeId');
   const unassigned = query.get('unassigned') === 'true';
   if (assignees.length > 0 || unassigned) {
@@ -124,7 +159,7 @@ function matchesViewFilters(task: TaskListItem, query: URLSearchParams): boolean
   return milestoneId === null || task.milestone?.id === milestoneId;
 }
 
-function matchesList(task: TaskListItem, query: URLSearchParams): boolean {
+function matchesList(task: TaskListItem, query: URLSearchParams, tasks: readonly TaskListItem[]): boolean {
   if (task.archived !== (query.get('archived') === 'true')) {
     return false;
   }
@@ -140,7 +175,7 @@ function matchesList(task: TaskListItem, query: URLSearchParams): boolean {
   if (dueBefore !== null && (task.dueDate === null || task.dueDate > dueBefore)) {
     return false;
   }
-  return matchesViewFilters(task, query);
+  return matchesViewFilters(task, query, tasks);
 }
 
 /**
@@ -166,8 +201,9 @@ function taskTree(tasks: readonly TaskListItem[], query: URLSearchParams, projec
   };
   walk(null, 0, '', []);
   const filters = ['statusId', 'assigneeId', 'unassigned', 'priority', 'dueAfter', 'dueBefore', 'q', 'milestoneId'];
-  const filtered = filters.some((name) => query.has(name));
-  const matching = new Set(ordered.filter(({ task }) => matchesList(task, query)).map(({ task }) => task.id));
+  const filtered =
+    filters.some((name) => query.has(name)) || query.has('rootTaskId') || query.get('leafOnly') === 'true';
+  const matching = new Set(ordered.filter(({ task }) => matchesList(task, query, tasks)).map(({ task }) => task.id));
   const shown = new Set(matching);
   for (const { task, parents } of ordered) {
     if (matching.has(task.id)) {
@@ -279,7 +315,7 @@ export function installTasks(api: FakeApi, options: FakeTasksOptions = {}): Fake
     const page = Number(call.query.get('page') ?? '0');
     const size = Number(call.query.get('size') ?? '20');
     const matching = state.tasks
-      .filter((task) => matchesList(task, call.query))
+      .filter((task) => matchesList(task, call.query, state.tasks))
       .sort(comparator(sort.length > 0 ? sort : ['createdAt,desc'], position));
     const body: TaskListItemPage = {
       items: matching.slice(page * size, page * size + size),
@@ -311,7 +347,10 @@ export function installTasks(api: FakeApi, options: FakeTasksOptions = {}): Fake
     let total = 0;
     const columns = state.statuses.map((status) => {
       const tasks = state.tasks
-        .filter((task) => !task.archived && task.statusId === status.id && matchesViewFilters(task, call.query))
+        .filter(
+          (task) =>
+            !task.archived && task.statusId === status.id && matchesViewFilters(task, call.query, state.tasks),
+        )
         .sort(order);
       total += tasks.length;
       const shown = tasks.slice(0, Math.max(room, 0));

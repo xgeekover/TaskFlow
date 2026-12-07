@@ -1,11 +1,12 @@
-import { Button, Group, MultiSelect, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Button, Checkbox, Group, MultiSelect, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { ProjectMember, WorkflowStatus } from '@/features/projects/api';
 import { LIMITS } from '@/lib/limits';
 
-import { PRIORITIES } from './api';
+import { PRIORITIES, topLevelTasksQuery } from './api';
 import { assigneeOptions } from './member-options';
 import { useStatusName } from './status';
 import {
@@ -19,6 +20,8 @@ import {
 import type { TaskListParams, TaskViewFilters } from './keys';
 
 interface TaskFilterBarProps {
+  /** The project whose top-level tasks the top-level node picker offers (D-132, WBS-12). */
+  projectId: string;
   /** The current URL state; every change produces the next one (filters live in the URL — FR-084). */
   search: URLSearchParams;
   onChange: (next: URLSearchParams) => void;
@@ -31,6 +34,8 @@ interface TaskFilterBarProps {
   statuses?: readonly WorkflowStatus[] | undefined;
   /** The list's due date range (SCR-09). */
   withDueRange?: boolean;
+  /** The list's archived view: archived tasks are not in the tree, so there is no top-level node to pick (D-131). */
+  archived?: boolean;
 }
 
 /** Most important first: a filter is mostly for what needs attention. */
@@ -43,12 +48,14 @@ function withUnknown(options: { value: string; label: string }[], values: readon
 }
 
 /**
- * The filters of the task list and the board (SCR-09, SCR-10 — FR-066, FR-082), with the same meaning in both: status
- * (list), assignee — "unassigned" is one of its choices, the same dimension (A-20) —, priority, due date range (list)
- * and a title search. Different filters combine with AND, the values of one with OR. Each change goes to the URL at
+ * The filters of the task list, the board and the timeline (SCR-09, SCR-10, SCR-11 — FR-066, FR-082), with the same
+ * meaning in all three: status (list), assignee — "unassigned" is one of its choices, the same dimension (A-20) —,
+ * priority, due date range (list), a title search and the hierarchy (D-132, WBS-12): a top-level task with its subtree
+ * and leaf tasks only. Different filters combine with AND, the values of one with OR. Each change goes to the URL at
  * once and shows the first page; the search is sent with Enter or its button.
  */
 export function TaskFilterBar({
+  projectId,
   search,
   onChange,
   onReset,
@@ -56,6 +63,7 @@ export function TaskFilterBar({
   members,
   statuses,
   withDueRange = false,
+  archived = false,
 }: TaskFilterBarProps) {
   const { t } = useTranslation('task');
   const { t: tCommon } = useTranslation();
@@ -145,9 +153,71 @@ export function TaskFilterBar({
           value={filters.q}
           onSubmit={(value) => onChange(withFilter(search, 'q', value ? [value] : []))}
         />
+        <RootTaskFilter
+          projectId={projectId}
+          value={filters.rootTaskId}
+          archived={archived}
+          onChange={(value) => onChange(withFilter(search, 'rootTaskId', value ? [value] : []))}
+        />
+        <Checkbox
+          label={t('filters.leafOnly')}
+          description={t('filters.leafOnlyHint')}
+          checked={filters.leafOnly}
+          onChange={(event) => onChange(withFilter(search, 'leafOnly', event.currentTarget.checked ? ['true'] : []))}
+          style={{ alignSelf: 'center' }}
+        />
       </SimpleGrid>
       {withDueRange ? <Text size="xs">{t('filters.dueHint')}</Text> : null}
     </Stack>
+  );
+}
+
+/**
+ * The top-level node picker (D-132): one of the project's top-level tasks, by WBS code and title, narrows the view to
+ * it and its subtree (`rootTaskId`). The choices are the tree query's top-level tasks, asked for only once the picker
+ * opens — or at once when the address already names one, to show its title — so a view that never filters by it does
+ * not load the tree. A task the choices do not list (an ID from elsewhere, or past the tree's 2,000 nodes) stays
+ * visible as it is. In the archived view there is nothing to pick (archived tasks are not in the tree); a value the
+ * address still carries can be cleared there.
+ */
+function RootTaskFilter({
+  projectId,
+  value,
+  archived,
+  onChange,
+}: {
+  projectId: string;
+  value: string | null;
+  archived: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const { t } = useTranslation('task');
+  const { t: tCommon } = useTranslation();
+  const [wanted, setWanted] = useState(false);
+  const roots = useQuery({ ...topLevelTasksQuery(projectId), enabled: wanted || value !== null });
+  const options = (roots.data ?? []).map((node) => ({
+    value: node.id,
+    label: node.wbsCode ? `${node.wbsCode} ${node.title}` : node.title,
+  }));
+  const settled = roots.data !== undefined || roots.isError;
+  const data = settled ? withUnknown(options, value ? [value] : []) : options;
+  return (
+    <Select
+      label={t('filters.root')}
+      description={archived ? t('filters.rootArchived') : t('filters.rootHint')}
+      placeholder={value ? undefined : t('filters.any')}
+      data={data}
+      value={value}
+      onChange={onChange}
+      onDropdownOpen={() => setWanted(true)}
+      searchable
+      clearable
+      clearButtonProps={{ 'aria-label': tCommon('actions.clear') }}
+      nothingFoundMessage={
+        roots.isError ? t('filters.rootLoadFailed') : settled ? t('filters.nothingFound') : tCommon('loading')
+      }
+      disabled={archived && value === null}
+    />
   );
 }
 
