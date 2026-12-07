@@ -387,6 +387,96 @@ async function ganttFlow(
     await expect(grid.getByText(startingWith(t('timeline:warning.badge')))).toHaveCount(1);
     await expect(bar(screens)).toHaveAccessibleDescription(containing(spec.title));
   });
+
+  await test.step('a summary (WBS-11): a bracket with its progress, never dragged, read-only, collapsible', async () => {
+    // A summary's dates are its children's range (D-129): the server derives day 20 … day 24.
+    const phase = await createTask(page.request, project.id, { title: titled('1단계') });
+    const review = await createTask(page.request, project.id, {
+      title: titled('설계 검토'),
+      parentTaskId: phase.id,
+      startDate: day(20),
+      dueDate: day(22),
+    });
+    await createTask(page.request, project.id, {
+      title: titled('검토 반영'),
+      parentTaskId: phase.id,
+      startDate: day(23),
+      dueDate: day(24),
+    });
+    await page.reload();
+    await expect(grid).toHaveAccessibleName(t('timeline:grid.label', { count: 6 }));
+    const summary = bar(phase);
+    const values = {
+      title: phase.title,
+      period: t('timeline:range.both', {
+        start: await shownDate(page, day(20), lang),
+        due: await shownDate(page, day(24), lang),
+      }),
+      // The bar's own text, said word for word in its name (WCAG 2.5.3 — axe label-content-name-mismatch).
+      summary: t('timeline:summary.barText', { progress: t('timeline:summary.progress', { done: 0, total: 2 }) }),
+      status: statusName,
+    };
+    await expect(summary).toHaveAccessibleName(
+      t('timeline:bar.summaryWithChildren', { ...values, state: t('timeline:summary.expanded') }),
+    );
+    await expect(summary).toHaveAttribute('data-start', day(20));
+    await expect(summary).toHaveAttribute('data-due', day(24));
+    await expect(summary.locator('[data-handle]')).toHaveCount(0);
+    // The title cell starts with the WBS code the server derives (D-130): the phase is the fifth top-level task.
+    const codeOf = new Map((await getTimeline(page.request, project.id)).tasks.map((task) => [task.id, task.wbsCode]));
+    expect([codeOf.get(phase.id), codeOf.get(review.id)]).toEqual(['5', '5.1']);
+    await expect(grid.getByRole('row', { name: containing(`5.1 ${review.title}`) })).toHaveCount(1);
+    const toggle = grid.getByRole('button', { name: t('timeline:tree.collapse', { title: phase.title }) });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await checkScreen(page, `gantt chart with a summary (${timeZoneOfBrowser})`);
+
+    // A drag sends nothing (the server would refuse it — 422 SCHEDULE_DERIVED) and, like a leaf bar's press, opens
+    // nothing; a double click shows why, read-only, and the dialog stays open (its second click must not close it).
+    const summaryDialog = page.getByRole('dialog', { name: t('timeline:summaryDialog.title', { title: phase.title }) });
+    await summary.hover();
+    const box = await summary.boundingBox();
+    if (!box) {
+      throw new Error('the summary bar is not laid out');
+    }
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const sent = await requestsDuring(
+      page,
+      'PATCH',
+      `/api/v1/tasks/${phase.id}/schedule`,
+      () => dragWithMouse(page, from, { x: from.x + 2 * DAY_WIDTH, y: from.y }, { steps: 12 }),
+      async () => {
+        await expect(summaryDialog).toBeHidden();
+        await summary.dblclick();
+        await expect(summaryDialog).toBeVisible();
+      },
+    );
+    expect(sent, 'a summary bar is never dragged').toEqual([]);
+    await expect(summaryDialog.getByText(t('timeline:summaryDialog.derived'))).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(summaryDialog.getByRole('textbox')).toHaveCount(0);
+    await checkScreen(page, `gantt summary dialog (${timeZoneOfBrowser})`);
+    await page.keyboard.press('Escape');
+    await expect(summaryDialog).toBeHidden();
+    await expect(summary).toBeFocused();
+    await expect(summary).toHaveAttribute('data-start', day(20));
+
+    // ← collapses (the list grid's keys — D-132): the children's rows leave the chart; → brings them back.
+    await page.keyboard.press('ArrowLeft');
+    await expect(grid.getByRole('button', { name: startingWith(`${review.title}, `) })).toHaveCount(0);
+    await expect(grid.getByRole('button', { name: t('timeline:tree.expand', { title: phase.title }) })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await expect(summary).toHaveAccessibleName(
+      t('timeline:bar.summaryWithChildren', { ...values, state: t('timeline:summary.collapsed') }),
+    );
+    await expect(grid).toHaveAccessibleName(t('timeline:grid.label', { count: 6 }));
+    await checkScreen(page, `gantt chart with a collapsed summary (${timeZoneOfBrowser})`);
+    await page.keyboard.press('ArrowRight');
+    await expect(bar(review)).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await expect(bar(review)).toBeFocused();
+  });
 }
 
 test.describe('E2E-08 gantt schedule', () => {

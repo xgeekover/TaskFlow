@@ -14,6 +14,9 @@ import { useTranslateMessage } from '@/i18n/messages';
 import { checkSchedule, optionalDateSchema } from '@/lib/form-values';
 import { LIMITS } from '@/lib/limits';
 
+import { toDay } from './day';
+import { useDayFormat } from './day-format';
+
 /** Each date empty or a real date the API accepts (1000-01-01 … 9999-12-31 — D-063), the start not after the due. */
 const scheduleSchema = z
   .object({ startDate: optionalDateSchema, dueDate: optionalDateSchema })
@@ -119,6 +122,75 @@ export function ScheduleDialog({ task, saving, onClose, onSave }: ScheduleDialog
           </Group>
         </Stack>
       </form>
+    </Modal>
+  );
+}
+
+interface SummaryDialogProps {
+  task: TaskSummary;
+  onClose: () => void;
+}
+
+/**
+ * What Enter, Space or a click on a summary bar opens instead of the schedule dialog (D-132, ADR-009 §3.7): a summary's
+ * dates are its children's range (D-129), so they are only explained here — with its progress and a link to the task —
+ * never changed (the server would answer 422 `SCHEDULE_DERIVED`). Read-only, so viewers get it too. The caller returns
+ * the focus to the bar (`returnFocus={false}`), as for the schedule dialog.
+ */
+export function SummaryDialog({ task, onClose }: SummaryDialogProps) {
+  const { t } = useTranslation('timeline');
+  const { t: tCommon } = useTranslation();
+  const format = useDayFormat();
+  const { startDate, dueDate, progress } = task;
+  const period =
+    startDate && dueDate
+      ? t('range.both', { start: format(toDay(startDate)), due: format(toDay(dueDate)) })
+      : startDate
+        ? t('range.startOnly', { date: format(toDay(startDate)) })
+        : dueDate
+          ? t('range.dueOnly', { date: format(toDay(dueDate)) })
+          : t('range.none');
+
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      returnFocus={false}
+      title={t('summaryDialog.title', { title: task.title })}
+      closeButtonProps={{ 'aria-label': tCommon('actions.close') }}
+    >
+      <Stack gap="md">
+        <Text size="sm">{t('summaryDialog.derived')}</Text>
+        <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md">
+          <Stack gap={2}>
+            <Text size="sm" fw={600}>
+              {t('summaryDialog.period')}
+            </Text>
+            <Text size="sm">{period}</Text>
+          </Stack>
+          <Stack gap={2}>
+            <Text size="sm" fw={600}>
+              {t('summaryDialog.progress')}
+            </Text>
+            <Text size="sm">
+              {/* "—" when there is nothing to count (D-129); "all cancelled" only when the server said so ({0, 0}). */}
+              {!progress
+                ? t('summaryDialog.progressNone')
+                : progress.total > 0
+                  ? t('summaryDialog.progressValue', progress)
+                  : t('summaryDialog.progressAllCancelled')}
+            </Text>
+          </Stack>
+        </SimpleGrid>
+        <Group justify="space-between" gap="sm">
+          <Anchor component={Link} to={taskPath(task.id)} size="sm">
+            {t('dialog.openTask')}
+          </Anchor>
+          <Button variant="default" onClick={onClose} data-autofocus>
+            {tCommon('actions.close')}
+          </Button>
+        </Group>
+      </Stack>
     </Modal>
   );
 }

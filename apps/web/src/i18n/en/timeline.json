@@ -15,14 +15,16 @@
     "task": "Task",
     "period": "Period",
     "today": "Today",
-    "instructions": "Use the up and down arrows to move between tasks and Enter to open the schedule dialog. Page Up and Page Down move a screen at a time, Home and End go to the first and last task. With a mouse you can also drag a bar to move it or drag its ends to change its length.",
-    "instructionsReadOnly": "Use the up and down arrows to move between tasks and Enter to open the task. Page Up and Page Down move a screen at a time, Home and End go to the first and last task."
+    "instructions": "Use the up and down arrows to move between tasks and Enter to open the schedule dialog. Page Up and Page Down move a screen at a time, Home and End go to the first and last task. Moving to a task scrolls the chart to its bar. With a mouse you can also drag a bar to move it or drag its ends to change its length. On a summary task, the Right arrow expands it or goes to its first subtask, and the Left arrow collapses it or goes to its parent. Summary bars cannot be dragged; Enter opens the summary details.",
+    "instructionsReadOnly": "Use the up and down arrows to move between tasks and Enter to open the task. Page Up and Page Down move a screen at a time, Home and End go to the first and last task. Moving to a task scrolls the chart to its bar. On a summary task, the Right arrow expands it or goes to its first subtask, and the Left arrow collapses it or goes to its parent. Enter on a summary bar opens the summary details."
   },
   "bar": {
     "range_one": "{{title}}, {{start}} – {{due}} ({{count}} day), status: {{status}}",
     "range_other": "{{title}}, {{start}} – {{due}} ({{count}} days), status: {{status}}",
     "startOnly": "{{title}}, start date {{date}} only — shown as 1 day, status: {{status}}",
-    "dueOnly": "{{title}}, due date {{date}} only — shown as 1 day, status: {{status}}"
+    "dueOnly": "{{title}}, due date {{date}} only — shown as 1 day, status: {{status}}",
+    "summary": "{{title}}, {{summary}}, {{period}}, status: {{status}}",
+    "summaryWithChildren": "{{title}}, {{summary}}, {{period}}, status: {{status}}, {{state}}"
   },
   "warning": {
     "badge": "Schedule conflict",
@@ -42,7 +44,8 @@
     "setSchedule": "Set dates",
     "setScheduleFor": "Set dates for '{{title}}'",
     "more_one": "Show more ({{count}} left)",
-    "more_other": "Show more ({{count}} left)"
+    "more_other": "Show more ({{count}} left)",
+    "summary": "Summary — dates come from its subtasks"
   },
   "empty": {
     "title": "No task has dates yet",
@@ -70,5 +73,25 @@
     "reverted": "The bar of '{{title}}' is back where it was.",
     "notSaved": "The schedule of '{{title}}' was not saved.",
     "reloaded": "The latest schedule has been loaded."
+  },
+  "summary": {
+    "barText": "Summary · {{progress}}",
+    "progress": "progress {{done}}/{{total}}",
+    "progressNone": "progress —",
+    "expanded": "subtasks expanded",
+    "collapsed": "subtasks collapsed"
+  },
+  "tree": {
+    "expand": "Expand {{title}}",
+    "collapse": "Collapse {{title}}"
+  },
+  "summaryDialog": {
+    "title": "Summary task: {{title}}",
+    "derived": "A summary task's start and due dates are the range of its subtasks' dates, so they cannot be changed here. Change the subtasks' dates instead.",
+    "period": "Period",
+    "progress": "Progress",
+    "progressValue": "{{done}}/{{total}} done (cancelled subtasks not counted)",
+    "progressNone": "—",
+    "progressAllCancelled": "— (nothing to count, all cancelled)"
   }
 }

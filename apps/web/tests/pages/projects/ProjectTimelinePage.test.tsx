@@ -7,7 +7,13 @@ import { changeLanguage } from '@/i18n/i18n';
 
 import { type FakeApi, installFakeApi, json, problem } from '../../support/fake-api';
 import { MILESTONE_IDS, milestone } from '../../support/fake-milestones';
-import { dependencyEdge, type FakeTimeline, installTimeline, timelineTask } from '../../support/fake-timeline';
+import {
+  dependencyEdge,
+  type FakeTimeline,
+  installTimeline,
+  timelineTask,
+  timelineTaskId,
+} from '../../support/fake-timeline';
 import {
   meAsProjectMember,
   OTHER_MEMBER_ID,
@@ -38,13 +44,21 @@ interface Setup {
 
 const MEMBERS = [meAsProjectMember(), projectMember()];
 
-/** A, B, C have dates (B starts before A is due: one warning); S has a start date only, N has none. */
+/**
+ * A, B, C have dates (B starts before A is due: one warning); S has a start date only, N has none. All at the top
+ * level, so their WBS codes are 1 … 5 in this order (D-130).
+ */
 function defaultTasks() {
-  const a = timelineTask('A', { startDate: '2026-11-03', dueDate: '2026-11-07', status: statusRef('doing') });
-  const b = timelineTask('B', { startDate: '2026-11-05', dueDate: '2026-11-06', version: 7 });
-  const c = timelineTask('C', { startDate: '2026-11-10', dueDate: '2026-11-12', status: statusRef('done') });
-  const s = timelineTask('S', { startDate: '2026-11-14', dueDate: null });
-  const n = timelineTask('N');
+  const a = timelineTask('A', {
+    startDate: '2026-11-03',
+    dueDate: '2026-11-07',
+    status: statusRef('doing'),
+    wbsCode: '1',
+  });
+  const b = timelineTask('B', { startDate: '2026-11-05', dueDate: '2026-11-06', version: 7, wbsCode: '2' });
+  const c = timelineTask('C', { startDate: '2026-11-10', dueDate: '2026-11-12', status: statusRef('done'), wbsCode: '3' });
+  const s = timelineTask('S', { startDate: '2026-11-14', dueDate: null, wbsCode: '4' });
+  const n = timelineTask('N', { wbsCode: '5' });
   return { a, b, c, s, n };
 }
 
@@ -104,6 +118,23 @@ async function tap(element: HTMLElement, pointerId: number) {
   fireEvent.click(document.querySelector<HTMLElement>('.mantine-Modal-overlay') ?? element);
 }
 
+/**
+ * A mouse double click the way a browser delivers it: each press and its click go to whatever is on top by then — the
+ * dialog's overlay once a dialog is open (a click there closes it), else the element — and so does the dblclick.
+ */
+async function mouseDoubleClick(element: HTMLElement) {
+  const onTop = () => document.querySelector<HTMLElement>('.mantine-Modal-overlay') ?? element;
+  for (const pointerId of [31, 32]) {
+    const target = onTop();
+    fireEvent.pointerDown(target, { button: 0, pointerId, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(target, { button: 0, pointerId, pointerType: 'mouse', clientX: 300 });
+    fireEvent.click(target);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+  fireEvent.doubleClick(onTop());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
 function drag(element: HTMLElement, dx: number, { from = 300, pointerId = 1 }: { from?: number; pointerId?: number } = {}) {
   fireEvent.pointerDown(element, { button: 0, pointerId, pointerType: 'mouse', clientX: from });
   fireEvent.pointerMove(element, { pointerId, pointerType: 'mouse', clientX: from + dx / 2 });
@@ -133,8 +164,9 @@ describe('project timeline (SCR-11)', () => {
     expect(bar('업무 S').style.width).toBe(`${DAY}px`);
     expect(leftOf(bar('업무 C')) - leftOf(bar('업무 A'))).toBe(7 * DAY);
     // The status is text next to the title, not only the bar colour (NFR-084).
-    const rowA = within(chart).getByRole('row', { name: /^업무 A/ });
-    expect(within(rowA).getByRole('rowheader')).toHaveTextContent('업무 A진행 중');
+    // The WBS code comes first in the title cell (D-132).
+    const rowA = within(chart).getByRole('row', { name: /^1 업무 A/ });
+    expect(within(rowA).getByRole('rowheader')).toHaveTextContent(/^1 업무 A진행 중$/);
 
     const unscheduled = screen.getByRole('region', { name: '일정 없음 (1)' });
     expect(within(unscheduled).getByRole('link', { name: '업무 N' })).toBeInTheDocument();
@@ -227,7 +259,7 @@ describe('project timeline (SCR-11)', () => {
     // and the focus is back on the same task's bar.
     await waitFor(() => expect(bar('업무 B')).toHaveFocus());
     expect(server.byKey('B')).toMatchObject({ startDate: '2026-11-20', dueDate: '2026-11-22', version: 8 });
-    const rowB = within(grid()).getByRole('row', { name: /^업무 B/ });
+    const rowB = within(grid()).getByRole('row', { name: /^2 업무 B/ });
     expect(rowB).toHaveAttribute('aria-rowindex', '3');
   });
 
@@ -590,5 +622,234 @@ describe('project timeline (SCR-11)', () => {
     expect(within(chart).getByRole('button', { name: /^업무 B,/ })).toHaveAccessibleDescription(
       "Schedule conflict: Starts before its predecessor '업무 A' is due (Nov 7, 2026).",
     );
+  });
+});
+
+/**
+ * A WBS tree in pre-order (D-131): P (a summary — its dates are X's and Y's range, D-129) ⊃ X, Y; Z at the top level
+ * starts before Y is due (one warning); U is a summary without dates (its only child U1 has none either).
+ */
+function treeTasks() {
+  const p = timelineTask('P', {
+    startDate: '2026-11-03',
+    dueDate: '2026-11-12',
+    subtaskCount: 2,
+    depth: 0,
+    wbsCode: '1',
+    progress: { done: 1, total: 2 },
+  });
+  const x = timelineTask('X', {
+    parentTaskId: p.id,
+    startDate: '2026-11-03',
+    dueDate: '2026-11-05',
+    status: statusRef('done'),
+    depth: 1,
+    wbsCode: '1.1',
+  });
+  const y = timelineTask('Y', { parentTaskId: p.id, startDate: '2026-11-10', dueDate: '2026-11-12', depth: 1, wbsCode: '1.2' });
+  const z = timelineTask('Z', { startDate: '2026-11-11', dueDate: '2026-11-13', depth: 0, wbsCode: '2' });
+  const u = timelineTask('U', { subtaskCount: 1, depth: 0, wbsCode: '3', progress: { done: 0, total: 1 } });
+  const u1 = timelineTask('U1', { parentTaskId: u.id, depth: 1, wbsCode: '3.1' });
+  return { p, x, y, z, u, u1, tasks: [p, x, y, z, u, u1] };
+}
+
+describe('project timeline — WBS hierarchy (D-132, WBS-11)', () => {
+  beforeEach(async () => {
+    await changeLanguage('ko');
+  });
+
+  async function openTree(shown: Project = project()) {
+    const { tasks, y, z } = treeTasks();
+    return openTimeline({ shown, tasks, dependencies: [dependencyEdge(y, z)] });
+  }
+
+  it('indents the rows in WBS order with their codes, and names a summary bar with "요약" and its progress (AC-390 c)', async () => {
+    await openTree();
+    const chart = grid();
+
+    expect(within(chart).getAllByRole('row').slice(1).map((row) => normalizeSpaces(row.textContent))).toEqual([
+      '1 업무 P할 일요약 · 진척 1/2',
+      '1.1 업무 X완료업무 X',
+      '1.2 업무 Y할 일업무 Y',
+      "2 업무 Z할 일업무 Z일정 충돌: 선행 업무 '업무 Y'의 마감일(2026. 11. 12.)보다 먼저 시작합니다.",
+    ]);
+    const header = (title: string) => within(chart).getByRole('row', { name: new RegExp(` ${title}`) });
+    expect(within(header('업무 X')).getByRole('rowheader').style.paddingLeft).toBe('20px');
+    expect(within(header('업무 P')).getByRole('rowheader').style.paddingLeft).toBe('8px');
+    expect(normalizeSpaces(bar('업무 P').getAttribute('aria-label'))).toBe(
+      '업무 P, 요약 · 진척 1/2, 2026. 11. 3. ~ 2026. 11. 12., 상태: 할 일, 하위 업무 펼침',
+    );
+    // A bracket with the progress as text and a strip (NFR-235 — shape and text): no drag or resize handle.
+    expect(bar('업무 P')).toHaveClass('tf-gantt-bar--summary');
+    expect(bar('업무 P')).not.toHaveClass('tf-gantt-bar--editable');
+    expect(bar('업무 P').querySelector('[data-handle]')).toBeNull();
+    expect(bar('업무 P').querySelector<HTMLElement>('.tf-gantt-summary-fill')?.style.width).toBe(`${5 * DAY}px`);
+    expect(bar('업무 X').querySelector('[data-handle]')).not.toBeNull();
+    // The grid still counts every task with dates; the toggle has aria-expanded.
+    expect(chart).toHaveAccessibleName('업무 일정 4개');
+    expect(within(chart).getByRole('button', { name: '업무 P 접기' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(chart).queryByRole('button', { name: /업무 X (접기|펼치기)/ })).not.toBeInTheDocument();
+
+    // The "no schedule" list shows codes too; a summary there offers no dates of its own.
+    const unscheduled = screen.getByRole('region', { name: '일정 없음 (2)' });
+    expect(normalizeSpaces(unscheduled.textContent)).toContain('3업무 U요약 — 하위 업무의 일정으로 정해짐');
+    expect(normalizeSpaces(unscheduled.textContent)).toContain('3.1업무 U1');
+    expect(within(unscheduled).queryByRole('button', { name: "'업무 U' 일정 지정" })).not.toBeInTheDocument();
+    expect(within(unscheduled).getByRole('button', { name: "'업무 U1' 일정 지정" })).toBeInTheDocument();
+  });
+
+  it('never drags a summary bar: no schedule change is sent for it (D-129 SCHEDULE_DERIVED)', async () => {
+    const { api } = await openTree();
+    const before = bar('업무 P').getAttribute('data-start');
+
+    drag(bar('업무 P'), 3 * DAY);
+    fireEvent.pointerDown(bar('업무 P').parentElement as HTMLElement, { button: 0, pointerId: 2, pointerType: 'mouse' });
+
+    expect(bar('업무 P')).toHaveAttribute('data-start', before);
+    expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(0);
+    // A leaf next to it still drags.
+    drag(bar('업무 Y'), DAY);
+    await waitFor(() => expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(1));
+    expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')[0]?.body).toMatchObject({ startDate: '2026-11-11' });
+  });
+
+  it('opens a read-only dialog for a summary with Enter, Space or a click — for viewers too', async () => {
+    const { api, user } = await openTree(project({ myRole: 'VIEWER' }));
+    await user.click(screen.getByRole('button', { name: '오늘로 이동' }));
+    await user.tab();
+    expect(bar('업무 P')).toHaveFocus();
+    expect(bar('업무 P')).toHaveAttribute('aria-haspopup', 'dialog');
+
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: '요약 업무: 업무 P' });
+    expect(dialog).toHaveTextContent('하위 업무 일정의 범위로 정해지므로 여기서 바꿀 수 없습니다');
+    expect(normalizeSpaces(dialog.textContent)).toContain('기간2026. 11. 3. ~ 2026. 11. 12.');
+    expect(dialog).toHaveTextContent('1/2 완료 (취소된 하위 업무 제외)');
+    expect(within(dialog).getByRole('link', { name: '업무 상세 열기' })).toHaveAttribute(
+      'href',
+      `/tasks/${timelineTaskId('P')}`,
+    );
+    expect(within(dialog).queryByLabelText('시작일')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(bar('업무 P')).toHaveFocus());
+
+    await user.keyboard(' ');
+    const again = await screen.findByRole('dialog', { name: '요약 업무: 업무 P' });
+    // The dialog's own close button (the header's × is named the same).
+    const closeButtons = within(again).getAllByRole('button', { name: '닫기' });
+    expect(closeButtons.at(-1)).toHaveFocus();
+    await user.click(closeButtons.at(-1) as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(bar('업무 P'));
+    expect(await screen.findByRole('dialog', { name: '요약 업무: 업무 P' })).toBeInTheDocument();
+    expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(0);
+  });
+
+  it('collapses and expands with ← and → as the list grid does, hiding the rows and their arrows (D-132)', async () => {
+    const { user } = await openTree();
+    await user.click(screen.getByRole('button', { name: '오늘로 이동' }));
+    await user.tab();
+    expect(bar('업무 P')).toHaveFocus();
+    expect(document.querySelectorAll('path.tf-gantt-arrow')).toHaveLength(1);
+
+    await user.keyboard('{ArrowLeft}');
+    expect(bar('업무 P')).toHaveFocus();
+    expect(within(grid()).queryByRole('button', { name: /^업무 X,/ })).not.toBeInTheDocument();
+    expect(within(grid()).queryByRole('button', { name: /^업무 Y,/ })).not.toBeInTheDocument();
+    expect(bar('업무 P').getAttribute('aria-label')).toMatch(/하위 업무 접힘$/);
+    expect(within(grid()).getByRole('button', { name: '업무 P 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+    // Y is hidden, so its arrow to Z is not drawn; the warning stays (toolbar and Z's bar).
+    expect(document.querySelectorAll('path.tf-gantt-arrow')).toHaveLength(0);
+    expect(screen.getByText('일정 충돌 경고 1건')).toBeInTheDocument();
+    expect(bar('업무 Z')).toHaveAccessibleDescription(/선행 업무 '업무 Y'/);
+    expect(grid()).toHaveAttribute('aria-rowcount', '3');
+    expect(grid()).toHaveAccessibleName('업무 일정 4개');
+    await user.keyboard('{ArrowDown}');
+    expect(bar('업무 Z')).toHaveFocus();
+    // A leaf at the top level: ← and → change nothing.
+    await user.keyboard('{ArrowLeft}{ArrowRight}');
+    expect(bar('업무 Z')).toHaveFocus();
+    await user.keyboard('{ArrowUp}{ArrowRight}');
+
+    expect(bar('업무 X')).toBeInTheDocument();
+    expect(bar('업무 P')).toHaveFocus();
+    expect(document.querySelectorAll('path.tf-gantt-arrow')).toHaveLength(1);
+    await user.keyboard('{ArrowRight}');
+    expect(bar('업무 X')).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(bar('업무 P')).toHaveFocus();
+    // A modified arrow is not a tree key.
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(bar('업무 X')).toBeInTheDocument();
+
+    // The mouse: the toggle collapses, and the focus goes to the summary's bar.
+    await user.click(within(grid()).getByRole('button', { name: '업무 P 접기' }));
+    expect(within(grid()).queryByRole('button', { name: /^업무 X,/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(bar('업무 P')).toHaveFocus());
+  });
+
+  it.each([
+    ['an editor', project()],
+    ['a viewer', project({ myRole: 'VIEWER' })],
+  ])('opens a summary on a mouse double click and keeps it open: the second click does not close it (%s)', async (_who, shown) => {
+    const { api } = await openTree(shown);
+    const noDialog = async () => {
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    };
+
+    // A single mouse click opens nothing, as on a leaf bar (the mouse opens by double click).
+    fireEvent.pointerDown(bar('업무 P'), { button: 0, pointerId: 30, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(bar('업무 P'), { button: 0, pointerId: 30, pointerType: 'mouse', clientX: 300 });
+    fireEvent.click(bar('업무 P'));
+    await noDialog();
+
+    await mouseDoubleClick(bar('업무 P'));
+
+    const dialog = await screen.findByRole('dialog', { name: '요약 업무: 업무 P' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')).toHaveLength(0);
+  });
+
+  it('expands a collapsed summary again when its hidden child gets dates from the "no schedule" list, and focuses the new bar', async () => {
+    const { p, x, y, z, u, u1 } = treeTasks();
+    const w = timelineTask('W', { parentTaskId: p.id, depth: 1, wbsCode: '1.3' });
+    const { api, user } = await openTimeline({
+      tasks: [{ ...p, subtaskCount: 3 }, x, y, w, z, u, u1],
+      dependencies: [dependencyEdge(y, z)],
+    });
+    await user.click(within(grid()).getByRole('button', { name: '업무 P 접기' }));
+    await waitFor(() => expect(bar('업무 P')).toHaveFocus());
+    expect(within(grid()).queryByRole('button', { name: /^업무 X,/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: "'업무 W' 일정 지정" }));
+    const dialog = await screen.findByRole('dialog', { name: '일정 변경: 업무 W' });
+    await user.type(within(dialog).getByLabelText('시작일'), '2026-11-06');
+    await user.type(within(dialog).getByLabelText('마감일'), '2026-11-08');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    // W's bar is under the collapsed P: P is expanded so the bar is drawn, and the focus reaches it (not the side panel).
+    await waitFor(() => expect(bar('업무 W')).toHaveFocus());
+    expect(within(grid()).getByRole('button', { name: '업무 P 접기' })).toHaveAttribute('aria-expanded', 'true');
+    expect(bar('업무 X')).toBeInTheDocument();
+    expect(bar('업무 P').getAttribute('aria-label')).toMatch(/하위 업무 펼침$/);
+    // The chart's one tab stop is W's bar.
+    expect(within(grid()).getAllByRole('button').filter((element) => element.tabIndex === 0)).toEqual([bar('업무 W')]);
+    expect(api.callsTo('PATCH', '/tasks/:taskId/schedule')[0]?.body).toMatchObject({
+      startDate: '2026-11-06',
+      dueDate: '2026-11-08',
+    });
+  });
+
+  it.each([
+    ['an editor', project()],
+    ['a viewer', project({ myRole: 'VIEWER' })],
+  ])('tells that moving to a task scrolls the chart to its bar (%s)', async (_who, shown) => {
+    await openTree(shown);
+
+    expect(grid()).toHaveAccessibleDescription(/Home·End 는 처음과 끝으로 이동합니다\. 업무로 이동하면 차트가 그 막대가 보이도록 스크롤됩니다\./);
   });
 });

@@ -10,6 +10,16 @@
 .tf-gantt-scroller {
   --tf-gantt-title-width: 280px;
   --tf-gantt-row-height: 36px;
+  /*
+   * Summary bars (D-132, NFR-235) in the two schemes of D-121 — light here, dark below. Checked by
+   * tests/features/timeline/summary-colors.test.ts: the edge and brackets at least 3:1 on the body, the text above
+   * 4.5:1 on the track, the progress strip at least 3:1 on the track. Shape and text ("요약 · 진척 2/3") tell a summary
+   * apart, not colour.
+   */
+  --tf-gantt-summary-edge: var(--mantine-color-gray-8);
+  --tf-gantt-summary-track: var(--mantine-color-gray-0);
+  --tf-gantt-summary-fill: var(--mantine-color-indigo-7);
+  --tf-gantt-summary-text: var(--mantine-color-gray-9);
   position: relative;
   /* `auto`, not 0: stacked in a column (narrow screens) the height below must stay the scroller's size, or it would
      grow to its whole content and never scroll (virtualisation needs a scrolling box). */
@@ -20,6 +30,13 @@
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
   background: var(--mantine-color-body);
+}
+
+[data-mantine-color-scheme='dark'] .tf-gantt-scroller {
+  --tf-gantt-summary-edge: var(--mantine-color-dark-0);
+  --tf-gantt-summary-track: var(--mantine-color-dark-6);
+  --tf-gantt-summary-fill: var(--mantine-color-indigo-3);
+  --tf-gantt-summary-text: var(--mantine-color-dark-0);
 }
 
 .tf-gantt-canvas {
@@ -159,6 +176,42 @@
   white-space: nowrap;
 }
 
+/* The collapse button of a row with children (D-132), or the same space on the others so the titles line up. */
+.tf-gantt-toggle,
+.tf-gantt-toggle-space {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+}
+
+.tf-gantt-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--mantine-color-text);
+  cursor: pointer;
+}
+
+.tf-gantt-toggle:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.tf-gantt-toggle svg {
+  transition: transform 120ms;
+}
+
+.tf-gantt-code {
+  flex: 0 0 auto;
+  color: var(--tf-gantt-status-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .tf-gantt-status {
   display: inline-flex;
   align-items: center;
@@ -231,6 +284,63 @@
 .tf-gantt-bar--CANCELLED {
   background: var(--mantine-color-red-9);
   text-decoration: line-through;
+}
+
+/*
+ * A summary bar: a bracket — a thinner bar on the track colour with an edge and two ends hanging down — and its
+ * progress as a strip along the bottom, with the text "요약 · 진척 2/3" (NFR-235: shape and text, not colour alone). No
+ * handles, no grab cursor: its dates are derived (D-129).
+ */
+.tf-gantt-bar--summary {
+  top: 7px;
+  height: 18px;
+  overflow: visible;
+  border-radius: 2px 2px 0 0;
+  background: var(--tf-gantt-summary-track);
+  box-shadow: inset 0 0 0 1px var(--tf-gantt-summary-edge);
+  color: var(--tf-gantt-summary-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.tf-gantt-bar--summary::before,
+.tf-gantt-bar--summary::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  width: 0;
+  height: 0;
+  border-top: 6px solid var(--tf-gantt-summary-edge);
+}
+
+.tf-gantt-bar--summary::before {
+  left: 0;
+  border-right: 6px solid transparent;
+}
+
+.tf-gantt-bar--summary::after {
+  right: 0;
+  border-left: 6px solid transparent;
+}
+
+.tf-gantt-summary-fill {
+  position: absolute;
+  bottom: 1px;
+  left: 1px;
+  max-width: calc(100% - 2px);
+  height: 4px;
+  background: var(--tf-gantt-summary-fill);
+  pointer-events: none;
+}
+
+.tf-gantt-bar--summary .tf-gantt-bar-text {
+  position: relative;
+  min-width: 0;
+  /* Above the progress strip: the text is only ever on the track colour. */
+  margin-bottom: 4px;
+  line-height: 12px;
 }
 
 .tf-gantt-bar-text {

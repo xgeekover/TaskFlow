@@ -9,10 +9,12 @@ import {
   dayX,
   dragSchedule,
   type GanttRow,
+  isSummaryTask,
   MAX_RANGE_DAYS,
   monthMarks,
   ROW_HEIGHT,
   scheduleDates,
+  summaryFillWidth,
   tickMarks,
   TITLE_WIDTH,
   visibleDays,
@@ -199,5 +201,140 @@ describe('gantt layout', () => {
     const window = visibleDays(28 * 100, 1200, start, 10_000, 28);
     expect(window.from).toBeLessThanOrEqual(start + 100);
     expect(window.to - window.from).toBeLessThan(200);
+  });
+});
+
+/**
+ * A WBS tree in pre-order (D-131): P (summary) ⊃ P1 (summary) ⊃ P1a, P1b; P ⊃ P2; then Q (a leaf). P2 has no dates
+ * (it is in the "no schedule" list); the summaries' dates are their children's range (D-129).
+ */
+function hierarchy() {
+  const p = timelineTask('HP', {
+    startDate: '2026-11-03',
+    dueDate: '2026-11-20',
+    subtaskCount: 2,
+    depth: 0,
+    wbsCode: '1',
+    progress: { done: 1, total: 3 },
+  });
+  const p1 = timelineTask('HP1', {
+    parentTaskId: p.id,
+    startDate: '2026-11-03',
+    dueDate: '2026-11-20',
+    subtaskCount: 2,
+    depth: 1,
+    wbsCode: '1.1',
+    progress: { done: 1, total: 2 },
+  });
+  const p1a = timelineTask('HP1a', {
+    parentTaskId: p1.id,
+    startDate: '2026-11-03',
+    dueDate: '2026-11-05',
+    depth: 2,
+    wbsCode: '1.1.1',
+  });
+  const p1b = timelineTask('HP1b', {
+    parentTaskId: p1.id,
+    startDate: '2026-11-18',
+    dueDate: '2026-11-20',
+    depth: 2,
+    wbsCode: '1.1.2',
+  });
+  const p2 = timelineTask('HP2', { parentTaskId: p.id, depth: 1, wbsCode: '1.2' });
+  const q = timelineTask('HQ', { startDate: '2026-11-25', dueDate: '2026-11-27', depth: 0, wbsCode: '2' });
+  return { p, p1, p1a, p1b, p2, q, tasks: [p, p1, p1a, p1b, p2, q] };
+}
+
+describe('gantt hierarchy (D-132, WBS-11)', () => {
+  it("keeps the server's pre-order with each row's level, and marks summaries by their children (D-129)", () => {
+    const { p, p1, p1a, p1b, p2, q, tasks } = hierarchy();
+    const layout = buildLayout(timeline({ tasks }));
+
+    expect(layout.rows.map((row) => row.task.id)).toEqual([p.id, p1.id, p1a.id, p1b.id, q.id]);
+    expect(layout.rows.map((row) => row.level)).toEqual([1, 2, 3, 3, 1]);
+    expect(layout.rows.map((row) => row.summary)).toEqual([true, true, false, false, false]);
+    expect(layout.rows.map((row) => row.expanded)).toEqual([true, true, undefined, undefined, undefined]);
+    expect(layout.unscheduled).toEqual([p2]);
+    expect(layout.scheduledCount).toBe(5);
+    // A summary whose children a filter left out is still a summary (its dates are derived), with nothing to expand.
+    const alone = buildLayout(timeline({ tasks: [p, q] }));
+    expect(rowOf(alone, p.id)).toMatchObject({ summary: true, hasChildren: false, expanded: undefined });
+    expect(isSummaryTask(p)).toBe(true);
+    expect(isSummaryTask(q)).toBe(false);
+  });
+
+  it('draws a summary bar over its derived range and fills it by its progress (summary geometry)', () => {
+    const { p, p1, tasks } = hierarchy();
+    const layout = buildLayout(timeline({ tasks }));
+    const dayWidth = DAY_WIDTH.day;
+    const summary = rowOf(layout, p.id);
+    const box = barBox(summary.start, summary.due, layout.rangeStart, layout.rangeDays, dayWidth);
+
+    // 2026-11-03 … 2026-11-20: eighteen whole days, from the left edge of its first day.
+    expect(summary).toMatchObject({ kind: 'range', start: toDay('2026-11-03'), due: toDay('2026-11-20') });
+    expect(box).toEqual({ left: dayX(toDay('2026-11-03'), layout.rangeStart, dayWidth), width: 18 * dayWidth });
+    expect(summaryFillWidth(p.progress, box.width)).toBe(Math.round((18 * dayWidth) / 3));
+    expect(summaryFillWidth(p1.progress, 100)).toBe(50);
+    expect(summaryFillWidth({ done: 4, total: 4 }, 100)).toBe(100);
+    // Every leaf cancelled ({0, 0}) or no progress at all (null): nothing filled, never a division by zero. The bar's
+    // text says "진척 —" for both (D-129 "—" — GanttRow.test), the summary dialog "all cancelled" for {0, 0} only.
+    expect(summaryFillWidth({ done: 0, total: 0 }, 100)).toBe(0);
+    expect(summaryFillWidth(null, 100)).toBe(0);
+    // A count above the total (never sent) stays inside the bar.
+    expect(summaryFillWidth({ done: 5, total: 4 }, 100)).toBe(100);
+  });
+
+  it('leaves the descendants of a collapsed row out of the rows, and keeps the axis and the counts', () => {
+    const { p, p1, p1a, p1b, q, tasks } = hierarchy();
+    const open = buildLayout(timeline({ tasks }));
+    const inner = buildLayout(timeline({ tasks }), new Set([p1.id]));
+    const outer = buildLayout(timeline({ tasks }), new Set([p.id]));
+
+    expect(inner.rows.map((row) => row.task.id)).toEqual([p.id, p1.id, q.id]);
+    expect(rowOf(inner, p1.id).expanded).toBe(false);
+    expect(inner.rowIndex.has(p1a.id)).toBe(false);
+    expect(inner.rowIndex.get(q.id)).toBe(2);
+    expect(outer.rows.map((row) => row.task.id)).toEqual([p.id, q.id]);
+    expect(outer.rowIndex.has(p1.id)).toBe(false);
+    expect(outer.rowIndex.has(p1b.id)).toBe(false);
+    // Collapsing changes neither the drawn range nor what the toolbar counts; the tree still knows every parent.
+    for (const layout of [inner, outer]) {
+      expect(layout.rangeStart).toBe(open.rangeStart);
+      expect(layout.rangeDays).toBe(open.rangeDays);
+      expect(layout.scheduledCount).toBe(5);
+      expect(layout.tree.parentOf.get(p1a.id)).toBe(p1.id);
+    }
+    // The virtualised window counts the drawn rows only.
+    expect(visibleRows(0, 10 * ROW_HEIGHT, outer.rows.length)).toEqual({ first: 0, last: 1 });
+    // A collapsed id that is not a parent changes nothing.
+    expect(buildLayout(timeline({ tasks }), new Set([q.id])).rows).toHaveLength(5);
+  });
+
+  it('does not draw an arrow whose end is hidden under a collapsed row, and keeps the warnings', () => {
+    const { p, p1, p1a, p1b, q, tasks } = hierarchy();
+    const toQ = dependencyEdge(p1b, q);
+    const inside = dependencyEdge(p1a, p1b);
+    const summaryToLeaf = dependencyEdge(p, q);
+    const data = {
+      ...timeline({ tasks }),
+      dependencies: [toQ, inside, summaryToLeaf],
+      warnings: [{ dependencyId: inside.id }],
+    };
+
+    const all = arrowPaths(data, buildLayout(data), DAY_WIDTH.day);
+    expect(all.map((path) => path.id)).toEqual([toQ.id, inside.id, summaryToLeaf.id]);
+    const collapsedInner = arrowPaths(data, buildLayout(data, new Set([p1.id])), DAY_WIDTH.day);
+    // P1b is hidden: both its arrows go; the summary's own arrow stays.
+    expect(collapsedInner.map((path) => path.id)).toEqual([summaryToLeaf.id]);
+    // The arrow is drawn on the rows that are shown: Q is the third row once P1's children are hidden.
+    expect(collapsedInner[0]?.d).toContain(`V${2 * ROW_HEIGHT + ROW_HEIGHT / 2}H`);
+    // The warnings come from the timeline, not from the layout: collapsing leaves them (and the toolbar count) alone.
+    const conflict = {
+      type: 'DEPENDENCY_SCHEDULE_CONFLICT' as const,
+      dependencyId: inside.id,
+      predecessorTaskId: p1a.id,
+      successorTaskId: p1b.id,
+    };
+    expect(warningsBySuccessor({ tasks, warnings: [conflict] }).get(p1b.id)).toHaveLength(1);
   });
 });

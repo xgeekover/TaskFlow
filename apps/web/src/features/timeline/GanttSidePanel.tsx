@@ -11,6 +11,7 @@ import type { TimelineMilestone } from './api';
 import { toDay } from './day';
 import { useDayFormat } from './day-format';
 import { unscheduledButtonId } from './ids';
+import { isSummaryTask } from './layout';
 
 /** Tasks listed at first, and added per "show more" — a response may hold up to 2,000 tasks without dates. */
 const UNSCHEDULED_PAGE = 50;
@@ -22,7 +23,11 @@ interface UnscheduledListProps {
   onOpen: (task: TaskSummary) => void;
 }
 
-/** FR-107: tasks with neither date, beside the chart — each can get its dates from the same dialog as a bar. */
+/**
+ * FR-107: tasks with neither date, beside the chart — each with its WBS code (D-132), and each leaf can get its dates
+ * from the same dialog as a bar. A summary's dates come from its children (D-129): it is marked as one and offers no
+ * dates of its own (the server would refuse them with 422 `SCHEDULE_DERIVED`).
+ */
 export function UnscheduledList({ chartId, tasks, editable, onOpen }: UnscheduledListProps) {
   const { t } = useTranslation('timeline');
   const [shown, setShown] = useState(UNSCHEDULED_PAGE);
@@ -43,10 +48,21 @@ export function UnscheduledList({ chartId, tasks, editable, onOpen }: Unschedule
             {visible.map((task) => (
               <List.Item key={task.id}>
                 <Group gap="xs" justify="space-between" wrap="nowrap">
-                  <Anchor component={Link} to={taskPath(task.id)} size="sm" lineClamp={2}>
-                    {task.title}
-                  </Anchor>
-                  {editable ? (
+                  <Group gap={6} wrap="nowrap" align="baseline" style={{ minWidth: 0 }}>
+                    {task.wbsCode ? (
+                      <Text component="span" size="xs" className="tf-gantt-code" style={{ flexShrink: 0 }}>
+                        {task.wbsCode}
+                      </Text>
+                    ) : null}
+                    <Anchor component={Link} to={taskPath(task.id)} size="sm" lineClamp={2}>
+                      {task.title}
+                    </Anchor>
+                  </Group>
+                  {isSummaryTask(task) ? (
+                    <Text component="span" size="xs" style={{ flexShrink: 0 }}>
+                      {t('unscheduled.summary')}
+                    </Text>
+                  ) : editable ? (
                     <Button
                       id={unscheduledButtonId(chartId, task.id)}
                       size="compact-xs"

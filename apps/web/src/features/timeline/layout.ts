@@ -4,6 +4,7 @@
  * of days times the day width: no `Date`, no time zone (day numbers, `./day`).
  */
 import type { TaskSummary } from '@/features/tasks/api';
+import { buildTreeRows, type TreeModel } from '@/features/tasks/tree-model';
 
 import type { Timeline, TimelineWarning } from './api';
 import { clampDay, FIRST_DAY, fromDay, LAST_DAY, startOfNextMonth, startOfWeek, toDay } from './day';
@@ -45,52 +46,89 @@ export interface GanttRow {
   start: number;
   due: number;
   kind: BarKind;
+  /** The tree level (`depth + 1`, D-128): the title is indented by it (D-132). */
+  level: number;
+  /**
+   * A summary task — it has children (D-129): its dates are derived from them, so its bar has no drag or resize and
+   * opens a read-only dialog (the server refuses its schedule with 422 `SCHEDULE_DERIVED`). True even when a filter
+   * left its children out of the response.
+   */
+  summary: boolean;
+  /** Has children among the drawn rows: only those rows collapse and expand (the list grid's rule). */
+  hasChildren: boolean;
+  /** `aria-expanded` of the row's collapse button — undefined on rows without children. */
+  expanded: boolean | undefined;
 }
 
 export interface GanttLayout {
-  /** Tasks with at least one date, in the response order (WBS pre-order — D-131). */
+  /**
+   * The drawn rows: tasks with at least one date, in the response order (WBS pre-order — D-131), without the
+   * descendants of collapsed rows (D-132).
+   */
   rows: GanttRow[];
-  /** Tasks with neither date — the "no schedule" list beside the chart (FR-107). */
+  /** Tasks with at least one date, collapsed or not (the toolbar and the grid's name count them all). */
+  scheduledCount: number;
+  /** Tasks with neither date — the "no schedule" list beside the chart (FR-107). Collapsing does not change it. */
   unscheduled: TaskSummary[];
-  /** Row of each scheduled task, by task id (focus follows a task, not a row index). */
+  /** Row of each drawn task, by task id (focus follows a task, not a row index). Hidden tasks have none. */
   rowIndex: ReadonlyMap<string, number>;
+  /** The tree of the scheduled tasks (`features/tasks/tree-model`): the key map and each task's parent. */
+  tree: TreeModel<TaskSummary>;
   /** First day drawn (a Monday) and the number of days drawn. */
   rangeStart: number;
   rangeDays: number;
   today: number;
 }
 
-function toRow(task: TaskSummary): GanttRow | null {
+/** A summary task (D-129): it has children that are not archived — whether or not the response holds them. */
+export function isSummaryTask(task: Pick<TaskSummary, 'subtaskCount'>): boolean {
+  return task.subtaskCount > 0;
+}
+
+type Bar = Pick<GanttRow, 'start' | 'due' | 'kind'>;
+
+function toBar(task: TaskSummary): Bar | null {
   if (task.startDate && task.dueDate) {
-    return { task, start: toDay(task.startDate), due: toDay(task.dueDate), kind: 'range' };
+    return { start: toDay(task.startDate), due: toDay(task.dueDate), kind: 'range' };
   }
   if (task.startDate) {
     const day = toDay(task.startDate);
-    return { task, start: day, due: day, kind: 'startOnly' };
+    return { start: day, due: day, kind: 'startOnly' };
   }
   if (task.dueDate) {
     const day = toDay(task.dueDate);
-    return { task, start: day, due: day, kind: 'dueOnly' };
+    return { start: day, due: day, kind: 'dueOnly' };
   }
   return null;
 }
 
-/** Rows, the "no schedule" list and the drawn range. The range always holds today, every bar and every milestone. */
-export function buildLayout(timeline: Pick<Timeline, 'tasks' | 'milestones' | 'today'>): GanttLayout {
+const NOTHING_COLLAPSED: ReadonlySet<string> = new Set();
+
+/**
+ * Rows, the "no schedule" list and the drawn range. The range always holds today, every bar (collapsed ones too, so
+ * collapsing never moves the axis) and every milestone. `collapsed` rows keep their bar; their descendants are not
+ * drawn (D-132).
+ */
+export function buildLayout(
+  timeline: Pick<Timeline, 'tasks' | 'milestones' | 'today'>,
+  collapsed: ReadonlySet<string> = NOTHING_COLLAPSED,
+): GanttLayout {
   const today = toDay(timeline.today);
-  const rows: GanttRow[] = [];
+  const scheduled: TaskSummary[] = [];
+  const bars = new Map<string, Bar>();
   const unscheduled: TaskSummary[] = [];
   let min = today;
   let max = today;
   for (const task of timeline.tasks) {
-    const row = toRow(task);
-    if (!row) {
+    const bar = toBar(task);
+    if (!bar) {
       unscheduled.push(task);
       continue;
     }
-    rows.push(row);
-    min = Math.min(min, row.start);
-    max = Math.max(max, row.due);
+    scheduled.push(task);
+    bars.set(task.id, bar);
+    min = Math.min(min, bar.start);
+    max = Math.max(max, bar.due);
   }
   for (const milestone of timeline.milestones) {
     const day = toDay(milestone.dueDate);
@@ -104,10 +142,19 @@ export function buildLayout(timeline: Pick<Timeline, 'tasks' | 'milestones' | 't
     rangeStart = startOfWeek(Math.max(rangeStart, today - Math.floor(MAX_RANGE_DAYS / 2)));
     rangeEnd = rangeStart + MAX_RANGE_DAYS - 1;
   }
+  // A dated summary always has a dated child (its dates are the children's range — D-129), so the tree of the dated
+  // tasks alone holds every parent the chart can collapse.
+  const tree = buildTreeRows(scheduled, collapsed);
+  const rows = tree.rows.map(({ node, level, hasChildren, expanded }): GanttRow => {
+    const bar = bars.get(node.id) as Bar;
+    return { task: node, ...bar, level, summary: isSummaryTask(node), hasChildren, expanded };
+  });
   return {
     rows,
+    scheduledCount: scheduled.length,
     unscheduled,
-    rowIndex: new Map(rows.map((row, index) => [row.task.id, index])),
+    rowIndex: tree.indexOf,
+    tree,
     rangeStart,
     rangeDays: rangeEnd - rangeStart + 1,
     today,
@@ -140,6 +187,18 @@ export function barBox(start: number, due: number, rangeStart: number, rangeDays
     return { left: dayX(edge, rangeStart, dayWidth), width: MIN_BAR_WIDTH };
   }
   return { left: dayX(first, rangeStart, dayWidth), width: Math.max(MIN_BAR_WIDTH, (last - first + 1) * dayWidth) };
+}
+
+/**
+ * How much of a summary bar its progress fills (D-129 — done of the leaves that are not cancelled), in pixels of the
+ * bar's width. Nothing when there is no progress to show (`total = 0` — every leaf cancelled — or none at all).
+ */
+export function summaryFillWidth(progress: { done: number; total: number } | null, width: number): number {
+  if (!progress || progress.total <= 0) {
+    return 0;
+  }
+  const ratio = Math.min(1, Math.max(0, progress.done / progress.total));
+  return Math.round(width * ratio);
 }
 
 /** Which rows to render for a scroll position (vertical virtualisation). Both ends included; empty when `count = 0`. */
@@ -217,8 +276,10 @@ export interface ArrowPath {
 }
 
 /**
- * One SVG path per dependency whose two tasks both have a bar: from the end of the predecessor to the start of the
- * successor (Finish-to-Start). Computed per data and scale only — scrolling never redraws the arrows.
+ * One SVG path per dependency whose two tasks both have a drawn bar: from the end of the predecessor to the start of
+ * the successor (Finish-to-Start). A task under a collapsed row has no row, so an arrow with a hidden end is not drawn
+ * (D-132 — its warning stays in the toolbar count). Computed per data, scale and collapse only — scrolling never
+ * redraws the arrows.
  */
 export function arrowPaths(
   timeline: Pick<Timeline, 'dependencies'> & { warnings: readonly Pick<TimelineWarning, 'dependencyId'>[] },

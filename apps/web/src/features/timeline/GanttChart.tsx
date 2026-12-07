@@ -21,13 +21,14 @@ import { useErrorText } from '@/components/use-error-text';
 import { MilestoneIcon } from '@/features/milestones/MilestoneIcon';
 import { projectViewPath } from '@/features/projects/paths';
 import type { TaskSummary, TimelineParams } from '@/features/tasks/api';
+import { expandedTo, treeKeyAction, visibleFallback } from '@/features/tasks/tree-model';
 import { LIMITS } from '@/lib/limits';
 import { notifyError, notifySuccess } from '@/lib/notify';
 
 import { scheduleMutationKey, type Timeline, useChangeSchedule } from './api';
 import { dayOfMonth, toDay } from './day';
 import { useDayFormat } from './day-format';
-import { GanttRow } from './GanttRow';
+import { GanttRow, type NavigationKey } from './GanttRow';
 import { MilestoneLegend, UnscheduledList } from './GanttSidePanel';
 import { unscheduledButtonId } from './ids';
 import {
@@ -40,6 +41,7 @@ import {
   DEFAULT_VIEWPORT_WIDTH,
   type GanttRow as GanttRowData,
   HEADER_HEIGHT,
+  isSummaryTask,
   monthMarks,
   ROW_HEIGHT,
   type Scale,
@@ -50,7 +52,7 @@ import {
   visibleRows,
   warningsBySuccessor,
 } from './layout';
-import { type ScheduleDates, ScheduleDialog } from './ScheduleDialog';
+import { type ScheduleDates, ScheduleDialog, SummaryDialog } from './ScheduleDialog';
 
 interface GanttChartProps {
   projectId: string;
@@ -65,6 +67,8 @@ interface GanttChartProps {
 interface DialogSession {
   task: TaskSummary;
   key: number;
+  /** A summary task: its dates are derived (D-129), so it gets the read-only dialog, never the schedule dialog. */
+  summary: boolean;
 }
 
 /** The task the focus follows, whether it should have a bar, and since when (it is given up after a while). */
@@ -101,6 +105,8 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
   const [dialog, setDialog] = useState<DialogSession | null>(null);
   const [saving, setSaving] = useState(false);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** Summary rows whose descendants are not drawn (D-132) — local UI state, as in the list's tree grid. */
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const scrollerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef({ top: 0, left: 0 });
   // The focus follows a task, not a row: after a save the timeline is sorted again and virtualisation may unmount
@@ -110,10 +116,11 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
   const scrolledToToday = useRef(false);
 
   const dayWidth = DAY_WIDTH[scale];
-  const layout = useMemo(() => buildLayout(timeline), [timeline]);
+  const layout = useMemo(() => buildLayout(timeline, collapsed), [timeline, collapsed]);
   const warnings = useMemo(() => warningsBySuccessor(timeline), [timeline]);
-  const { rows, rowIndex, rangeStart, rangeDays, today, unscheduled } = layout;
-  const activeIndex = (activeId === null ? undefined : rowIndex.get(activeId)) ?? 0;
+  const { rows, rowIndex, rangeStart, rangeDays, today, unscheduled, scheduledCount } = layout;
+  // A task hidden under a collapsed row hands the tab stop to its nearest drawn ancestor.
+  const activeIndex = rowIndex.get(visibleFallback(layout.tree, activeId) ?? '') ?? 0;
   const width = TITLE_WIDTH + rangeDays * dayWidth;
   const bodyHeight = rows.length * ROW_HEIGHT;
   const { first, last } = visibleRows(scroll.top, viewport.height, rows.length);
@@ -202,6 +209,21 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
     element.scrollLeft = Math.max(0, (day - rangeStart) * dayWidth - (viewport.width - TITLE_WIDTH) / 2);
   }, [dayWidth, rangeStart, viewport.width]);
 
+  // The task the focus follows is under a collapsed row (one that just got its dates from the "no schedule" list, say):
+  // expand its ancestors, so its bar is drawn and the effect below can focus it. Also when the dialog closes, not only
+  // when the layout changes: the saved dates reach the layout before the closing dialog sets the task to follow (and a
+  // reload with the same data keeps the same layout), so the layout alone would miss it.
+  useLayoutEffect(() => {
+    const target = focusTarget.current;
+    if (target && !layout.rowIndex.has(target.taskId) && layout.tree.parentOf.has(target.taskId)) {
+      setCollapsed((current) => {
+        const next = expandedTo(current, layout.tree.parentOf, target.taskId);
+        // Nothing to expand: the same set, so no new render.
+        return next.size === current.size ? current : next;
+      });
+    }
+  }, [layout, dialog, activeId]);
+
   // After every render: move the focus to the task it follows, bringing its row into the rendered window first.
   useLayoutEffect(() => {
     const target = focusTarget.current;
@@ -227,6 +249,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
       element.scrollTop = Math.max(0, index * ROW_HEIGHT - 2 * ROW_HEIGHT);
       return;
     }
+
     // No bar in this render: the task has no dates (its "set dates" button takes the focus), or its saved dates have
     // not reached this render yet — query observers hear of a refetch a little after the save itself resolves.
     const button = document.getElementById(unscheduledButtonId(chartId, target.taskId));
@@ -297,8 +320,47 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
     setActiveId(taskId);
   }, []);
 
+  const toggle = useCallback((taskId: string, expand: boolean) => {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (expand) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      return next;
+    });
+  }, []);
+
+  /** The collapse button: the row's bar keeps (or takes) the focus, as → and ← leave it there. */
+  const onToggle = useCallback(
+    (taskId: string, expand: boolean) => {
+      toggle(taskId, expand);
+      focusTarget.current = { taskId, expectBar: true, since: Date.now() };
+      setActiveId(taskId);
+    },
+    [toggle],
+  );
+
   const onNavigate = useCallback(
-    (index: number, key: string) => {
+    (index: number, event: NavigationKey) => {
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        // The list's tree grid rules (D-132): → expands or goes to the first child, ← collapses or goes to the parent.
+        const action = treeKeyAction(layout.tree, index, event.key, event);
+        if (!action) {
+          return false;
+        }
+        if (action.type === 'focus') {
+          const target = layout.rows[action.index];
+          if (target) {
+            focusTask(target.task.id);
+          }
+        } else if (action.type === 'expand' || action.type === 'collapse') {
+          toggle(action.id, action.type === 'expand');
+        }
+        return true;
+      }
+      const { key } = event;
       const count = layout.rows.length;
       const page = Math.max(1, Math.floor((viewport.height - HEADER_HEIGHT) / ROW_HEIGHT) - 1);
       const targets: Partial<Record<string, number>> = {
@@ -319,10 +381,13 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
       }
       return true;
     },
-    [layout, viewport.height, focusTask],
+    [layout, viewport.height, focusTask, toggle],
   );
 
-  const openDialog = useCallback((task: TaskSummary) => setDialog({ task, key: Date.now() }), []);
+  const openDialog = useCallback(
+    (task: TaskSummary) => setDialog({ task, key: Date.now(), summary: isSummaryTask(task) }),
+    [],
+  );
 
   /** Closes the dialog; the focus goes to the task's bar — or its "set dates" button when it has no dates. */
   const closeDialog = (task: Pick<TaskSummary, 'id' | 'startDate' | 'dueDate'>) => {
@@ -336,7 +401,8 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
     (row: GanttRowData, start: number, due: number, done: () => void) => {
       const { task } = row;
       const dates = scheduleDates(row, start, due);
-      if (dates.startDate === task.startDate && dates.dueDate === task.dueDate) {
+      // A summary's dates are derived (D-129): the server would refuse them (422 `SCHEDULE_DERIVED`) — never sent.
+      if (row.summary || (dates.startDate === task.startDate && dates.dueDate === task.dueDate)) {
         done();
         return;
       }
@@ -427,7 +493,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
             {t('toolbar.goToday')}
           </Button>
           <Text size="sm">{t('toolbar.today', { date: format(today) })}</Text>
-          <Text size="sm">{t('toolbar.counts', { scheduled: rows.length, unscheduled: unscheduled.length })}</Text>
+          <Text size="sm">{t('toolbar.counts', { scheduled: scheduledCount, unscheduled: unscheduled.length })}</Text>
         </Group>
         {timeline.warnings.length > 0 ? (
           <Badge
@@ -453,7 +519,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
       ) : null}
 
       <Flex gap="sm" direction={{ base: 'column', lg: 'row' }} align="stretch">
-        {rows.length === 0 ? (
+        {scheduledCount === 0 ? (
           <Stack gap={4} style={{ flex: 1 }}>
             <Title order={2} size="h4">
               {t('empty.title')}
@@ -468,7 +534,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
             <div ref={scrollerRef} className="tf-gantt-scroller" onScroll={onScroll}>
               <div
                 role="grid"
-                aria-label={t('grid.label', { count: rows.length })}
+                aria-label={t('grid.label', { count: scheduledCount })}
                 aria-describedby={instructionsId}
                 aria-rowcount={rows.length + 1}
                 aria-colcount={2}
@@ -577,6 +643,7 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
                         warnings={warnings.get(row.task.id)}
                         onFocusRow={onFocusRow}
                         onNavigate={onNavigate}
+                        onToggle={onToggle}
                         onOpen={openDialog}
                         onCommit={commit}
                       />
@@ -593,7 +660,9 @@ export function GanttChart({ projectId, params, timeline, editable, fetching }: 
         </Stack>
       </Flex>
 
-      {dialog ? (
+      {dialog?.summary ? (
+        <SummaryDialog key={dialog.key} task={dialog.task} onClose={() => closeDialog(dialog.task)} />
+      ) : dialog ? (
         <ScheduleDialog
           key={dialog.key}
           task={dialog.task}

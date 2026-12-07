@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   memo,
   type PointerEvent,
+  type ReactNode,
   useMemo,
   useRef,
   useState,
@@ -11,7 +12,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { AlertIcon, CancelledIcon, DoneIcon, InProgressIcon, NotStartedIcon } from '@/components/icons';
+import { AlertIcon, CancelledIcon, ChevronDownIcon, DoneIcon, InProgressIcon, NotStartedIcon } from '@/components/icons';
 import type { StatusCategory, TaskSummary } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
 import { useStatusName } from '@/features/tasks/status';
@@ -27,6 +28,7 @@ import {
   type GanttRow as GanttRowData,
   ROW_HEIGHT,
   type ScheduleWarning,
+  summaryFillWidth,
 } from './layout';
 
 const CATEGORY_ICONS: Record<StatusCategory, ComponentType<{ size?: number }>> = {
@@ -50,12 +52,24 @@ export interface GanttRowProps {
   pending: boolean;
   warnings: readonly ScheduleWarning[] | undefined;
   onFocusRow: (taskId: string) => void;
-  /** Arrow keys, Page Up/Down, Home/End: returns `true` when the key moved the focus. */
-  onNavigate: (index: number, key: string) => boolean;
+  /**
+   * Arrow keys (→/← expand, collapse or move as in the list's tree grid — D-132), Page Up/Down, Home/End: returns
+   * `true` when the chart handled the key.
+   */
+  onNavigate: (index: number, key: NavigationKey) => boolean;
+  /** A summary row's collapse button (the keys do the same through `onNavigate`). */
+  onToggle: (taskId: string, expand: boolean) => void;
+  /** Opens the schedule dialog — or, for a summary, the read-only summary dialog. */
   onOpen: (task: TaskSummary) => void;
   /** A drag ended on new dates; `done` runs once the change is answered (the preview is dropped then). */
   onCommit: (row: GanttRowData, start: number, due: number, done: () => void) => void;
 }
+
+/** The key and its modifiers (a modified arrow is not a tree key — the list grid's rule). */
+export type NavigationKey = Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
+
+/** Pixels each tree level indents the title (level 1 is not indented). */
+const INDENT = 12;
 
 interface Drag {
   pointerId: number;
@@ -66,15 +80,48 @@ interface Drag {
   due: number;
 }
 
-/** "Title, 2026. 11. 3. ~ 2026. 11. 7. (5일), 상태: 진행 중" — computed once per row, not per scroll frame. */
-function useBarLabel(row: GanttRowData): string {
+/**
+ * A summary bar's text, "요약 · 진척 1/2" (D-132, NFR-235 — "요약" and the progress in words, not by shape or colour
+ * alone). Its accessible name says it word for word (WCAG 2.5.3 label in name: a speech user says what the bar shows).
+ * Nothing to count — every leaf cancelled (`{0, 0}`) or no progress at all — is "요약 · 진척 —" (D-129 "—"), never a
+ * "0/0" or words that read as "nothing done yet".
+ */
+function useSummaryText(progress: TaskSummary['progress']): string {
+  const { t } = useTranslation('timeline');
+  return useMemo(
+    () =>
+      t('summary.barText', {
+        progress: progress && progress.total > 0 ? t('summary.progress', progress) : t('summary.progressNone'),
+      }),
+    [progress, t],
+  );
+}
+
+/**
+ * "Title, 2026. 11. 3. ~ 2026. 11. 7. (5일), 상태: 진행 중" — computed once per row, not per scroll frame. A summary
+ * says so with the bar's own text ("요약 · 진척 1/2") and whether its children are shown (NFR-235 — not by the bar's
+ * shape alone).
+ */
+function useBarLabel(row: GanttRowData, summaryText: string): string {
   const { t } = useTranslation('timeline');
   const format = useDayFormat();
   const statusName = useStatusName();
   const status = statusName(row.task.status);
-  const { kind, start, due, task } = row;
+  const { kind, start, due, task, summary, expanded } = row;
   return useMemo(() => {
     const title = task.title;
+    if (summary) {
+      const period =
+        kind === 'startOnly'
+          ? t('range.startOnly', { date: format(start) })
+          : kind === 'dueOnly'
+            ? t('range.dueOnly', { date: format(due) })
+            : t('range.both', { start: format(start), due: format(due) });
+      const values = { title, summary: summaryText, period, status };
+      return expanded === undefined
+        ? t('bar.summary', values)
+        : t('bar.summaryWithChildren', { ...values, state: t(expanded ? 'summary.expanded' : 'summary.collapsed') });
+    }
     if (kind === 'startOnly') {
       return t('bar.startOnly', { title, date: format(start), status });
     }
@@ -82,14 +129,16 @@ function useBarLabel(row: GanttRowData): string {
       return t('bar.dueOnly', { title, date: format(due), status });
     }
     return t('bar.range', { title, start: format(start), due: format(due), count: due - start + 1, status });
-  }, [kind, start, due, task.title, status, t, format]);
+  }, [kind, start, due, task.title, summary, summaryText, expanded, status, t, format]);
 }
 
 /**
- * One task of the gantt: its title and status in the sticky left column, its bar on the time axis. The bar is the
- * row's focusable element — a button that opens the schedule dialog for those who may change it, a link to the task
- * for viewers. Dragging uses Pointer Events with pointer capture (D-067); the bar shows a preview while dragging and
- * the chart sends the change when the pointer is released. Memoised: scrolling re-renders only the rows that appear.
+ * One task of the gantt: its WBS code, title (indented by its level, with a collapse button on a parent — D-132) and
+ * status in the sticky left column, its bar on the time axis. The bar is the row's focusable element — a button that
+ * opens the schedule dialog for those who may change it, a link to the task for viewers. A summary's bar (D-129) is a
+ * bracket with its progress, never dragged, and a button that opens a read-only dialog for everyone. Dragging uses
+ * Pointer Events with pointer capture (D-067); the bar shows a preview while dragging and the chart sends the change
+ * when the pointer is released. Memoised: scrolling re-renders only the rows that appear.
  */
 export const GanttRow = memo(function GanttRow({
   row,
@@ -103,13 +152,15 @@ export const GanttRow = memo(function GanttRow({
   warnings,
   onFocusRow,
   onNavigate,
+  onToggle,
   onOpen,
   onCommit,
 }: GanttRowProps) {
   const { t } = useTranslation('timeline');
   const format = useDayFormat();
   const statusName = useStatusName();
-  const label = useBarLabel(row);
+  const summaryText = useSummaryText(row.task.progress);
+  const label = useBarLabel(row, summaryText);
   const drag = useRef<Drag | null>(null);
   const tap = useRef<number | null>(null);
   /** A tap ended on the bar: its click, which the browser sends after the pointer events, opens the dialog. */
@@ -128,7 +179,8 @@ export const GanttRow = memo(function GanttRow({
   const category = task.status.category;
   const CategoryIcon = CATEGORY_ICONS[category];
   const warningId = warnings ? warningElementId(task.id) : undefined;
-  const canDrag = editable && !pending;
+  // A summary's dates are derived from its children (D-129): nothing drags it (422 `SCHEDULE_DERIVED` otherwise).
+  const canDrag = editable && !pending && !row.summary;
 
   const cancelDrag = () => {
     drag.current = null;
@@ -138,7 +190,8 @@ export const GanttRow = memo(function GanttRow({
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     // A new press: a tap whose click never came (a long press, say) opens nothing later.
     tapArmed.current = false;
-    if (event.button !== 0 || !editable) {
+    // A summary's read-only dialog opens for viewers too, the same way (a summary never gets to the drag below).
+    if (event.button !== 0 || !(editable || row.summary)) {
       return;
     }
     pressed.current = true;
@@ -208,11 +261,12 @@ export const GanttRow = memo(function GanttRow({
       cancelDrag();
       return;
     }
-    if (onNavigate(index, event.key)) {
+    if (onNavigate(index, event)) {
       event.preventDefault();
       return;
     }
-    if (editable && (event.key === 'Enter' || event.key === ' ')) {
+    // A summary's read-only dialog is for everyone; the schedule dialog only for those who may change it.
+    if ((editable || row.summary) && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       onOpen(task);
     }
@@ -220,24 +274,33 @@ export const GanttRow = memo(function GanttRow({
 
   const barClass = [
     'tf-gantt-bar',
-    `tf-gantt-bar--${category}`,
-    editable ? 'tf-gantt-bar--editable' : '',
+    row.summary ? 'tf-gantt-bar--summary' : `tf-gantt-bar--${category}`,
+    editable && !row.summary ? 'tf-gantt-bar--editable' : '',
     preview?.dragging ? 'tf-gantt-bar--dragging' : '',
   ]
     .filter(Boolean)
     .join(' ');
-  const barContent = (
+  const handles = editable && !row.summary && row.kind === 'range';
+  const barContent = row.summary ? (
     <>
-      {editable && row.kind === 'range' ? (
-        <span className="tf-gantt-handle tf-gantt-handle--start" data-handle="start" aria-hidden="true" />
-      ) : null}
+      {/* The progress as a strip along the bottom; the text says it too (NFR-235 — not by colour or length alone). */}
+      <span
+        className="tf-gantt-summary-fill"
+        style={{ width: summaryFillWidth(task.progress, box.width) }}
+        aria-hidden="true"
+      />
+      <span className="tf-gantt-bar-text" aria-hidden="true">
+        {summaryText}
+      </span>
+    </>
+  ) : (
+    <>
+      {handles ? <span className="tf-gantt-handle tf-gantt-handle--start" data-handle="start" aria-hidden="true" /> : null}
       <CategoryIcon size={12} />
       <span className="tf-gantt-bar-text" aria-hidden="true">
         {task.title}
       </span>
-      {editable && row.kind === 'range' ? (
-        <span className="tf-gantt-handle tf-gantt-handle--end" data-handle="end" aria-hidden="true" />
-      ) : null}
+      {handles ? <span className="tf-gantt-handle tf-gantt-handle--end" data-handle="end" aria-hidden="true" /> : null}
     </>
   );
   const shared = {
@@ -248,8 +311,70 @@ export const GanttRow = memo(function GanttRow({
     'data-task-id': task.id,
     'data-start': fromDay(start),
     'data-due': fromDay(due),
+    'data-summary': row.summary || undefined,
     onFocus: () => onFocusRow(task.id),
   };
+
+  /**
+   * How a bar that opens a dialog is opened (DEF-20261113-04): the mouse by double click, a tap or a click without a
+   * press before it (an assistive technology's) by that click — never a mouse press's own click, whose double click's
+   * second press would land on the dialog's overlay just rendered and close it again.
+   */
+  const opening = {
+    onPointerDown,
+    onPointerUp,
+    onPointerCancel: () => {
+      // The browser took the touch over (to scroll the chart): no tap.
+      tap.current = null;
+      tapArmed.current = false;
+      cancelDrag();
+    },
+    onClick: () => {
+      const fromPress = pressed.current;
+      pressed.current = false;
+      if (tapArmed.current || !fromPress) {
+        tapArmed.current = false;
+        onOpen(task);
+      }
+    },
+    onDoubleClick: () => onOpen(task),
+  };
+
+  let bar: ReactNode;
+  if (row.summary) {
+    // Opened as a leaf bar is (`opening`), but never dragged or resized: no move handler, no capture, no handles.
+    bar = (
+      <div role="button" tabIndex={active ? 0 : -1} aria-haspopup="dialog" {...shared} onKeyDown={onKeyDown} {...opening}>
+        {barContent}
+      </div>
+    );
+  } else if (editable) {
+    bar = (
+      <div
+        role="button"
+        tabIndex={active ? 0 : -1}
+        aria-haspopup="dialog"
+        aria-busy={pending || undefined}
+        {...shared}
+        onKeyDown={onKeyDown}
+        {...opening}
+        onPointerMove={onPointerMove}
+        onLostPointerCapture={() => {
+          if (drag.current) {
+            cancelDrag();
+          }
+        }}
+      >
+        {barContent}
+      </div>
+    );
+  } else {
+    bar = (
+      <Link to={taskPath(task.id)} tabIndex={active ? 0 : -1} {...shared} onKeyDown={onKeyDown}>
+        {barContent}
+      </Link>
+    );
+  }
 
   return (
     <div
@@ -258,7 +383,26 @@ export const GanttRow = memo(function GanttRow({
       className={active ? 'tf-gantt-row tf-gantt-row--active' : 'tf-gantt-row'}
       style={{ top: index * ROW_HEIGHT }}
     >
-      <div role="rowheader" className="tf-gantt-title">
+      <div role="rowheader" className="tf-gantt-title" style={{ paddingLeft: 8 + (row.level - 1) * INDENT }}>
+        {row.hasChildren ? (
+          <button
+            type="button"
+            className="tf-gantt-toggle"
+            // Not a tab stop (one per chart — the bars): → and ← on the bar do the same.
+            tabIndex={-1}
+            aria-expanded={row.expanded}
+            aria-label={t(row.expanded ? 'tree.collapse' : 'tree.expand', { title: task.title })}
+            // The focus stays where it is; the chart moves it to this row's bar.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onToggle(task.id, !row.expanded)}
+          >
+            <ChevronDownIcon size={14} style={{ transform: row.expanded ? undefined : 'rotate(-90deg)' }} />
+          </button>
+        ) : (
+          <span className="tf-gantt-toggle-space" aria-hidden="true" />
+        )}
+        {/* The space keeps the code a word of its own in the row's accessible name ("1.2 Title"). */}
+        {task.wbsCode ? <span className="tf-gantt-code">{task.wbsCode}</span> : null}{' '}
         {/* Not a tab stop: the chart has one (the bars); the keyboard reaches the task from the schedule dialog. */}
         <Link to={taskPath(task.id)} tabIndex={-1} className="tf-gantt-title-text">
           {task.title}
@@ -269,45 +413,7 @@ export const GanttRow = memo(function GanttRow({
         </span>
       </div>
       <div role="gridcell" className="tf-gantt-cell">
-        {editable ? (
-          <div
-            role="button"
-            tabIndex={active ? 0 : -1}
-            aria-haspopup="dialog"
-            aria-busy={pending || undefined}
-            {...shared}
-            onKeyDown={onKeyDown}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={() => {
-              // The browser took the touch over (to scroll the chart): no tap.
-              tap.current = null;
-              tapArmed.current = false;
-              cancelDrag();
-            }}
-            onLostPointerCapture={() => {
-              if (drag.current) {
-                cancelDrag();
-              }
-            }}
-            onClick={() => {
-              const fromPress = pressed.current;
-              pressed.current = false;
-              if (tapArmed.current || !fromPress) {
-                tapArmed.current = false;
-                onOpen(task);
-              }
-            }}
-            onDoubleClick={() => onOpen(task)}
-          >
-            {barContent}
-          </div>
-        ) : (
-          <Link to={taskPath(task.id)} tabIndex={active ? 0 : -1} {...shared} onKeyDown={onKeyDown}>
-            {barContent}
-          </Link>
-        )}
+        {bar}
         {warnings ? (
           <span id={warningId} className="tf-gantt-warning" style={{ left: box.left + box.width + 4 }}>
             <AlertIcon size={12} />
