@@ -29,9 +29,9 @@ import java.util.regex.Pattern;
 final class QueryPlans {
 
     private static final Pattern TASK_ALIAS = Pattern.compile(
-            "(?i)\\b(?:FROM|JOIN)\\s+tasks(?:\\s+FORCE\\s+INDEX\\s*\\([^)]*\\))?(?:\\s+(?:AS\\s+)?(?!ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b)(\\w+))?");
+            "(?i)\\b(?:FROM|JOIN|STRAIGHT_JOIN)\\s+tasks(?:\\s+FORCE\\s+INDEX\\s*\\([^)]*\\))?(?:\\s+(?:AS\\s+)?(?!ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b)(\\w+))?");
     private static final Pattern FORCED_TASK_INDEX = Pattern.compile(
-            "(?i)\\b(?:FROM|JOIN)\\s+tasks(?:\\s+(?:AS\\s+)?(?!FORCE\\b|USE\\b|IGNORE\\b|ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b"
+            "(?i)\\b(?:FROM|JOIN|STRAIGHT_JOIN)\\s+tasks(?:\\s+(?:AS\\s+)?(?!FORCE\\b|USE\\b|IGNORE\\b|ON\\b|WHERE\\b|JOIN\\b|LEFT\\b|ORDER\\b|GROUP\\b"
                     + "|STRAIGHT_JOIN\\b)(\\w+))?\\s+FORCE\\s+INDEX\\s*\\(\\s*(\\w+)\\s*\\)");
 
     /**

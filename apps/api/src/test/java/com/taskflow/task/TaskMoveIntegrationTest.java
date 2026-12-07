@@ -395,8 +395,8 @@ class TaskMoveIntegrationTest extends IntegrationTest {
 
     /**
      * WBS-04 리뷰 R2 — 쓰기 응답은 사슬만 읽는다(D-131, AC-388 앞당김): 깊이 3 Task 의 {@code getTask}·그 Task 를 만드는
-     * {@code createTask}·깊이 3 으로 옮기는 {@code moveTask} 응답은 조상 문장이 정확히 3 개이고 프로젝트 범위를 훑는 {@code tasks} 문장이
-     * 없다(골격 인덱스도 없음).
+     * {@code createTask}·깊이 3 으로 옮기는 {@code moveTask} 응답은 조상 문장이 정확히 3 개이고, 두 쓰기 응답은 프로젝트 범위를 훑는
+     * {@code tasks} 문장이 없다(골격 인덱스도 없음 — WBS-07 부터 형제 순번 한 문장). 읽기인 {@code getTask} 는 WBS-07 부터 골격 정확히 하나.
      */
     @Test
     @Tag("AC-388")
@@ -416,17 +416,38 @@ class TaskMoveIntegrationTest extends IntegrationTest {
                 .post(movePath(loose), body(0, d2, depth3)));
         assertThat(moved.result().status()).as(moved.result().body()).isEqualTo(200);
 
+        // WBS-07: 쓰기 응답(createTask·moveTask)은 depth·wbsCode·progress 를 사슬 문장으로 채워도 골격·프로젝트 범위 훑기가 없다(D-131).
+        // 문장 수: 예전 자식 수 집계(activeSubtaskCounts — 응답마다 1)가 빠지고 형제 순번 한 문장(siblingRanks — 1)이 들어와 잎의 쓰기
+        // 응답은 같은 수다(하위 트리 단계 문장은 첫 단계가 이미 읽은 subtasks 를 쓰므로 잎이면 0, 요약이면 첫 단계 아래 단계마다 1). 조상
+        // 문장은 그대로 3. getTask 는 읽기라 골격 한 문장으로 채운다(D-130 — 예전 집계 1 → 골격 1, 수는 같다; WBS-07 이 이 고정을 "getTask 도
+        // 골격 없음"에서 "골격 정확히 하나, 조상은 그대로 사슬 3"으로 바꿨다). 세 프로젝트 크기(20·100·2,000)에서 문장 수가 같은지는
+        // ListSqlStatementCountIntegrationTest(AC-388 — changeTaskSchedule·moveTask 쓰기 응답 포함)가 본다.
         SoftAssertions softly = new SoftAssertions();
         for (Map.Entry<String, Measured<ApiResponse>> entry : Map.of("createTask", created, "getTask", read,
                 "moveTask", moved).entrySet()) {
             List<String> statements = entry.getValue().statements();
             softly.assertThat(statements.stream().filter(sql -> sql.startsWith(ANCESTOR_STATEMENT)))
                     .as("%s — 조상 문장 3개: %s", entry.getKey(), statements).hasSize(3);
-            softly.assertThat(statements).as("%s — 프로젝트 범위 훑기 없음", entry.getKey())
-                    .noneMatch(sql -> PROJECT_SCAN.matcher(sql).matches() || sql.contains(SKELETON_INDEX));
+            List<String> projectScans = statements.stream()
+                    .filter(sql -> PROJECT_SCAN.matcher(sql).matches() || sql.contains(SKELETON_INDEX)).toList();
+            if (entry.getKey().equals("getTask")) {
+                softly.assertThat(projectScans).as("getTask — 골격 문장 정확히 하나(D-130)").hasSize(1)
+                        .allSatisfy(sql -> assertThat(sql).contains(SKELETON_INDEX));
+            } else {
+                softly.assertThat(projectScans).as("%s — 프로젝트 범위 훑기·골격 없음(D-131)", entry.getKey()).isEmpty();
+                softly.assertThat(statements.stream().filter(sql -> sql.contains("STRAIGHT_JOIN tasks s")))
+                        .as("%s — 형제 순번(wbsCode) 한 문장(D-131): %s", entry.getKey(), statements).hasSize(1);
+            }
+            softly.assertThat(statements).as("%s — 예전 자식 수 집계(activeSubtaskCounts)는 없다", entry.getKey())
+                    .noneMatch(sql -> sql.startsWith("SELECT parent_task_id, COUNT(*) AS subtask_count"));
             softly.assertThat(entry.getValue().result().<List<String>>json("$.ancestors[*].id"))
                     .as(entry.getKey()).containsExactly(r, d1, d2);
+            softly.assertThat(entry.getValue().result().<Integer>json("$.depth")).as(entry.getKey()).isEqualTo(3);
         }
+        softly.assertThat(created.result().<String>json("$.wbsCode")).as("쓰기 응답의 코드 = 읽기의 코드")
+                .isEqualTo(read.result().<String>json("$.wbsCode")).matches("\\d+\\.1\\.1\\.1");
+        softly.assertThat(moved.result().<String>json("$.wbsCode")).as("깊이 3 Task 뒤 — 형제 둘째")
+                .matches("\\d+\\.1\\.1\\.2");
         softly.assertAll();
     }
 

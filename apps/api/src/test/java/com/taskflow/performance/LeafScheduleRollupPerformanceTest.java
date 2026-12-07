@@ -2,6 +2,7 @@ package com.taskflow.performance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.jayway.jsonpath.DocumentContext;
 import com.taskflow.performance.PerformanceSeed.ProjectTasks;
 import com.taskflow.performance.PerformanceSeed.TaskRow;
 import com.taskflow.support.MariaDbTestContainer;
@@ -12,8 +13,10 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterAll;
@@ -37,6 +40,10 @@ import org.junit.jupiter.api.TestMethodOrder;
  * <p><b>측정</b>(실제 HTTP · 순차): 회마다 깊이 4 잎 L 의 마감을 하루씩 늦춘다(시작 2027-03-01, 마감 2027-03-10 + 회차) — 트리의 다른 어떤
  * 날짜보다 늦어 회마다 조상 넷의 마감이 모두 바뀐다(가장 비싼 경우: 요약 넷 모두 쓰기). 회마다 DB 로 확인(시간 밖): 조상 넷의 마감 = L 의
  * 마감. 계획 가드: 일정 변경 하나가 보낸 {@code tasks} SELECT 의 계획(ANALYZE) — 전체 훑기 0, 고정한 인덱스 그대로.
+ *
+ * <p><b>WBS-07(AC-388·AC-389 — D-131)</b>: 응답({@code Task})의 {@code depth}·{@code wbsCode}·{@code progress} 를 회마다 확인하고(깊이 4 ·
+ * 시드에서 계산한 코드 · 잎이라 null), 쓰기 응답은 골격 문장을 내지 않는다 — 사슬의 형제 순번 한 문장({@code STRAIGHT_JOIN tasks s} — 계획
+ * 가드가 본다)만 더해진다(잎이라 하위 트리 단계 문장 없음).
  */
 @Tag("performance")
 @Tag("AC-389")
@@ -56,6 +63,8 @@ class LeafScheduleRollupPerformanceTest extends PerformanceTestBase {
 
     private UUID projectId;
     private UUID leafId;
+    /** L 의 WBS 코드 — 형제는 만든 순서(시드가 형제 묶음 맨 뒤에 붙인다 — D-130). */
+    private String leafCode;
     /** L 의 사슬 — 뿌리 → 깊이 3 부모. */
     private final List<UUID> chain = new ArrayList<>();
     private HttpBrowser browser;
@@ -136,6 +145,14 @@ class LeafScheduleRollupPerformanceTest extends PerformanceTestBase {
         seed.analyze();
         int leaf = TREE - 1;
         leafId = rows.get(leaf).id();
+        Map<Integer, Integer> ranks = new HashMap<>();
+        String[] codes = new String[TREE];
+        for (int n = 0; n < TREE; n++) {
+            int p = parents.get(n);
+            int rank = ranks.merge(p, 1, Integer::sum);
+            codes[n] = p < 0 ? Integer.toString(rank) : codes[p] + "." + rank;
+        }
+        leafCode = codes[leaf];
         for (int n = parents.get(leaf); n >= 0; n = parents.get(n)) {
             chain.addFirst(rows.get(n).id());
         }
@@ -162,19 +179,26 @@ class LeafScheduleRollupPerformanceTest extends PerformanceTestBase {
     void recordsADepthFourLeafScheduleChangeThatRollsUpFourSummaries() {
         standardTable("기록 — 깊이 4 잎 changeTaskSchedule (요약 넷 집계, 목표 p95 < 200 ms)");
         List<Long> rolledUp = new ArrayList<>();
+        List<String> fields = new ArrayList<>();
         Sample sample = measure("changeTaskSchedule (깊이 4 잎 — 조상 넷 마감 변경)", WARMUP, RUNS, 200, i -> {
             HttpBrowser.Response response = changeSchedule();
             LocalDate due = MEASURE_DUE.plusDays(calls);
             rolledUp.add(chain.stream().filter(id -> due.equals(dueDate(id))).count());
+            DocumentContext json = response.json();
+            fields.add(json.read("$.depth", Integer.class) + " " + json.read("$.wbsCode", String.class) + " "
+                    + json.read("$.progress", Object.class) + " " + json.read("$.ancestors.length()", Integer.class));
             return response;
         });
         String verdict = sample.latency().p95() < TARGET_P95_MS ? "목표 충족(p95 < 200 ms)" : "목표 미달(p95 ≥ 200 ms)";
-        record("2,000 노드 5단계", sample, verdict, "회마다 DB: 조상 넷의 마감 = L 의 마감(요약 넷 쓰기)");
+        record("2,000 노드 5단계", sample, verdict, "회마다 DB: 조상 넷의 마감 = L 의 마감(요약 넷 쓰기) · 응답 depth 4 · wbsCode "
+                + leafCode + " · progress null · 조상 4 (WBS-07)");
         report.note(String.format(Locale.ROOT, "깊이 4 잎 일정 변경 p50 %s ms · p95 %s ms · 최대 %s ms (목표 p95 < %.0f ms — AC-389)."
                         + " 회마다 요약 넷의 마감이 바뀌어 version +1·활동 DUE_DATE(SUBTASK_ROLLUP) 넷.",
                 PerformanceReport.ms(sample.latency().p50()), PerformanceReport.ms(sample.latency().p95()),
                 PerformanceReport.ms(sample.latency().max()), TARGET_P95_MS));
         assertThat(rolledUp).as("회마다 조상 넷 모두 집계").containsOnly(4L);
+        assertThat(fields).as("회마다 응답의 계층 값(WBS-07 — 사슬 문장, D-131): depth wbsCode progress 조상 수")
+                .containsOnly("4 " + leafCode + " null 4");
         assertThat(sample.latency().p95()).as("AC-389: 깊이 4 잎 일정 변경 p95 < 200 ms").isLessThan(TARGET_P95_MS);
     }
 
@@ -185,14 +209,20 @@ class LeafScheduleRollupPerformanceTest extends PerformanceTestBase {
         List<String> statements = plans.captureAll(this::changeSchedule);
         SoftAssertions softly = new SoftAssertions();
         int aggregates = 0;
+        int siblingRanks = 0;
         for (String sql : statements) {
             String head = sql.stripLeading().toUpperCase(Locale.ROOT);
             if (QueryPlans.taskAliases(sql).isEmpty() || !head.startsWith("SELECT")) {
                 continue;
             }
             if (head.contains("MIN(START_DATE)") && head.contains("GROUP BY PARENT_TASK_ID")) {
-                aggregates++; // 집계 문장(TaskRepository.activeChildSchedules) — 응답 조립의 subtask_count 집계는 세지 않는다
+                aggregates++; // 집계 문장(TaskRepository.activeChildSchedules) — 응답 조립(쓰기 응답 — D-131)의 문장은 세지 않는다
             }
+            if (sql.contains("STRAIGHT_JOIN tasks s")) {
+                siblingRanks++; // 쓰기 응답의 WBS 코드 — 사슬의 형제 순번 한 문장(WBS-07)
+            }
+            softly.assertThat(sql).as("쓰기 응답은 골격 문장을 내지 않는다(D-131·AC-388)")
+                    .doesNotContain("ix_tasks__project_id_archived_at_parent_task_id_wbs_position");
             QueryPlans.Plan plan = plans.plan(sql);
             String label = QueryPlans.abbreviate(sql, 140);
             report.note("일정 변경 SELECT: " + label + " — " + plan.taskAccess());
@@ -201,6 +231,7 @@ class LeafScheduleRollupPerformanceTest extends PerformanceTestBase {
             softly.assertThat(plan.forcedTaskIndexMismatches()).as("고정한 인덱스 그대로: %s", label).isEmpty();
         }
         softly.assertThat(aggregates).as("조상마다 집계 한 문장 — 넷").isEqualTo(4);
+        softly.assertThat(siblingRanks).as("형제 순번 한 문장(WBS-07 — 사슬 길이와 무관)").isEqualTo(1);
         softly.assertAll();
     }
 

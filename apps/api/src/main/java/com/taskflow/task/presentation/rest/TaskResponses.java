@@ -10,6 +10,7 @@ import com.taskflow.task.application.TaskViews.TaskListItemView;
 import com.taskflow.task.application.TaskViews.TaskSummaryView;
 import com.taskflow.task.application.TaskViews.UserRef;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.TaskProgress;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -68,12 +69,12 @@ final class TaskResponses {
     /** 계약 {@code TaskSummary}. */
     @JsonPropertyOrder({"id", "projectId", "project", "parentTaskId", "parentTask", "statusId", "status", "title",
             "assigneeId", "assignee", "priority", "startDate", "dueDate", "completedAt", "overdue", "dueSoon",
-            "milestone", "subtaskCount", "archived", "archivedAt", "version", "createdAt", "updatedAt"})
+            "milestone", "subtaskCount", "depth", "wbsCode", "progress", "archived", "archivedAt", "version", "createdAt", "updatedAt"})
     record TaskSummaryResponse(UUID id, UUID projectId, ProjectRefResponse project, UUID parentTaskId,
             TaskRefResponse parentTask, UUID statusId, StatusRefResponse status, String title, UUID assigneeId,
             UserSummaryResponse assignee, Priority priority, LocalDate startDate, LocalDate dueDate,
             Instant completedAt, boolean overdue, boolean dueSoon, MilestoneRefResponse milestone, int subtaskCount,
-            boolean archived, Instant archivedAt, long version, Instant createdAt, Instant updatedAt) {
+            Integer depth, String wbsCode, TaskProgress progress, boolean archived, Instant archivedAt, long version, Instant createdAt, Instant updatedAt) {
 
         static TaskSummaryResponse from(TaskSummaryView view) {
             TaskRefResponse parent = view.parentTask() == null ? null
@@ -86,7 +87,8 @@ final class TaskResponses {
                             view.status().nameEn(), view.status().color()),
                     view.title(), view.assigneeId(), UserSummaryResponse.from(view.assignee()), view.priority(),
                     view.startDate(), view.dueDate(), view.completedAt(), view.overdue(), view.dueSoon(),
-                    MilestoneRefResponse.from(view.milestone()), view.subtaskCount(), view.archived(),
+                    MilestoneRefResponse.from(view.milestone()), view.subtaskCount(), view.depth(), view.wbsCode(),
+                    view.progress(), view.archived(),
                     view.archivedAt(), view.version(), view.createdAt(), view.updatedAt());
         }
     }

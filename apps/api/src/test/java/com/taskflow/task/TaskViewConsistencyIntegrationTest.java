@@ -13,11 +13,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.ApiResponse;
+import com.taskflow.support.api.DashboardApi;
 import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
+import com.taskflow.support.api.WorkflowApi;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -125,6 +127,92 @@ class TaskViewConsistencyIntegrationTest extends IntegrationTest {
         TaskApi.archive(actor, top.get(10)).expectStatus(200);
         TaskApi.archive(actor, children.get(0)).expectStatus(200);
         archived.addAll(List.of(top.get(3), children.get(3), top.get(10), children.get(0)));
+    }
+
+    /**
+     * AC-384 (WBS-07 — D-129): 잎이 DONE 2·IN_PROGRESS 1·CANCELLED 1·보관 1 인 요약 S → {@code progress = {2, 3}}, 잎이 모두 CANCELLED 인
+     * 요약 C → {@code {0, 0}}, 잎 L → null — 리스트·보드·타임라인·상세(읽기)·상세를 돌려주는 쓰기 응답이 같은 값이다(트리는 WBS-08).
+     * AC-386(b): 코드는 보관되지 않은 형제의 ({@code wbs_position}, {@code id}) 순, 1.2 를 보관하면 1.3 이 1.2 가 된다, 보관된 Task 와
+     * 대시보드 목록의 코드·깊이·진척은 null. 세 뷰의 다른 요약 필드는 위 테스트가 같은 값임을 본다.
+     */
+    @Test
+    @Tag("AC-384")
+    @Tag("AC-386")
+    void progressDepthAndWbsCodeAreTheSameInEveryView() {
+        ProjectWorld tree = ProjectWorld.create(new TestApi(mockMvc), "wbsview");
+        RegisteredUser actor = tree.pmember1();
+        String p = tree.p1();
+        Map<String, String> statuses = new HashMap<>();
+        WorkflowApi.allStatuses(actor, p).forEach(status -> statuses.putIfAbsent((String) status.get("category"),
+                (String) status.get("id")));
+        String s = createTask(actor, p, "S 요약");
+        List<String> leaves = new ArrayList<>();
+        for (String category : List.of("DONE", "DONE", "IN_PROGRESS", "CANCELLED", "DONE")) {
+            String leaf = createSubtask(actor, p, s, "S 잎 " + category);
+            if (!category.equals("NOT_STARTED")) {
+                TaskApi.changeStatus(actor, leaf, statuses.get(category)).expectStatus(200);
+            }
+            leaves.add(leaf);
+        }
+        TaskApi.archive(actor, leaves.getLast()).expectStatus(200); // 보관된 DONE 잎은 세지 않는다
+        String c = createTask(actor, p, "C 모두 취소");
+        for (int i = 0; i < 2; i++) {
+            TaskApi.changeStatus(actor, createSubtask(actor, p, c, "C 잎 " + i), statuses.get("CANCELLED"))
+                    .expectStatus(200);
+        }
+        String l = createTask(actor, p, "L 잎", Map.of("assigneeId", actor.id().toString())).json("$.id");
+
+        Map<String, Object> summaryProgress = Map.of("done", 2, "total", 3);
+        Map<String, Object> cancelledProgress = Map.of("done", 0, "total", 0);
+        Map<String, Map<String, Object>> list = new HashMap<>();
+        actor.browser().get(tasksPath(p) + "?size=100").expectStatus(200).<List<Map<String, Object>>>json("$.items")
+                .forEach(item -> list.put((String) item.get("id"), item));
+        Map<String, Map<String, Object>> board = new HashMap<>();
+        TaskApi.board(actor, p).<List<Map<String, Object>>>json("$.columns[*].tasks[*]")
+                .forEach(card -> board.put((String) card.get("id"), card));
+        Map<String, Map<String, Object>> timeline = new HashMap<>();
+        TaskApi.timeline(actor, p).<List<Map<String, Object>>>json("$.tasks[*]")
+                .forEach(bar -> timeline.put((String) bar.get("id"), bar));
+        Map<String, Object> written = TaskApi.patch(actor, s, Map.of("version", TaskApi.version(actor, s),
+                "priority", "HIGH")).expectStatus(200).json("$");
+
+        SoftAssertions softly = new SoftAssertions();
+        for (Map<String, Map<String, Object>> view : List.of(list, board, timeline)) {
+            softly.assertThat(view.get(s)).containsEntry("progress", summaryProgress).containsEntry("depth", 0)
+                    .containsEntry("wbsCode", "1").containsEntry("subtaskCount", 4);
+            softly.assertThat(view.get(c)).containsEntry("progress", cancelledProgress).containsEntry("wbsCode", "2");
+            softly.assertThat(view.get(l)).containsEntry("progress", null).containsEntry("wbsCode", "3")
+                    .containsEntry("subtaskCount", 0);
+            softly.assertThat(view.get(leaves.get(2))).containsEntry("progress", null).containsEntry("depth", 1)
+                    .containsEntry("wbsCode", "1.3");
+        }
+        ApiResponse detail = TaskApi.get(actor, s);
+        softly.assertThat(detail.<Map<String, Object>>json("$.progress")).as("상세(읽기)").isEqualTo(summaryProgress);
+        softly.assertThat(detail.<List<String>>json("$.subtasks[*].wbsCode")).as("상세의 자식 — 보관된 자식은 null")
+                .containsExactly("1.1", "1.2", "1.3", "1.4", null);
+        softly.assertThat(written).as("쓰기 응답(사슬 문장 — D-131)").containsEntry("progress", summaryProgress)
+                .containsEntry("wbsCode", "1").containsEntry("depth", 0).containsEntry("subtaskCount", 4);
+        softly.assertThat(TaskApi.get(actor, c).<Map<String, Object>>json("$.progress")).isEqualTo(cancelledProgress);
+        softly.assertThat(TaskApi.get(actor, l).<Object>json("$.progress")).isNull();
+
+        // 1.2 를 보관하면 1.3 이 1.2 가 된다 — 보관된 1.2 는 셋 다 null(보관 응답도, 보관 목록도).
+        Map<String, Object> archived = TaskApi.archive(actor, leaves.get(1)).expectStatus(200).json("$");
+        softly.assertThat(archived).as("보관 응답").containsEntry("wbsCode", null).containsEntry("depth", null)
+                .containsEntry("progress", null);
+        softly.assertThat(TaskApi.get(actor, leaves.get(2)).<String>json("$.wbsCode")).isEqualTo("1.2");
+        softly.assertThat(TaskApi.timeline(actor, p).<List<String>>json("$.tasks[?(@.id == '" + leaves.get(2)
+                + "')].wbsCode")).containsExactly("1.2");
+        softly.assertThat(actor.browser().get(tasksPath(p) + "?archived=true").expectStatus(200)
+                .<List<String>>json("$.items[*].wbsCode")).as("보관 목록").isNotEmpty().containsOnlyNulls();
+        softly.assertThat(TaskApi.get(actor, s).<Map<String, Object>>json("$.progress")).as("DONE 잎 하나가 보관됐다")
+                .isEqualTo(Map.of("done", 1, "total", 2));
+
+        // 대시보드 목록(프로젝트를 가로지르는 — 골격 없음)은 셋 다 null, 자식 수는 그대로 센다.
+        List<Map<String, Object>> mine = DashboardApi.myTasks(actor, "").json("$.items");
+        softly.assertThat(mine).extracting(item -> item.get("id")).contains(l);
+        softly.assertThat(mine).allSatisfy(item -> assertThat(item).containsEntry("wbsCode", null)
+                .containsEntry("depth", null).containsEntry("progress", null));
+        softly.assertAll();
     }
 
     /** 같은 필터면 세 뷰의 Task 집합과 요약이 같다 — 필터 없음·담당자·미배정·OR·우선순위·검색어·조합·마일스톤(+ 조합). */

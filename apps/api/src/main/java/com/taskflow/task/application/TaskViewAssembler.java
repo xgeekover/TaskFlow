@@ -25,6 +25,7 @@ import com.taskflow.task.application.TaskViews.TimelineWarningView;
 import com.taskflow.task.application.TaskViews.UserRef;
 import com.taskflow.task.application.port.TaskDependencyRepository;
 import com.taskflow.task.application.port.TaskQueryRepository;
+import com.taskflow.task.application.port.TaskQueryRepository.AncestorRow;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskDetailRow;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskScope;
 import com.taskflow.task.application.port.TaskQueryRepository.TaskSummaryRow;
@@ -33,15 +34,19 @@ import com.taskflow.task.application.spi.TaskMilestoneLookup;
 import com.taskflow.task.application.spi.TaskMilestoneSnapshot;
 import com.taskflow.task.domain.TaskDependency;
 import com.taskflow.task.domain.TaskPolicies;
+import com.taskflow.task.domain.TaskProgress;
+import com.taskflow.task.domain.TaskTree;
 import com.taskflow.workflow.application.WorkflowViews.TransitionConfigView;
 import com.taskflow.workflow.application.WorkflowViews.WorkflowStatusView;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -85,20 +90,37 @@ class TaskViewAssembler {
     }
 
     /**
-     * 상세 — 조상(뿌리 → 부모)·자식(보관 포함, ({@code wbs_position}, {@code id}) 순)·참여자·활성 필드 값을 함께. 없으면 404. 조상은
-     * 부모 사슬만 단계마다 한 문장으로 읽는다 — 상세를 돌려주는 쓰기 응답도 이 메서드라 프로젝트 골격을 읽지 않는다(D-131·AC-388).
+     * 상세(계약 {@code getTask} — 읽기) — 조상(뿌리 → 부모)·자식(보관 포함, ({@code wbs_position}, {@code id}) 순)·참여자·활성 필드 값을
+     * 함께. 없으면 404. 조상은 부모 사슬만 단계마다 한 문장으로 읽고, {@code depth}·{@code wbsCode}·{@code progress}·{@code subtaskCount}
+     * 는 프로젝트 골격 한 문장(D-130)에서 — 리스트·보드·타임라인과 같은 값이다(AC-384).
      */
     TaskDetailView detail(UUID viewerId, UUID taskId) {
+        return detail(viewerId, taskId,
+                (summary, ancestors, subtasks) -> Hierarchy.of(TaskTree.of(queries.skeleton(summary.projectId()))));
+    }
+
+    /**
+     * {@code Task} 를 돌려주는 쓰기 응답(생성·수정·상태·일정 변경·이동·보관·복원) — {@link #detail} 과 같은 표현이지만 프로젝트 골격을
+     * <b>읽지 않는다</b>(D-131·AC-388): {@code depth}·조상은 부모 사슬, {@code wbsCode} 는 사슬의 단계마다 앞선 보관되지 않은 형제 수(한
+     * 문장 — {@link TaskQueryRepository#siblingRanks}), {@code progress}·{@code subtaskCount} 는 그 Task 의 보관되지 않은 하위 트리를
+     * 단계마다 한 문장씩({@link TaskQueryRepository#activeChildren} — 잎이면 문장 없음). 문장 수는 프로젝트 크기와 무관하다.
+     */
+    TaskDetailView writeResponse(UUID actorId, UUID taskId) {
+        return detail(actorId, taskId, this::chainHierarchy);
+    }
+
+    private TaskDetailView detail(UUID viewerId, UUID taskId, HierarchySource source) {
         TaskDetailRow row = queries.findDetail(taskId).orElseThrow(TaskErrors::notFound);
         LocalDate today = today(viewerId);
         TaskSummaryRow summary = row.summary();
-        List<TaskRef> ancestors = queries.findAncestors(summary.projectId(), summary.parentTaskId()).stream()
+        List<AncestorRow> ancestorRows = queries.findAncestors(summary.projectId(), summary.parentTaskId());
+        List<TaskRef> ancestors = ancestorRows.stream()
                 .map(ancestor -> new TaskRef(ancestor.id(), ancestor.title(), ancestor.statusCategory(),
                         ancestor.archivedAt() != null))
                 .toList();
         List<TaskSummaryRow> subtaskRows = queries.findSubtasks(summary.projectId(), summary.id());
         List<TaskSummaryRow> shown = Stream.concat(Stream.of(summary), subtaskRows.stream()).toList();
-        Lookups lookups = lookups(today, summary.projectId(), shown);
+        Lookups lookups = lookups(today, shown, source.hierarchy(summary, ancestorRows, subtaskRows));
         List<TaskSummaryView> subtasks = subtaskRows.stream().map(subtask -> summary(subtask, lookups)).toList();
         UserRef archivedBy = row.archivedById() == null ? null : new UserRef(row.archivedById(), row.archivedByName());
         List<CustomFieldValueView> values = customFieldValues.valuesFor(List.of(summary.id()))
@@ -108,13 +130,67 @@ class TaskViewAssembler {
                 row.archivedViaParent(), new UserRef(row.createdById(), row.createdByName()));
     }
 
+    /**
+     * 쓰기 응답의 계층 값(D-131 — 사슬만): 보관된 Task 는 셋 다 null·자식 수 0(보관은 하위 트리 전체로 번진다 — D-128). 아니면 사슬
+     * (뿌리 → … → 자기)의 형제 순번 한 문장으로 WBS 코드를, 자기 하위 트리를 단계마다 읽어 그 Task 를 뿌리로 한 작은 {@link TaskTree} 로
+     * 진척·자식 수·자식들의 코드를 만든다. 첫 단계(자식)는 이미 읽은 {@code subtaskRows}(형제 순서)를 쓴다.
+     */
+    private Hierarchy chainHierarchy(TaskSummaryRow task, List<AncestorRow> ancestors, List<TaskSummaryRow> subtaskRows) {
+        if (task.archivedAt() != null) {
+            return Hierarchy.NONE;
+        }
+        UUID projectId = task.projectId();
+        List<UUID> chain = Stream.concat(ancestors.stream().map(AncestorRow::id), Stream.of(task.id())).toList();
+        String code = String.join(".", queries.siblingRanks(projectId, chain).stream()
+                .map(rank -> Integer.toString(rank + 1)).toList());
+        int depth = ancestors.size();
+        List<TaskTree.Node> nodes = new ArrayList<>();
+        nodes.add(new TaskTree.Node(task.id(), null, 0, task.statusCategory()));
+        List<UUID> level = new ArrayList<>();
+        for (TaskSummaryRow child : subtaskRows) {
+            if (child.archivedAt() == null) {
+                nodes.add(new TaskTree.Node(child.id(), task.id(), level.size(), child.statusCategory()));
+                level.add(child.id());
+            }
+        }
+        for (int below = 1; !level.isEmpty() && below < TaskPolicies.MAX_DEPTH; below++) {
+            List<TaskTree.Node> next = queries.activeChildren(projectId, level);
+            nodes.addAll(next);
+            level = next.stream().map(TaskTree.Node::id).toList();
+        }
+        TaskTree subtree = TaskTree.of(nodes);
+        return new Hierarchy() {
+            @Override
+            public int childCount(UUID id) {
+                return subtree.childCount(id);
+            }
+
+            @Override
+            public Integer depth(UUID id) {
+                Integer below = subtree.depth(id);
+                return below == null ? null : depth + below;
+            }
+
+            @Override
+            public String wbsCode(UUID id) {
+                String relative = subtree.wbsCode(id); // 그 Task 가 "1" 인 코드
+                return relative == null ? null : code + relative.substring(1);
+            }
+
+            @Override
+            public TaskProgress progress(UUID id) {
+                return subtree.progress(id);
+            }
+        };
+    }
+
     /** 목록 페이지 — 항목마다 활성 필드 값(페이지 전체를 한 번에 조회). */
     PageResult<TaskListItemView> page(UUID viewerId, TaskPageQuery query) {
         LocalDate today = today(viewerId);
         PageResult<TaskSummaryRow> rows = queries.page(scope(query.projectId(), query.filter()), query.page(),
                 query.size(), query.sort());
         List<UUID> ids = rows.items().stream().map(TaskSummaryRow::id).toList();
-        Lookups lookups = lookups(today, query.projectId(), rows.items());
+        Lookups lookups = lookups(today, rows.items(), skeleton(query.projectId()));
         Map<UUID, List<CustomFieldValueView>> values = ids.isEmpty() ? Map.of() : customFieldValues.valuesFor(ids);
         return rows.map(row -> new TaskListItemView(summary(row, lookups), values.getOrDefault(row.id(), List.of())));
     }
@@ -136,7 +212,7 @@ class TaskViewAssembler {
         List<TaskSummaryRow> rows = queries.boardRows(scope, statusIds, query.sort(), TaskPolicies.MAX_VIEW_TASKS + 1);
         boolean truncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
         List<TaskSummaryRow> shown = truncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
-        Lookups lookups = lookups(today, query.projectId(), shown);
+        Lookups lookups = lookups(today, shown, skeleton(query.projectId()));
         Map<UUID, List<TaskSummaryView>> cards = new HashMap<>();
         for (TaskSummaryRow row : shown) {
             cards.computeIfAbsent(row.statusId(), id -> new ArrayList<>()).add(summary(row, lookups));
@@ -152,19 +228,27 @@ class TaskViewAssembler {
     }
 
     /**
-     * 타임라인 — 리스트와 같은 조건의 보관되지 않은 Task(일정 없는 Task 포함)를 {@code startDate}(null 은 마지막) → {@code createdAt} →
-     * {@code id} 순으로 응답 상한({@link TaskPolicies#MAX_VIEW_TASKS})까지, 양끝이 응답에 있는 의존성만(잘리거나 필터로 빠진 Task·보관된
-     * Task 의 간선은 빠진다)을 의존성 생성 순({@code id})으로 간선 응답 상한({@link TaskPolicies#MAX_TIMELINE_DEPENDENCIES} — D-069
-     * P5-S-04)까지, 그 <b>담긴</b> 간선 중 일정이 어긋난 것은 경고(ADR-009 §3.3 — {@link TaskPolicies#isScheduleConflict}). 경고도 간선
-     * 순서다. 두 상한 모두 하나를 넘겨 읽어 그 한 건이 있으면 잘린 것이다 — Task 는 Task 를, 간선은 간선을 읽은 같은 문장이 판정한다
-     * (D-066). 둘 중 하나라도 잘리면 {@code truncated}.
+     * 타임라인 — 리스트와 같은 조건의 보관되지 않은 Task(일정 없는 Task 포함)를 <b>WBS 전위 순서</b>(D-131)로 응답 상한
+     * ({@link TaskPolicies#MAX_VIEW_TASKS})까지: id 만 거른 문장 → 골격({@link TaskTree})의 전위로 정렬 → 앞 2,000 → 그 창의 행 문장(D-130).
+     * 잘리면 전위 앞부분이 남는다. 양끝이 응답에 있는 의존성만(잘리거나 필터로 빠진 Task·보관된 Task 의 간선은 빠진다)을 의존성 생성 순
+     * ({@code id})으로 간선 응답 상한({@link TaskPolicies#MAX_TIMELINE_DEPENDENCIES} — D-069 P5-S-04)까지, 그 <b>담긴</b> 간선 중 일정이
+     * 어긋난 것은 경고(ADR-009 §3.3 — {@link TaskPolicies#isScheduleConflict}). 경고도 간선 순서다. Task 는 거른 ID 수로, 간선은 하나를
+     * 넘겨 읽은 간선 문장으로 잘림을 판정한다(D-066). 둘 중 하나라도 잘리면 {@code truncated}. 골격과 ID 문장 사이에 생긴 Task(골격에 없음
+     * — 같은 읽기 트랜잭션도 READ COMMITTED 라 문장마다 최신 커밋을 본다, D-042)는 전위 뒤에 {@code id} 순으로 온다.
      */
     TimelineView timeline(UUID viewerId, TimelineQuery query) {
         LocalDate today = today(viewerId);
-        List<TaskSummaryRow> rows = queries.timelineRows(scope(query.projectId(), query.filter()),
-                TaskPolicies.MAX_VIEW_TASKS + 1);
-        boolean tasksTruncated = rows.size() > TaskPolicies.MAX_VIEW_TASKS;
-        List<TaskSummaryRow> shown = tasksTruncated ? rows.subList(0, TaskPolicies.MAX_VIEW_TASKS) : rows;
+        TaskTree tree = TaskTree.of(queries.skeleton(query.projectId()));
+        List<UUID> ids = new ArrayList<>(queries.timelineIds(scope(query.projectId(), query.filter())));
+        ids.sort(Comparator.comparingInt((UUID id) -> {
+            int index = tree.preorderIndex(id);
+            return index < 0 ? Integer.MAX_VALUE : index;
+        }).thenComparing(TaskTree.ID_ORDER));
+        boolean tasksTruncated = ids.size() > TaskPolicies.MAX_VIEW_TASKS;
+        List<UUID> window = tasksTruncated ? ids.subList(0, TaskPolicies.MAX_VIEW_TASKS) : ids;
+        Map<UUID, TaskSummaryRow> rows = new HashMap<>();
+        queries.summariesByIds(query.projectId(), window).forEach(row -> rows.put(row.id(), row));
+        List<TaskSummaryRow> shown = window.stream().map(rows::get).filter(Objects::nonNull).toList();
         Map<UUID, TaskSummaryRow> byId = new LinkedHashMap<>();
         shown.forEach(row -> byId.put(row.id(), row));
         List<TaskDependency> among = byId.isEmpty() ? List.of()
@@ -183,7 +267,7 @@ class TaskViewAssembler {
                         dependency.id(), predecessor.id(), successor.id()));
             }
         }
-        Lookups lookups = lookups(today, query.projectId(), shown);
+        Lookups lookups = lookups(today, shown, Hierarchy.of(tree));
         return new TimelineView(query.projectId(), today, shown.stream().map(row -> summary(row, lookups)).toList(),
                 edges, timelineMilestones(query.projectId(), today), warnings, tasksTruncated || edgesTruncated);
     }
@@ -191,8 +275,8 @@ class TaskViewAssembler {
     /**
      * 여러 프로젝트에 걸친 Task 요약 — 대시보드({@link TaskDashboardQueries} — D-081)의 내 업무·지연 목록. 리스트·보드·타임라인과
      * <b>같은 투영</b>({@link #summary})이고 표시 재료도 묶음마다 한 번씩이다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번 — 여러
-     * 프로젝트가 섞여도 된다), 보관되지 않은 자식 수(프로젝트를 가로지르는 집계 한 문장 — 어느 깊이든 묻는다, D-131). 사용자 정의
-     * 필드 값은 없다(계약 {@code TaskSummary}).
+     * 프로젝트가 섞여도 된다), 보관되지 않은 자식 수(프로젝트를 가로지르는 집계 한 문장 — 어느 깊이든 묻는다, D-131). 프로젝트 골격은
+     * 읽지 않아 {@code depth}·{@code wbsCode}·{@code progress} 는 null 이다(D-130·D-131). 사용자 정의 필드 값은 없다(계약 {@code TaskSummary}).
      *
      * @param today 요청자 시간대의 오늘({@link TaskCounting#today}) — 같은 응답의 다른 판정과 같은 값
      */
@@ -205,8 +289,7 @@ class TaskViewAssembler {
                 .add(row.id()));
         Map<UUID, Integer> subtaskCounts = parentsByProject.isEmpty() ? Map.of()
                 : queries.activeSubtaskCountsAcrossProjects(parentsByProject);
-        Lookups lookups = new Lookups(today, milestonesOf(rows.stream().map(TaskSummaryRow::id).toList()),
-                subtaskCounts);
+        Lookups lookups = lookups(today, rows, Hierarchy.countsOnly(subtaskCounts));
         return rows.stream().map(row -> summary(row, lookups)).toList();
     }
 
@@ -216,6 +299,7 @@ class TaskViewAssembler {
                         row.parentArchivedAt() != null);
         UserRef assignee = row.assigneeId() == null ? null : new UserRef(row.assigneeId(), row.assigneeName());
         LocalDate today = lookups.today();
+        Hierarchy hierarchy = lookups.hierarchy();
         return new TaskSummaryView(row.id(), row.projectId(), new ProjectRef(row.projectId(), row.projectName(),
                 row.workspaceId()), row.parentTaskId(), parent, row.statusId(),
                 new StatusRef(row.statusId(), row.statusCategory(), row.statusNameKo(), row.statusNameEn(),
@@ -223,23 +307,99 @@ class TaskViewAssembler {
                 row.dueDate(), row.completedAt(),
                 TaskPolicies.isOverdue(row.dueDate(), row.statusCategory(), today),
                 TaskPolicies.isDueSoon(row.dueDate(), row.statusCategory(), today, settings.dueSoonDays()),
-                lookups.milestones().get(row.id()), lookups.subtaskCounts().getOrDefault(row.id(), 0),
-                row.archivedAt(), row.version(), row.createdAt(), row.updatedAt());
+                lookups.milestones().get(row.id()), hierarchy.childCount(row.id()), hierarchy.depth(row.id()),
+                hierarchy.wbsCode(row.id()), hierarchy.progress(row.id()), row.archivedAt(), row.version(),
+                row.createdAt(), row.updatedAt());
     }
 
     /**
-     * 응답 하나에 담긴 Task 묶음의 표시 재료 — 묶음마다 한 번씩만 조회한다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번)과 보관되지 않은
-     * 자식 수(집계 한 문장 — D-069 P5-S-05). 다단계 트리라(D-128) 묶음의 <b>모든</b> Task 를 묻는다. 같은 프로젝트의 Task 묶음이다(모든
-     * Task 투영이 한 프로젝트 범위).
+     * 응답 하나에 담긴 Task 묶음의 표시 재료 — 묶음마다 한 번씩만 조회한다(N+1 금지 — E-19): 연결된 마일스톤(SPI 한 번)과 계층 값
+     * ({@link Hierarchy} — 읽기는 골격 한 문장, 쓰기 응답은 사슬 문장, 대시보드는 자식 수 집계 한 문장).
      */
-    private Lookups lookups(LocalDate today, UUID projectId, Collection<TaskSummaryRow> shown) {
-        List<UUID> parents = shown.stream().map(TaskSummaryRow::id).toList();
-        Map<UUID, Integer> subtaskCounts = parents.isEmpty() ? Map.of() : queries.activeSubtaskCounts(projectId, parents);
-        return new Lookups(today, milestonesOf(shown.stream().map(TaskSummaryRow::id).toList()), subtaskCounts);
+    private Lookups lookups(LocalDate today, Collection<TaskSummaryRow> shown, Hierarchy hierarchy) {
+        return new Lookups(today, milestonesOf(shown.stream().map(TaskSummaryRow::id).toList()), hierarchy);
     }
 
-    /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, Task 마다 보관되지 않은 자식 수. */
-    private record Lookups(LocalDate today, Map<UUID, MilestoneRef> milestones, Map<UUID, Integer> subtaskCounts) {
+    /** 프로젝트 범위 읽기의 계층 값 — 골격 한 문장(D-130)으로 만든 {@link TaskTree}. */
+    private Hierarchy skeleton(UUID projectId) {
+        return Hierarchy.of(TaskTree.of(queries.skeleton(projectId)));
+    }
+
+    /** {@link #lookups} 의 결과 — "오늘"(요청자 시간대), Task 마다 연결된 마일스톤, 계층 값. */
+    private record Lookups(LocalDate today, Map<UUID, MilestoneRef> milestones, Hierarchy hierarchy) {
+    }
+
+    /**
+     * Task 마다의 계층 값(계약 {@code TaskSummary.subtaskCount}·{@code depth}·{@code wbsCode}·{@code progress}). 보관된 Task 는 null·0
+     * (D-131).
+     */
+    private interface Hierarchy {
+
+        /** 계층 값 없음(보관된 Task 의 쓰기 응답) — 셋 다 null, 자식 수 0. */
+        Hierarchy NONE = countsOnly(Map.of());
+
+        int childCount(UUID id);
+
+        Integer depth(UUID id);
+
+        String wbsCode(UUID id);
+
+        TaskProgress progress(UUID id);
+
+        static Hierarchy of(TaskTree tree) {
+            return new Hierarchy() {
+                @Override
+                public int childCount(UUID id) {
+                    return tree.childCount(id);
+                }
+
+                @Override
+                public Integer depth(UUID id) {
+                    return tree.depth(id);
+                }
+
+                @Override
+                public String wbsCode(UUID id) {
+                    return tree.wbsCode(id);
+                }
+
+                @Override
+                public TaskProgress progress(UUID id) {
+                    return tree.progress(id);
+                }
+            };
+        }
+
+        /** 자식 수만 — 대시보드(프로젝트를 가로지르는 목록 — 골격 없음, 셋 다 null). */
+        static Hierarchy countsOnly(Map<UUID, Integer> childCounts) {
+            return new Hierarchy() {
+                @Override
+                public int childCount(UUID id) {
+                    return childCounts.getOrDefault(id, 0);
+                }
+
+                @Override
+                public Integer depth(UUID id) {
+                    return null;
+                }
+
+                @Override
+                public String wbsCode(UUID id) {
+                    return null;
+                }
+
+                @Override
+                public TaskProgress progress(UUID id) {
+                    return null;
+                }
+            };
+        }
+    }
+
+    /** {@link #detail} 의 계층 값 출처 — 읽기는 골격, 쓰기 응답은 사슬({@link #chainHierarchy}). */
+    @FunctionalInterface
+    private interface HierarchySource {
+        Hierarchy hierarchy(TaskSummaryRow task, List<AncestorRow> ancestors, List<TaskSummaryRow> subtasks);
     }
 
     /** 그 사용자의 시간대로 본 오늘(D-007) — task 안의 한 곳({@link TaskCounting#today}). */

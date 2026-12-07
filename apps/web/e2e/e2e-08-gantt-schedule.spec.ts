@@ -81,7 +81,8 @@ async function ganttFlow(
   const day = (n: number) => addDays(today, n);
   const titled = (title: string) => `${title} ${manager.suffix}`;
 
-  // Rows go by start date: spec (today+6), api (+7), screens (+12); the notice has no dates.
+  // Rows go in WBS order (D-131 — top-level tasks in the order they were made): spec (today+6), api (+7), screens (+12);
+  // the notice has no dates.
   const spec = await createTask(page.request, project.id, {
     title: titled('요구사항 정리'),
     startDate: day(6),
@@ -368,9 +369,10 @@ async function ganttFlow(
     await expect(list.getByRole('button', { name: t('timeline:unscheduled.setScheduleFor', { title: notice.title }) })).toBeVisible();
     await expect(grid.getByRole('button', { name: startingWith(notice.title) })).toHaveCount(0);
     const timeline = await getTimeline(page.request, project.id);
+    // WBS pre-order (D-131), not start dates: the drags above moved api before spec in time, but not in the tree.
     expect(timeline.tasks.map((task) => [task.title, task.startDate, task.dueDate])).toEqual([
-      [api.title, dates.api.startDate, dates.api.dueDate],
       [spec.title, dates.spec.startDate, dates.spec.dueDate],
+      [api.title, dates.api.startDate, dates.api.dueDate],
       [screens.title, dates.screens.startDate, dates.screens.dueDate],
       [notice.title, null, null],
     ]);

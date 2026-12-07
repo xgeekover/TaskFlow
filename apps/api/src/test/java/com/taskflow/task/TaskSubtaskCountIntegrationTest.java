@@ -42,7 +42,9 @@ import org.springframework.test.web.servlet.MockMvc;
 class TaskSubtaskCountIntegrationTest extends IntegrationTest {
 
     private static final String AGGREGATE = "SELECT parent_task_id, COUNT(*) AS subtask_count FROM tasks";
-    private static final String PINNED_INDEX = "FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)";
+    /** 골격 문장(D-130 — {@code JdbcTaskQueryRepository.SKELETON_SQL}). */
+    private static final String SKELETON = "SELECT id, parent_task_id, wbs_position, status_category FROM tasks";
+    private static final String SKELETON_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_parent_task_id_wbs_position)";
 
     @Autowired
     MockMvc mockMvc;
@@ -129,8 +131,9 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * 응답마다 집계 문장은 하나(묶음 크기와 무관 — E-19), 하위 Task 인덱스를 고정한다. 하위 Task 의 상세도 같다 — 다단계 트리라(D-128) 어느
-     * Task 든 자식이 있을 수 있어 묻는다(WBS-04 전에는 깊이 1 이라 묻지 않았다).
+     * 응답마다 자식 수를 세는 문장은 하나(묶음 크기와 무관 — E-19)이고 인덱스를 고정한다. WBS-07(D-130) 부터 프로젝트 범위 읽기(리스트·보드·
+     * 타임라인·상세)는 그 문장이 <b>골격 문장</b>이다(골격 인덱스 고정 — 예전의 부모 인덱스 집계 {@code activeSubtaskCounts} 를 대신한다) —
+     * 하위 Task 의 상세도 같다(다단계 트리라 어느 Task 든 자식이 있을 수 있다). 예전 집계 문장은 더 나오지 않는다.
      */
     @Test
     void eachResponseCountsSubtasksWithOnePinnedAggregate() throws Exception {
@@ -140,9 +143,11 @@ class TaskSubtaskCountIntegrationTest extends IntegrationTest {
                 taskPath(subtaskWithChild))) {
             Measured<ApiResponse> measured = SqlStatementCounter.measure(() -> world.viewer1().browser().get(path));
             softly.assertThat(measured.result().status()).as(path).isEqualTo(200);
-            List<String> aggregates = measured.statements().stream().filter(sql -> sql.startsWith(AGGREGATE)).toList();
-            softly.assertThat(aggregates).as("%s — 집계 문장 하나", path).hasSize(1);
-            softly.assertThat(aggregates).as("%s — 하위 Task 인덱스 고정", path).allMatch(sql -> sql.contains(PINNED_INDEX));
+            List<String> skeletons = measured.statements().stream().filter(sql -> sql.startsWith(SKELETON)).toList();
+            softly.assertThat(skeletons).as("%s — 골격 문장 하나", path).hasSize(1);
+            softly.assertThat(skeletons).as("%s — 골격 인덱스 고정", path).allMatch(sql -> sql.contains(SKELETON_INDEX));
+            softly.assertThat(measured.statements()).as("%s — 예전 자식 수 집계 없음", path)
+                    .noneMatch(sql -> sql.startsWith(AGGREGATE));
         }
         softly.assertAll();
     }

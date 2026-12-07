@@ -260,7 +260,7 @@ public class TaskService {
         if (!chain.isEmpty()) {
             rollups.recomputeChains(projectId, List.of(chain), actorId, now); // 새 자식의 사슬 — 이미 잠갔다(D-129)
         }
-        return assembler.detail(actorId, task.id());
+        return assembler.writeResponse(actorId, task.id());
     }
 
     // ── 수정 ─────────────────────────────────────────────────────────────────────
@@ -346,7 +346,7 @@ public class TaskService {
                     TaskPolicies.nextWbsPosition(maxWbsPosition(projectId, change.parentTaskId())));
         }
         if (next.equals(current) && fieldChanges.isEmpty()) {
-            return assembler.detail(actorId, taskId); // 같은 값 — version·updatedAt 유지, 활동 이력 없음(D-055)
+            return assembler.writeResponse(actorId, taskId); // 같은 값 — version·updatedAt 유지, 활동 이력 없음(D-055)
         }
         if (!tasks.update(next, current.version(), now)) {
             throw conflictAfterLock(taskId);
@@ -360,7 +360,7 @@ public class TaskService {
                 || !Objects.equals(current.dueDate(), next.dueDate()))) {
             rollups.recomputeChains(projectId, List.of(chain), actorId, now);
         }
-        return assembler.detail(actorId, taskId);
+        return assembler.writeResponse(actorId, taskId);
     }
 
     /**
@@ -428,7 +428,7 @@ public class TaskService {
             requireRoomForParentChange(projectId, current, parentTaskId, newChain);
         } else if (Objects.equals(afterTaskId, tasks.previousActiveSibling(projectId, parentTaskId,
                 new SiblingRow(current.id(), current.wbsPosition())).orElse(null))) {
-            return assembler.detail(actorId, taskId); // 같은 자리 — version·updatedAt 유지, 활동 이력 없음(D-055)
+            return assembler.writeResponse(actorId, taskId); // 같은 자리 — version·updatedAt 유지, 활동 이력 없음(D-055)
         }
 
         Task moved = current.withParent(parentTaskId, wbsSlot(projectId, parentTaskId, previous, taskId));
@@ -442,7 +442,7 @@ public class TaskService {
             rollups.recomputeChains(projectId, List.of(hierarchy.ancestorIds(projectId, current.parentTaskId()), newChain),
                     actorId, now);
         }
-        return assembler.detail(actorId, taskId);
+        return assembler.writeResponse(actorId, taskId);
     }
 
     /**
@@ -502,7 +502,7 @@ public class TaskService {
         List<UUID> chain = hierarchy.lockAncestors(projectId, taskId).stream().map(Task::id).toList();
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
         if (current.archived()) {
-            return assembler.detail(actorId, taskId);
+            return assembler.writeResponse(actorId, taskId);
         }
         requireVersion(current, version);
         Instant now = clock.instant();
@@ -514,7 +514,7 @@ public class TaskService {
         cascadeArchive(projectId, taskId, actorId, now);
         rollups.recomputeChains(projectId, List.of(chain), actorId, now); // 조상 사슬만 — 보관된 하위 트리는 다시 계산하지 않는다(D-129)
         audit.record(taskAudit(AuditEventType.TASK_ARCHIVED, actorId, project, taskId), origin);
-        return assembler.detail(actorId, taskId);
+        return assembler.writeResponse(actorId, taskId);
     }
 
     /**
@@ -533,7 +533,7 @@ public class TaskService {
         ProjectAccess project = projectAccess.requireWritable(actorId, projectId, ProjectRole.MEMBER);
         Task snapshot = tasks.findById(taskId).orElseThrow(TaskErrors::notFound);
         if (!snapshot.archived()) {
-            return assembler.detail(actorId, taskId);
+            return assembler.writeResponse(actorId, taskId);
         }
         // 상태 행 공유 잠금은 어느 Task 행보다도 먼저(ADR-011 §3.4 — 사슬의 행보다도) — 함께 복원될 Task 들(자기 + 복원된 노드를 거쳐
         // 닿는 부모 경유 보관 자손 — 잠그지 않고 단계별로 읽는다)의 상태 행을 공유 잠금으로 읽고(보관된 Task 는 읽기 전용이라 잠그기 전에
@@ -566,7 +566,7 @@ public class TaskService {
 
         Task current = tasks.lockById(projectId, taskId).orElseThrow(TaskErrors::notFound);
         if (!current.archived()) {
-            return assembler.detail(actorId, taskId); // 그 사이 다른 요청이 복원했다
+            return assembler.writeResponse(actorId, taskId); // 그 사이 다른 요청이 복원했다
         }
         requireVersion(current, version);
         Instant now = clock.instant();
@@ -576,7 +576,7 @@ public class TaskService {
         rollups.recomputeRestoredSubtree(projectId, restoredLevels, ancestors.stream().map(Task::id).toList(), actorId,
                 now);
         audit.record(taskAudit(AuditEventType.TASK_RESTORED, actorId, project, taskId), origin);
-        return assembler.detail(actorId, taskId);
+        return assembler.writeResponse(actorId, taskId);
     }
 
     // ── 참여자 ─────────────────────────────────────────────────────────────────────
@@ -600,7 +600,7 @@ public class TaskService {
         Set<UUID> beforeIds = new HashSet<>(before.stream().map(UserRef::id).toList());
         Set<UUID> afterIds = new LinkedHashSet<>(participantIds);
         if (beforeIds.equals(afterIds)) {
-            return assembler.detail(actorId, taskId);
+            return assembler.writeResponse(actorId, taskId);
         }
         Instant now = clock.instant();
         List<UUID> removed = beforeIds.stream().filter(id -> !afterIds.contains(id)).toList();
@@ -616,7 +616,7 @@ public class TaskService {
         }
         activities.updated(current, TaskActivityField.PARTICIPANTS, TaskActivityRecorder.users(before),
                 TaskActivityRecorder.users(tasks.participants(projectId, taskId)), actorId, TaskActivityCause.USER, now);
-        return assembler.detail(actorId, taskId);
+        return assembler.writeResponse(actorId, taskId);
     }
 
     // ── 내부 ─────────────────────────────────────────────────────────────────────

@@ -174,7 +174,10 @@ class TaskBoardIntegrationTest extends IntegrationTest {
         assertField(actor.browser().get(path + "?q=" + "가".repeat(101)), "q", "TOO_LONG");
     }
 
-    /** 하위 Task 도 카드다 — 자기 상태 열에 부모 요약({@code parentTask})과 함께, 부모 카드의 {@code subtaskCount} 는 보관되지 않은 하위 수. */
+    /**
+     * 하위 Task 도 카드다 — 자기 상태 열에 부모 요약({@code parentTask})과 함께, 부모 카드의 {@code subtaskCount} 는 보관되지 않은 하위 수.
+     * WBS-07: 카드의 {@code depth}·{@code wbsCode}·{@code progress}.
+     */
     @Test
     void subtasksAreCardsInTheirOwnColumns() {
         ProjectWorld world = ProjectWorld.create(api, "bdsub");
@@ -194,6 +197,12 @@ class TaskBoardIntegrationTest extends IntegrationTest {
         });
         assertThat(board.<List<Integer>>json("$.columns[0].tasks[?(@.id == '" + parent + "')].subtaskCount"))
                 .containsExactly(1);
+        // WBS-07(D-130): 카드마다 골격에서 채운 depth·wbsCode·progress — 보관된 하위는 형제 순번에 들지 않고(하위가 1.1) 진척에서도 빠진다.
+        assertThat(board.<Map<String, Object>>json("$.columns[1].tasks[0]")).containsEntry("depth", 1)
+                .containsEntry("wbsCode", "1.1").containsEntry("progress", null);
+        assertThat(board.<List<Map<String, Object>>>json("$.columns[0].tasks[?(@.id == '" + parent + "')]")).singleElement()
+                .satisfies(card -> assertThat(card).containsEntry("depth", 0).containsEntry("wbsCode", "1")
+                        .containsEntry("progress", Map.of("done", 0, "total", 1)));
     }
 
     /** 전환 규칙이 함께 온다 — 기본은 강제 안 함·빈 목록, 교체하면 {@code enforceTransitions=true} 와 허용 전환({@code (from, to)} 순). */

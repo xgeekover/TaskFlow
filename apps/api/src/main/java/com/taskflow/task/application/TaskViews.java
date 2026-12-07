@@ -8,6 +8,7 @@ import com.taskflow.task.domain.Priority;
 import com.taskflow.task.domain.TaskActivityCause;
 import com.taskflow.task.domain.TaskActivityField;
 import com.taskflow.task.domain.TaskActivityType;
+import com.taskflow.task.domain.TaskProgress;
 import com.taskflow.workflow.domain.StatusCategory;
 import com.taskflow.workflow.domain.WorkflowTransition;
 import java.time.Instant;
@@ -58,12 +59,16 @@ public final class TaskViews {
      * 은 요청한 사용자의 시간대로 본 "오늘" 기준이다(D-007·D-026a).
      *
      * @param subtaskCount 보관되지 않은 자식 수(어느 깊이든 — D-131)
+     * @param depth        깊이 0..4(D-128) — 보관된 Task 와 대시보드 목록은 null(D-131)
+     * @param wbsCode      WBS 코드(예 {@code 2.1.3} — 단계마다 보관되지 않은 형제의 ({@code wbs_position}, {@code id}) 순번, D-130) —
+     *                     보관된 Task 와 대시보드 목록은 null
+     * @param progress     요약 Task 의 진척(잎만, CANCELLED 제외 — D-129) — 잎·보관된 Task·대시보드 목록은 null
      */
     public record TaskSummaryView(UUID id, UUID projectId, ProjectRef project, UUID parentTaskId, TaskRef parentTask,
             UUID statusId, StatusRef status, String title, UUID assigneeId, UserRef assignee, Priority priority,
             LocalDate startDate, LocalDate dueDate, Instant completedAt, boolean overdue, boolean dueSoon,
-            MilestoneRef milestone, int subtaskCount, Instant archivedAt, long version, Instant createdAt,
-            Instant updatedAt) {
+            MilestoneRef milestone, int subtaskCount, Integer depth, String wbsCode, TaskProgress progress,
+            Instant archivedAt, long version, Instant createdAt, Instant updatedAt) {
 
         public boolean archived() {
             return archivedAt != null;
@@ -226,7 +231,7 @@ public final class TaskViews {
         }
     }
 
-    /** 타임라인 조회 조건(계약 {@code getTimeline}) — 정렬은 고정({@code startDate}(null 은 마지막) → {@code createdAt} → {@code id}). */
+    /** 타임라인 조회 조건(계약 {@code getTimeline}) — 정렬은 고정(WBS 전위 — D-131). */
     public record TimelineQuery(UUID projectId, TaskFilter filter) {
 
         public TimelineQuery {
@@ -302,7 +307,7 @@ public final class TaskViews {
      * 계약 {@code Timeline}.
      *
      * @param today     요청한 사용자 시간대의 오늘(D-007 — 간트의 오늘 선, {@code overdue} 와 같은 기준)
-     * @param tasks     보관되지 않은 Task(일정 없는 Task 포함), {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id}
+     * @param tasks     보관되지 않은 Task(일정 없는 Task 포함), WBS 전위 순서(D-131) — 잘리면 전위 앞부분
      * @param dependencies 양끝이 {@code tasks} 에 있는 간선 — 의존성 {@code id} 순으로 간선 응답 상한(5,000 — D-069)까지
      * @param warnings     담긴 간선({@code dependencies}) 중 일정이 어긋난 것만, 간선 순서
      * @param truncated    Task 응답 상한(2,000)이나 간선 응답 상한(5,000)을 넘어 일부 Task(와 그 간선·경고)나 간선(과 그 경고)이 빠졌는가

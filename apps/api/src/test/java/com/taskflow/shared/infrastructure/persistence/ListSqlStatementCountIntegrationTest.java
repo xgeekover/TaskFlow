@@ -7,6 +7,7 @@ import static com.taskflow.support.api.ProjectWorld.createTeam;
 import static com.taskflow.support.api.ProjectWorld.createWorkspace;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.SqlStatementCounter;
 import com.taskflow.support.SqlStatementCounter.Measured;
@@ -66,6 +67,9 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    IdGenerator ids;
 
     private RegisteredUser owner;
     private RegisteredUser lead;
@@ -231,6 +235,151 @@ class ListSqlStatementCountIntegrationTest extends IntegrationTest {
                 projectPath(smallProject) + "/timeline?milestoneId=" + smallMilestone,
                 projectPath(bigProject) + "/timeline?milestoneId=" + bigMilestone, "$.tasks[*]");
         assertThat(timelines.getLast().<List<String>>json("$.tasks[*].milestone.id")).containsOnly(bigMilestone);
+    }
+
+    /**
+     * AC-388 (WBS-07 — D-130·D-131): Task 20·100·2,000 개를 5단계 트리로 묶은 세 프로젝트에서 같은 요청이 같은 수의 문장을 낸다 — 읽기
+     * ({@code listTasks}·{@code getBoard}·{@code getTimeline}·깊이 4 잎의 {@code getTask})는 골격 문장이 정확히 하나, 깊이 4 잎의 쓰기 응답
+     * ({@code changeTaskSchedule}·{@code moveTask})은 골격도 프로젝트 범위 훑기도 없다(사슬 문장만). 사슬(뿌리 → 깊이 4 잎 L, 그 형제 L2)은
+     * API 로, 나머지(날짜 없는 Task — 요약 날짜 불변식을 깨지 않는다)는 빠르게 SQL 로 넣는다(앱이 만들 수 있는 행 — 깊이 ≤ 4, 자식 4, 자손
+     * 340 — DI-4). 쓰기는 같은 순서로 세 프로젝트에 같은 일을 한다(예열 한 번 뒤 측정).
+     */
+    @Test
+    @Tag("AC-388")
+    void theSameStatementCountAt20_100And2000TasksIncludingWriteResponses() throws Exception {
+        int[] sizes = {20, 100, 2_000};
+        Map<String, List<Integer>> counts = new LinkedHashMap<>();
+        Map<String, List<List<String>>> statements = new LinkedHashMap<>();
+        for (int size : sizes) {
+            TreeProject tree = treeProject(size);
+            String path = projectPath(tree.project());
+            Map<String, java.util.function.Supplier<ApiResponse>> reads = new LinkedHashMap<>();
+            reads.put("listTasks", () -> lead.browser().get(path + "/tasks?size=20"));
+            reads.put("getBoard", () -> lead.browser().get(path + "/board"));
+            reads.put("getTimeline", () -> lead.browser().get(path + "/timeline"));
+            reads.put("getTask (깊이 4)", () -> TaskApi.get(lead, tree.leaf()));
+            for (Map.Entry<String, java.util.function.Supplier<ApiResponse>> read : reads.entrySet()) {
+                read.getValue().get().expectStatus(200);
+                record(counts, statements, read.getKey(), SqlStatementCounter.measure(() -> read.getValue().get()));
+            }
+            scheduleBody(tree.leaf(), "2026-12-01", "2026-12-03").get().expectStatus(200);
+            java.util.function.Supplier<ApiResponse> schedule = scheduleBody(tree.leaf(), "2026-12-02", "2026-12-05");
+            Measured<ApiResponse> scheduled = SqlStatementCounter.measure(schedule::get);
+            assertThat(scheduled.result().<Integer>json("$.depth")).isEqualTo(4);
+            assertThat(scheduled.result().<String>json("$.wbsCode")).isEqualTo("1.1.1.1.1");
+            assertThat(scheduled.result().<Object>json("$.progress")).isNull();
+            record(counts, statements, "changeTaskSchedule (깊이 4 잎)", scheduled);
+            moveBody(tree.leaf(), tree.sibling()).get().expectStatus(200);
+            java.util.function.Supplier<ApiResponse> move = moveBody(tree.leaf(), null);
+            Measured<ApiResponse> moved = SqlStatementCounter.measure(move::get);
+            assertThat(moved.result().<String>json("$.wbsCode")).as("맨 앞으로").isEqualTo("1.1.1.1.1");
+            assertThat(moved.result().<Integer>json("$.depth")).isEqualTo(4);
+            record(counts, statements, "moveTask (깊이 4 잎)", moved);
+            assertThat(TaskApi.get(lead, tree.root()).<Map<String, Object>>json("$.progress"))
+                    .as("전제: 뿌리의 진척은 골격 전체를 센다 — 크기 %d", size).isNotNull();
+        }
+        for (Map.Entry<String, List<Integer>> entry : counts.entrySet()) {
+            String operation = entry.getKey();
+            List<List<String>> measured = statements.get(operation);
+            System.out.printf("AC-388 %-30s 20 · 100 · 2,000 Task → %s문장%n", operation, entry.getValue());
+            assertThat(entry.getValue()).as("%s — 세 크기의 문장 수가 같다(AC-388)%n20: %s%n2,000: %s", operation,
+                    measured.getFirst(), measured.getLast()).containsOnly(entry.getValue().getFirst());
+            boolean write = operation.startsWith("changeTaskSchedule") || operation.startsWith("moveTask");
+            for (List<String> sqls : measured) {
+                List<String> scans = sqls.stream()
+                        .filter(sql -> PROJECT_SCAN.matcher(sql).matches() || sql.contains(SKELETON_INDEX)).toList();
+                if (write) {
+                    assertThat(scans).as("%s — 쓰기 응답은 골격·프로젝트 범위 훑기가 없다(D-131)", operation).isEmpty();
+                } else {
+                    assertThat(scans).as("%s — 골격 문장 정확히 하나(D-130)", operation).hasSize(1)
+                            .allSatisfy(sql -> assertThat(sql).contains(SKELETON_INDEX));
+                }
+            }
+        }
+    }
+
+    private static void record(Map<String, List<Integer>> counts, Map<String, List<List<String>>> statements,
+            String operation, Measured<ApiResponse> measured) {
+        assertThat(measured.result().status()).as(operation + " — " + measured.result().body()).isEqualTo(200);
+        List<String> sqls = withoutSessionStore(measured.statements());
+        counts.computeIfAbsent(operation, key -> new ArrayList<>()).add(sqls.size());
+        statements.computeIfAbsent(operation, key -> new ArrayList<>()).add(sqls);
+    }
+
+    /** 일정 변경 요청 — version 은 측정 밖에서 미리 읽는다(읽기 요청의 문장이 섞이지 않게). */
+    private java.util.function.Supplier<ApiResponse> scheduleBody(String taskId, String startDate, String dueDate) {
+        Map<String, Object> body = Map.of("version", TaskApi.version(lead, taskId), "startDate", startDate,
+                "dueDate", dueDate);
+        return () -> lead.browser().patch(TaskApi.schedulePath(taskId), body);
+    }
+
+    /** 같은 부모 안의 이동 요청 — version·부모는 측정 밖에서 미리 읽는다. */
+    private java.util.function.Supplier<ApiResponse> moveBody(String taskId, String afterTaskId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("version", TaskApi.version(lead, taskId));
+        body.put("parentTaskId", jdbc.sql("SELECT parent_task_id FROM tasks WHERE id = :id")
+                .param("id", UUID.fromString(taskId)).query(UUID.class).single().toString());
+        body.put("afterTaskId", afterTaskId);
+        return () -> lead.browser().post(TaskApi.taskPath(taskId) + "/move", body);
+    }
+
+    /** 프로젝트 범위만 거는 {@code tasks} 문장(골격 — D-130 — 같은 모양). {@code TaskMoveIntegrationTest} 와 같은 식. */
+    private static final java.util.regex.Pattern PROJECT_SCAN = java.util.regex.Pattern.compile(
+            "(?i).*\\bFROM tasks\\b( FORCE INDEX \\([^)]*\\))? WHERE project_id = \\?( AND archived_at IS NULL)?( ORDER BY [^?]*)?$");
+    private static final String SKELETON_INDEX = "ix_tasks__project_id_archived_at_parent_task_id_wbs_position";
+
+    private record TreeProject(String project, String root, String leaf, String sibling) {
+    }
+
+    /**
+     * Task {@code size} 개 프로젝트 — API 로 뿌리 R → A → B → C → 깊이 4 잎 L 과 L 의 형제 L2(6개, R 이 최상위 첫째라 L 의 코드는
+     * {@code 1.1.1.1.1}), 나머지는 SQL 로: 최상위 아래 4갈래 5단계 묶음(한 묶음 1 + 4 + 16 + 64 + 256 = 341)을 앞에서부터 채운다 — 상태는
+     * 할 일·완료(완료 시각)·취소가 섞이고 날짜는 없다.
+     */
+    private TreeProject treeProject(int size) {
+        String project = createProject(lead, workspace, "트리 " + size);
+        List<String> chain = new ArrayList<>();
+        String parent = null;
+        for (int depth = 0; depth < 5; depth++) {
+            Map<String, Object> fields = new LinkedHashMap<>();
+            if (parent != null) {
+                fields.put("parentTaskId", parent);
+            }
+            parent = TaskApi.createTask(lead, project, "사슬 " + depth, fields).json("$.id");
+            chain.add(parent);
+        }
+        String sibling = TaskApi.createTask(lead, project, "사슬 형제", Map.of("parentTaskId", chain.get(3))).json("$.id");
+        UUID projectId = UUID.fromString(project);
+        Map<String, UUID> statuses = new LinkedHashMap<>();
+        jdbc.sql("SELECT id, category FROM workflow_statuses WHERE project_id = :p AND archived_at IS NULL ORDER BY position")
+                .param("p", projectId)
+                .query((rs, rowNum) -> Map.entry(rs.getString("category"), JdbcValues.getUuid(rs, "id")))
+                .list()
+                .forEach(status -> statuses.putIfAbsent(status.getKey(), status.getValue()));
+        int bulk = size - chain.size() - 1;
+        List<UUID> made = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        for (int n = 0; n < bulk; n++) {
+            int inTree = n % 341;
+            UUID id = ids.newId();
+            UUID parentId = inTree == 0 ? null : made.get(n - inTree + (inTree - 1) / 4);
+            long wbsPosition = 65_536L * (inTree == 0 ? n / 341 + 2 : (inTree - 1) % 4 + 1);
+            String category = List.of("NOT_STARTED", "DONE", "NOT_STARTED", "CANCELLED").get(n % 4);
+            String at = "'2026-10-01 00:00:00.000000'";
+            rows.add("('%s', '%s', %s, '%s', '%s', '트리 %04d', %d, %d, %s, '%s', %s, %s)".formatted(id, projectId,
+                    parentId == null ? "NULL" : "'" + parentId + "'", statuses.get(category), category, n,
+                    65_536L * (n + 1), wbsPosition, category.equals("DONE") ? at : "NULL", lead.id(), at, at));
+            made.add(id);
+        }
+        for (int from = 0; from < rows.size(); from += 500) {
+            jdbc.sql("""
+                    INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position, wbs_position,
+                                       completed_at, created_by, created_at, updated_at)
+                    VALUES\s""" + String.join(", ", rows.subList(from, Math.min(from + 500, rows.size())))).update();
+        }
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM tasks WHERE project_id = :p").param("p", projectId).query(Long.class)
+                .single()).as("전제: Task %d개", size).isEqualTo(size);
+        return new TreeProject(project, chain.getFirst(), chain.getLast(), sibling);
     }
 
     // ── 측정 ───────────────────────────────────────────────────────────────────────

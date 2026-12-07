@@ -7,6 +7,7 @@ import com.taskflow.task.application.TaskViews.TaskSort;
 import com.taskflow.task.application.TaskViews.TaskSortField;
 import com.taskflow.task.application.port.TaskQueryRepository;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.TaskTree;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -46,7 +47,8 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     /**
      * 요약 열 — 하위 Task 수는 넣지 않는다(D-069 P5-S-05): 행마다 도는 상관 서브쿼리는 하위 Task 인덱스 통계에 따라(부모 없는 Task 가 많으면
      * {@code innodb_stats_method=nulls_equal} 아래 NULL 한 묶음 — 카디널리티 2~5) 행마다 tasks 를 전부 훑는 계획이 되어 보드·타임라인·리스트가
-     * 활성 2만 Task 에서 수십 초였다. 수는 {@link #activeSubtaskCounts} 가 응답의 Task 묶음으로 한 문장에 센다.
+     * 활성 2만 Task 에서 수십 초였다. 수는 프로젝트 범위 읽기면 골격({@link #skeleton} — D-130), 쓰기 응답이면
+     * {@link #activeChildren}, 대시보드면 {@link #activeSubtaskCountsAcrossProjects} 가 센다.
      */
     private static final String SUMMARY_COLUMNS = """
             t.id, t.project_id, p.name AS project_name, p.workspace_id, t.parent_task_id, pt.title AS parent_title,
@@ -279,17 +281,119 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 타임라인 Task — 리스트와 같은 조건, 고정 정렬 {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id} 오름차순(계약
-     * {@code Timeline.tasks})으로 앞에서부터 {@code limit} 건.
+     * 타임라인 후보 ID — 리스트와 같은 조건({@link TaskFilterSql}), {@code id} 만, 순서 없음(D-130 "id 만 거른 문장"). 조건이 무엇이든 그
+     * 프로젝트의 보관되지 않은 범위 인덱스({@link #PROJECT_COUNT_INDEX} — 리스트 개수와 같은 고정, 통계에 기대지 않는다 D-069·D-071)로
+     * 고정한다 — 범위뿐이면 인덱스만 읽고(기본 키가 인덱스 끝에 있다), 다른 필터는 행마다 거른다(비용 상한은 그 프로젝트의 크기).
      */
     @Override
-    public List<TaskSummaryRow> timelineRows(TaskScope scope, int limit) {
+    public List<UUID> timelineIds(TaskScope scope) {
         TaskFilterSql filter = TaskFilterSql.of(scope);
-        return filter.bind(jdbc.sql("SELECT " + SUMMARY_COLUMNS + SUMMARY_FROM + filter.where()
-                        + " ORDER BY t.start_date IS NULL, t.start_date ASC, t.created_at ASC, t.id ASC LIMIT :limit"))
-                .param("limit", limit)
+        return filter.bind(jdbc.sql(timelineIdsSql(filter)))
+                .query((rs, rowNum) -> JdbcValues.getUuid(rs, "id"))
+                .list();
+    }
+
+    /** 타임라인 후보 ID 문장 — {@link #PROJECT_COUNT_INDEX} 로 고정. */
+    static String timelineIdsSql(TaskFilterSql filter) {
+        return "SELECT t.id FROM tasks t " + PROJECT_COUNT_INDEX + filter.where();
+    }
+
+    /**
+     * ID 묶음의 요약 행 — 기본 키로 고정(읽는 행 = 묶음 크기 — 묶음이 {@code eq_range_index_dive_limit} 200 을 넘으면 계획이 통계로 정해지므로,
+     * {@link #countsByTask} 와 같은 이유 — D-071). 타임라인의 창(전위 앞 2,000)을 읽는다.
+     */
+    @Override
+    public List<TaskSummaryRow> summariesByIds(UUID projectId, Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + SUMMARY_COLUMNS + "  FROM tasks t FORCE INDEX (PRIMARY)\n" + SUMMARY_JOINS
+                        + " WHERE t.project_id = :projectId AND t.id IN (:ids)")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(ids))
                 .query((rs, rowNum) -> mapSummary(rs))
                 .list();
+    }
+
+    /** 골격 인덱스(V11 — D-130): {@code (project_id, archived_at, parent_task_id, wbs_position)}. */
+    static final String SKELETON_INDEX = "FORCE INDEX (ix_tasks__project_id_archived_at_parent_task_id_wbs_position)";
+
+    /**
+     * 골격 문장(D-130 그대로) — 골격 인덱스의 그 프로젝트·보관되지 않은 범위. {@code status_category} 는 인덱스에 없어 행마다 기본 키 조회가
+     * 들지만 대표 규모에서 30 ms 아래였다(WBS-02 측정 — {@code RepresentativeScalePerformanceTest} "WBS 골격 문장").
+     */
+    static final String SKELETON_SQL = "SELECT id, parent_task_id, wbs_position, status_category FROM tasks " + SKELETON_INDEX
+            + " WHERE project_id = :projectId AND archived_at IS NULL";
+
+    @Override
+    public List<TaskTree.Node> skeleton(UUID projectId) {
+        return jdbc.sql(SKELETON_SQL)
+                .param("projectId", projectId)
+                .query((rs, rowNum) -> mapNode(rs))
+                .list();
+    }
+
+    /** 부모 인덱스(V11 — 부모 FK 자식 + 형제 순서): {@code (project_id, parent_task_id, wbs_position)}. */
+    static final String PARENT_INDEX = "FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)";
+
+    /**
+     * 그 부모들의 보관되지 않은 자식 — 부모 인덱스 고정(묶음이 커도 통계에 기대지 않는다 — D-069 P5-S-05: 고정하지 않으면 부모 없는 Task 가
+     * 많은 표에서 전체 훑기를 골랐다). 일은 묶음의 ID 수 + 그 자식 수에 비례한다.
+     */
+    @Override
+    public List<TaskTree.Node> activeChildren(UUID projectId, Collection<UUID> parentTaskIds) {
+        if (parentTaskIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT id, parent_task_id, wbs_position, status_category FROM tasks " + PARENT_INDEX
+                        + " WHERE project_id = :projectId AND parent_task_id IN (:ids) AND archived_at IS NULL")
+                .param("projectId", projectId)
+                .param("ids", List.copyOf(parentTaskIds))
+                .query((rs, rowNum) -> mapNode(rs))
+                .list();
+    }
+
+    /**
+     * 사슬의 Task 마다 앞선 보관되지 않은 형제 수 — 한 문장, 단계마다 스칼라 하위 쿼리 하나: 그 Task 자신({@code me} — 기본 키 점 읽기)의
+     * 부모·{@code wbs_position}·{@code id} 로 형제 범위({@code s} — 부모 인덱스 고정, ({@code wbs_position}, {@code id}) 가 앞선 것)를 센다.
+     * 읽는 행은 앞선 형제 수에 비례한다(최상위는 앞선 최상위 Task 수 — 프로젝트 크기가 아니다, D-131·NFR-238). 최상위는
+     * {@code parent_task_id <=> NULL}(= {@code IS NULL}) 이라 같은 식이다.
+     */
+    @Override
+    public List<Integer> siblingRanks(UUID projectId, List<UUID> chain) {
+        if (chain.isEmpty()) {
+            return List.of();
+        }
+        StringJoiner columns = new StringJoiner(",\n       ", "SELECT ", "");
+        Map<String, Object> params = new HashMap<>();
+        params.put("projectId", projectId);
+        for (int i = 0; i < chain.size(); i++) {
+            columns.add(siblingRankSubquery(i) + " AS rank_" + i);
+            params.put("task" + i, chain.get(i));
+        }
+        return jdbc.sql(columns.toString())
+                .params(params)
+                .query((rs, rowNum) -> {
+                    List<Integer> ranks = new java.util.ArrayList<>();
+                    for (int i = 0; i < chain.size(); i++) {
+                        ranks.add(rs.getInt("rank_" + i));
+                    }
+                    return ranks;
+                })
+                .single();
+    }
+
+    /** {@link #siblingRanks} 의 한 단계 — 자리 {@code :task<i>}. */
+    static String siblingRankSubquery(int i) {
+        return "(SELECT COUNT(*) FROM tasks me STRAIGHT_JOIN tasks s " + PARENT_INDEX
+                + " ON s.project_id = me.project_id AND s.parent_task_id <=> me.parent_task_id"
+                + " AND (s.wbs_position < me.wbs_position OR (s.wbs_position = me.wbs_position AND s.id < me.id))"
+                + " WHERE me.project_id = :projectId AND me.id = :task" + i + " AND s.archived_at IS NULL)";
+    }
+
+    private static TaskTree.Node mapNode(ResultSet rs) throws SQLException {
+        return new TaskTree.Node(JdbcValues.getUuid(rs, "id"), JdbcValues.getUuid(rs, "parent_task_id"),
+                rs.getLong("wbs_position"), StatusCategory.valueOf(rs.getString("status_category")));
     }
 
     /**
@@ -374,33 +478,6 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
                 .param("projectId", projectId)
                 .query((ResultSet rs) -> {
                     counts.put(JdbcValues.getUuid(rs, "status_id"), rs.getInt("task_count"));
-                });
-        return counts;
-    }
-
-    /**
-     * 하위 Task 수 — {@code parent_task_id IN (…)} + {@code GROUP BY}, 한 문장. 부모 인덱스
-     * {@code ix_tasks__project_id_parent_task_id_wbs_position}(V11 — 부모 FK 자식 인덱스) 를 {@code FORCE INDEX} 로 고정한다: 묶음이 {@code eq_range_index_dive_limit}
-     * (200)을 넘으면 옵티마이저가 인덱스 통계로 비용을 매기는데, 부모 없는 Task 가 많은 테이블에서는 그 통계가 위와 같이 뭉개져 힌트 없이는
-     * tasks 전체 훑기({@code type=ALL})를 고른다(실측 — 2만 Task, ID 2,000개). 고정하면 일은 묶음의 ID 수 + 실제 하위 Task 수에 비례하고
-     * 통계와 무관하다. 세는 행은 그 부모의 자식({@code parent_task_id IN (…)})이고 보관되지 않은 것(D-018).
-     */
-    @Override
-    public Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds) {
-        Map<UUID, Integer> counts = new HashMap<>();
-        if (parentTaskIds.isEmpty()) {
-            return counts;
-        }
-        jdbc.sql("""
-                SELECT parent_task_id, COUNT(*) AS subtask_count
-                  FROM tasks FORCE INDEX (ix_tasks__project_id_parent_task_id_wbs_position)
-                 WHERE project_id = :projectId AND parent_task_id IN (:ids) AND archived_at IS NULL
-                 GROUP BY parent_task_id
-                """)
-                .param("projectId", projectId)
-                .param("ids", List.copyOf(parentTaskIds))
-                .query((ResultSet rs) -> {
-                    counts.put(JdbcValues.getUuid(rs, "parent_task_id"), rs.getInt("subtask_count"));
                 });
         return counts;
     }
@@ -631,7 +708,7 @@ public class JdbcTaskQueryRepository implements TaskQueryRepository {
     }
 
     /**
-     * 프로젝트를 가로지르는 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정(그 부모의 자식·보관되지 않음)·같은
+     * 프로젝트를 가로지르는 하위 Task 수 — 그 부모의 보관되지 않은 자식을 세는 판정, {@link #activeChildren} 과 같은
      * {@code FORCE INDEX}(통계에 기대지 않는다 — D-069·D-071). 범위는 {@code (project_id = ? AND parent_task_id IN (…))} 를 프로젝트마다
      * {@code OR} 로 잇는다 — 인덱스 {@code (project_id, parent_task_id, wbs_position)} 의 (프로젝트, 부모) 점 범위들이 된다(부모 ID 수만큼,
      * 프로젝트 × 부모의 곱이 아니다). 자리 이름은 이 메서드가 만든 번호뿐이다(값은 바인딩).

@@ -48,7 +48,7 @@ export interface GanttRow {
 }
 
 export interface GanttLayout {
-  /** Tasks with at least one date, in the response order (`startDate` → `createdAt` → `id`). */
+  /** Tasks with at least one date, in the response order (WBS pre-order — D-131). */
   rows: GanttRow[];
   /** Tasks with neither date — the "no schedule" list beside the chart (FR-107). */
   unscheduled: TaskSummary[];

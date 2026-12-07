@@ -3,10 +3,20 @@ package com.taskflow.performance;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.api.TestApi.RegisteredUser;
+import com.taskflow.task.domain.TaskTree;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,6 +73,38 @@ abstract class PerformanceTestBase extends IntegrationTest {
     /** 실제 HTTP 로그인 세션. */
     HttpBrowser login(RegisteredUser user) {
         return HttpBrowser.loggedIn(port, user.email(), user.password());
+    }
+
+    /**
+     * WBS 전위 순서(D-130·D-131 — 타임라인 {@code tasks} 순서의 기대값, 카드 WBS-07): 보관되지 않은 행 {@code rows} 의 뿌리(부모 없음 또는 부모가
+     * 목록에 없음)부터 깊이 우선, 형제는 ({@code wbsPosition}, {@code id} 부호 없는 바이트 — {@link TaskTree#ID_ORDER}) 순. 앱의
+     * {@link TaskTree} 와 따로 쓴 기대값이다(재귀 — 깊이 ≤ 5).
+     */
+    static <T> List<T> wbsPreorder(Collection<T> rows, Function<T, UUID> id, Function<T, UUID> parent,
+            ToLongFunction<T> wbsPosition) {
+        Map<UUID, T> byId = new HashMap<>();
+        rows.forEach(row -> byId.put(id.apply(row), row));
+        Comparator<T> siblings = Comparator.comparingLong(wbsPosition).thenComparing(id, TaskTree.ID_ORDER);
+        Map<UUID, List<T>> children = new HashMap<>();
+        List<T> roots = new ArrayList<>();
+        for (T row : rows) {
+            UUID parentId = parent.apply(row);
+            if (parentId != null && byId.containsKey(parentId)) {
+                children.computeIfAbsent(parentId, key -> new ArrayList<>()).add(row);
+            } else {
+                roots.add(row);
+            }
+        }
+        List<T> ordered = new ArrayList<>(rows.size());
+        roots.stream().sorted(siblings).forEach(root -> visit(root, id, children, siblings, ordered));
+        return ordered;
+    }
+
+    private static <T> void visit(T row, Function<T, UUID> id, Map<UUID, List<T>> children, Comparator<T> siblings,
+            List<T> ordered) {
+        ordered.add(row);
+        children.getOrDefault(id.apply(row), List.of()).stream().sorted(siblings)
+                .forEach(child -> visit(child, id, children, siblings, ordered));
     }
 
     /** 요청자의 "오늘" — 가입 기본 시간대 Asia/Seoul(D-007, 시드의 지연·임박 분포용). */

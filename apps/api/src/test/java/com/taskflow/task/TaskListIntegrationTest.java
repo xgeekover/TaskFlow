@@ -73,6 +73,12 @@ class TaskListIntegrationTest extends IntegrationTest {
         assertThat(page.<String>json("$.items[0].parentTask.title")).isEqualTo("Task 0");
         assertThat(page.<List<Object>>json("$.items[0].customFieldValues")).isEmpty();
         assertThat(page.<String>json("$.items[0].project.name")).isNotBlank();
+        // WBS-07(D-130): 리스트 정렬(최신 먼저)은 그대로이고 항목마다 골격의 depth·wbsCode·progress — 코드는 보관되지 않은 형제 순(3·7 보관 → 23개
+        // 최상위의 마지막 Task 24 는 "23"), 하위는 Task 0 아래 1.1.
+        assertThat(page.<Map<String, Object>>json("$.items[0]")).containsEntry("depth", 1).containsEntry("wbsCode", "1.1")
+                .containsEntry("progress", null);
+        assertThat(page.<Map<String, Object>>json("$.items[1]")).containsEntry("depth", 0).containsEntry("wbsCode", "23")
+                .containsEntry("progress", null).containsEntry("subtaskCount", 0);
         ApiResponse second = actor.browser().get(tasksPath(world.p1()) + "?page=1").expectStatus(200);
         assertThat(second.<List<String>>json("$.items[*].id")).containsExactlyElementsOf(newestFirst.subList(20, 24));
     }

@@ -45,12 +45,14 @@ class TaskTimelineIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * AC-101: T1(10-26~10-30), T2(시작일만 10-28), T3(일정 없음), 보관 T4 → T1·T2·T3(T4 제외). 순서는 시작일(없으면 마지막) → 생성 순
-     * → {@code id} — 같은 시작일이면 먼저 만든 것이 앞, 마감일만 있는 Task 도 "시작일 없음" 쪽이다. 하위 Task 도 포함.
+     * AC-101: T1(10-26~10-30), T2(시작일만 10-28), T3(일정 없음), 보관 T4 → T1·T2·T3(T4 제외). 하위 Task 도 포함. <b>순서는 WBS
+     * 전위</b>(D-131 — WBS-07 이 시작일 순(시작일 없으면 마지막 → 생성 순 → {@code id})을 바꿨다, AC-386(b)): 최상위는 형제 순서(만든 순서 —
+     * 맨 뒤에 붙는다, D-130), 하위는 부모 바로 뒤. 날짜가 없거나 시작일이 늦어도 자리는 트리가 정한다.
      */
     @Test
     @Tag("AC-101")
-    void theTimelineHoldsActiveTasksIncludingUnscheduledOnesInStartOrder() {
+    @Tag("AC-386")
+    void theTimelineHoldsActiveTasksIncludingUnscheduledOnesInWbsPreOrder() {
         ProjectWorld world = ProjectWorld.create(api, "tlorder");
         RegisteredUser actor = world.pmember1();
         String t3 = createTask(actor, world.p1(), "T3 일정 없음");
@@ -62,16 +64,18 @@ class TaskTimelineIntegrationTest extends IntegrationTest {
         String t5 = createTask(actor, world.p1(), "T5 같은 시작일", Map.of("startDate", "2026-10-26")).json("$.id");
         String t6 = createTask(actor, world.p1(), "T6 마감만", Map.of("dueDate", "2026-10-01")).json("$.id");
         // T1 은 하위를 얻어 요약이 되고 날짜를 자식에서 집계한다(D-129 — WBS-06): 하위에 T1 과 같은 구간을 주어 T1 의 자리를 지킨다.
-        // 하위는 시작일이 같은 T1·T5 뒤(만든 순서)다.
+        // 하위는 전위라 T1 바로 뒤다(시작일 순이던 WBS-07 전에는 시작일이 같은 T1·T5 뒤였다).
         String child = createTask(actor, world.p1(), "T1 하위",
                 Map.of("parentTaskId", t1, "startDate", "2026-10-26", "dueDate", "2026-10-30")).json("$.id");
 
         ApiResponse timeline = TaskApi.timeline(world.viewer1(), world.p1());
-        assertThat(timeline.<List<String>>json("$.tasks[*].id")).containsExactly(t1, t5, child, t2, t3, t6);
+        assertThat(timeline.<List<String>>json("$.tasks[*].id")).containsExactly(t3, t1, child, t2, t5, t6);
+        assertThat(timeline.<List<String>>json("$.tasks[*].wbsCode")).containsExactly("1", "2", "2.1", "3", "4", "5");
+        assertThat(timeline.<List<Integer>>json("$.tasks[*].depth")).containsExactly(0, 0, 1, 0, 0, 0);
         assertThat(timeline.<List<Object>>json("$.milestones")).as("마일스톤이 없는 프로젝트 — 빈 목록").isEmpty();
         assertThat(timeline.<Boolean>json("$.truncated")).isFalse();
         assertThat(timeline.<String>json("$.projectId")).isEqualTo(world.p1());
-        assertThat(timeline.<Map<String, Object>>json("$.tasks[0]")).containsEntry("startDate", "2026-10-26")
+        assertThat(timeline.<Map<String, Object>>json("$.tasks[1]")).containsEntry("startDate", "2026-10-26")
                 .containsEntry("dueDate", "2026-10-30").containsEntry("milestone", null).containsKey("overdue");
         assertThat(timeline.<String>json("$.tasks[2].parentTask.id")).isEqualTo(t1);
     }

@@ -37,7 +37,10 @@ import org.springframework.stereotype.Component;
  * 먼저 읽어 둔 값이 그때까지 그대로다. 잠금 도우미가 돌려준 행을 다시 쓰지 않는 이유: 복원 연쇄는 잠근 뒤 그 행들을 UPDATE 해
  * {@code version} 이 이미 올랐고, 이동·부모 변경의 사슬은 잠그지 않고 읽은 ID 뿐이다 — 한 문장 다시 읽기가 더 단순하고 늘 맞다.
  * 그래서 한 번의 호출은 사슬이면 읽기 한 문장 + 조상마다 집계 한 문장, 복원된 하위 트리면 단계마다 집계 한 문장 + 읽기 많아야 한
- * 문장(그다음 사슬)이다.
+ * 문장(그다음 사슬)이다. <b>순서 불변식(WBS-06 리뷰 c2 I2)</b>: 집계 쓰기는 읽은 행을 통째로 다시 쓰는 행 전체 UPDATE 이고
+ * {@code wbs_position} 다시 매기기(형제 묶음 — D-130)는 {@code version} 을 올리지 않는다 — 그래서 {@code findByIds} 읽기는 호출자의
+ * <b>모든</b> 쓰기(이동·다시 매기기·보관·복원의 UPDATE)보다 뒤에 있어야 한다. 앞에서 읽으면 낙관적 잠금 조건은 통과하면서 다시 매긴
+ * {@code wbs_position} 같은 값을 옛 값으로 되돌린다.
  *
  * <h2>쓰기</h2>
  * 값이 <b>실제로 다를 때만</b> 그 요약 행을 쓴다: {@code version} +1·새 {@code updatedAt}·활동 {@code UPDATED}/{@code START_DATE}·

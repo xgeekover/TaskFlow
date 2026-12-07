@@ -96,6 +96,42 @@ class TaskViewLimitIntegrationTest extends IntegrationTest {
         assertThat(TaskApi.timeline(world.viewer1(), world.p1()).<Boolean>json("$.truncated")).isTrue();
     }
 
+    /**
+     * AC-386(b) (WBS-07 — D-130·D-131): 잘린 타임라인은 <b>WBS 전위의 앞부분</b>이다 — 시작일·생성 순이 아니다. 최상위 2,000(SQL)에 첫 Task
+     * 아래 하위 하나(API — 가장 늦게 만들고 시작일도 가장 늦다)를 더하면 2,001 → 하위는 전위 둘째(코드 {@code 1.1}·깊이 1)로 응답에 있고,
+     * 빠지는 것은 전위의 마지막인 최상위 마지막({@code 대량 1999})과 그 간선이다. 보드는 열 순서 그대로(카드 순서는 바뀌지 않는다).
+     */
+    @Test
+    @Tag("AC-386")
+    void aTruncatedTimelineKeepsTheHeadOfTheWbsPreOrder() {
+        TestApi api = new TestApi(mockMvc);
+        ProjectWorld world = ProjectWorld.create(api, "limitwbs");
+        insertTasks(world, statuses(world.p1Id()), Map.of("NOT_STARTED", 2_000));
+        String first = taskId(world.p1Id(), "대량 0000");
+        String second = taskId(world.p1Id(), "대량 0001");
+        String lastTop = taskId(world.p1Id(), "대량 1999");
+        String child = TaskApi.createTask(world.pmember1(), world.p1(), "첫 Task 의 하위",
+                Map.of("parentTaskId", first, "startDate", "2030-01-01")).json("$.id");
+        String kept = dependency(world.pmember1(), second, child);
+        String cut = dependency(world.pmember1(), second, lastTop);
+
+        ApiResponse timeline = TaskApi.timeline(world.viewer1(), world.p1());
+        assertThat(timeline.<Boolean>json("$.truncated")).isTrue();
+        List<String> ids = timeline.json("$.tasks[*].id");
+        assertThat(ids).hasSize(LIMIT).startsWith(first, child, second).doesNotContain(lastTop);
+        assertThat(ids.getLast()).as("전위 2,000번째 = 최상위 1,999번째").isEqualTo(taskId(world.p1Id(), "대량 1998"));
+        assertThat(timeline.<List<String>>json("$.tasks[0:3].wbsCode")).containsExactly("1", "1.1", "2");
+        assertThat(timeline.<List<Integer>>json("$.tasks[0:3].depth")).containsExactly(0, 1, 0);
+        assertThat(timeline.<String>json("$.tasks[1999].wbsCode")).isEqualTo("1999");
+        assertThat(timeline.<List<String>>json("$.dependencies[*].id")).as("잘린 Task 의 간선은 빠진다")
+                .containsExactly(kept).doesNotContain(cut);
+
+        ApiResponse board = TaskApi.board(world.viewer1(), world.p1());
+        assertThat(board.<Boolean>json("$.truncated")).isTrue();
+        assertThat(board.<List<String>>json("$.columns[0].tasks[*].title")).as("보드 열 안 순서는 그대로(D-131) — 하위는 열 끝")
+                .hasSize(LIMIT).startsWith("대량 0000", "대량 0001").doesNotContain("첫 Task 의 하위");
+    }
+
     /** 필터로 2,000 이하가 되면 잘리지 않는다 — 응답 상한은 "필터에 맞는 Task" 기준이다(계약 {@code getBoard}). */
     @Test
     void aNarrowerFilterFitsUnderTheCap() {

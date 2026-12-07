@@ -4,6 +4,7 @@ import com.taskflow.shared.application.PageResult;
 import com.taskflow.task.application.TaskViews.TaskFilter;
 import com.taskflow.task.application.TaskViews.TaskSort;
 import com.taskflow.task.domain.Priority;
+import com.taskflow.task.domain.TaskTree;
 import com.taskflow.workflow.domain.StatusCategory;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -19,7 +20,7 @@ import java.util.UUID;
  * Task 표현·집계 조회 포트 — 표시에 필요한 프로젝트·상태·사용자 이름을 한 SQL 로 함께 읽는다(N+1 금지, overview §3.4 R1: 하위
  * 모듈 테이블은 표시 목적으로 읽기 전용 조인). 접근 판정은 호출자가 먼저 했다.
  *
- * <p>리스트({@link #page})·보드({@link #countByStatus}·{@link #boardRows})·타임라인({@link #timelineRows})은 같은 {@link TaskScope}
+ * <p>리스트({@link #page})·보드({@link #countByStatus}·{@link #boardRows})·타임라인({@link #timelineIds})은 같은 {@link TaskScope}
  * 를 <b>같은 조건 SQL</b> 로 바꾼다(뷰 간 일관성 — 같은 필터면 같은 Task 집합).
  */
 public interface TaskQueryRepository {
@@ -51,8 +52,35 @@ public interface TaskQueryRepository {
      */
     List<TaskSummaryRow> boardRows(TaskScope scope, Collection<UUID> statusIds, List<TaskSort> sort, int limit);
 
-    /** 타임라인 Task — {@code startDate}(null 은 마지막) → {@code createdAt} → {@code id} 오름차순으로 앞에서부터 최대 {@code limit} 건. */
-    List<TaskSummaryRow> timelineRows(TaskScope scope, int limit);
+    /**
+     * 타임라인 후보 — 리스트와 같은 조건(같은 {@link TaskScope} SQL)에 맞는 Task 의 {@code id} 만, 순서 없이 전부(D-130 "id 만 거른 문장").
+     * 순서(전위)와 응답 상한(앞 2,000)은 호출자가 골격({@link #skeleton})으로 정하고 행은 {@link #summariesByIds} 로 읽는다.
+     */
+    List<UUID> timelineIds(TaskScope scope);
+
+    /** 그 프로젝트의 Task 요약 — {@code ids} 에 있는 것만(순서 없음, 없는 ID 는 빠진다). 묶음 크기와 무관하게 한 문장. */
+    List<TaskSummaryRow> summariesByIds(UUID projectId, Collection<UUID> ids);
+
+    /**
+     * 골격 문장(D-130) — 그 프로젝트의 <b>보관되지 않은</b> Task 마다 {@code id}·{@code parent_task_id}·{@code wbs_position}·
+     * {@code status_category}, 골격 인덱스 고정. 프로젝트 범위 <b>읽기</b> 응답(리스트·보드·타임라인·상세)마다 한 번 — 순수 domain
+     * {@link TaskTree} 의 재료(깊이·WBS 코드·자식 수·진척·전위). 쓰기 응답은 부르지 않는다(D-131 — {@link #activeChildren}·
+     * {@link #siblingRanks}).
+     */
+    List<TaskTree.Node> skeleton(UUID projectId);
+
+    /**
+     * 그 부모들의 <b>보관되지 않은</b> 자식 — 골격과 같은 열, 부모 인덱스 고정, 한 문장(순서 없음). 쓰기 응답이 그 Task 의 하위 트리를 단계마다
+     * 읽어 진척·자식 수를 센다(D-131 — 프로젝트 전체 골격을 읽지 않는다). 비면 문장 없이 빈 목록.
+     */
+    List<TaskTree.Node> activeChildren(UUID projectId, Collection<UUID> parentTaskIds);
+
+    /**
+     * 사슬의 Task 마다 (({@code wbs_position}, {@code id}) 순으로) 앞선 <b>보관되지 않은</b> 형제 수 — {@code chain} 과 같은 순서의 목록. 쓰기 응답의
+     * WBS 코드 재료(D-131 — 단계마다 순번 = 이 수 + 1). 사슬 길이와 무관하게 한 문장(단계마다 부모 인덱스 범위를 세는 스칼라 하위 쿼리).
+     * 비면 문장 없이 빈 목록.
+     */
+    List<Integer> siblingRanks(UUID projectId, List<UUID> chain);
 
     /**
      * 프로젝트별 <b>보관되지 않은</b> Task 집계(계약 {@code Project.taskCounts}). Task 가 없는 프로젝트는 빠진다. 판정식은
@@ -74,13 +102,6 @@ public interface TaskQueryRepository {
 
     /** 그 프로젝트의 상태별 보관되지 않은 Task 수(계약 {@code WorkflowStatus.taskCount}). Task 가 없는 상태는 빠진다. */
     Map<UUID, Integer> activeTaskCountsByStatus(UUID projectId);
-
-    /**
-     * 그 부모 Task 들의 <b>보관되지 않은</b> 하위 Task 수(계약 {@code TaskSummary.subtaskCount}) — 응답에 담긴 Task ID 묶음에 대한 집계
-     * <b>한 문장</b>(D-069 P5-S-05: 요약 행마다 도는 상관 서브쿼리는 통계에 따라 행마다 tasks 를 전부 훑었다 — 활성 2만 Task 보드 수십 초).
-     * 문장 수는 묶음 크기와 무관하다(E-19). 하위 Task 가 없는 부모·다른 프로젝트·없는 ID 는 빠진다(→ 0).
-     */
-    Map<UUID, Integer> activeSubtaskCounts(UUID projectId, Collection<UUID> parentTaskIds);
 
     // ── 알림(notification)이 쓰는 조회 — TaskNotificationQueries (P6-T03) ─────────────────────────
 
@@ -128,7 +149,7 @@ public interface TaskQueryRepository {
     PageResult<TaskSummaryRow> dashboardPage(DashboardTaskScope scope, int page, int size, List<TaskSort> sort);
 
     /**
-     * 여러 프로젝트에 걸친 부모 Task 들의 <b>보관되지 않은</b> 하위 Task 수 — {@link #activeSubtaskCounts} 와 같은 판정·같은 인덱스 고정이고
+     * 여러 프로젝트에 걸친 부모 Task 들의 <b>보관되지 않은</b> 하위 Task 수 — 보관되지 않은 자식을 부모 인덱스 고정으로 세고
      * 범위만 (프로젝트, 부모) 쌍의 묶음이다. 한 문장(묶음 크기·프로젝트 수와 무관 — E-19). 하위 Task 가 없는 부모는 빠진다(→ 0).
      *
      * @param parentTaskIdsByProject 프로젝트 ID → 그 프로젝트의 부모 Task ID
@@ -210,8 +231,9 @@ public interface TaskQueryRepository {
     }
 
     /**
-     * 계약 {@code TaskSummary} 재료 — {@code overdue}·{@code dueSoon} 은 요청자의 "오늘"로 서비스가 계산한다. {@code subtaskCount} 는
-     * 여기 없다 — 응답의 Task 묶음마다 {@link #activeSubtaskCounts} 한 문장으로 따로 센다(D-069 P5-S-05).
+     * 계약 {@code TaskSummary} 재료 — {@code overdue}·{@code dueSoon} 은 요청자의 "오늘"로 서비스가 계산한다. {@code subtaskCount}·
+     * {@code depth}·{@code wbsCode}·{@code progress} 는 여기 없다 — 프로젝트 범위 읽기는 골격({@link #skeleton}), 쓰기 응답은 사슬 문장
+     * ({@link #activeChildren}·{@link #siblingRanks}), 대시보드는 {@link #activeSubtaskCountsAcrossProjects}(D-069 P5-S-05·D-130·D-131).
      */
     record TaskSummaryRow(UUID id, UUID projectId, String projectName, UUID workspaceId, UUID parentTaskId,
             String parentTitle, StatusCategory parentStatusCategory, Instant parentArchivedAt, UUID statusId,

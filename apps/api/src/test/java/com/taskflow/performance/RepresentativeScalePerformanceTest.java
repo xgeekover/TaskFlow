@@ -145,6 +145,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
             + STATUS_SCOPE_HINT + " WHERE";
     private static final String STATUS_ASSIGNEE_PINNED = "FROM tasks t " + LIST_DEFAULT_SORT_HINT
             + " LEFT JOIN users au ON au.id = t.assignee_id";
+    /**
+     * WBS-07 의 고정 표지(D-130·D-131 — 문장 글자, 공백 줄임): 골격 문장({@code JdbcTaskQueryRepository.SKELETON_SQL} — 프로젝트 범위 읽기
+     * 응답마다 정확히 하나 — 일반 로그의 문장이라 값이 들어 있어 앞부분과 끝으로 본다), 타임라인의 "id 만 거른 문장"({@code timelineIdsSql} — 리스트 개수와 같은 고정)과 창의 행 문장({@code summariesByIds}
+     * — 기본 키 고정).
+     */
+    private static final String SKELETON_PINNED = "SELECT id, parent_task_id, wbs_position, status_category FROM tasks"
+            + " FORCE INDEX (ix_tasks__project_id_archived_at_parent_task_id_wbs_position) WHERE project_id = ";
+    private static final String TIMELINE_IDS_PINNED = "SELECT t.id FROM tasks t " + LIST_DEFAULT_SORT_HINT + " WHERE";
+    private static final String TIMELINE_WINDOW_PINNED = "FROM tasks t FORCE INDEX (PRIMARY)";
+    /** 골격 문장을 내는 1단계 요청의 표지 앞부분(프로젝트 범위 읽기 — 리스트·보드·타임라인·상세). */
+    private static final List<String> SKELETON_REQUESTS = List.of("listTasks ", "getBoard ", "getTimeline ", "getTask");
     /** Order 6 의 프로젝트 대시보드 요청 표지의 앞부분 — 그 계획을 이름으로 고른다(P8-FIX-B14 ⑦). */
     private static final String PROJECT_DASHBOARD_LABEL = "getProjectDashboard ";
     /** 고정 후보(P8-FIX-B13 — 프로젝트로 시작하는 기존 인덱스, 새 인덱스 없음 D-099): 안정 실행이 고른 부모 인덱스와 (project_id, archived_at, …) 셋. */
@@ -621,6 +632,17 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                     .anyMatch(sql -> sql.startsWith(BOARD_COUNT_PINNED));
             soft.assertThat(board.compactSql()).as(board.label() + " — 상태 사용 수의 고정 글자 (P8-FIX-B13)")
                     .anyMatch(sql -> sql.startsWith(STATUS_USAGE_PINNED));
+            // 가드(WBS-07 — D-130): 프로젝트 범위 읽기 요청마다 골격 문장이 정확히 하나(고정 글자 — 결정적), 타임라인은 id 문장·창 문장의 고정 글자.
+            firstStage.stream().filter(plan -> SKELETON_REQUESTS.stream().anyMatch(plan.label()::startsWith)).forEach(plan -> soft
+                    .assertThat(plan.compactSql().stream().filter(sql -> sql.startsWith(SKELETON_PINNED)
+                            && sql.endsWith(" AND archived_at IS NULL")).count())
+                    .as(plan.label() + " — 골격 문장의 고정 글자 정확히 하나 (WBS-07, D-130)").isEqualTo(1));
+            firstStage.stream().filter(plan -> plan.label().startsWith("getTimeline ")).forEach(plan -> {
+                soft.assertThat(plan.compactSql()).as(plan.label() + " — id 만 거른 문장의 고정 글자 (WBS-07, D-130)")
+                        .anyMatch(sql -> sql.startsWith(TIMELINE_IDS_PINNED));
+                soft.assertThat(plan.compactSql()).as(plan.label() + " — 창의 행 문장의 고정 글자 (WBS-07)")
+                        .anyMatch(sql -> sql.contains(TIMELINE_WINDOW_PINNED));
+            });
         }
         // 개수 고정 글자는 센 값이다(P8-FIX-B14 ⑤ — 리뷰 B13 R4: 빨강인 실행의 기록이 "모두" 라고 쓰지 않게).
         long pinnedListCounts = listRequests.stream()
@@ -1199,6 +1221,14 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         assertThat(candidate.exists()).as("측정 DB 에 덮는 인덱스 후보가 아직 없다 (마이그레이션 그대로)").isFalse();
         List<String> secondary = candidate.secondaryIndexes();
         CandidateTargets targets = candidateTargets();
+        // 보관 연쇄 대상 부모의 날짜를 단계 A 전에 한 번 맞춘다: 시드는 마이그레이션 뒤 적재라 부모(요약)의 날짜가 자식 집계와 다를 수 있고,
+        // 복원은 복원된 하위 트리의 요약 날짜를 다시 계산한다(D-129 — WBS-06). 맞추지 않으면 단계 A 의 복원이 날짜를 바꿔 B·A′ 읽기 응답이
+        // A 와 달라진다(WBS-07 perfTest 에서 드러남). 한 번 맞춘 뒤의 보관·복원은 날짜를 바꾸지 않는다.
+        for (UUID parent : targets.parents().keySet()) {
+            restoreIfArchived(parent);
+            m.postJson(TaskApi.taskPath(parent.toString()) + "/archive", "{\"version\":" + taskVersion(parent) + "}").expect(200);
+            restoreIfArchived(parent);
+        }
         report.seed(String.format(Locale.ROOT, "덮는 인덱스 후보 측정(P8-T09 1단계): tasks 보조 인덱스 %d개(마이그레이션 그대로) → 후보를 더하면 %d개 · 쓰기 대상 P101 —"
                         + " 수정(마감일 있음) %d · 상태 변경(진행 전·중) %d · 보관 연쇄 부모 %d (하위 활성 합 %d, 부모당 최대 %d) · 생성은 P103",
                 secondary.size(), secondary.size() + 1, targets.updates().size(), targets.statuses().size(),
@@ -1318,8 +1348,13 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
     private CandidateTargets candidateTargets() {
         int needed = WARMUP + RUNS + 1;
-        List<UUID> updates = jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
-                + " AND due_date IS NOT NULL ORDER BY id LIMIT ?", UUID.class, p101, needed);
+        // 마감일을 고치는 대상은 자식 없는 최상위 Task 다 — 요약의 날짜는 자식에서 파생되어 PATCH 하면 422 SCHEDULE_DERIVED 이고(D-129 — WBS-06),
+        // 부모가 있는 잎은 조상 집계 쓰기가 더해진다(D-129) — 최상위 잎이면 WBS 전과 같은 쓰기다(WBS-07 perfTest 에서 고침).
+        List<UUID> updates = jdbcTemplate.queryForList("SELECT t.id FROM tasks t WHERE t.project_id = ? AND t.archived_at IS NULL"
+                + " AND t.due_date IS NOT NULL AND t.parent_task_id IS NULL AND NOT EXISTS (SELECT 1 FROM tasks c"
+                + " WHERE c.project_id = t.project_id AND c.parent_task_id = t.id AND c.archived_at IS NULL)"
+                + " ORDER BY t.id LIMIT ?", UUID.class, p101, needed);
+        assertThat(updates).as("전제: 마감일이 있는 최상위 잎 %d 개", needed).hasSize(needed);
         List<UUID> statuses = jdbcTemplate.queryForList("SELECT id FROM tasks WHERE project_id = ? AND archived_at IS NULL"
                 + " AND status_category IN ('NOT_STARTED', 'IN_PROGRESS') ORDER BY id DESC LIMIT ?", UUID.class, p101, needed);
         Map<UUID, Integer> parents = new LinkedHashMap<>();
@@ -1884,19 +1919,18 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
     }
 
     /**
-     * 타임라인 — Task 는 ({@code startDate} 없음은 뒤 → {@code startDate} → {@code createdAt} → {@code id}) 순 앞에서부터 상한까지, 간선은
-     * 양끝이 응답에 있는 것을 {@code id} 순으로 상한까지, 경고 = 그중 일정이 어긋난 것, 마일스톤 = 보관되지 않은 것, {@code today} = 시드 기준.
+     * 타임라인 — Task 는 WBS 전위 순서(D-131 — WBS-07 전에는 {@code startDate} 순, 기대값은 {@link #wbsPreorder}) 앞에서부터 상한까지(잘리면
+     * 전위 앞부분), 간선은 양끝이 응답에 있는 것을 {@code id} 순으로 상한까지, 경고 = 그중 일정이 어긋난 것, 마일스톤 = 보관되지 않은 것,
+     * {@code today} = 시드 기준.
      */
     private String checkTimeline(HttpBrowser.Response response, UUID project) {
-        record Row(UUID id, LocalDate start, LocalDate due, Instant created) {
+        record Row(UUID id, UUID parent, long wbsPosition, LocalDate start, LocalDate due) {
         }
-        List<Row> rows = jdbcTemplate.query("SELECT id, start_date, due_date, created_at FROM tasks WHERE project_id = ?"
-                        + " AND archived_at IS NULL", (rs, n) -> new Row(rs.getObject("id", UUID.class),
-                        JdbcValues.getLocalDate(rs, "start_date"), JdbcValues.getLocalDate(rs, "due_date"),
-                        JdbcValues.getInstant(rs, "created_at")), project);
-        List<Row> ordered = rows.stream().sorted(Comparator.comparing((Row row) -> row.start() == null)
-                .thenComparing(Row::start, Comparator.nullsLast(Comparator.naturalOrder()))
-                .thenComparing(Row::created).thenComparing(row -> row.id().toString())).toList();
+        List<Row> rows = jdbcTemplate.query("SELECT id, parent_task_id, wbs_position, start_date, due_date FROM tasks"
+                        + " WHERE project_id = ? AND archived_at IS NULL", (rs, n) -> new Row(rs.getObject("id", UUID.class),
+                        rs.getObject("parent_task_id", UUID.class), rs.getLong("wbs_position"),
+                        JdbcValues.getLocalDate(rs, "start_date"), JdbcValues.getLocalDate(rs, "due_date")), project);
+        List<Row> ordered = wbsPreorder(rows, Row::id, Row::parent, Row::wbsPosition);
         List<Row> shown = ordered.subList(0, Math.min(ordered.size(), TaskPolicies.MAX_VIEW_TASKS));
         Map<UUID, Row> byId = new HashMap<>();
         shown.forEach(row -> byId.put(row.id(), row));
@@ -1917,7 +1951,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         int responseMilestones = json.read("$.milestones.length()");
         assertThat(json.read("$.today", String.class)).as("today = 시드 기준(사용자 시간대)")
                 .isEqualTo(RepresentativeSeedDatabase.SEED_TODAY.toString());
-        assertThat(ids).as("타임라인 Task — 정렬 순서로 앞에서부터")
+        assertThat(ids).as("타임라인 Task — WBS 전위 앞에서부터(D-131)")
                 .containsExactlyElementsOf(shown.stream().map(row -> row.id().toString()).toList());
         assertThat(dependencies).as("간선 — 양끝이 응답 안, 상한 5,000").isEqualTo(kept.size());
         assertThat(warnings).as("경고 — 담긴 간선 중 일정 어긋남").isEqualTo((int) conflicts);

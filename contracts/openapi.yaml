@@ -2556,7 +2556,9 @@ paths:
       description: |
         간트 차트용 구조화 응답. 보관되지 않은 Task(일정 없는 Task 포함 — 미배치 목록용), 양쪽 Task 가 모두 포함된 의존성,
         보관되지 않은 마일스톤(프로젝트당 활성 최대 500개 — D-048 A-23), 일정 경고를 한 번에 돌려준다.
-        Task 는 **응답 상한 2,000건**(D-011) — 넘으면 `Timeline.tasks` 정렬 순서로 앞에서부터 2,000건만 담고 `truncated=true`.
+        Task 는 **WBS 전위 순서**(D-131 — 뿌리들의 형제 순서 → 각 뿌리 아래 깊이 우선, 형제 순서는 서버의 (`wbs_position`, `id`))이고
+        **응답 상한 2,000건**(D-011) — 넘으면 전위 순서의 앞부분 2,000건만 담고 `truncated=true`(필터에 맞는 Task 를 먼저 거르고 그 전위
+        순서로 자른다 — D-130).
         의존성 간선은 **응답 상한 5,000건**(D-069) — 응답에 담긴 Task 사이의 간선을 의존성 `id` 순(생성 순)으로 앞에서부터
         5,000건만 담고, 넘으면 `truncated=true`. 둘 다 응답 상한이지 데이터 상한이 아니다(D-048 A-04 — 프로젝트의 활성 Task 수·
         의존성 수는 제한하지 않는다).
@@ -6796,6 +6798,22 @@ components:
       type: string
       description: 우선순위(D-016). 기본 `NONE`. 정렬 랭크는 나열 순서(NONE < LOW < MEDIUM < HIGH < URGENT).
       enum: [NONE, LOW, MEDIUM, HIGH, URGENT]
+    TaskProgress:
+      type: object
+      description: |
+        요약 Task 의 진척(D-129) — `total` = 보관되지 않은 잎 자손 중 CANCELLED 카테고리를 뺀 수, `done` = 그중 DONE 카테고리 수. 날짜·기간
+        가중 없음. 잎이 모두 CANCELLED 인 요약은 `{done: 0, total: 0}`(화면은 막대 없이 "—"). 읽을 때 계산한다 — 리스트·보드·타임라인·
+        상세가 같은 값이다.
+      required: [done, total]
+      properties:
+        done:
+          type: integer
+          format: int32
+          minimum: 0
+        total:
+          type: integer
+          format: int32
+          minimum: 0
     TaskRef:
       type: object
       description: 다른 응답에 들어가는 Task 요약(부모 Task·의존성 상대·알림 대상).
@@ -6828,7 +6846,7 @@ components:
       description: |
         리스트·보드·타임라인·내 업무·대시보드가 공유하는 Task 요약 — 같은 Task 모델의 다른 투영이다(D-014).
         화면 표시에 필요한 담당자 이름·상태 카테고리·마일스톤을 함께 담아 N+1 호출이 필요 없다.
-      required: [id, projectId, project, parentTaskId, parentTask, statusId, status, title, assigneeId, assignee, priority, startDate, dueDate, completedAt, overdue, dueSoon, milestone, subtaskCount, archived, archivedAt, version, createdAt, updatedAt]
+      required: [id, projectId, project, parentTaskId, parentTask, statusId, status, title, assigneeId, assignee, priority, startDate, dueDate, completedAt, overdue, dueSoon, milestone, subtaskCount, depth, wbsCode, progress, archived, archivedAt, version, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -6890,7 +6908,31 @@ components:
           type: integer
           format: int32
           minimum: 0
-          description: 보관되지 않은 자식 수 — 어느 깊이의 Task 든(다단계 트리 — D-128·D-131). 자식이 없으면 0.
+          description: |
+            보관되지 않은 자식 수(직접 자식만 — 손자는 세지 않는다) — 어느 깊이의 Task 든(다단계 트리 — D-128·D-131). 자식이 없으면 0(잎).
+            프로젝트 범위 읽기(`listTasks`·`getBoard`·`getTimeline`·`getTask`)는 프로젝트 골격에서, `Task` 를 돌려주는 쓰기 응답은 그 Task 의
+            하위 트리에서, 대시보드 목록은 자식 수 집계로 센다 — 같은 시점이면 같은 값이다(D-130).
+        depth:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+          maximum: 4
+          description: |
+            깊이 — 최상위 0 … 최대 4(5단계, D-128). 보관된 Task 와 프로젝트를 가로지르는 대시보드 목록(`listMyTasks`·`listOverdueTasks`)은
+            null(D-131).
+        wbsCode:
+          type: [string, 'null']
+          pattern: '^[1-9][0-9]*(\.[1-9][0-9]*){0,4}$'
+          examples: ['2.1.3']
+          description: |
+            WBS 코드 — 단계마다 보관되지 않은 형제를 (`wbs_position`, `id`) 순으로 줄 세운 1부터의 순번을 점으로 잇는다(D-130). 저장하지 않고
+            읽을 때 만든다 — `1.2` 를 보관하면 `1.3` 이 `1.2` 가 된다. 보관된 Task 와 대시보드 목록은 null(D-131).
+        progress:
+          description: |
+            요약 Task(보관되지 않은 자식이 있는 Task)의 진척 — 보관되지 않은 잎 자손만 센다(D-129). 잎·보관된 Task·대시보드 목록은 null.
+          oneOf:
+            - $ref: '#/components/schemas/TaskProgress'
+            - type: 'null'
         archived:
           type: boolean
           description: '`archivedAt != null` 과 같다(편의 필드).'
@@ -7373,7 +7415,10 @@ components:
           description: 요청한 사용자 시간대 기준 오늘(D-007).
         tasks:
           type: array
-          description: 보관되지 않은 Task(일정 없는 Task 포함). 정렬은 `startDate`(null 은 마지막) → `createdAt` → `id`(오름차순).
+          description: |
+            보관되지 않은 Task(일정 없는 Task 포함). 정렬은 **WBS 전위 순서**(D-131 — 뿌리들의 형제 순서 → 각 뿌리 아래 깊이 우선, 형제
+            순서는 (`wbs_position`, `id`) — `wbsCode` 의 순서와 같다). 필터에 맞는 Task 만 담으므로 부모가 빠진 자식도 전위 자리에 그대로
+            온다. 응답 상한 2,000 을 넘으면 전위 순서의 앞부분만(`truncated=true`).
           items:
             $ref: '#/components/schemas/TaskSummary'
         dependencies:

@@ -5,18 +5,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.jayway.jsonpath.DocumentContext;
 import com.taskflow.performance.PerformanceSeed.ProjectTasks;
 import com.taskflow.performance.PerformanceSeed.TaskRow;
+import com.taskflow.support.MariaDbTestContainer;
 import com.taskflow.support.api.MilestoneApi;
 import com.taskflow.support.api.ProjectWorld;
 import com.taskflow.support.api.TaskApi;
 import com.taskflow.support.api.TestApi;
 import com.taskflow.support.api.TestApi.RegisteredUser;
 import com.taskflow.task.domain.TaskPolicies;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +56,11 @@ import org.junit.jupiter.api.TestMethodOrder;
  * 프로젝트가 같은 테이블에 있어(합계 약 3.4만 Task) 프로젝트 범위 조건이 앞단에서 걸리는지가 수치에 드러난다(§12 측정 사용자 배치). 시드는
  * 측정 전에 모두 넣고 {@code ANALYZE TABLE} 로 통계를 만든다. 응답마다 내용(개수·{@code truncated}·간선·경고·마일스톤 집계)을 시드에서 계산한
  * 기대값과 맞춰 본다 — 틀린 응답을 잰 수치가 아니게.
+ *
+ * <p><b>WBS-07(AC-389 일부 — D-130·D-131)</b>: 타임라인 {@code tasks} 는 WBS 전위 순서다(기대값은 {@link #wbsPreorder} — 앱의
+ * {@code TaskTree} 와 따로 쓴 것). 5단계 트리로 묶은 활성 2,000 Task 프로젝트의 보드·타임라인(p95 &lt; 1,000 ms)·리스트(p95 &lt; 500 ms —
+ * NFR-122)·깊이 4 잎 상세를 {@code depth}·{@code wbsCode}·{@code progress} 와 함께 재고, 계획 가드는 그 요청들과 활성 20,000 프로젝트의
+ * 읽기가 보낸 {@code tasks} SELECT 를 본다 — 전체 훑기 0, 고정한 인덱스 그대로, 골격 문장 요청마다 하나.
  */
 @Tag("performance")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -61,6 +68,12 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
 
     /** NFR-123 — 활성 2,000 Task 프로젝트의 보드·타임라인 p95 기준(ms). */
     static final double NFR_123_P95_MS = 1_000;
+    /** NFR-122 — {@code listTasks} p95 기준(ms) — AC-389 의 5단계 트리 기록. */
+    static final double NFR_122_P95_MS = 500;
+    /** 골격 인덱스(D-130 — {@code JdbcTaskQueryRepository.SKELETON_INDEX}). */
+    private static final String SKELETON_INDEX = "ix_tasks__project_id_archived_at_parent_task_id_wbs_position";
+    /** 리스트 개수·타임라인 id 문장의 고정 인덱스({@code JdbcTaskQueryRepository.PROJECT_COUNT_INDEX}). */
+    private static final String LIST_COUNT_INDEX = "ix_tasks__project_id_archived_at_created_at";
 
     private static final int JUDGED_WARMUP = 20;
     private static final int JUDGED_RUNS = 200;
@@ -83,6 +96,7 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
     private SeededProject dense;
     private SeededProject linked;
     private String bigMilestone;
+    private FiveLevelTree tree;
 
     @BeforeAll
     void seedEverythingBeforeMeasuring() {
@@ -111,6 +125,7 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         linked = representative(project(workspace, "마일스톤 1,000"), "마일스톤 1,000", counts(800, 600, 450, 150), 0, 0,
                 0.3, 0, random);
         bigMilestone = milestones(linked, 5, 0, 0, random);
+        tree = fiveLevel(project(workspace, "5단계 2,000"), random);
         noise(api, random);
         seed.analyze();
         report.seed(String.format(Locale.ROOT, "합계: tasks %,d행 · task_dependencies %,d행 · milestone_tasks %,d행 — 시드 %.1f s"
@@ -225,6 +240,97 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         record(linked.label, filtered, reference(filtered), checkTimeline(filtered.last(), linked, linkedRows));
     }
 
+    /**
+     * AC-389 일부 (WBS-07 — D-129·D-130·D-131): 활성 2,000 Task 를 5단계 트리 하나로 묶은 프로젝트(1 / 10 / 40 / 200 / 1,749)의 읽기 — 보드·
+     * 타임라인 p95 &lt; 1,000 ms, {@code listTasks} p95 &lt; 500 ms(NFR-122), 깊이 4 잎 {@code getTask}. 응답마다 계층 값을 시드에서 따로
+     * 계산한 값과 맞춘다: 타임라인은 전위 순서 그대로 모든 Task 의 {@code depth}, 뿌리의 {@code progress}(잎만, CANCELLED 제외), 깊이 4 잎의
+     * {@code wbsCode}·{@code progress = null}.
+     */
+    @Test
+    @Order(6)
+    @Tag("AC-389")
+    void recordsTheReadsOfA2000TaskFiveLevelTree() {
+        standardTable("기록 — 5단계 트리 활성 2,000 (WBS-07, AC-389 일부: 보드·타임라인 p95 < 1,000 ms · listTasks p95 < 500 ms)");
+        SeededProject project = tree.project();
+        Sample board = measure("getBoard", RECORD_WARMUP, RECORD_RUNS, 200, i -> browser.get(TaskApi.boardPath(project.project)));
+        record(project.label, board, verdict(board), checkBoard(board.last(), project, row -> true, false) + "; "
+                + checkHierarchy(board.last(), "$.columns[*].tasks[*]"));
+        Sample timeline = measure("getTimeline", RECORD_WARMUP, RECORD_RUNS, 200,
+                i -> browser.get(TaskApi.timelinePath(project.project)));
+        record(project.label, timeline, verdict(timeline), checkTimeline(timeline.last(), project, project.active) + "; "
+                + checkTimelineDepths(timeline.last()) + "; " + checkHierarchy(timeline.last(), "$.tasks[*]"));
+        Sample list = measure("listTasks size=100", RECORD_WARMUP, RECORD_RUNS, 200,
+                i -> browser.get(TaskApi.tasksPath(project.project) + "?size=100"));
+        record(project.label, list, list.latency().p95() < NFR_122_P95_MS ? "통과 (p95 < 500)" : "미달 (p95 ≥ 500)",
+                checkPage(list.last(), project.active.size(), 100) + "; " + checkHierarchy(list.last(), "$.items[*]"));
+        Sample detail = measure("getTask (깊이 4 잎)", RECORD_WARMUP, RECORD_RUNS, 200,
+                i -> browser.get(TaskApi.taskPath(tree.leaf().toString())));
+        DocumentContext leaf = detail.last().json();
+        assertThat(leaf.read("$.depth", Integer.class)).as("깊이 4 잎 — depth").isEqualTo(4);
+        assertThat(leaf.read("$.wbsCode", String.class)).as("깊이 4 잎 — wbsCode").isEqualTo(tree.leafCode());
+        assertThat(leaf.read("$.progress", Object.class)).as("잎 — progress null").isNull();
+        assertThat(leaf.read("$.ancestors.length()", Integer.class)).as("조상 넷").isEqualTo(4);
+        record(project.label, detail, "기록", "depth 4 · wbsCode " + tree.leafCode() + " · progress null · 조상 4");
+        report.note(String.format(Locale.ROOT, "5단계 트리 2,000 (WBS-07): getBoard p95 %s ms · getTimeline p95 %s ms · listTasks size=100"
+                        + " p95 %s ms · getTask(깊이 4 잎) p95 %s ms — 골격 문장 한 번으로 depth·wbsCode·progress·subtaskCount (D-130).",
+                PerformanceReport.ms(board.latency().p95()), PerformanceReport.ms(timeline.latency().p95()),
+                PerformanceReport.ms(list.latency().p95()), PerformanceReport.ms(detail.latency().p95())));
+        SoftAssertions.assertSoftly(soft -> {
+            soft.assertThat(board.latency().p95()).as("AC-389 getBoard p95 (ms) — 5단계 2,000").isLessThan(NFR_123_P95_MS);
+            soft.assertThat(timeline.latency().p95()).as("AC-389 getTimeline p95 (ms) — 5단계 2,000").isLessThan(NFR_123_P95_MS);
+            soft.assertThat(list.latency().p95()).as("AC-389 listTasks p95 (ms) — 5단계 2,000 (NFR-122)").isLessThan(NFR_122_P95_MS);
+        });
+    }
+
+    /**
+     * 계획 가드 (AC-388·AC-389 — D-130 고정 규칙): 5단계 트리의 보드·타임라인·리스트·깊이 4 잎 상세와 활성 20,000 프로젝트의 보드·타임라인·
+     * 리스트가 보낸 {@code tasks} SELECT 의 계획(ANALYZE) — 전체 훑기 0, 고정한 인덱스 그대로. 골격 문장(골격 인덱스 고정)은 요청마다 정확히
+     * 하나, 타임라인의 "id 만 거른 문장"은 리스트 개수와 같은 인덱스를 고정하고 행 문장은 기본 키로 읽는다.
+     */
+    @Test
+    @Order(7)
+    @Tag("AC-388")
+    @Tag("AC-389")
+    void theReadStatementsOfTheTreeAndThe20000TaskProjectHaveNoFullScans() throws SQLException {
+        QueryPlans plans = new QueryPlans(MariaDbTestContainer.started().getDatabaseName());
+        Map<String, String> requests = new LinkedHashMap<>();
+        String treeProject = tree.project().project;
+        requests.put("5단계 2,000 getBoard", TaskApi.boardPath(treeProject));
+        requests.put("5단계 2,000 getTimeline", TaskApi.timelinePath(treeProject));
+        requests.put("5단계 2,000 listTasks size=100", TaskApi.tasksPath(treeProject) + "?size=100");
+        requests.put("5단계 2,000 getTask (깊이 4 잎)", TaskApi.taskPath(tree.leaf().toString()));
+        requests.put("활성 20,000 getBoard", TaskApi.boardPath(large.project));
+        requests.put("활성 20,000 getTimeline", TaskApi.timelinePath(large.project));
+        requests.put("활성 20,000 listTasks size=100", TaskApi.tasksPath(large.project) + "?size=100");
+        SoftAssertions softly = new SoftAssertions();
+        int checked = 0;
+        for (Map.Entry<String, String> request : requests.entrySet()) {
+            List<String> statements = plans.capture(() -> browser.get(request.getValue()).expect(200));
+            List<String> skeletons = statements.stream().filter(sql -> sql.contains(SKELETON_INDEX)).toList();
+            softly.assertThat(skeletons).as("%s — 골격 문장(골격 인덱스 고정) 정확히 하나 (D-130)", request.getKey()).hasSize(1);
+            if (request.getKey().contains("getTimeline")) {
+                softly.assertThat(statements).as("%s — id 만 거른 문장은 리스트 개수와 같은 인덱스 고정", request.getKey())
+                        .anyMatch(sql -> sql.startsWith("SELECT t.id FROM tasks t FORCE INDEX (" + LIST_COUNT_INDEX + ")"));
+                softly.assertThat(statements).as("%s — 창의 행 문장은 기본 키 고정", request.getKey())
+                        .anyMatch(sql -> sql.contains("FROM tasks t FORCE INDEX (PRIMARY)"));
+            }
+            for (String sql : statements) {
+                if (QueryPlans.taskAliases(sql).isEmpty()) {
+                    continue;
+                }
+                QueryPlans.Plan plan = plans.plan(sql);
+                String label = request.getKey() + " · " + QueryPlans.abbreviate(sql, 120);
+                report.note("계획 가드 (WBS-07): " + label + " — " + plan.taskAccess());
+                softly.assertThat(plan.fullTaskScans()).as("tasks 전체 훑기 없음: %s", label).isEmpty();
+                softly.assertThat(plan.forcedTaskIndexMismatches()).as("고정한 인덱스 그대로: %s", label).isEmpty();
+                checked++;
+            }
+        }
+        report.note(String.format(Locale.ROOT, "계획 가드 (WBS-07): 요청 %d · tasks SELECT %d — 전체 훑기·고정 어긋남은 위 줄마다.",
+                requests.size(), checked));
+        softly.assertAll();
+    }
+
     // ── 판정·확인 ───────────────────────────────────────────────────────────────────
 
     private static String verdict(Sample sample) {
@@ -256,14 +362,14 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
     }
 
     /**
-     * 타임라인 — Task 는 ({@code startDate} null 마지막 → {@code createdAt}) 순 앞에서부터 2,000, 간선은 양끝이 응답에 있는 것을 id 순으로
-     * 5,000 까지, 경고는 담긴 간선 중 일정이 어긋난 것, 마일스톤은 보관되지 않은 것.
+     * 타임라인 — Task 는 WBS 전위 순서(D-131 — WBS-07 전에는 {@code startDate} 순) 앞에서부터 2,000(잘리면 전위 앞부분), 간선은 양끝이
+     * 응답에 있는 것을 id 순으로 5,000 까지, 경고는 담긴 간선 중 일정이 어긋난 것, 마일스톤은 보관되지 않은 것. 전위는 프로젝트의 활성 트리
+     * 전체로 정하고 {@code candidates}(필터에 맞는 것)만 남긴다.
      */
     private String checkTimeline(HttpBrowser.Response response, SeededProject project, List<TaskRow> candidates) {
-        List<TaskRow> ordered = candidates.stream()
-                .sorted(Comparator.comparing((TaskRow row) -> row.startDate() == null)
-                        .thenComparing(TaskRow::startDate, Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(TaskRow::createdAt))
+        Set<UUID> matched = new HashSet<>(candidates.stream().map(TaskRow::id).toList());
+        List<TaskRow> ordered = wbsPreorder(project.active, TaskRow::id, TaskRow::parentId, TaskRow::wbsPosition).stream()
+                .filter(row -> matched.contains(row.id()))
                 .toList();
         List<TaskRow> shown = ordered.subList(0, Math.min(ordered.size(), TaskPolicies.MAX_VIEW_TASKS));
         Map<UUID, TaskRow> byId = new LinkedHashMap<>();
@@ -281,7 +387,7 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         int dependencies = json.read("$.dependencies.length()");
         int warnings = json.read("$.warnings.length()");
         int milestones = json.read("$.milestones.length()");
-        assertThat(taskIds).as("타임라인 Task — 정렬 순서로 앞에서부터")
+        assertThat(taskIds).as("타임라인 Task — WBS 전위 앞에서부터(D-131)")
                 .containsExactlyElementsOf(shown.stream().map(row -> row.id().toString()).toList());
         assertThat(dependencies).as("간선 — 양끝이 응답에 있는 것, 상한 5,000").isEqualTo(kept.size());
         assertThat(warnings).as("경고 — 담긴 간선 중 일정 어긋남").isEqualTo((int) conflicts);
@@ -289,6 +395,36 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         assertThat(json.read("$.truncated", Boolean.class)).as("truncated").isEqualTo(truncated);
         return String.format(Locale.ROOT, "Task %,d · 간선 %,d (양끝 응답 안 %,d) · 경고 %,d · 마일스톤 %d · truncated=%s",
                 taskIds.size(), dependencies, among.size(), warnings, milestones, truncated);
+    }
+
+    /**
+     * 계층 값(WBS-07) — 응답의 Task 마다 {@code depth}·{@code wbsCode}·{@code progress}·{@code subtaskCount} 를 시드에서 계산한 값과 맞춘다(보드
+     * 카드·타임라인 막대·리스트 항목 — AC-384 의 "같은 값").
+     */
+    private String checkHierarchy(HttpBrowser.Response response, String items) {
+        List<Map<String, Object>> tasks = response.json().read(items);
+        int summaries = 0;
+        for (Map<String, Object> task : tasks) {
+            UUID id = UUID.fromString((String) task.get("id"));
+            assertThat(task.get("depth")).as("depth %s", id).isEqualTo(tree.depths().get(id));
+            assertThat(task.get("wbsCode")).as("wbsCode %s", id).isEqualTo(tree.codes().get(id));
+            assertThat(task.get("subtaskCount")).as("subtaskCount %s", id).isEqualTo(tree.childCounts().getOrDefault(id, 0));
+            int[] progress = tree.progress().get(id);
+            assertThat(task.get("progress")).as("progress %s", id)
+                    .isEqualTo(progress == null ? null : Map.of("done", progress[0], "total", progress[1]));
+            summaries += progress == null ? 0 : 1;
+        }
+        int[] root = tree.progress().get(tree.root());
+        return String.format(Locale.ROOT, "계층 값 %,d 건 일치 (요약 %,d · 뿌리 progress %d/%d)", tasks.size(), summaries, root[0], root[1]);
+    }
+
+    /** 타임라인의 {@code depth} 열 — 전위 순서 그대로(시드의 깊이). */
+    private String checkTimelineDepths(HttpBrowser.Response response) {
+        List<Integer> depths = response.json().read("$.tasks[*].depth");
+        List<Integer> expected = wbsPreorder(tree.project().active, TaskRow::id, TaskRow::parentId, TaskRow::wbsPosition).stream()
+                .map(row -> tree.depths().get(row.id())).toList();
+        assertThat(depths).as("타임라인 depth — 전위 순서").containsExactlyElementsOf(expected);
+        return "depth 0..4 전위 순서 일치 (깊이 4 " + depths.stream().filter(depth -> depth == 4).count() + ")";
     }
 
     private static String checkPage(HttpBrowser.Response response, long total, int size) {
@@ -459,6 +595,103 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
                 perMilestone > 0 ? "각 " + perMilestone : "1,000 + 나머지 각 100",
                 archivedLinks > 0 ? " + 보관 1 (연결 " + archivedLinks + ")" : "", (System.nanoTime() - started) / 1e9));
         return Objects.requireNonNull(first);
+    }
+
+    /**
+     * 5단계 트리(WBS-07 — {@code LeafScheduleRollupPerformanceTest} 와 같은 모양): 뿌리 1 → 10 → 40 → 200 → 잎 1,749(깊이 3 부모에 돌아가며).
+     * 상태는 네 범주를 섞고(잎의 CANCELLED 는 진척에서 빠진다), 잎의 날짜는 {@link #schedule}, 요약의 날짜는 아래에서 위로 집계한 값(D-129 —
+     * 앱이 만들 값과 같다). 기대값(깊이·WBS 코드·자식 수·진척)은 시드의 모양에서 따로 계산한다.
+     */
+    private FiveLevelTree fiveLevel(String project, Random random) {
+        long started = System.nanoTime();
+        int size = 2_000;
+        int[] fanOut = {10, 4, 5};
+        List<Integer> parents = new ArrayList<>(List.of(-1));
+        List<Integer> depthOf = new ArrayList<>(List.of(0));
+        List<Integer> level = List.of(0);
+        for (int depth = 1; depth <= fanOut.length; depth++) {
+            List<Integer> next = new ArrayList<>();
+            for (int parent : level) {
+                for (int i = 0; i < fanOut[depth - 1]; i++) {
+                    parents.add(parent);
+                    depthOf.add(depth);
+                    next.add(parents.size() - 1);
+                }
+            }
+            level = next;
+        }
+        for (int i = 0; parents.size() < size; i++) {
+            parents.add(level.get(i % level.size()));
+            depthOf.add(4);
+        }
+        Set<Integer> summaries = new HashSet<>(parents);
+        LocalDate[] starts = new LocalDate[size];
+        LocalDate[] dues = new LocalDate[size];
+        for (int n = 0; n < size; n++) {
+            if (!summaries.contains(n)) {
+                LocalDate[] schedule = schedule(random);
+                starts[n] = schedule[0];
+                dues[n] = schedule[1];
+            }
+        }
+        for (int n = size - 1; n > 0; n--) { // 자식은 부모보다 뒤 번호 — 거꾸로 돌면 아래에서 위로
+            LocalDate low = starts[n] != null ? starts[n] : dues[n];
+            LocalDate high = dues[n] != null ? dues[n] : starts[n];
+            int p = parents.get(n);
+            if (low != null) {
+                starts[p] = starts[p] == null || low.isBefore(starts[p]) ? low : starts[p];
+                dues[p] = dues[p] == null || high.isAfter(dues[p]) ? high : dues[p];
+            }
+        }
+        ProjectTasks tasks = seed.project(UUID.fromString(project), owner.id(), SEED_START);
+        List<TaskRow> rows = new ArrayList<>();
+        for (int n = 0; n < size; n++) {
+            UUID parentId = parents.get(n) < 0 ? null : rows.get(parents.get(n)).id();
+            rows.add(tasks.add(CATEGORIES.get(n % CATEGORIES.size()), parentId, "5단계 업무 %04d".formatted(n),
+                    assignee(random), PRIORITIES.get(random.nextInt(PRIORITIES.size())), starts[n], dues[n], null));
+        }
+        tasks.insert();
+        Map<UUID, Integer> depths = new HashMap<>();
+        Map<UUID, Integer> childCounts = new HashMap<>();
+        Map<UUID, String> codes = new HashMap<>();
+        Map<UUID, int[]> progress = new HashMap<>();
+        Map<Integer, Integer> rank = new HashMap<>();
+        for (int n = 0; n < size; n++) { // 형제는 만든 순서 = wbs_position 순(시드가 맨 뒤에 붙인다)
+            UUID id = rows.get(n).id();
+            int p = parents.get(n);
+            depths.put(id, depthOf.get(n));
+            int position = rank.merge(p, 1, Integer::sum);
+            codes.put(id, p < 0 ? Integer.toString(position) : codes.get(rows.get(p).id()) + "." + position);
+            if (p >= 0) {
+                childCounts.merge(rows.get(p).id(), 1, Integer::sum);
+            }
+        }
+        for (int n = size - 1; n >= 0; n--) { // 잎의 몫(CANCELLED 제외 total, DONE)을 조상마다 더한다
+            if (summaries.contains(n)) {
+                continue;
+            }
+            String category = rows.get(n).category();
+            for (int p = parents.get(n); p >= 0; p = parents.get(p)) {
+                int[] counts = progress.computeIfAbsent(rows.get(p).id(), id -> new int[2]);
+                counts[0] += category.equals("DONE") ? 1 : 0;
+                counts[1] += category.equals("CANCELLED") ? 0 : 1;
+            }
+        }
+        int leaf = size - 1;
+        assertThat(depthOf.get(leaf)).as("전제: 마지막 행은 깊이 4 잎").isEqualTo(4);
+        assertThat(seed.count("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND archived_at IS NULL", UUID.fromString(project)))
+                .as("시드 — 활성 2,000").isEqualTo(size);
+        SeededProject seeded = new SeededProject(project, "5단계 2,000", rows, List.of());
+        report.seed(String.format(Locale.ROOT, "5단계 2,000: 활성 %,d — 5단계 트리 하나(1 / 10 / 40 / 200 / %,d), 상태 네 범주 섞음, 잎 날짜는"
+                        + " 대표 분포 · 요약 날짜는 시드가 집계(D-129), 뿌리 진척 %d/%d — %.1f s", size, size - 251,
+                progress.get(rows.getFirst().id())[0], progress.get(rows.getFirst().id())[1], (System.nanoTime() - started) / 1e9));
+        return new FiveLevelTree(seeded, rows.getFirst().id(), rows.get(leaf).id(), codes.get(rows.get(leaf).id()), depths,
+                codes, childCounts, progress);
+    }
+
+    /** 5단계 트리 시드와 그 기대값 — 깊이·WBS 코드·보관되지 않은 자식 수·요약의 진척 {done, total}(잎은 없음). */
+    private record FiveLevelTree(SeededProject project, UUID root, UUID leaf, String leafCode, Map<UUID, Integer> depths,
+            Map<UUID, String> codes, Map<UUID, Integer> childCounts, Map<UUID, int[]> progress) {
     }
 
     /** 다른 워크스페이스의 소음 — 측정 사용자는 구성원이 아니다(보이지 않아야 할 행). 10% 보관. */

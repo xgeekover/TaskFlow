@@ -41,7 +41,10 @@ export function dependencyEdge(predecessor: TaskSummary, successor: TaskSummary)
 }
 
 export interface FakeTimeline {
-  /** The project's tasks as the server has them (archived ones are never in the timeline). */
+  /**
+   * The project's tasks as the server has them, in WBS pre-order (D-131 — the order the test lists them; archived ones
+   * are never in the timeline). A schedule change does not move a task: the tree decides the order, not the dates.
+   */
   tasks: TaskSummary[];
   dependencies: DependencyEdge[];
   milestones: Milestone[];
@@ -63,26 +66,9 @@ export interface FakeTimelineOptions {
   truncated?: boolean;
 }
 
-/** `startDate` (no date last) → `createdAt` → `id`, as the contract orders `Timeline.tasks`. */
-function compareTasks(a: TaskSummary, b: TaskSummary): number {
-  if (a.startDate !== b.startDate) {
-    if (a.startDate === null) {
-      return 1;
-    }
-    if (b.startDate === null) {
-      return -1;
-    }
-    return a.startDate < b.startDate ? -1 : 1;
-  }
-  if (a.createdAt !== b.createdAt) {
-    return a.createdAt < b.createdAt ? -1 : 1;
-  }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
 /**
  * `getTimeline` and `changeTaskSchedule` (contract, Phase 5) as an in-memory server with the contract's rules: tasks
- * in their documented order, edges and warnings only between tasks in the response (the ADR-009 §3.3 rule: the
+ * in WBS pre-order (D-131 — the order of `tasks`, which the test gives as the tree's pre-order), edges and warnings only between tasks in the response (the ADR-009 §3.3 rule: the
  * successor starts before the predecessor is due), active milestones by due date, `version` checks (409 with
  * `currentVersion`) and 422 `INVALID_SCHEDULE`.
  */
@@ -105,7 +91,7 @@ export function installTimeline(api: FakeApi, options: FakeTimelineOptions = {})
       state.byKey(key).version += 1;
     },
     response() {
-      const tasks = state.tasks.filter((item) => !item.archived).sort(compareTasks);
+      const tasks = state.tasks.filter((item) => !item.archived);
       const ids = new Set(tasks.map((item) => item.id));
       const byId = new Map(tasks.map((item) => [item.id, item]));
       const dependencies = state.dependencies

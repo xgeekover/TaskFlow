@@ -223,11 +223,12 @@ describe('project timeline (SCR-11)', () => {
     expect(normalizeSpaces((await screen.findByText(/'업무 B' 일정을 저장했습니다/)).textContent)).toBe(
       "'업무 B' 일정을 저장했습니다: 2026. 11. 20. ~ 2026. 11. 22.",
     );
-    // The timeline is sorted again (B now starts last) and the focus is back on the same task's bar.
+    // The timeline is reloaded in WBS order (D-131 — new dates do not move a task: B, now starting last, keeps its row)
+    // and the focus is back on the same task's bar.
     await waitFor(() => expect(bar('업무 B')).toHaveFocus());
     expect(server.byKey('B')).toMatchObject({ startDate: '2026-11-20', dueDate: '2026-11-22', version: 8 });
     const rowB = within(grid()).getByRole('row', { name: /^업무 B/ });
-    expect(rowB).toHaveAttribute('aria-rowindex', '5');
+    expect(rowB).toHaveAttribute('aria-rowindex', '3');
   });
 
   it('closes the dialog with Esc and returns to the bar without saving', async () => {
