@@ -33,6 +33,7 @@ export type StatusCategory = components['schemas']['StatusCategory'];
 export type UserSummary = components['schemas']['UserSummary'];
 export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
 export type UpdateTaskRequest = components['schemas']['UpdateTaskRequest'];
+export type MoveTaskRequest = components['schemas']['MoveTaskRequest'];
 export type TaskTree = components['schemas']['TaskTree'];
 export type TaskTreeNode = components['schemas']['TaskTreeNode'];
 export type TaskProgress = components['schemas']['TaskProgress'];
@@ -127,6 +128,14 @@ export function projectTaskTreeQuery(projectId: string, params: TaskTreeParams) 
   });
 }
 
+/**
+ * `moveTask` (D-131): the task, with its subtree, under `parentTaskId` (null — the top level) right after `afterTaskId`
+ * (null — first). MEMBER and above; a move to the same place answers 200 with nothing changed.
+ */
+export async function moveTask(taskId: string, body: MoveTaskRequest): Promise<Task> {
+  return unwrap(await api.POST('/tasks/{taskId}/move', { params: { path: { taskId } }, body }));
+}
+
 /** 404 when it does not exist or its project is not accessible (D-010). Archived tasks are readable. */
 export function taskQuery(taskId: string) {
   return queryOptions({
@@ -146,7 +155,8 @@ function sameKey(key: QueryKey, other: QueryKey): boolean {
  * alone when the response has just been put there; pass `keepDetail: false` when it was not.
  *
  * Every write that changes what a task looks like in a view calls this — status, schedule, milestone link and
- * dependency changes included (P5-T04) — so the list, the board and the timeline never show different tasks.
+ * dependency changes included (P5-T04) — so the list, the board and the timeline never show different tasks. The list's
+ * task trees (`taskKeys.tree` — WBS-09) are under the same root, so a tree move (WBS-10) refreshes them with the rest.
  */
 export function refreshTaskViews(
   queryClient: QueryClient,

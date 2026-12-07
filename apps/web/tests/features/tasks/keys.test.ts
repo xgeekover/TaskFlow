@@ -16,6 +16,8 @@ const PROJECTIONS = {
   list: taskKeys.projectList(PROJECT_ID, taskListParams()),
   board: taskKeys.board(PROJECT_ID, { ...NO_VIEW_FILTERS, sort: [] }),
   timeline: taskKeys.timeline(PROJECT_ID, NO_VIEW_FILTERS),
+  // WBS-09/WBS-10: the list's task tree — a tree move refreshes it like every other view.
+  tree: taskKeys.tree(PROJECT_ID, { ...NO_VIEW_FILTERS, statusIds: [], dueAfter: null, dueBefore: null }),
   ownDetail: taskKeys.detail(TASK_ID),
   ownDependencies: taskKeys.dependencies(TASK_ID),
   otherDetail: taskKeys.detail(OTHER_TASK_ID),
@@ -44,7 +46,7 @@ function invalidated(queryClient: QueryClient, key: readonly unknown[]): boolean
 }
 
 describe('task query keys (D-064: one root for every task projection)', () => {
-  it('keeps lists, boards, timelines, details and dependency lists under taskKeys.all', () => {
+  it('keeps lists, boards, timelines, trees, details and dependency lists under taskKeys.all', () => {
     for (const [name, key] of Object.entries(PROJECTIONS)) {
       expect(key.slice(0, taskKeys.all.length), name).toEqual([...taskKeys.all]);
     }
@@ -92,6 +94,7 @@ describe('task query keys (D-064: one root for every task projection)', () => {
     expect(invalidated(queryClient, PROJECTIONS.list)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.board)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.timeline)).toBe(true);
+    expect(invalidated(queryClient, PROJECTIONS.tree)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.otherDetail)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.otherDependencies)).toBe(true);
     expect(invalidated(queryClient, PROJECTIONS.ownDependencies)).toBe(true);

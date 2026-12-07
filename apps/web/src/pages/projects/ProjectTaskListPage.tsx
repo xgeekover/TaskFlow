@@ -29,7 +29,7 @@ import { activeDefinitions } from '@/features/custom-fields/values';
 import { type Project, projectMembersQuery, workflowStatusesQuery } from '@/features/projects/api';
 import { canWriteTasks, isPersonalProject } from '@/features/projects/permissions';
 import { ProjectViewLayout, ProjectViewRoute } from '@/features/projects/ProjectViewLayout';
-import { projectTasksQuery, projectTaskTreeQuery, type TaskTree } from '@/features/tasks/api';
+import { projectTasksQuery, projectTaskTreeQuery, type TaskTree, type TaskTreeParams } from '@/features/tasks/api';
 import { taskPath } from '@/features/tasks/paths';
 import { InvalidAddressNotice } from '@/features/tasks/InvalidAddressNotice';
 import { QuickAddTask } from '@/features/tasks/QuickAddTask';
@@ -233,6 +233,7 @@ function TaskListView({ project }: { project: Project }) {
             <TreeResults
               projectId={project.id}
               tree={tree.data}
+              params={state.treeParams}
               canWrite={canWrite}
               filtered={filtered}
               busy={tree.isPlaceholderData}
@@ -300,12 +301,15 @@ function TaskListView({ project }: { project: Project }) {
 function TreeResults({
   projectId,
   tree,
+  params,
   canWrite,
   filtered,
   busy,
 }: {
   projectId: string;
   tree: TaskTree;
+  /** The tree query's parameters: a move shows at once in its cache entry (WBS-10). */
+  params: TaskTreeParams;
   canWrite: boolean;
   filtered: boolean;
   busy: boolean;
@@ -321,7 +325,8 @@ function TreeResults({
           <Text size="sm">{t('tree.truncated', { max: number(LIMITS.viewTasksMax) })}</Text>
         </Alert>
       ) : null}
-      <TaskTreeGrid projectId={projectId} nodes={tree.nodes} canWrite={canWrite} />
+      {/* While the tree of the previous filters is still shown (`busy`), it takes no moves: they belong to the new one. */}
+      <TaskTreeGrid projectId={projectId} nodes={tree.nodes} canWrite={canWrite} params={params} stale={busy} />
     </Stack>
   );
 }

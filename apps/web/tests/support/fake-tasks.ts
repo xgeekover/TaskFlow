@@ -15,6 +15,7 @@ type WorkflowTransition = components['schemas']['WorkflowTransition'];
 type Priority = components['schemas']['Priority'];
 type FieldErrorCode = components['schemas']['FieldErrorCode'];
 type ChangeTaskStatusRequest = components['schemas']['ChangeTaskStatusRequest'];
+type MoveTaskRequest = components['schemas']['MoveTaskRequest'];
 
 const NOW = '2026-11-01T03:00:00Z';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,7 +49,7 @@ export interface FakeTasks {
   byTitle(title: string): TaskListItem;
   /** Someone else saved the task meanwhile: its `version` moves on, so a change with the old one is 409. */
   touch(title: string, changes?: Partial<TaskListItem>): void;
-  /** Holds every status change until the returned function is called (to see the screen before the answer). */
+  /** Holds every status change and move until the returned function is called (to see the screen before the answer). */
   hold(): () => void;
 }
 
@@ -382,5 +383,121 @@ export function installTasks(api: FakeApi, options: FakeTasksOptions = {}): Fake
     return json(response);
   });
 
+  /**
+   * `moveTask` (D-131) with the contract's checks in their order — 400 → 404 → 403 → ownership (422) → 409 archived →
+   * 409 version → tree rules (422 `INVALID_PARENT_TASK`: under itself or a descendant, past level 5, an `afterTaskId`
+   * that is not a live child of the new parent) → 409 `PARENT_ARCHIVED` → same place (200, nothing changes). The task
+   * goes right after `afterTaskId` among its new siblings (first for null) and the summaries' dates are rolled up
+   * again (D-129).
+   */
+  api.on('POST', '/tasks/:taskId/move', async (call: ApiCall, { taskId = '' }) => {
+    if (gate) {
+      await gate;
+    }
+    const body = call.body as Partial<MoveTaskRequest> | null;
+    if (typeof body?.version !== 'number') {
+      return invalid('version', 'REQUIRED');
+    }
+    if (body.parentTaskId === undefined) {
+      return invalid('parentTaskId', 'REQUIRED');
+    }
+    if (body.afterTaskId === undefined) {
+      return invalid('afterTaskId', 'REQUIRED');
+    }
+    const { parentTaskId, afterTaskId } = body;
+    const found = state.tasks.find((task) => task.id === taskId);
+    if (!found) {
+      return problem(404, 'RESOURCE_NOT_FOUND');
+    }
+    if (state.denyWrites) {
+      return problem(403, 'ACCESS_DENIED');
+    }
+    const byId = (id: string | null) => (id === null ? undefined : state.tasks.find((task) => task.id === id));
+    if ((parentTaskId !== null && !byId(parentTaskId)) || (afterTaskId !== null && !byId(afterTaskId))) {
+      return problem(422, 'INVALID_PARENT_TASK');
+    }
+    if (found.archived) {
+      return problem(409, 'TASK_ARCHIVED');
+    }
+    if (body.version !== found.version) {
+      return problem(409, 'VERSION_CONFLICT', { currentVersion: found.version });
+    }
+    const levelOf = (id: string | null): number => {
+      let level = 0;
+      for (let current = byId(id); current; current = byId(current.parentTaskId)) {
+        level += 1;
+      }
+      return level;
+    };
+    const heightOf = (id: string): number =>
+      1 + Math.max(0, ...state.tasks.filter((task) => task.parentTaskId === id).map((task) => heightOf(task.id)));
+    const ancestorsOf = (id: string | null): string[] => {
+      const ids: string[] = [];
+      for (let current = byId(id); current; current = byId(current.parentTaskId)) {
+        ids.push(current.id);
+      }
+      return ids;
+    };
+    if (parentTaskId === taskId || ancestorsOf(parentTaskId).includes(taskId)) {
+      return problem(422, 'INVALID_PARENT_TASK');
+    }
+    if (levelOf(parentTaskId) + heightOf(taskId) > 5) {
+      return problem(422, 'INVALID_PARENT_TASK');
+    }
+    const siblings = state.tasks.filter((task) => task.parentTaskId === parentTaskId && !task.archived);
+    if (afterTaskId !== null && (afterTaskId === taskId || !siblings.some((task) => task.id === afterTaskId))) {
+      return problem(422, 'INVALID_PARENT_TASK', {
+        fieldErrors: [{ field: 'afterTaskId', code: 'INVALID_VALUE', message: 'INVALID_VALUE' }],
+      });
+    }
+    const parent = byId(parentTaskId);
+    if (parent && parentTaskId !== found.parentTaskId && parent.archived) {
+      return problem(409, 'PARENT_ARCHIVED');
+    }
+    const others = siblings.filter((task) => task.id !== taskId);
+    const samePlace =
+      found.parentTaskId === parentTaskId && (siblings[siblings.indexOf(found) - 1]?.id ?? null) === afterTaskId;
+    if (!samePlace) {
+      state.tasks.splice(state.tasks.indexOf(found), 1);
+      const anchor = afterTaskId === null ? others[0] : byId(afterTaskId);
+      const at = anchor ? state.tasks.indexOf(anchor) + (afterTaskId === null ? 0 : 1) : state.tasks.length;
+      state.tasks.splice(at, 0, found);
+      Object.assign(found, {
+        parentTaskId,
+        parentTask: parent
+          ? { id: parent.id, title: parent.title, statusCategory: parent.status.category, archived: parent.archived }
+          : null,
+        version: found.version + 1,
+        updatedAt: NOW,
+      });
+      rollUp(state.tasks);
+    }
+    const { customFieldValues, ...summary } = found;
+    return json(taskFixture({ ...summary, customFieldValues }));
+  });
+
   return state;
+}
+
+/**
+ * Every summary's dates from its live children (D-129): earliest start and latest due, a one-date child that day. A
+ * summary whose dates change is saved like any change — its version goes up (and `updatedAt`), as on the server.
+ */
+function rollUp(tasks: TaskListItem[]) {
+  const children = (id: string) => tasks.filter((task) => task.parentTaskId === id && !task.archived);
+  const visit = (task: TaskListItem) => {
+    const kids = children(task.id);
+    kids.forEach(visit);
+    if (kids.length === 0) {
+      return;
+    }
+    const starts = kids.map((kid) => kid.startDate ?? kid.dueDate).filter((date): date is string => date !== null);
+    const dues = kids.map((kid) => kid.dueDate ?? kid.startDate).filter((date): date is string => date !== null);
+    const startDate = starts.length > 0 ? ([...starts].sort()[0] ?? null) : null;
+    const dueDate = dues.length > 0 ? ([...dues].sort().at(-1) ?? null) : null;
+    if (startDate !== task.startDate || dueDate !== task.dueDate) {
+      Object.assign(task, { startDate, dueDate, version: task.version + 1, updatedAt: NOW });
+    }
+  };
+  tasks.filter((task) => task.parentTaskId === null && !task.archived).forEach(visit);
 }

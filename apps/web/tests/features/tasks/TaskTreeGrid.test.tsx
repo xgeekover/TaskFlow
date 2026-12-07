@@ -422,18 +422,31 @@ describe('task treegrid (SCR-09 tree mode — D-132, AC-390(a))', () => {
     expect(rowOf(grid, '빌드')).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('has no "add subtask" on a level-5 row, nor for a VIEWER (D-128, AC-089)', async () => {
+  it('has no "add subtask" on a level-5 row: its row menu only moves the task (D-128; the move items are WBS-10)', async () => {
     const chain = [0, 1, 2, 3, 4].map((depth) =>
       taskListItem({ id: id(960 + depth), title: `단계 ${depth + 1}`, parentTaskId: depth === 0 ? null : id(959 + depth) }),
     );
     const { grid, user } = await openTree({ tasks: chain });
 
     expect(rowOf(grid, '단계 5')).toHaveAttribute('aria-level', '5');
-    expect(within(rowOf(grid, '단계 5')).queryByRole('button', { name: /행 메뉴/ })).not.toBeInTheDocument();
     expect(within(rowOf(grid, '단계 4')).getByRole('button', { name: '단계 4 행 메뉴' })).toBeInTheDocument();
     await focusRow(user, rowOf(grid, '단계 5'));
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '하위 업무 추가' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /내어쓰기/ })).not.toHaveAttribute('aria-disabled');
+    // Its only sibling-less, deepest place: nothing to indent under, nothing to swap with. The blocked items stay in
+    // the arrow-key order, marked unavailable with the reason (WBS-10 review R5).
+    const blocked = {
+      들여쓰기: "'단계 5' 업무 앞에 형제 업무가 없어 들여 쓸 수 없습니다.",
+      '위로 옮기기': "'단계 5' 업무는 이미 형제 가운데 맨 앞입니다.",
+      '아래로 옮기기': "'단계 5' 업무는 이미 형제 가운데 맨 뒤입니다.",
+    };
+    for (const [name, reason] of Object.entries(blocked)) {
+      const item = within(menu).getByRole('menuitem', { name: new RegExp(name) });
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).toHaveAccessibleDescription(reason);
+    }
   });
 
   it('gives a VIEWER no row menu, and instructions that do not mention one', async () => {

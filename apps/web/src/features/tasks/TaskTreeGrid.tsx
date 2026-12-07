@@ -1,9 +1,10 @@
 import './task-tree.css';
 
-import { ActionIcon, Anchor, Badge, Box, Group, Menu, Progress, Table, Text } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Box, Group, Menu, Paper, Progress, Table, Text, VisuallyHidden } from '@mantine/core';
 import {
   type FocusEvent,
   type KeyboardEvent,
+  type PointerEvent,
   type UIEvent,
   useCallback,
   useEffect,
@@ -16,16 +17,28 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 
+import { ErrorAlert } from '@/components/ErrorAlert';
 import { ChevronDownIcon, MoreIcon } from '@/components/icons';
 import { useFormatters } from '@/features/account/use-formatters';
 import { notifySuccess } from '@/lib/notify';
 import { revealScrollTop, virtualRows } from '@/lib/virtual-rows';
 
-import type { TaskTreeNode } from './api';
+import type { TaskTreeNode, TaskTreeParams } from './api';
 import { taskPath } from './paths';
 import { DueDate, PriorityBadge, TaskStatusBadge } from './TaskBadges';
 import { TaskFormModal } from './TaskFormModal';
-import { buildTreeRows, canAddChild, expandedTo, treeKeyAction, type TreeRow, visibleFallback } from './tree-model';
+import {
+  buildTreeRows,
+  canAddChild,
+  expandedTo,
+  MAX_TREE_LEVEL,
+  treeKeyAction,
+  type TreeRow,
+  visibleFallback,
+} from './tree-model';
+import { keyboardMove, MOVE_DIRECTIONS, type MoveDirection, type MoveIndex, moveIndex } from './tree-moves';
+import { DROP_OPEN_ATTRIBUTE, DROP_ROW_ATTRIBUTE, useTreeDrag } from './use-tree-drag';
+import { TREE_MOVE_BLOCKED, TREE_MOVE_ERRORS, treeHasFilters, useTreeMoves } from './use-tree-moves';
 
 /** Every row has this height (one line per cell), so the rows can be virtualised by index. */
 export const TREE_ROW_HEIGHT = 44;
@@ -35,12 +48,44 @@ const COLUMNS = 8;
 /** How long the focus waits for a task's row to appear (a new child arrives with the refetch). */
 const FOLLOW_TIMEOUT_MS = 5000;
 
+/** A row the focus goes to once it is rendered (it may arrive with the refetch), for at most {@link FOLLOW_TIMEOUT_MS}. */
+function followTarget(taskId: string): { taskId: string; since: number } {
+  return { taskId, since: Date.now() };
+}
+
+/** Alt+Shift+arrows (D-132 — the wiki tree's keys, not Tab: the grid is one tab stop, WCAG 2.1.2). */
+const MOVE_KEYS: Partial<Record<string, MoveDirection>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowRight: 'indent',
+  ArrowLeft: 'outdent',
+};
+
+const MOVE_LABELS = {
+  indent: 'tree.move.indent',
+  outdent: 'tree.move.outdent',
+  up: 'tree.move.up',
+  down: 'tree.move.down',
+} as const satisfies Record<MoveDirection, string>;
+
+/** The key of each move, shown next to its menu item (for sighted users — the instructions say it to everyone). */
+const MOVE_SHORTCUTS = {
+  indent: 'tree.move.shortcut.indent',
+  outdent: 'tree.move.shortcut.outdent',
+  up: 'tree.move.shortcut.up',
+  down: 'tree.move.shortcut.down',
+} as const satisfies Record<MoveDirection, string>;
+
 interface TaskTreeGridProps {
   projectId: string;
   /** `getTaskTree` nodes, WBS pre-order. */
   nodes: readonly TaskTreeNode[];
-  /** May add subtasks (MEMBER or above in a project that is not archived). */
+  /** May add subtasks and move tasks (MEMBER or above in a project that is not archived). */
   canWrite: boolean;
+  /** The tree query's parameters — its cache key, where a move shows at once (WBS-10). */
+  params: TaskTreeParams;
+  /** The previous tree is still on screen while one for new filters loads: no moves until it is there. */
+  stale?: boolean;
 }
 
 /**
@@ -49,14 +94,22 @@ interface TaskTreeGridProps {
  * One tab stop (roving `tabindex` on the rows) and the D-132 key map (`tree-model.ts`); collapsed rows are local state,
  * not remembered between visits. Rows are virtualised (`aria-rowcount`/`aria-rowindex`); the focused row is always
  * rendered, and the focus follows a task, not a row index. Context rows of a filtered tree (`matched=false`) are
- * marked in text. The row menu (Shift+F10, the context menu key, or its button) adds a subtask with the usual form,
- * except on a level-5 row (D-128). Editing the tree (indent, outdent, moving) is WBS-10.
+ * marked in text. The row menu (Shift+F10, the context menu key, or its button) adds a subtask with the usual form
+ * (not on a level-5 row — D-128) and moves the task.
+ *
+ * Editing (WBS-10, D-132): Alt+Shift+→/←/↑/↓ and the row menu indent, outdent and move the task among its siblings, and
+ * a mouse drag drops it before, after or inside another row (`use-tree-drag` — the board's pointer rules, D-068). Each
+ * is one `moveTask` call (`use-tree-moves`): shown at once, undone with the server's reason when refused, announced in
+ * a polite live region — also when a dated leaf becomes a summary and takes its children's dates (D-129) — and the
+ * focus stays on the moved row. A VIEWER (and an archived project) gets none of it. In a filtered tree, moves are
+ * offered only within fully shown sibling groups (`groupShown` in `tree-moves`): elsewhere the key says why, the menu
+ * item is marked with the reason, and a drop is refused.
  *
  * The scroller has no fixed height (at most `min(70vh, 720px)`), so its height follows the rows until it reaches the
  * cap: it is measured whenever its box changes size (a ResizeObserver) and whenever the number of visible rows
  * changes, so a grid that mounted with a few rows renders enough of them once the data grows.
  */
-export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) {
+export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false }: TaskTreeGridProps) {
   const { t } = useTranslation('task');
   const navigate = useNavigate();
   const formatters = useFormatters();
@@ -72,18 +125,57 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
   const focusTarget = useRef<{ taskId: string; since: number } | null>(null);
   /** The row that has the DOM focus (null once the focus went elsewhere) — to keep it in the grid when the row goes. */
   const focusedRow = useRef<string | null>(null);
+  /**
+   * The row a move is showing: it keeps the focus while its move is on its way — a row that moves in the DOM loses it —
+   * and is scrolled into view in its new place (or back in its old one).
+   */
+  const keepFocus = useRef<string | null>(null);
+  const canMove = canWrite && !stale;
+  // A filtered tree takes moves only within sibling groups it shows in full (`groupShown` — WBS-10 review R1).
+  const filtered = treeHasFilters(params);
 
   const model = useMemo(() => buildTreeRows(nodes, collapsed), [nodes, collapsed]);
+  const treeIndex = useMemo(() => moveIndex(nodes, { filtered }), [nodes, filtered]);
   const currentId = visibleFallback(model, activeId);
   const activeIndex = currentId === null ? -1 : (model.indexOf.get(currentId) ?? -1);
   const visibleCount = model.rows.length;
+
+  const moves = useTreeMoves({
+    projectId,
+    params,
+    nodes,
+    onPlaced: (taskId, parentTaskId, keep) => {
+      if (parentTaskId !== null) {
+        // The row must be shown where it went: its new parent (and that parent's ancestors) expanded.
+        setCollapsed((current) => {
+          const next = expandedTo(current, model.parentOf, parentTaskId);
+          next.delete(parentTaskId);
+          return next.size === current.size ? current : next;
+        });
+      }
+      setActiveId(taskId);
+      if (keep) {
+        keepFocus.current = taskId;
+      }
+    },
+  });
+  const { drag, control: dragControl, ghost } = useTreeDrag({
+    nodes: () => nodes,
+    filtered,
+    canStart: () => canMove && !moves.pending,
+    onDrop: moves.move,
+    scroller: scrollerRef,
+  });
+  const dragIndex = drag ? (model.indexOf.get(drag.node.id) ?? -1) : -1;
+
   const items = virtualRows({
     scrollTop: firstRow * TREE_ROW_HEIGHT,
     // One row more than the box: the top row may be partly scrolled out, so the window reaches one row lower.
     viewportHeight: viewportHeight > 0 ? viewportHeight - HEADER_HEIGHT + TREE_ROW_HEIGHT : 0,
     count: visibleCount,
     rowHeight: TREE_ROW_HEIGHT,
-    keep: activeIndex >= 0 ? [activeIndex] : [],
+    // The focused row, and the dragged one while the box scrolls by itself (its pointer capture goes with its element).
+    keep: [activeIndex, dragIndex].filter((kept) => kept >= 0),
   });
 
   const measure = useCallback(() => {
@@ -105,13 +197,31 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
     return () => observer.disconnect();
   }, [measure]);
 
-  // Read again when rows come or go (new data, expand, collapse) — before the paint, so no blank band shows.
+  const reveal = useCallback((rowIndex: number) => {
+    const element = scrollerRef.current;
+    if (!element) {
+      return;
+    }
+    const next = revealScrollTop(rowIndex, TREE_ROW_HEIGHT, element.scrollTop, element.clientHeight, HEADER_HEIGHT);
+    if (next !== element.scrollTop) {
+      element.scrollTop = next;
+      setFirstRow(Math.floor(next / TREE_ROW_HEIGHT));
+    }
+  }, []);
+
+  // Read again when rows come or go (new data, expand, collapse) — before the paint, so no blank band shows. With fewer
+  // rows the browser may have clamped the scroll position without a scroll event (L1): the window follows it.
   useLayoutEffect(() => {
     measure();
+    const element = scrollerRef.current;
+    if (element) {
+      setFirstRow(Math.floor(Math.max(0, element.scrollTop) / TREE_ROW_HEIGHT));
+    }
   }, [measure, visibleCount]);
 
   // The focused row left the grid (a refetch dropped it, say) while the focus was on it: the focus goes to the row that
-  // took over the tab stop (its nearest visible ancestor, else the first row) instead of falling to the page.
+  // took over the tab stop (its nearest visible ancestor, else the first row) instead of falling to the page — scrolled
+  // into view, since that row may be far from where the focus was (I1).
   useLayoutEffect(() => {
     if (currentId === null || activeId === null || currentId === activeId || focusedRow.current !== activeId) {
       return;
@@ -120,8 +230,55 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
     if (active !== null && active !== document.body) {
       return;
     }
+    if (activeIndex >= 0) {
+      reveal(activeIndex);
+    }
     scrollerRef.current?.querySelector<HTMLElement>(`tr[data-task-id="${currentId}"]`)?.focus({ preventScroll: true });
-  }, [activeId, currentId]);
+  }, [activeId, currentId, activeIndex, reveal]);
+
+  // A moved row (its move on its way): in view wherever the move put it, and focused again when its element moved in the
+  // DOM and lost the focus — taken back only from the page or another row, never from what the user went to meanwhile.
+  useLayoutEffect(() => {
+    const taskId = keepFocus.current;
+    const element = scrollerRef.current;
+    const rowIndex = taskId === null ? undefined : model.indexOf.get(taskId);
+    if (taskId === null || !element || rowIndex === undefined) {
+      return;
+    }
+    reveal(rowIndex);
+    const row = element.querySelector<HTMLElement>(`tr[data-task-id="${taskId}"]`);
+    const now = document.activeElement;
+    const mayTakeBack =
+      now === null || now === document.body || (element.contains(now) && now.matches('tr[data-task-id]'));
+    if (row && now !== row && mayTakeBack) {
+      row.focus({ preventScroll: true });
+    }
+  }, [model, reveal]);
+
+  // Once the move has settled (the tree reloaded), the focus is the user's again.
+  useEffect(() => {
+    if (moves.pending) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      keepFocus.current = null;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [moves.pending]);
+
+  // The focus left the grid (the user went on to another control): no row takes it back later — neither a new child
+  // that arrives with the refetch (I3) nor a moved row.
+  useEffect(() => {
+    const onFocusIn = (event: globalThis.FocusEvent) => {
+      const element = scrollerRef.current;
+      if (element && event.target instanceof Node && !element.contains(event.target)) {
+        focusTarget.current = null;
+        keepFocus.current = null;
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
 
   // A task to focus once its row is rendered (after a key that scrolled, a new child that arrives with the refetch).
   useEffect(() => {
@@ -144,18 +301,6 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
     }
   });
 
-  function reveal(index: number) {
-    const element = scrollerRef.current;
-    if (!element) {
-      return;
-    }
-    const next = revealScrollTop(index, TREE_ROW_HEIGHT, element.scrollTop, element.clientHeight, HEADER_HEIGHT);
-    if (next !== element.scrollTop) {
-      element.scrollTop = next;
-      setFirstRow(Math.floor(next / TREE_ROW_HEIGHT));
-    }
-  }
-
   /** Moves the roving tab stop and the focus to a task's row (scrolled into view, rendered if it was not). */
   const focusTask = (taskId: string) => {
     setActiveId(taskId);
@@ -163,7 +308,7 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
     if (index !== undefined) {
       reveal(index);
     }
-    focusTarget.current = { taskId, since: Date.now() };
+    focusTarget.current = followTarget(taskId);
     const row = scrollerRef.current?.querySelector<HTMLElement>(`tr[data-task-id="${taskId}"]`);
     if (row) {
       row.focus({ preventScroll: true });
@@ -188,9 +333,19 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
       return;
     }
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
-      if (canWrite && canAddChild(row.level)) {
+      if (canWrite) {
         event.preventDefault();
         setMenuFor(row.node.id);
+      }
+      return;
+    }
+    const direction =
+      event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey ? MOVE_KEYS[event.key] : undefined;
+    if (direction) {
+      // A VIEWER's (or an archived project's) Alt+Shift+arrows do nothing here (no editing — D-132).
+      if (canMove) {
+        event.preventDefault();
+        moves.moveBy(row.node, direction);
       }
       return;
     }
@@ -237,8 +392,9 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
 
   const renderRow = (row: TreeRow<TaskTreeNode>, index: number) => {
     const { node } = row;
-    const withMenu = canWrite && canAddChild(row.level);
+    const withMenu = canWrite;
     const progress = node.progress;
+    const dropZone = drag?.overId === node.id ? (drag.target ? (drag.zone ?? undefined) : 'none') : undefined;
     return (
       <Table.Tr
         key={node.id}
@@ -253,12 +409,35 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
           if (event.target === event.currentTarget) {
             focusedRow.current = node.id;
             setActiveId(node.id);
+            if (keepFocus.current !== node.id) {
+              // Another row took the focus: the moved one does not take it back.
+              keepFocus.current = null;
+            }
           }
         }}
         onBlur={(event) => onRowBlur(event, node.id)}
         onKeyDown={(event) => onRowKeyDown(event, index, row)}
-        // The focus ring is the app's (task-tree.css — `--tf-focus-ring`).
-        style={{ height: TREE_ROW_HEIGHT }}
+        // A mouse drag from the row moves the task (`use-tree-drag` finds the drop row by `data-drop-task-id`).
+        {...(canMove
+          ? {
+              [DROP_ROW_ATTRIBUTE]: node.id,
+              // Its children are shown right below it: the bottom of the row is above the first of them.
+              [DROP_OPEN_ATTRIBUTE]: row.hasChildren && row.expanded ? true : undefined,
+              'data-drop': dropZone,
+              'data-drag-source': drag?.subtree.has(node.id) || undefined,
+              onPointerDown: (event: PointerEvent<HTMLTableRowElement>) => dragControl.press(event, node),
+              onPointerMove: dragControl.follow,
+              onPointerUp: dragControl.release,
+              onPointerCancel: dragControl.cancel,
+              onLostPointerCapture: dragControl.lose,
+            }
+          : {})}
+        // The focus ring is the app's (task-tree.css — `--tf-focus-ring`), as are the drop lines.
+        style={{
+          height: TREE_ROW_HEIGHT,
+          // Above the first child: the line starts where the children's titles do.
+          ...(dropZone === 'first' ? { '--tf-tree-drop-indent': `${row.level * INDENT}px` } : {}),
+        }}
       >
         <Table.Td role="gridcell" style={{ whiteSpace: 'nowrap' }}>{node.wbsCode ?? t('emptyCell')}</Table.Td>
         <Table.Th scope="row" fw={500}>
@@ -317,9 +496,14 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
                   </ActionIcon>
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Item data-autofocus onClick={() => setChildOf(node)}>
-                    {t('tree.addChild')}
-                  </Menu.Item>
+                  <RowMenuItems
+                    node={node}
+                    index={treeIndex}
+                    canAdd={canAddChild(row.level)}
+                    canMove={canMove}
+                    onAddChild={() => setChildOf(node)}
+                    onMove={(direction) => moves.moveBy(node, direction)}
+                  />
                 </Menu.Dropdown>
               </Menu>
             ) : null}
@@ -362,13 +546,36 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
   return (
     <Box>
       <Text id={instructionsId} size="sm" mb="xs">
-        {/* The row menu is only mentioned where rows can have one (not for a VIEWER or in an archived project). */}
+        {/* The row menu and the moves are only mentioned where there are any (not for a VIEWER or in an archived project). */}
         {t(canWrite ? 'tree.instructionsWithMenu' : 'tree.instructions')}
       </Text>
+      {/* Polite: a move is announced without interrupting; a refusal is an alert of its own (below). */}
+      <VisuallyHidden role="status" aria-live="polite" aria-atomic="true" className="tf-tree-moves">
+        {moves.announcement}
+      </VisuallyHidden>
+      {moves.failure ? (
+        <Box mb="xs">
+          <ErrorAlert
+            // A new refusal is a new alert, so it is announced even when the text is the same.
+            key={moves.failure.id}
+            error={moves.failure.error}
+            title={t('tree.move.failed', { title: moves.failure.taskTitle })}
+            overrides={TREE_MOVE_ERRORS}
+            onClose={moves.dismissFailure}
+            closeLabel={t('board.dismiss')}
+          >
+            <Text size="sm">{t('tree.move.reverted')}</Text>
+          </ErrorAlert>
+        </Box>
+      ) : null}
       {/* The grid scrolls inside this box both ways (a wide table, like the flat one's scroll container — NFR-103). */}
       <div
         ref={scrollerRef}
         className="tf-tree-scroller"
+        data-dragging={drag ? true : undefined}
+        // Over a row that refuses the drop: the "not allowed" cursor on the whole box — the dragged row holds the
+        // pointer capture, so the cursor is its (inherited) one, not the row's under the pointer (review R6).
+        data-refused={drag && drag.overId !== null && drag.target === null ? true : undefined}
         onScroll={onScroll}
         style={{ maxHeight: 'min(70vh, 720px)', overflow: 'auto', position: 'relative' }}
       >
@@ -434,9 +641,104 @@ export function TaskTreeGrid({ projectId, nodes, canWrite }: TaskTreeGridProps) 
             });
           }
           setActiveId(task.id);
-          focusTarget.current = { taskId: task.id, since: Date.now() };
+          focusTarget.current = followTarget(task.id);
         }}
       />
+      {drag ? (
+        // The task under the pointer; the pointer goes through it to the row below (the drop target).
+        <Paper
+          ref={ghost}
+          withBorder
+          shadow="md"
+          p="xs"
+          radius="md"
+          aria-hidden="true"
+          className="tf-tree-ghost"
+          style={{ transform: `translate(${drag.startX + 12}px, ${drag.startY + 12}px)` }}
+        >
+          <Text size="sm" fw={600} lineClamp={2}>
+            {drag.node.title}
+          </Text>
+        </Paper>
+      ) : null}
     </Box>
+  );
+}
+
+interface RowMenuItemsProps {
+  node: TaskTreeNode;
+  index: MoveIndex<TaskTreeNode>;
+  /** "Add subtask" — not on a level-5 row (D-128). */
+  canAdd: boolean;
+  /** Moves may be asked for (not while the tree of other filters is still on screen). */
+  canMove: boolean;
+  onAddChild: () => void;
+  onMove: (direction: MoveDirection) => void;
+}
+
+/**
+ * The row menu's items (D-132): "add subtask", then indent, outdent, move up and move down. Where the key would be
+ * blocked (the first sibling's indent and up, the last one's down, a top-level task's outdent, an indent past level 5,
+ * siblings the filters hide) the item is marked unavailable (`aria-disabled`, dimmed) but stays in the arrow-key order
+ * — Mantine skips truly disabled items — with the reason as its description (and tooltip), and choosing it announces
+ * the reason, like the key (review R5). While the tree of other filters is still on screen (`canMove` false) the items
+ * are disabled outright. Rendered only while the menu is open, so the rules are worked out for that row alone.
+ */
+function RowMenuItems({ node, index, canAdd, canMove, onAddChild, onMove }: RowMenuItemsProps) {
+  const { t } = useTranslation('task');
+  const reasonId = useId();
+  const results = new Map(
+    MOVE_DIRECTIONS.map((direction) => [direction, canMove ? keyboardMove(index, node.id, direction) : null] as const),
+  );
+  const reasonOf = (direction: MoveDirection): string | null => {
+    const result = results.get(direction);
+    return result && 'blocked' in result
+      ? t(TREE_MOVE_BLOCKED[result.blocked], { title: node.title, max: MAX_TREE_LEVEL })
+      : null;
+  };
+  const allowed = (direction: MoveDirection) => {
+    const result = results.get(direction);
+    return result !== null && result !== undefined && 'target' in result;
+  };
+  const first = canAdd ? 'add' : MOVE_DIRECTIONS.find(allowed);
+  return (
+    <>
+      {canAdd ? (
+        <Menu.Item data-autofocus onClick={onAddChild}>
+          {t('tree.addChild')}
+        </Menu.Item>
+      ) : null}
+      {MOVE_DIRECTIONS.map((direction) => {
+        const reason = reasonOf(direction);
+        return (
+          <Menu.Item
+            key={direction}
+            disabled={!canMove}
+            className="tf-tree-menu-item"
+            {...(reason === null
+              ? {}
+              : { 'aria-disabled': true, 'aria-describedby': `${reasonId}-${direction}`, title: reason })}
+            data-autofocus={first === direction ? true : undefined}
+            rightSection={
+              <Text size="xs" c="dimmed" aria-hidden="true">
+                {t(MOVE_SHORTCUTS[direction])}
+              </Text>
+            }
+            onClick={() => onMove(direction)}
+          >
+            {t(MOVE_LABELS[direction])}
+          </Menu.Item>
+        );
+      })}
+      {/* The reasons, for `aria-describedby` only (a hidden element still names what refers to it). */}
+      {MOVE_DIRECTIONS.map((direction) => {
+        const reason = reasonOf(direction);
+        return reason === null ? null : (
+          <span key={direction} id={`${reasonId}-${direction}`} hidden>
+            {reason}
+          </span>
+        );
+      })}
+    </>
   );
 }

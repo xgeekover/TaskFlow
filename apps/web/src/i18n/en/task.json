@@ -199,9 +199,40 @@
     "context": "Parent (outside the filters)",
     "truncated": "The tree is large, so only its first {{max}} tasks are shown. Narrow it down with the filters.",
     "instructions": "Up and Down arrows move between rows, Right and Left arrows expand and collapse, Enter opens the task. Home and End go to the first and last row.",
-    "instructionsWithMenu": "Up and Down arrows move between rows, Right and Left arrows expand and collapse, Enter opens the task. Home and End go to the first and last row, Shift+F10 opens the row menu (level-5 rows have none).",
+    "instructionsWithMenu": "Up and Down arrows move between rows, Right and Left arrows expand and collapse, Enter opens the task. Home and End go to the first and last row. Shift+F10 opens the row menu (add a subtask, move). Alt+Shift+Right and Left indent and outdent the task, Alt+Shift+Up and Down move it among its siblings. With the mouse, a row can also be dragged before, into or after another row.",
     "matched_one": "{{count}} task matches",
-    "matched_other": "{{count}} tasks match"
+    "matched_other": "{{count}} tasks match",
+    "move": {
+      "indent": "Indent",
+      "outdent": "Outdent",
+      "up": "Move up",
+      "down": "Move down",
+      "shortcut": {
+        "indent": "Alt+Shift+→",
+        "outdent": "Alt+Shift+←",
+        "up": "Alt+Shift+↑",
+        "down": "Alt+Shift+↓"
+      },
+      "movedUnder": "Moved '{{title}}' under '{{parent}}', now {{code}}.",
+      "movedTop": "Moved '{{title}}' to the top level, now {{code}}.",
+      "summaryDates": "'{{parent}}' is now a summary task: its dates changed to its subtasks' range ({{range}}).",
+      "summaryCleared": "'{{parent}}' is now a summary task: its dates were cleared (its subtasks have no dates).",
+      "range": "{{start}} – {{due}}",
+      "busy": "The previous move is still being saved. Move the task again once it is done.",
+      "failed": "Could not move '{{title}}'",
+      "reverted": "The task is back in its place and the tree was reloaded.",
+      "conflict": "Someone else changed it first. The latest tree has been loaded; check it and move the task again.",
+      "invalidParent": "The task cannot go there: under one of its own subtasks, deeper than 5 levels, or the tree changed meanwhile.",
+      "limit": "That place is full: a task has at most 200 subtasks, and a top-level task's tree at most 2,000 tasks.",
+      "blocked": {
+        "first": "'{{title}}' is already first among its siblings.",
+        "last": "'{{title}}' is already last among its siblings.",
+        "noPrevious": "'{{title}}' has no task before it to go under.",
+        "root": "'{{title}}' is already at the top level.",
+        "depth": "Tasks go at most {{max}} levels deep, so '{{title}}' cannot go under the task before it.",
+        "hidden": "Some sibling tasks are hidden by the filters, so '{{title}}' cannot be moved there — clear the filters to move it."
+      }
+    }
   },
   "board": {
     "description": "See the flow of work by status, and change a status with a card's 'Change status' menu.",

@@ -8,3 +8,79 @@
   outline: 2px solid var(--tf-focus-ring);
   outline-offset: -2px;
 }
+
+/*
+ * Dragging a task (WBS-10, use-tree-drag — the wiki tree's indicators, D-132). The row under the pointer shows where
+ * the task would go: a line above it (before), a line below it (after), a tinted row framed above and below (inside,
+ * as its last child) or — at the bottom of an expanded summary, whose children come right below it — a line from the
+ * children's indent (first); a refused row (the task itself, its descendants, past level 5, a sibling group a filtered
+ * tree does not show in full) shows no line, and the box shows the "not allowed" cursor (`data-refused` — the dragged
+ * row holds the pointer capture, so the cursor is the one it inherits, not the one of the row under the pointer). The
+ * lines are drawn on the cells (a table row draws no box shadow of its own). The dragged task and its subtree are
+ * faded. Mantine variables, so both schemes work; the shape, not only the colour, tells them apart.
+ */
+.tf-tree-scroller[data-dragging] {
+  cursor: grabbing;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.tf-tree-scroller[data-dragging][data-refused],
+.tf-tree-scroller[data-dragging][data-refused] * {
+  cursor: not-allowed;
+}
+
+.tf-tree-scroller tr[data-drag-source] {
+  opacity: 0.5;
+}
+
+.tf-tree-scroller tr[data-drop='before'] > * {
+  box-shadow: inset 0 3px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-tree-scroller tr[data-drop='after'] > * {
+  box-shadow: inset 0 -3px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-tree-scroller tr[data-drop='inside'] > * {
+  background: var(--mantine-primary-color-light);
+  box-shadow:
+    inset 0 2px 0 var(--mantine-primary-color-filled),
+    inset 0 -2px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-tree-scroller tr[data-drop='first'] > th {
+  position: relative;
+}
+
+.tf-tree-scroller tr[data-drop='first'] > th::after {
+  position: absolute;
+  inset-inline: var(--tf-tree-drop-indent, 0) 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--mantine-primary-color-filled);
+  content: '';
+  pointer-events: none;
+}
+
+.tf-tree-scroller tr[data-drop='first'] > th ~ td {
+  box-shadow: inset 0 -3px 0 var(--mantine-primary-color-filled);
+}
+
+.tf-tree-scroller tr[data-drop='none'] {
+  cursor: not-allowed;
+}
+
+/* A row-menu move that is blocked here: dimmed like a disabled item, but still reached by the arrow keys (TaskTreeGrid). */
+.tf-tree-menu-item[aria-disabled='true'] {
+  color: var(--mantine-color-dimmed);
+}
+
+.tf-tree-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 280px;
+  pointer-events: none;
+}
