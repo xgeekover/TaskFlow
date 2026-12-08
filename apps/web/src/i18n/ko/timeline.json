@@ -86,6 +86,6 @@
     "progress": "진척",
     "progressValue": "{{done}}/{{total}} 완료 (취소된 하위 업무 제외)",
     "progressNone": "—",
-    "progressAllCancelled": "— (셀 하위 업무 없음, 모두 취소됨)"
+    "progressAllCancelled": "— (집계할 하위 업무 없음, 모두 취소됨)"
   }
 }

@@ -37,7 +37,8 @@ export const TREE_MOVE_ERRORS: ErrorMessageOverrides = {
 };
 
 /**
- * What a blocked key or menu move says (D-132 — the first sibling, the top level, level 5, siblings the filters hide).
+ * What a blocked key or menu move says (D-132 — the first sibling, the top level, level 5, siblings the filters hide or
+ * the tree's 2,000-node cap leaves out).
  * Interpolated with `title` (the task's) and `max` (the deepest level).
  */
 export const TREE_MOVE_BLOCKED = {
@@ -47,6 +48,7 @@ export const TREE_MOVE_BLOCKED = {
   root: 'tree.move.blocked.root',
   depth: 'tree.move.blocked.depth',
   hidden: 'tree.move.blocked.hidden',
+  truncated: 'tree.move.blocked.truncated',
 } as const satisfies Record<MoveBlock, string>;
 
 /**

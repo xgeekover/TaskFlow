@@ -881,4 +881,46 @@ describe('project timeline — WBS hierarchy (D-132, WBS-11)', () => {
 
     expect(grid()).toHaveAccessibleDescription(/Home·End 는 처음과 끝으로 이동합니다\. 업무로 이동하면 차트가 그 막대가 보이도록 스크롤됩니다\./);
   });
+
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  /** The summary keys' sentences of the chart's instructions (WBS-11 tester note): the arrows, then the summary bar. */
+  const SUMMARY_ARROWS = {
+    ko: '요약 업무에서 오른쪽 화살표는 하위 업무를 펼치거나 첫 하위 업무로, 왼쪽 화살표는 접거나 상위 업무로 갑니다.',
+    en: 'On a summary task, the Right arrow expands it or goes to its first subtask, and the Left arrow collapses it or goes to its parent.',
+  };
+
+  it.each([
+    ['an editor', project(), '요약 막대는 끌 수 없고 Enter 로 요약 정보를 엽니다.', true],
+    ['a viewer', project({ myRole: 'VIEWER' }), '요약 막대는 Enter 로 요약 정보를 엽니다.', false],
+  ])('tells how the arrows collapse and expand a summary and how its bar opens, never dragged (%s)', async (_who, shown, bar, drags) => {
+    await openTree(shown);
+
+    expect(grid()).toHaveAccessibleDescription(new RegExp(`${escaped(`${SUMMARY_ARROWS.ko} ${bar}`)}$`));
+    // Only an editor drags leaf bars, and is told so (before the summary sentences).
+    const leafDrag = '마우스로 막대를 끌어 옮기거나 양 끝을 끌어 기간을 바꿀 수도 있습니다.';
+    expect(grid()).toHaveAccessibleDescription(
+      drags ? expect.stringContaining(leafDrag) : expect.not.stringContaining(leafDrag),
+    );
+  });
+
+  it.each([
+    ['an editor', project(), 'Summary bars cannot be dragged; Enter opens the summary details.', true],
+    ['a viewer', project({ myRole: 'VIEWER' }), 'Enter on a summary bar opens the summary details.', false],
+  ])('tells the same in English (%s)', async (_who, shown, bar, drags) => {
+    await changeLanguage('en');
+    const api = installFakeApi({ user: { ...USER, locale: 'en' }, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+    api.on('GET', '/projects/:projectId', json(shown));
+    api.on('GET', '/projects/:projectId/members', json({ items: MEMBERS }));
+    const { tasks, y, z } = treeTasks();
+    installTimeline(api, { tasks, dependencies: [dependencyEdge(y, z)] });
+    renderRoute(`/projects/${PROJECT_ID}/timeline`);
+
+    const chart = await screen.findByRole('grid', { name: /^Task schedule/ });
+    expect(chart).toHaveAccessibleDescription(new RegExp(`${escaped(`${SUMMARY_ARROWS.en} ${bar}`)}$`));
+    const leafDrag = 'With a mouse you can also drag a bar to move it or drag its ends to change its length.';
+    expect(chart).toHaveAccessibleDescription(
+      drags ? expect.stringContaining(leafDrag) : expect.not.stringContaining(leafDrag),
+    );
+  });
 });

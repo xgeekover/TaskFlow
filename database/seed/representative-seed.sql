@@ -4,7 +4,10 @@
 -- 무엇: 사용자 100 · TEAM 워크스페이스 10 (+ 가입이 만드는 PERSONAL 100) · TEAM 프로젝트 50 (+ 개인 기본 프로젝트 100)
 --       · Task 20,000 · 댓글 약 40,000 · 첨부 메타데이터 약 5,000 · 사용자 정의 필드 프로젝트당 10개 · 값 약 100,000
 --       · 알림 약 50,000. 행 수는 실행 끝의 요약과 README 의 표.
--- 어디에: Flyway V1~V10 을 적용한 "비어 있는 별도 DB" 에만. 개발 DB(taskflow)·E2E DB(taskflow_e2e)·데이터가 있는 DB 에는
+-- WBS 계층(V11 — D-128·D-129·D-130, 카드 WBS-13): 프로젝트 대부분은 2단계(최상위 + 하위 Task 10% — V11 전에 만들어 V11 이 넘겨받은
+--       모양 그대로), 다단계 WBS 프로젝트 8개 — 3단계 6개(P103·P105·P109·P115·P121·P126)·5단계 2개(P104·P131, 깊이 0..4). 한도 안
+--       (부모당 자식 200 — 보관 포함, Task 당 보관되지 않은 자손 1,999), 요약 날짜는 자식에서 아래부터 위로 계산한 값(D-129 — 6c).
+-- 어디에: Flyway V1~V11 을 적용한 "비어 있는 별도 DB" 에만. 개발 DB(taskflow)·E2E DB(taskflow_e2e)·데이터가 있는 DB 에는
 --       맨 앞의 가드가 오류로 멈춘다(자동 적재 없음 — README).
 -- 결정성: 난수를 쓰지 않는다. 모든 값은 행 번호와 CRC32 해시(seed_hash)에서 나오고, 날짜는 기준 날짜 @seed_today 에서만
 --       나온다 — 같은 @seed_today 로 두 번 적재하면 행 수와 CHECKSUM TABLE 이 같다(representative-seed-check.sql).
@@ -39,7 +42,7 @@ CREATE TEMPORARY TABLE seed_guard (
 );
 INSERT INTO seed_guard VALUES ('기준 날짜 @seed_today 가 날짜가 아니다', @seed_today IS NULL);
 INSERT INTO seed_guard VALUES ('개발 DB(taskflow)·E2E DB(taskflow_e2e)에는 넣지 않는다', DATABASE() IN ('taskflow', 'taskflow_e2e'));
-INSERT INTO seed_guard SELECT 'Flyway V9 까지 적용된 DB 가 아니다', COUNT(*) = 0 FROM flyway_schema_history WHERE version = '9' AND success = 1;
+INSERT INTO seed_guard SELECT 'Flyway V11 까지 적용된 DB 가 아니다(wbs_position — D-130)', COUNT(*) = 0 FROM flyway_schema_history WHERE version = '11' AND success = 1;
 INSERT INTO seed_guard SELECT '비어 있는 DB 가 아니다(사용자가 있다)', COUNT(*) > 0 FROM users;
 
 -- ── 1. 도우미 함수 — 끝에서 지운다 ───────────────────────────────────────────────────────────────────
@@ -161,6 +164,7 @@ CREATE TEMPORARY TABLE seed_projects (
   m_role     VARCHAR(10)  NULL,
   b_role     VARCHAR(10)  NULL,
   personal   TINYINT      NOT NULL DEFAULT 0,
+  levels     TINYINT      NOT NULL DEFAULT 2,
   owner_no   INT          NULL,
   status     VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
   created_at DATETIME(6)  NULL,
@@ -204,6 +208,10 @@ INSERT INTO seed_projects (project_no, ws_no, name, total, archived_n, m_role, b
   (147, 110, '시드 P147', 320, 0, NULL, NULL), (148, 110, '시드 P148', 245, 0, NULL, NULL),
   (149, 110, '시드 P149', 365, 0, NULL, NULL), (150, 110, '시드 P150', 175, 0, NULL, NULL);
 UPDATE seed_projects SET archived_n = ROUND(total / 10) WHERE project_no > 102;
+-- WBS 단계 수(levels — 6a·6b): 기본 2 = 최상위 + 하위 Task(V11 전의 깊이 1 — 측정 프로젝트 P101·P102 와 개인 프로젝트는 그대로).
+-- 3단계 = 단계(phase) → 산출물 → 작업, 5단계 = 깊이 0..4(D-128 의 최대). M 이 보는 것(P103 대표 400·P104·P105·P109)과 소음 넷.
+UPDATE seed_projects SET levels = 3 WHERE project_no IN (103, 105, 109, 115, 121, 126);
+UPDATE seed_projects SET levels = 5 WHERE project_no IN (104, 131);
 UPDATE seed_projects p JOIN seed_workspaces w ON w.ws_no = p.ws_no
    SET p.owner_no = IF(p.project_no % 2 = 1, w.owner_no, w.admin_no),
        p.created_at = @seed_now - INTERVAL (340 - p.project_no) DAY,
@@ -314,8 +322,11 @@ INSERT INTO seed_ranges
 SELECT project_no, SUM(total) OVER (ORDER BY project_no) - total + 1, SUM(total) OVER (ORDER BY project_no) FROM seed_projects;
 
 -- 6a. 바탕: 보관(프로젝트마다 정확히 archived_n 개를 고르게 — 정수 비례), 카테고리(보관되지 않은 것은 진행 전 30 · 진행 중 20 ·
---     완료 35 · 취소 5 의 90 등분 = §12 의 50/35/5 + 보관 10, 보관된 것은 20/15/55/10), 하위 Task 표지 10%, 생성 시각
+--     완료 35 · 취소 5 의 90 등분 = §12 의 50/35/5 + 보관 10, 보관된 것은 20/15/55/10), 단계 lvl(뜻한 깊이 — 아래), 생성 시각
 --     (프로젝트 생성 다음 날 ~ 기준 3시간 전을 k 순으로 고르게).
+--     lvl: 2단계 프로젝트는 하위 Task 표지 10%(k > 1 — V11 전과 같은 해시라 부모·wbs_position 이 그대로다). 다단계 프로젝트는 앞
+--     levels 개가 깊이 0, 1, … 사슬(k = 1..5 는 보관되지 않는다 — 보관은 k = 10 부터)이라 뒤의 어느 단계든 부모 후보가 있고, 나머지는
+--     해시로 3단계 6/24/70 %, 5단계 3/7/15/30/45 %(자식 수 평균 약 4·3 / 2.3·2.1·2·1.5).
 CREATE TEMPORARY TABLE seed_task_base (
   task_no    INT         NOT NULL PRIMARY KEY,
   project_no INT         NOT NULL,
@@ -323,7 +334,7 @@ CREATE TEMPORARY TABLE seed_task_base (
   personal   TINYINT     NOT NULL,
   archived   TINYINT     NOT NULL,
   category   VARCHAR(20) NOT NULL,
-  sub_flag   TINYINT     NOT NULL,
+  lvl        TINYINT     NOT NULL,
   created_at DATETIME(6) NOT NULL,
   UNIQUE KEY (project_no, k)
 );
@@ -334,9 +345,13 @@ SELECT b.task_no, b.project_no, b.k, b.personal, b.archived,
                 + (seed_hash('cat', b.task_no) % 90 >= 85), 'NOT_STARTED', 'IN_PROGRESS', 'DONE', 'CANCELLED'),
           ELT(1 + (seed_hash('acat', b.task_no) % 100 >= 20) + (seed_hash('acat', b.task_no) % 100 >= 35)
                 + (seed_hash('acat', b.task_no) % 100 >= 90), 'NOT_STARTED', 'IN_PROGRESS', 'DONE', 'CANCELLED')),
-       b.k > 1 AND seed_hash('sub', b.task_no) % 100 < 10,
+       CASE WHEN b.levels = 2 THEN b.k > 1 AND seed_hash('sub', b.task_no) % 100 < 10
+            WHEN b.k <= b.levels THEN b.k - 1
+            WHEN b.levels = 3 THEN (seed_hash('lvl', b.task_no) % 100 >= 6) + (seed_hash('lvl', b.task_no) % 100 >= 30)
+            ELSE (seed_hash('lvl', b.task_no) % 100 >= 3) + (seed_hash('lvl', b.task_no) % 100 >= 10)
+                   + (seed_hash('lvl', b.task_no) % 100 >= 25) + (seed_hash('lvl', b.task_no) % 100 >= 55) END,
        b.t0 + INTERVAL FLOOR((b.k - 1) * b.span / b.total) SECOND
-  FROM (SELECT s.seq AS task_no, r.project_no, s.seq - r.first_no + 1 AS k, p.personal, p.total,
+  FROM (SELECT s.seq AS task_no, r.project_no, s.seq - r.first_no + 1 AS k, p.personal, p.total, p.levels,
                FLOOR((s.seq - r.first_no + 1) * p.archived_n / p.total) > FLOOR((s.seq - r.first_no) * p.archived_n / p.total)
                  AS archived,
                p.created_at + INTERVAL 1 DAY AS t0,
@@ -345,7 +360,8 @@ SELECT b.task_no, b.project_no, b.k, b.personal, b.archived,
           JOIN seed_ranges r ON s.seq BETWEEN r.first_no AND r.last_no
           JOIN seed_projects p ON p.project_no = r.project_no) b;
 
--- 6b. 완성: 부모(하위 표지면 앞쪽의 가장 가까운 "보관되지 않은 최상위" Task — 없으면 최상위로), 열 안 위치(같은 상태 안 생성 순서
+-- 6b. 완성: 부모(lvl ≥ 1 이면 앞쪽의 가장 가까운 "보관되지 않은 lvl − 1" Task — 2단계 프로젝트에서는 V11 전 그대로 "보관되지 않은
+--     최상위", 없으면 최상위로. 부모는 늘 먼저 만든 보관되지 않은 Task 라 보관된 Task 는 잎이다), 열 안 위치(같은 상태 안 생성 순서
 --     × 65,536), 담당자(TEAM: 15% 미배정 · M 이 담당 가능한 프로젝트면 20% M · 나머지는 구성원에 고루 / 개인: 60% 주인),
 --     생성자(담당자가 있으면 20% 본인 생성, 아니면 구성원), 우선순위(30/20/25/15/10), 마감(끝나지 않은 것: 지연 10% — 70% 는
 --     1~8일, 30% 는 9~59일 지남 · 임박 5% — 오늘~+3일 · 마감 없음 10% · 나머지 +4~+30일 / 끝난 것: 15% 없음, 나머지 −60~+9일),
@@ -370,6 +386,12 @@ CREATE TEMPORARY TABLE seed_tasks (
   archived_at DATETIME(6)  NULL,
   end_at      DATETIME(6)  NOT NULL,
   id          CHAR(36)     NOT NULL,
+  lvl         TINYINT      NOT NULL,
+  levels      TINYINT      NOT NULL,
+  anc2        INT          NULL,
+  anc3        INT          NULL,
+  anc4        INT          NULL,
+  depth       TINYINT      NULL,
   UNIQUE KEY (project_no, k)
 );
 INSERT INTO seed_tasks
@@ -382,7 +404,7 @@ SELECT d.task_no, d.project_no, d.k, d.personal, d.archived, d.category, d.paren
             ELSE NULL END,
        d.due_date, d.title, d.description, d.created_at, d.archived_at,
        COALESCE(d.archived_at, @seed_now) - INTERVAL 1 MINUTE,
-       seed_uuid(5, d.task_no, d.created_at)
+       seed_uuid(5, d.task_no, d.created_at), d.lvl, d.levels, NULL, NULL, NULL, NULL
   FROM (SELECT y.*,
                IF(y.personal = 1, y.owner_no,
                   IF(y.assignee_no IS NOT NULL AND seed_hash('crt', y.task_no) % 100 < 20, y.assignee_no, a2.user_no))
@@ -413,17 +435,24 @@ SELECT d.task_no, d.project_no, d.k, d.personal, d.archived, d.category, d.paren
                IF(y.archived = 1,
                   LEAST(y.created_at + INTERVAL (1 + seed_hash('arc', y.task_no) % 30) DAY, @seed_now - INTERVAL 1 HOUR),
                   NULL) AS archived_at
-          FROM (SELECT x.*, p.owner_no,
+          FROM (SELECT x.*, p.owner_no, p.levels,
                        CASE WHEN x.personal = 1 THEN IF(seed_hash('asg', x.task_no) % 100 < 60, p.owner_no, NULL)
                             WHEN seed_hash('asg', x.task_no) % 100 < 15 THEN NULL
                             WHEN seed_hash('asg', x.task_no) % 100 < 35 AND c.m_assignable = 1 THEN 1
                             ELSE a1.user_no END AS assignee_no,
                        c.assignable_n
                   FROM (SELECT b.*,
-                               IF(b.sub_flag = 1,
-                                  MAX(IF(b.sub_flag = 0 AND b.archived = 0, b.k, NULL))
-                                    OVER (PARTITION BY b.project_no ORDER BY b.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
-                                  NULL) AS parent_k,
+                               CASE b.lvl
+                                 WHEN 0 THEN NULL
+                                 WHEN 1 THEN MAX(IF(b.lvl = 0 AND b.archived = 0, b.k, NULL))
+                                   OVER (PARTITION BY b.project_no ORDER BY b.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                 WHEN 2 THEN MAX(IF(b.lvl = 1 AND b.archived = 0, b.k, NULL))
+                                   OVER (PARTITION BY b.project_no ORDER BY b.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                 WHEN 3 THEN MAX(IF(b.lvl = 2 AND b.archived = 0, b.k, NULL))
+                                   OVER (PARTITION BY b.project_no ORDER BY b.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                 ELSE MAX(IF(b.lvl = 3 AND b.archived = 0, b.k, NULL))
+                                   OVER (PARTITION BY b.project_no ORDER BY b.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                               END AS parent_k,
                                ROW_NUMBER() OVER (PARTITION BY b.project_no, b.category ORDER BY b.k) AS pos
                           FROM seed_task_base b) x
                   JOIN seed_projects p ON p.project_no = x.project_no
@@ -440,14 +469,85 @@ CREATE TEMPORARY TABLE seed_task_ids (
   archived   TINYINT      NOT NULL,
   title      VARCHAR(200) NOT NULL,
   id         CHAR(36)     NOT NULL,
+  parent_k   INT          NULL,
+  depth      TINYINT      NULL,
+  start_date DATE         NULL,
+  due_date   DATE         NULL,
   PRIMARY KEY (project_no, k),
   UNIQUE KEY (task_no)
 );
-INSERT INTO seed_task_ids SELECT project_no, k, task_no, archived, title, id FROM seed_tasks;
-INSERT INTO seed_guard SELECT '부모당 하위 Task 200 이하(D-049)', COALESCE(MAX(n), 0) > 200
+INSERT INTO seed_task_ids SELECT project_no, k, task_no, archived, title, id, parent_k, NULL, start_date, due_date FROM seed_tasks;
+INSERT INTO seed_guard SELECT '부모당 하위 Task 200 이하(D-049 — 보관 포함)', COALESCE(MAX(n), 0) > 200
   FROM (SELECT COUNT(*) AS n FROM seed_tasks WHERE parent_k IS NOT NULL GROUP BY project_no, parent_k) c;
 
--- 최상위 먼저, 그다음 하위 Task(복합 FK fk_tasks__tasks__parent 가 부모 행을 요구한다).
+-- 6c. 계층(D-128): 조상 사슬 anc2..anc4(2~4 단계 위 — 임시 표는 한 문장에서 한 번만 열 수 있어 복사본 seed_task_ids 로 한 단계씩)과
+--     깊이. 가드: 깊이 0..4(넷째 조상의 부모 없음 — 순환도 여기서 걸린다), 다단계 프로젝트의 깊이 = lvl(뜻한 모양 그대로), 5단계 트리가
+--     있다, 부모는 보관되지 않은 Task.
+UPDATE seed_tasks t JOIN seed_task_ids a ON a.project_no = t.project_no AND a.k = t.parent_k SET t.anc2 = a.parent_k;
+UPDATE seed_tasks t JOIN seed_task_ids a ON a.project_no = t.project_no AND a.k = t.anc2 SET t.anc3 = a.parent_k;
+UPDATE seed_tasks t JOIN seed_task_ids a ON a.project_no = t.project_no AND a.k = t.anc3 SET t.anc4 = a.parent_k;
+UPDATE seed_tasks SET depth = (parent_k IS NOT NULL) + (anc2 IS NOT NULL) + (anc3 IS NOT NULL) + (anc4 IS NOT NULL);
+UPDATE seed_task_ids c JOIN seed_tasks t ON t.project_no = c.project_no AND t.k = c.k SET c.depth = t.depth;
+INSERT INTO seed_guard SELECT '깊이 0..4 — 5단계 이하·순환 없음(D-128)', COUNT(*) > 0
+  FROM seed_tasks t JOIN seed_task_ids a ON a.project_no = t.project_no AND a.k = t.anc4 WHERE a.parent_k IS NOT NULL;
+INSERT INTO seed_guard SELECT '다단계 프로젝트의 깊이 = 뜻한 단계(lvl)', COUNT(*) > 0 FROM seed_tasks WHERE levels > 2 AND depth <> lvl;
+INSERT INTO seed_guard SELECT '5단계(깊이 4) 트리가 있다', COUNT(*) = 0 FROM seed_tasks WHERE depth = 4;
+INSERT INTO seed_guard SELECT '부모는 보관되지 않은 Task(D-018)', COUNT(*) > 0
+  FROM seed_tasks t JOIN seed_task_ids a ON a.project_no = t.project_no AND a.k = t.parent_k WHERE a.archived = 1;
+
+-- 6d. 요약 날짜(D-129 — V11 ②(a) 와 같은 식): 보관되지 않은 부모 ← 보관되지 않은 자식의 MIN(COALESCE(start, due))·
+--     MAX(COALESCE(due, start)) — 날짜 하나인 자식은 그날 하루, 날짜 없는 자식은 무시, 날짜 있는 자식이 없으면 둘 다 NULL, 보관되지 않은
+--     자식이 없는 Task 는 자기 날짜 그대로(보관된 Task 는 잎이라 V11 ②(b) 의 경우는 없다). 가장 깊은 부모(깊이 3)부터 위로 한 단계씩,
+--     바꾼 값을 seed_task_ids 에 옮겨 다음 단계가 읽는다 — 자식이 늘 끝난 값이라 한 번 훑으면 고정점이다(tasks 에 넣은 뒤 가드가 다시 본다).
+--     앱과 다른 점: V11 의 한 번 덮어쓰기처럼 version·updated_at 은 그대로이고 활동(UPDATED · 원인 SUBTASK_ROLLUP)·알림 행이 없다 — 앱은
+--     자식을 만들 때마다 부모를 다시 계산하며 그 둘을 남긴다(측정 경로가 읽지 않는다 — 감사 로그를 넣지 않는 것과 같은 이유).
+UPDATE seed_tasks p
+  JOIN (SELECT c.project_no, c.parent_k, MIN(COALESCE(c.start_date, c.due_date)) AS range_start,
+               MAX(COALESCE(c.due_date, c.start_date)) AS range_due
+          FROM seed_task_ids c
+         WHERE c.depth = 4 AND c.archived = 0
+         GROUP BY c.project_no, c.parent_k) r ON r.project_no = p.project_no AND r.parent_k = p.k
+   SET p.start_date = r.range_start, p.due_date = r.range_due
+ WHERE p.archived = 0;
+UPDATE seed_task_ids c JOIN seed_tasks p ON p.project_no = c.project_no AND p.k = c.k
+   SET c.start_date = p.start_date, c.due_date = p.due_date
+ WHERE c.depth = 3;
+UPDATE seed_tasks p
+  JOIN (SELECT c.project_no, c.parent_k, MIN(COALESCE(c.start_date, c.due_date)) AS range_start,
+               MAX(COALESCE(c.due_date, c.start_date)) AS range_due
+          FROM seed_task_ids c
+         WHERE c.depth = 3 AND c.archived = 0
+         GROUP BY c.project_no, c.parent_k) r ON r.project_no = p.project_no AND r.parent_k = p.k
+   SET p.start_date = r.range_start, p.due_date = r.range_due
+ WHERE p.archived = 0;
+UPDATE seed_task_ids c JOIN seed_tasks p ON p.project_no = c.project_no AND p.k = c.k
+   SET c.start_date = p.start_date, c.due_date = p.due_date
+ WHERE c.depth = 2;
+UPDATE seed_tasks p
+  JOIN (SELECT c.project_no, c.parent_k, MIN(COALESCE(c.start_date, c.due_date)) AS range_start,
+               MAX(COALESCE(c.due_date, c.start_date)) AS range_due
+          FROM seed_task_ids c
+         WHERE c.depth = 2 AND c.archived = 0
+         GROUP BY c.project_no, c.parent_k) r ON r.project_no = p.project_no AND r.parent_k = p.k
+   SET p.start_date = r.range_start, p.due_date = r.range_due
+ WHERE p.archived = 0;
+UPDATE seed_task_ids c JOIN seed_tasks p ON p.project_no = c.project_no AND p.k = c.k
+   SET c.start_date = p.start_date, c.due_date = p.due_date
+ WHERE c.depth = 1;
+UPDATE seed_tasks p
+  JOIN (SELECT c.project_no, c.parent_k, MIN(COALESCE(c.start_date, c.due_date)) AS range_start,
+               MAX(COALESCE(c.due_date, c.start_date)) AS range_due
+          FROM seed_task_ids c
+         WHERE c.depth = 1 AND c.archived = 0
+         GROUP BY c.project_no, c.parent_k) r ON r.project_no = p.project_no AND r.parent_k = p.k
+   SET p.start_date = r.range_start, p.due_date = r.range_due
+ WHERE p.archived = 0;
+UPDATE seed_task_ids c JOIN seed_tasks p ON p.project_no = c.project_no AND p.k = c.k
+   SET c.start_date = p.start_date, c.due_date = p.due_date
+ WHERE c.depth = 0;
+
+-- 최상위 먼저, 그다음 하위 Task 를 번호순으로(복합 FK fk_tasks__tasks__parent 가 부모 행을 요구한다 — 부모는 늘 앞 번호라 같은 문장
+-- 안에서도 먼저 들어간다).
 -- wbs_position(V11, D-130): 형제 묶음(프로젝트의 최상위 / 부모의 하위) 안에서 만든 순서대로 65,536 간격 — 앱이 생성 때 쓰는 "형제 맨 뒤"와 같다.
 INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, description,
                    assignee_id, priority, start_date, due_date, position, wbs_position, completed_at, archived_at, archived_by,
@@ -478,6 +578,30 @@ SELECT t.id, p.id, pt.id, st.id, t.category, t.title, t.description, au.id, t.pr
   JOIN seed_users cu ON cu.user_no = t.creator_no
  WHERE t.parent_k IS NOT NULL
  ORDER BY t.task_no;
+
+-- 계층 가드(tasks — representative-seed-check.sql 의 같은 검사): Task 당 보관되지 않은 자손 1,999 이하(뿌리를 포함한 하위 트리
+-- ≤ 2,000 — D-128), 요약 날짜 = 보관되지 않은 자식의 집계(6d 가 고정점에 닿았다 — D-129).
+INSERT INTO seed_guard
+SELECT 'Task 당 보관되지 않은 자손 1,999 이하(D-128)', COALESCE(MAX(d.n), 0) > 1999
+  FROM (SELECT ELT(s.seq, c.a1, c.a2, c.a3, c.a4) AS anc, COUNT(*) AS n
+          FROM (SELECT a1.id AS a1, a2.id AS a2, a3.id AS a3, a4.id AS a4
+                  FROM tasks t
+                  JOIN tasks a1 ON a1.project_id = t.project_id AND a1.id = t.parent_task_id
+                  LEFT JOIN tasks a2 ON a2.project_id = a1.project_id AND a2.id = a1.parent_task_id
+                  LEFT JOIN tasks a3 ON a3.project_id = a2.project_id AND a3.id = a2.parent_task_id
+                  LEFT JOIN tasks a4 ON a4.project_id = a3.project_id AND a4.id = a3.parent_task_id
+                 WHERE t.archived_at IS NULL) c
+          JOIN seq_1_to_4 s ON ELT(s.seq, c.a1, c.a2, c.a3, c.a4) IS NOT NULL
+         GROUP BY anc) d;
+INSERT INTO seed_guard
+SELECT '요약 날짜 = 보관되지 않은 자식의 집계(D-129)', COUNT(*) > 0
+  FROM tasks p
+  JOIN (SELECT c.project_id, c.parent_task_id, MIN(COALESCE(c.start_date, c.due_date)) AS range_start,
+               MAX(COALESCE(c.due_date, c.start_date)) AS range_due
+          FROM tasks c
+         WHERE c.parent_task_id IS NOT NULL AND c.archived_at IS NULL
+         GROUP BY c.project_id, c.parent_task_id) r ON r.project_id = p.project_id AND r.parent_task_id = p.id
+ WHERE p.archived_at IS NULL AND NOT (p.start_date <=> r.range_start AND p.due_date <=> r.range_due);
 
 -- 활동 이력: 생성(CREATED — 생성자, 생성 시각)과 보관(ARCHIVED — 보관한 사람 = 생성자, 보관 시각).
 INSERT INTO task_activities (id, project_id, task_id, actor_id, type, field, custom_field_id, cause, old_value, new_value,
@@ -696,17 +820,21 @@ SELECT seed_uuid(6, 400000 + l.task_no, l.linked_at), p.id, t.id, cu.id, 'UPDATE
  ORDER BY l.task_no;
 
 -- ── 10. 의존성 — 보관되지 않은 TEAM Task 사이, 앞(먼저 만든 것) → 뒤로만(순환 없음): 바로 앞 30% + 2~20칸 앞 8% ─────────────
+-- 다단계 프로젝트(V11 뒤에 만든 트리)는 조상 → 자손 간선을 넣지 않는다 — 새 간선이면 422 DEPENDENCY_CYCLE(D-131 의존성 규칙; 뒤에 만든
+-- 것은 앞의 것의 조상일 수 없다). 2단계 프로젝트의 부모 → 하위 간선은 V11 전에 만든 간선이라 그대로 남는다(같은 결정 — 지우지 않는다).
 CREATE TEMPORARY TABLE seed_deps (pred_task_no INT NOT NULL, succ_task_no INT NOT NULL, PRIMARY KEY (pred_task_no, succ_task_no));
 INSERT INTO seed_deps
 SELECT pt.task_no, t.task_no
   FROM seed_tasks t
   JOIN seed_task_ids pt ON pt.project_no = t.project_no AND pt.k = t.k - 1
- WHERE t.personal = 0 AND t.archived = 0 AND pt.archived = 0 AND seed_hash('dn', t.task_no) % 100 < 30;
+ WHERE t.personal = 0 AND t.archived = 0 AND pt.archived = 0 AND seed_hash('dn', t.task_no) % 100 < 30
+   AND (t.levels = 2 OR pt.k NOT IN (COALESCE(t.parent_k, 0), COALESCE(t.anc2, 0), COALESCE(t.anc3, 0), COALESCE(t.anc4, 0)));
 INSERT INTO seed_deps
 SELECT pt.task_no, t.task_no
   FROM seed_tasks t
   JOIN seed_task_ids pt ON pt.project_no = t.project_no AND pt.k = t.k - 2 - seed_hash('dj', t.task_no) % 19
  WHERE t.personal = 0 AND t.archived = 0 AND pt.archived = 0 AND t.k > 21 AND seed_hash('dr', t.task_no) % 100 < 8
+   AND (t.levels = 2 OR pt.k NOT IN (COALESCE(t.parent_k, 0), COALESCE(t.anc2, 0), COALESCE(t.anc3, 0), COALESCE(t.anc4, 0)))
     ON DUPLICATE KEY UPDATE succ_task_no = VALUES(succ_task_no);
 CREATE TEMPORARY TABLE seed_dep_rows (
   dep_no       INT         NOT NULL PRIMARY KEY,
@@ -942,6 +1070,7 @@ DROP FUNCTION seed_hash;
 SELECT @seed_today AS seed_today, @seed_now AS seed_now_utc,
        (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM workspaces) AS workspaces,
        (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM tasks) AS tasks,
+       (SELECT COUNT(*) FROM tasks WHERE parent_task_id IS NOT NULL) AS subtasks,
        (SELECT COUNT(*) FROM task_comments) AS comments, (SELECT COUNT(*) FROM attachments) AS attachments,
        (SELECT (SELECT COUNT(*) FROM task_field_text_values) + (SELECT COUNT(*) FROM task_field_number_values)
              + (SELECT COUNT(*) FROM task_field_date_values) + (SELECT COUNT(*) FROM task_field_datetime_values)

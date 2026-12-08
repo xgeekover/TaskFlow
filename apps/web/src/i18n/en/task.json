@@ -152,6 +152,7 @@
     "root": "Top-level task",
     "rootHint": "The chosen task and its subtasks only",
     "rootArchived": "Archived tasks are not in the tree, so they cannot be filtered by a top-level task.",
+    "rootTruncated": "The chosen task and its subtasks only · The project is large: only the top-level tasks among the first 2,000 tasks of the tree are offered",
     "rootLoadFailed": "Could not load the top-level tasks",
     "leafOnly": "Leaf tasks only",
     "leafOnlyHint": "Only tasks without subtasks"
@@ -243,7 +244,8 @@
         "noPrevious": "'{{title}}' has no task before it to go under.",
         "root": "'{{title}}' is already at the top level.",
         "depth": "Tasks go at most {{max}} levels deep, so '{{title}}' cannot go under the task before it.",
-        "hidden": "Some sibling tasks are hidden by the filters, so '{{title}}' cannot be moved there — clear the filters to move it."
+        "hidden": "Some sibling tasks are hidden by the filters, so '{{title}}' cannot be moved there — clear the filters to move it.",
+        "truncated": "The tree is large and shows only its first 2,000 tasks, so some sibling tasks are not shown and '{{title}}' cannot be moved there — narrow the tree to a top-level task to move it."
       }
     }
   },

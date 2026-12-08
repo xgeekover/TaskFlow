@@ -319,7 +319,7 @@ docker volume rm taskflow-fullstack-mariadb-data taskflow-fullstack-attachments 
 | 공용 도구 | `tests/setup.ts` (전역 설정), `tests/test-utils.tsx` (렌더·가짜 `fetch`·QueryClient 헬퍼) | — |
 | E2E | `e2e/` | 있음: `smoke.spec.ts` (= E2E-00). 필수 흐름은 `e2e-NN-<흐름-kebab>.spec.ts` (예: `e2e-07-kanban-status-change.spec.ts`) — 있음 01~12 (2026-11-07, E2E-11 = `e2e-11-overdue-dashboard.spec.ts` — P7-T04). 필수 13 밖: `e2e-isolation.spec.ts` (D-058·D-076 가드, 브라우저 없음), `e2e-notifications.spec.ts` (SCR-16 알림 흐름 — Phase 6) |
 | E2E 지원 | `e2e/support/` | `api.ts`, `fixtures.ts`, `i18n.ts`, `ui.ts`, `files.ts` (첨부용 실제 바이트), `mail.ts`, `start-api.ts` (E2E API 런처), `run-preview.ts`, `global-setup.ts`, `global-teardown.ts` |
-| 대량 렌더 기록 (게이트 아님 — §13.8.1) | `e2e/render/` | `large-render.render.ts` (기록 한 개 — `*.render.ts` 라 기본 `npm run e2e` 가 모으지 않는다), `playwright.render.config.ts` (Chromium 1·워커 1, `E2E_BASE_URL` 필수), `run-render.ts` (`npm run e2e:render` — preview 실행기 + 끝난 뒤 `taskflow_e2e` 재생성) |
+| 대량 렌더 기록 (게이트 아님 — §13.8.1) | `e2e/render/` | `large-render.render.ts` (기록 두 개 — 보드·간트·댓글 (P7-T04), WBS 트리그리드·요약 간트 (WBS-13); `*.render.ts` 라 기본 `npm run e2e` 가 모으지 않는다), `playwright.render.config.ts` (Chromium 1·워커 1, `E2E_BASE_URL` 필수), `run-render.ts` (`npm run e2e:render` — preview 실행기 + 끝난 뒤 `taskflow_e2e` 재생성) |
 
 - 규칙: `tests/` 아래 폴더 이름은 대상이 있는 `src/` 최상위 폴더 이름을 따르고, 여러 곳에 걸친 관심사 (`forms`, i18n 정합) 는 주제 이름을 쓴다.
 - 테스트 제목은 영어 (D-034: 코드는 영어) 로 쓰고 ID 로 시작하며 태그를 단다: `test('E2E-07 moves a card to Done and keeps it after reload', { tag: ['@E2E-07', '@en'] }, …)`.
@@ -557,11 +557,13 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-12 | 권한 없는 리소스 접근 시도 | 3 (프로젝트·Task) | 6: 첨부 다운로드 URL 직접 요청 (구현됨 — P6-T05, AC-227) | ko·en | AC-341, AC-344 | `e2e-12-unauthorized-access.spec.ts` |
 | E2E-13 | 영어로 전환 후 주요 흐름 실행 | 8 (+ 전체 흐름 ko·en 재실행) | — | en (전환 자체를 검증) | AC-321, AC-324 (AC-327, AC-328) | `e2e-13-english-main-flow.spec.ts` (있음 — P8-T13) |
 | E2E-15 | 위키 — 3단계 트리·키보드와 끌기 이동·Markdown 입력 규칙 편집·저장·Excel 붙여넣기·업로드·끌어 놓기·휴지통·비구성원 404 (v1.0 뒤 — 원본 §12 밖) | 9 (W14) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-375 (AC-356, AC-360, AC-368, AC-369, AC-370, AC-372, AC-373) | `e2e-15-wiki.spec.ts` (있음 — W14) |
-| E2E-16 | WBS — 리스트에서 3단계 트리 만들기·키보드 들여쓰기/내어쓰기(코드 1·1.1·1.1.1)·간트에서 잎 날짜 → 요약 막대 이동·보드를 최상위 노드·잎만으로 거르기·리스트·타임라인·보드 axe (v1.0 뒤 — 원본 §12 밖) | 9 (WBS-13) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-391 (AC-380, AC-383, AC-386, AC-390) | `e2e-16-wbs.spec.ts` (계획 — WBS-13) |
+| E2E-16 | WBS — 리스트에서 3단계 트리 만들기·키보드 들여쓰기/내어쓰기(코드 1·1.1·1.1.1)·간트에서 잎 날짜 → 요약 막대 이동·보드를 최상위 노드·잎만으로 거르기·리스트·타임라인·보드 axe (v1.0 뒤 — 원본 §12 밖) | 9 (WBS-13) | — | ko·en (둘 다 — ko 다크·en 라이트) | AC-391 (AC-380, AC-383, AC-386, AC-390) | `e2e-16-wbs.spec.ts` (있음 — WBS-13, ko·en 각 1) |
 
 Phase 분포 (처음 게이트에 들어가는 흐름): P1 E2E-00 · P2 01·03 · P3 02·04·06·12 · P4 05 · P5 07·08·09 · P6 10 · P7 11 · P8 13 + 전체 재실행. `@en` 태그 흐름은 처음 들어가는 Phase 부터 `en` 프로젝트에서도 돈다. 필수 13 밖의 Phase 6 흐름: `e2e-notifications.spec.ts` (SCR-16 알림 — 배정 → 배지 → 목록 → Task, 답글 알림, ko — §5.4 끝). 필수 13 밖의 흐름 (D-121, 2026-11-23): `e2e-14-theme.spec.ts` (E2E-14 색 스킴 — ko·en 두 프로젝트, 4 테스트: 기본 다크와 메뉴 다크 / 라이트 / 시스템, 적용·유지 (새로고침·두 번째 페이지·로그아웃 뒤 로그인)·시스템 (`emulateMedia` 실시간)·API 로 보내지 않음, 깜박임 없음 (모듈을 잡아 둔 채 `<html>`), 키보드와 포커스 링) 과 `p8-viewports.spec.ts` 의 좁은 헤더 테스트 (320×568·360×740·576 px — Q1 = B). 전체 E2E 는 이로써 **143** (ko 71 + en 72 — 2026-11-23 실행, 모두 통과). D-122 (2026-11-24 — 브랜드 마크) 는 테스트를 더하지 않고 기존 단계에 단언만 더했다: E2E-14 가 로그인 화면과 로그인 뒤 헤더의 `TaskFlow` 링크 안 마크 셋째 막대의 계산된 `fill` 을 다크 `rgb(116, 143, 252)`·라이트 `rgb(66, 99, 235)` 로 확인하고 (`--tf-brand` — jsdom 은 `var()` 를 풀지 못한다), `p8-keyboard.spec.ts` K-1 의 인증 화면 Tab 순서는 건너뛰기 → 언어 → 테마 → TaskFlow → 필드로 바뀌었다 (배치 1 — 컨트롤 줄 아래 브랜드 덩어리). 전체는 그대로 **143**.
 
 DEF-20261124-01 (2026-11-24, W5 `T-20261124-155503-c3da` 주기 2 — 테스트 결함, 앱 그대로): E2E-14 키보드 테스트의 마지막 단계 (라이트 링) 가 가끔 실패했다 (W4 주기 1 ko·W5 주기 1 en, 306 행 `toBeFocused`). Mantine 9.7.3 `useFocusReturn` 은 메뉴가 닫힌 뒤 10 ms 타이머로 포커스를 단추에 돌려주고, 그 사이의 Tab keydown (Shift+Tab 포함) 은 타이머를 지운다 — 트레이스에서 Shift+Tab 은 클릭 뒤 약 4 ms 에 갔다. 이제 마우스 선택 뒤 메뉴 사라짐·단추 포커스를 기다린 뒤 Shift+Tab (단추를 떠났는지 확인) → Tab 이고, 앞 단계 끝 (Enter 로 다크 선택) 에도 단추 포커스를 단언한다. 반복 실행 `CI=1 npx playwright test e2e/e2e-14-theme.spec.ts -g 'E2E-14 keyboard' --repeat-each=15` 30/30 통과 (ko 15·en 15), 파일 전체 8/8 통과. E2E 수는 그대로 **143**.
+
+WBS-13 (2026-12-08): E2E-16 (`e2e-16-wbs.spec.ts` — ko·en 각 1) 과 `p8-keyboard.spec.ts` 의 K-9 (리스트 트리 키 — ko·en 각 1, §11) 로 전체 E2E 는 147 → **151** (ko 75 + en 76 — `npx playwright test --list`: 151 tests in 23 files). 전체 실행은 카드의 팩토리 게이트가 한 번 한다(스위트 한도).
 
 ### 5.4 E2E 상세
 
@@ -723,13 +725,14 @@ ADR-014, D-128~D-133. 아래 테스트 이름은 계획(구현 계획 §5I)이�
 | AC-387 | CONTRACT | WBS-05·WBS-06·WBS-08 | `ContractDriftTest`·오류 코드 테스트(P-21)·`HierarchyAccessMatrixSecurityTest` |
 | AC-388 | API | WBS-07·WBS-08 | `ListSqlStatementCountIntegrationTest`(+ 보드·타임라인·트리 변형, 쓰기 응답 `changeTaskSchedule`·`moveTask` — 골격 문장 없음)·`TaskMoveIntegrationTest#writeResponsesReadOnlyTheParentChain`(WBS-05 앞당김 — 깊이 3 의 `createTask`·`getTask`·`moveTask` 응답은 조상 문장 3개, 프로젝트 범위 훑기·골격 인덱스 없음)·perfTest 계획 가드 |
 | AC-390 | UI | WBS-09~WBS-12 | `TaskTreeGrid.test.tsx`·`tree-model.test.ts`·`use-tree-moves.test.ts`(잎이 요약이 될 때 라이브 영역 알림 포함)·`use-tree-drag.test.tsx`·`tests/features/timeline/*`·`tests/features/board/*`·`TaskFilterBar`·`view-search` 테스트 |
-| AC-391 | E2E | WBS-13 | `e2e-16-wbs.spec.ts`(ko·en) + `p8-keyboard.spec.ts` 트리그리드 키 |
+| AC-391 | E2E | WBS-13 | `e2e-16-wbs.spec.ts`(ko·en 각 1 — 있음) + `p8-keyboard.spec.ts` K-9 트리그리드 키(ko·en 각 1 — 있음) |
 
-#### E2E-16 WBS (WBS-13 — 계획)
+#### E2E-16 WBS (WBS-13 — 있음: `e2e-16-wbs.spec.ts`, ko·en 각 1 테스트)
 - 리스트(트리 모드)에서 행 메뉴 "하위 Task 추가" 로 3단계를 만들고, Alt+Shift+→·← 로 들여쓰기·내어쓰기 → 코드 `1`·`1.1`·`1.1.1`(화면 글과 `getTaskTree` 의 `wbsCode` 둘 다). 각 이동은 요청 200 과 트리 다시 읽기를 기다린다.
 - 간트에서 잎의 날짜를 바꾸면(일정 대화상자 — 키보드) 요약 막대의 범위가 바뀐다 · 요약 막대는 끌기 손잡이가 없고 Enter 는 읽기 전용 대화상자.
 - 보드에서 최상위 노드 고르개와 잎만 토글로 거른다 — URL 에 남아 새로고침 뒤에도 같다.
 - axe serious/critical 0: 리스트(트리)·타임라인(요약 막대 포함)·보드. ko(다크)·en(라이트) 두 프로젝트(D-121). 기존 147 테스트 그대로 통과(AC-391).
+- 구현(WBS-13): 팀 프로젝트에 최상위 둘(계획·출시)은 API 로(흐름의 대상이 아님). 리스트는 마우스 없이 — Tab 으로 그리드, Shift+F10 → Enter(메뉴는 첫 항목 "하위 업무 추가" 에 포커스를 두고 열린다 — 행 메뉴가 Mantine 9 `Menu` 의 빈 초점 자리표시를 끈다(`withInitialFocusPlaceholder={false}`, WBS-13 — 켜 두면 그 자리표시가 먼저 포커스를 받아 ↓ 가 한 번 더 필요했다)), 폼은 제목에서 Enter 로 제출(201·트리 다시 읽기·새 행에 포커스) → 설계 `1.1`, 그 아래 날짜 있는 스케치 `1.1.1`. 스케치에 Alt+Shift+← 두 번(`1.2` → `2`, 출시 `3`)·→ 두 번(`1.2` → `1.1.1`) — 이동마다 `POST …/move` 200, 다시 읽은 트리, `/api/` 요청 0(이동은 모든 뷰가 다시 읽을 때까지 대기 — K-9 와 같은 기다림), settle, 포커스 유지, 라이브 영역 문구. 끝에만 마우스 — 계획 행 위에 올리면(`highlightOnHover`) 행 배경이 앱 토큰 `--tf-table-hover`(라이트 gray.0 `#f8f9fa`·다크 dark.5 `#3b3b3b`)이고 제목 링크 대비 > 4.5:1 (계산 — 라이트 4.73·다크 4.89; Mantine 기본 라이트 gray.1 은 4.47 이었다 — WBS-13 F-b, WCAG 1.4.3), 그 상태로 axe. 간트: 요약 둘 `data-summary`·손잡이 0, 계획 막대에서 Enter → 읽기 전용 대화상자(입력 0) → Esc, ↓ ↓ Enter 로 스케치 일정 +5일·+2일 길게 → 두 요약 막대의 `data-start`/`data-due`·접근 가능한 이름의 기간·상자(왼쪽 +5일·폭 +2일, 잎과 같은 상자)와 `getTimeline` 의 집계 범위(D-129). 보드: 카드 4장(WBS 코드·요약 배지) → 고르개 선택지 `1 계획`·`2 출시` → `rootTaskId` 주소·카드 3장 → "잎 업무만" → `leafOnly=true`·카드 1장 → 새로고침 뒤 같음(고르개가 `1 계획` 이름을 보임). 반복 `--repeat-each 3` 6/6 통과.
 
 ## 6. 보안 부정 테스트 매트릭스
 
@@ -1127,6 +1130,7 @@ ADR-014, D-128~D-133. 아래 테스트 이름은 계획(구현 계획 §5I)이�
 | K-6 | 메뉴·콤보박스 (담당자 선택)·알림 읽음·언어 전환 | 화살표·Enter·Esc |
 | K-7 | 포커스 표시 | 주요 컨트롤에서 포커스 링이 보인다 (`:focus-visible` 스타일 존재 수준) |
 | K-8 | 화면 전환·건너뛰기 링크 | 라우트가 바뀌면 포커스가 페이지 제목 (h1) 으로 이동 (NFR-083), 첫 Tab 은 건너뛰기 링크 |
+| K-9 | 리스트 WBS 트리 (트리그리드 — WBS-13, D-132, AC-391) | 그리드는 한 탭 정지, ↑ ↓ Home End 로 행, → ← 로 펼침·접기·첫 자식·부모 (잎에서 → 는 그대로), Alt+Shift+↑ ↓ → ← 로 이동 (`POST …/move` 200·WBS 코드·`aria-level`·포커스 유지·라이브 영역), Enter 로 Task 열기. 간트 요약 막대의 ← → 는 E2E-08 이 덮는다 |
 
 - **자동 점검 도구 (D-045 P-11 채택, D-002 표 추가 — D-047)**: `@axe-core/playwright` **4.14.0** — 라이선스 **MPL-2.0** (의존하는 `axe-core` 4.14.0 도 MPL-2.0), peer `playwright-core >= 1.0.0` 이라 1.64.1 과 호환된다 (2026-10-25 npm 레지스트리 확인함). MPL-2.0 은 파일 단위의 약한 copyleft 다 — 테스트 전용 devDependency (제품 번들에 들어가지 않음) 로 쓰고 axe 파일을 수정·배포하지 않으면 우리 코드에 의무가 생기지 않는다. 설치는 frontend 가 **Phase 5** (보드·리스트 등 주요 화면이 생기는 시점) 에 하고 E2E 에 연결한다. 4.14.0 은 2026-10-15 공개로 아주 최근이라 설치할 때 버전·라이선스를 다시 확인하고, 문제가 있으면 4.13.0 (2026-08-11) 으로 바꾸되 D-002 갱신을 Queen 에 요청한다.
   - 기준: 대상 화면 (로그인·대시보드·프로젝트 상세·Task 리스트·칸반·Task 상세·필드 설정·알림·계정 설정) 에서 WCAG 2.1 A/AA 태그 위반 중 `critical`·`serious` 0건 — Phase 5 부터 그때 있는 화면에, Phase 8 게이트에서 전 화면에 적용. 예외는 규칙 ID·화면·사유를 기록한다.
@@ -1419,6 +1423,23 @@ ADR-014, D-128~D-133. 아래 테스트 이름은 계획(구현 계획 §5I)이�
   - **B13 이 함께 볼, 같은 방식으로 뒤집힐 수 있는 고정 안 한 `tasks` 문장** (A·B·Queen 세 전체 실행의 계획 표 비교 — 읽기만): ① **`listTasks` 필터 개수** (`JdbcTaskQueryRepository.page` 의 `SELECT COUNT(*) FROM tasks t …`, 요청의 3번째 SELECT) — P101 의 상태 분류 2 + 우선순위 2 · `q=회의` · `q=없는검색어` 세 요청에서 A·B·C 는 ref `ix_tasks__project_id_parent_task_id_parent_depth` 2,778, **Queen 재측정에서는 셋 다 type=ALL 16,756 → 20,000** — DEF-20261120-01 과 같은 실행·같은 인덱스에서 같이 뒤집혔다. 1단계 요청은 전체 훑기를 표에 기록만 하고 단언하지 않아 (코드 읽기 — `recordsTheQueryPlansOfTheMeasuredRequests` 의 1단계 단언은 Q12 고정·고정 사용뿐, 전체 훑기 단언은 대시보드 12 요청) 실패로 나오지 않았다 — B13 은 이 문장의 고정과 1단계 요청의 전체 훑기 단언을 함께 본다. ② **`listMyTasks` 항목** (`dashboardPage` 의 SELECT, 4번째 — D-087 이 고정하지 않은 것) — 네 요청에서 A·B ref `ix_tasks__project_id_archived_at_due_date` ↔ Queen ref `ix_tasks__project_id_archived_at_status_id_position`, r_rows 같음 (365.83) — 키는 바뀌었지만 둘 다 프로젝트 범위 ref 라 전체 훑기는 아니었다 (위험 낮음 — 기록). 그 밖의 고정 안 한 `tasks` 접근 (`getBoard`·`getTimeline`·`getTask`·알림·`listTasks` P103·P101 기본 정렬의 개수·내 업무 개수의 담당자 인덱스·`getProjectDashboard` P103) 은 세 실행에서 type·key 가 같았다.
   - **Order 6 한 번 더 (C)**: 통과 — 대시보드 12 요청·SELECT 65 의 `tasks` 전체 훑기 0·고정 16곳 모두 사용, P101 #5 와 ① 의 세 개수 문장은 다시 ref 2,778 (이번에는 뒤집히지 않았다).
 
+- **WBS-13 실행 결과 (2026-12-08 — worktree `T-20261207-232118-db04`, 기준 `88bb787` + 이 카드의 시드·성능 테스트 변경, 작업자 수치 — 판정 수치는 게이트에서 Queen 이 다시 잰 값, D-081)**: 전체 `./gradlew perfTest` 1회 (07:06:58 KST 시작, BUILD SUCCESSFUL 7m 6s) — 9 클래스 **36 테스트 모두 통과** (실패·오류 0, 다시 돌린 클래스 없음). 환경은 Phase 8 과 같다 (Apple M4 10코어·16 GiB·macOS 27.2, JVM 21.0.11 힙 512 MiB, Docker Desktop 29.5.2 CPU 10·7.75 GiB, MariaDB 12.3.3 buffer pool 128 MiB). 부하 (1분 평균): 실행 직전 2.89, 클래스 시작 3.13 (`BoardTimelinePerformanceTest`) ~ 4.39 (`TaskMoveRenumberPerformanceTest` — 20 s 기다려 3.92 에서 잼), 측정 행 3.08 ~ 4.39 — `[load>4]` 는 `SubtreeCascadePerformanceTest` 의 두 행 (3.73 → 4.39, 판정이 아닌 기록 행이라 다시 재지 않음). 원본: `JF/runtime/reports/T-20261207-232118-db04/perf/` (`*.md`·`test-results/*.xml`).
+
+  | AC-389 항목 | 기준 | 결과 (ms) | 클래스 |
+  |---|---|---|---|
+  | 5단계 트리 활성 2,000 (1 / 10 / 40 / 200 / 1,749) `getBoard` · `getTimeline` | p95 < 1,000 (NFR-236) | p95 **34.4** · **48.5** (p50 24.3 · 32.4) | `BoardTimelinePerformanceTest` (5단계 기록) |
+  | 〃 `getTaskTree` · `getTaskTree leafOnly=true` | p95 < 1,000 | p95 **50.7** · **58.7** — 노드 2,000 전위 일치 · 맥락 0 / 251 · 부모 모두 앞 (WBS-13 단언) | 〃 |
+  | 〃 `listTasks` size=100 · `getTask` (깊이 4 잎) | p95 < 500 (NFR-122) · 기록 | p95 **8.8** · 12.2 | 〃 |
+  | 대표 규모 (계층 시드 위) NFR-122 판정 30 요청 · NFR-123 판정 4 요청 | p95 < 500 · < 1,000 | 최대 p95 **17.1** (P101 `listTasks` 상태 분류 2 + 우선순위 2 + 정렬 size=100) · **57.5** (P102 `getTimeline`) | `RepresentativeScalePerformanceTest` |
+  | 활성 20,000 (평평한 프로젝트) `getBoard` · `getTimeline` · `listTasks` size=100 | 기록 — `tasks` 전체 훑기 0 (NFR-237) | p95 75.6 · 54.4 · 41.1 — 계획 가드 아래 | `BoardTimelinePerformanceTest` |
+  | 깊이 4 잎 `changeTaskSchedule` (조상 넷 마감 변경 + 응답 조립) | p95 < 200 (NFR-238) | p95 **10.6** (p50 9.2 · 최대 11.0, 2+20회) | `LeafScheduleRollupPerformanceTest` |
+  | 2,000 노드 하위 트리 `archiveTask` · `restoreTask` (뿌리 — 자손 1,999 연쇄) | 기록 — 목표 < 3 s | 보관 p50 117.2 · 최대 **121.2** / 복원 p50 132.1 · 최대 **147.3** (1+5회) | `SubtreeCascadePerformanceTest` |
+  | 최상위 `wbs_position` 다시 매기기 (최상위 18,000 묶음 — 17,999 행) | 기록 (D-130 — 수용) | p50 36.7 · p95 **37.3** / 순서만 (가운데 값) p50 7.0 · p95 13.7 | `TaskMoveRenumberPerformanceTest` |
+
+  - **계획 가드 (AC-388 SQL 예산 — 계층 문장 전체 훑기 0)**: `BoardTimelinePerformanceTest` Order 7 — 요청 16 (5단계 2,000 의 보드·타임라인·리스트·깊이 4 잎 상세·트리·`leafOnly`·`rootTaskId` 11 + 활성 20,000 의 트리·트리 `leafOnly`·보드·타임라인·리스트 5) · `tasks` SELECT 55 — **type=ALL 0**, 고정 인덱스 어긋남 0, 골격 문장 요청마다 하나. `rootTaskId` 네 요청의 `t.id IN (…)` 은 필터 문장 (보드 열 개수 · 리스트 개수 · 트리·타임라인 id 문장 — 범위 바로 뒤 `AND t.archived_at IS NULL AND t.id IN (`) 에 있다: WBS-13 이 단언을 그 문장으로 묶었다 (`summariesByIds`·`countsByTask` 도 `t.id IN` 을 써서 "어느 문장에든" 은 부족했다), `rootTaskId` 없는 요청에는 그 조건이 없음도 단언. `LeafScheduleRollupPerformanceTest` 일정 변경 SELECT 는 모두 const/ref (type=ALL 0). `TaskMoveRenumberPerformanceTest` 이동 SELECT 와 R6 최상위 `maxWbsPosition` (`parent_task_id IS NULL` — `Select tables optimized away`) 전체 훑기 0 (다시 매기기 UPDATE EXPLAIN 의 `<derived2> ALL` 은 파생 표 — `tasks` 아님). 대표 규모: 1단계 요청 13 · SELECT 96, 대시보드 요청 12 · SELECT 65 — `tasks` 전체 훑기 0.
+  - **대표 규모 시드의 계층 (WBS-13 — D-128·D-129·D-130, `database/seed/`)**: 프로젝트마다 단계 수 (`seed_projects.levels`) — 기본 2 (V11 전 모양 그대로 — P101·P102·개인 프로젝트 포함), 3단계 P103·P105·P109·P115·P121·P126, 5단계 P104·P131. 요약 날짜는 시드가 자식에서 집계한다 (D-129 — 아래에서 위로). `RepresentativeScalePerformanceTest` 가 적재 직후 `representative-seed-check.sql` 의 계층 세 문장을 그 파일에서 읽어 돌린 결과 (보고서 시드 줄): 깊이 0..4 = 15,402 / 2,300 / 1,689 / 234 / 375 (보관되지 않은 것 13,866 / 2,059 / 1,523 / 211 / 339) · 프로젝트 1단계 36 · 2단계 106 · 3단계 6 · 5단계 2 · 깊이 4 에 닿는 뿌리 11 (프로젝트 2) · 하위 Task 4,598 (보관되지 않은 것 4,132) · 요약 2,077 · 부모당 자식 최대 23 · 보관되지 않은 자손 최대 87 — **규칙 8개 위반 모두 0, 요약 날짜 집계 어긋남 (③) 0행** (단언). 적재 Flyway 11개 0.3 s → 시드 7.4 s, 다시 적재한 DB 와 행이 있는 표 26개 모두 행 수·검사합 같음 (표 36개 비교). WBS-13 전 시드의 집계 어긋남은 `database/seed/README.md`.
+  - **R6 (WBS-07 의 맞추기 제거)**: 덮는 인덱스 후보 단계 A 앞의 "보관 연쇄 부모마다 보관·복원" 을 뺐다 — 시드가 D-129 를 지키므로 복원이 요약 날짜를 바꾸지 않는다. 단계 A / B / A′ (보관 연쇄 부모 214 · 하위 활성 합 237 · 부모당 최대 3) 의 읽기 응답 같음 단언이 맞추기 없이 녹색.
+
 ## 13. 단계별 품질 게이트
 
 ### 13.1 공통 판정 규칙
@@ -1690,6 +1711,15 @@ cd apps/api && ./gradlew perfTest                                      # 검증�
 
   - 개발 서버 (개발 빌드 — React 개발 모드) 로 잰 시험 두 번 (11:23·11:26, 부하 5~11, 참고): 보드 painted 3,705·4,598 ms (응답 뒤 3,025·3,975 ms, 긴 작업 최대 2,608·2,848 ms, 메뉴 열기 332·912 ms), 간트 552·1,315 ms (응답 뒤 105·119 ms), 댓글 599·988 ms — 개발 빌드는 빌드 산출물보다 1.4~4배 느리고 (보드 2.4·3배) 부하에 따라 크게 흔들린다. 판정은 빌드 산출물 수치로 한다.
   - 해석: 간트는 가상화 덕에 2,000 막대·1,900 화살표에서도 응답 뒤 50 ms 안에 그리고 60 fps 로 스크롤한다 (ADR-009 의 "대량 렌더" 위험은 이 규모에서 나타나지 않음). 댓글 페이지도 문제없다. **보드만 결함 후보** (§13.8 F-1). 게이트가 아니므로 Phase 7 판정에는 넣지 않는다 (D-081 — 수정 라운드 또는 Phase 8).
+- **WBS 기록 (WBS-13 — 같은 파일의 두 번째 테스트, AC-389 의 렌더 부분)**: 새 계정 하나의 프로젝트에 Task **2,000** — 최상위 6 × 가지 4 로 5단계를 너비 우선으로 채워 2,000 에서 자름 → 단계별 6 · 24 · 96 · 384 · 1,490, 잎 1,501 (전부 날짜 있음) · 요약 499 (날짜는 잎에서 집계 — D-129). 최상위는 하나씩 차례로 만든다 (동시에 만들면 WBS 순서 = 도착 순서 — 첫 실행이 그 시드 확인에서 멈췄다). 측정 전에 `getTaskTree` 로 순서·단계 수 확인. 같은 측정 방법으로 리스트 (트리 모드 — 트리그리드) 와 간트 (요약 막대 포함): 불러오기 (시드 전부가 화면 모델에 있는 첫 프레임), 스크롤, 마지막 행으로 점프, 첫 최상위 행 접기 (실제 클릭 — 펼침 단추). 시드 29.7 s.
+- **결과 (빌드 산출물 — 2026-12-08 00:01:09 ~ 00:01:47 KST, worktree `T-20261207-232118-db04`, `npm run e2e:render` 2 passed 1.2m — 첫 기록 34.6 s · WBS 기록 38.0 s)**. 기계·브라우저·뷰포트는 위와 같음. 부하 (1분 평균): 시작 5.0 → 끝 5.0 (참고값):
+
+  | 시나리오 | 주 API 응답 끝 (크기) | 화면 완성 painted | 응답 뒤 브라우저 시간 | 긴 작업 | Script · Layout · Style (ms) | 요소 · 힙 | 스크롤 (프레임 · 평균 · p95 · 최대 · 50 ms 초과) | 상호작용 (화면까지 · Event Timing) |
+  |---|---|---|---|---|---|---|---|---|
+  | 리스트 트리그리드 2,000행 · 5단계 | 197 ms (2.08 MB) | 238 ms | 41 ms | 0 | 106 · 16 · 8 | 1,112 · 12.1 MB | 199 · 16.7 · 16.7 · 16.8 ms · 0 · 마지막 행으로 점프 49.8 ms | 첫 최상위 접기 (340행 숨김) 30 ms · 16 ms 미만 |
+  | 간트 2,000 막대 (요약 499 포함 — 첫 화면에 요약 막대 7) | 144 ms (2.01 MB) | 174 ms | 30 ms | 0 | 68 · 4 · 5 | 720 · 10.0 MB | 199 · 16.7 · 16.8 · 16.8 ms · 0 · 마지막 행으로 점프 44.9 ms | 첫 최상위 접기 (340행 숨김) 36 ms · 48 ms |
+
+  - 해석: 트리그리드도 간트처럼 가상화돼 (요소 1,112 개) 2,000행·5단계에서 응답 뒤 50 ms 안에 그리고 60 fps 로 스크롤한다. 결함 후보 없음. 게이트가 아니다 (기록만). 원본 출력: `JF/runtime/reports/T-20261207-232118-db04/render/`.
 
 ### 13.9 Phase 8 — 안정화·배포 준비
 
@@ -2359,3 +2389,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-12-06 | **WBS 카드 WBS-01 (문서만 — D-128~D-133)**: §5.3 E2E-16 행 (`e2e-16-wbs.spec.ts` — 계획, WBS-13 — E2E-15 는 위키), §5.6 WBS AC → 계획한 테스트 위치 표와 E2E-16 상세, §12 성능 목표 표에 WBS 계획 행 여섯 (5단계 2,000 보드·타임라인·트리 < 1,000 ms · `listTasks` < 500 ms · 20,000 전체 훑기 0 · 깊이 4 잎 일정 변경(응답 조립 포함) < 200 ms · 2,000 노드 보관·복원 기록 · 20,000 Task 프로젝트의 최상위 다시 매기기 기록 — NFR-236·237·238). 테스트 수는 그대로 | developer |
 | 2026-12-06 | **WBS 카드 WBS-04 (D-128·D-131·D-133)**: §5.6 AC-380 행에 WBS-04 테스트 이름과 경우, §5.4 E2E-06 — 하위 업무 화면 단언은 그대로(WBS-09 전까지), "하위 업무의 자식" API 단언 422 `INVALID_PARENT_TASK` → 201(`parentTaskId`·뿌리부터 `ancestors`), API 재조회에 하위 업무의 `ancestors`·`subtaskCount`·`subtasks`. E2E 수는 그대로 | developer |
 | 2026-12-06 | **WBS 카드 WBS-05 (D-130·D-131·D-133)**: §5.6 AC-381 행에 `TaskMoveIntegrationTest` 의 `moveTask` 경쟁, §12 성능 표의 최상위 다시 매기기 행에 `TaskMoveRenumberPerformanceTest` 와 첫 수치. 새 테스트 `TaskMoveIntegrationTest`(AC-380(b)(c)·AC-381(b)·쓰기 응답 사슬 문장 수 — WBS-04 리뷰 R2)·`HierarchyAccessMatrixSecurityTest`(AC-387 — 깨뜨린 가드로 실패 확인), `TaskHierarchyConcurrencyIntegrationTest` 의 다른 프로젝트 부모 시험에 `moveTask` 의 `parentTaskId`·`afterTaskId` 와 도는 동안 `LockWaits` 0(WBS-04 리뷰 R1). cycle 2(리뷰 R1~R4·R7): AC-381 행 — `TaskLockOrderIntegrationTest` 50회 경쟁에 `moveTask`(부모 바꾸기·다시 매기기 번갈아), AC-380 행 — 두 실패 트리 규칙 순서·자기 자신 부모 + 낡은 version·빠진 속성 `REQUIRED`, AC-388 행 — `writeResponsesReadOnlyTheParentChain`. E2E 수는 그대로 | developer |
+| 2026-12-08 | **WBS 카드 WBS-13 (AC-391·AC-389 렌더 부분)**: §5.3 E2E-16 행 "있음" (`e2e-16-wbs.spec.ts` — ko·en 각 1) 과 E2E 수 147 → **151** (ko 75 + en 76 — K-9 2 + E2E-16 2, `npx playwright test --list`), §5.6 AC-391 행과 E2E-16 상세에 구현한 흐름, §11 K 표에 K-9 (리스트 트리 키 — `p8-keyboard.spec.ts`), §4.2·§13.8.1 대량 렌더 기록에 WBS 트리그리드 2,000 행·요약 간트 (기록 — 게이트 아님). 새 지원: `e2e/support/api.ts` 의 `getTaskTree`. 제품 수정 둘 (Queen 결정): F-a 리스트 트리 행 메뉴 `withInitialFocusPlaceholder={false}` (Shift+F10 이 첫 항목에서 열림 — `TaskTreeGrid.test.tsx`·E2E-16), F-b 표 행 마우스 올림 배경 `--tf-table-hover` (라이트 gray.0 — 링크 4.47 → 4.73, `theme.test.tsx`·E2E-16). 전체 E2E 는 팩토리 게이트가 한 번 돈다 (스위트 한도). 성능·시드 (AC-389·AC-388 계획 가드): §12 "WBS-13 실행 결과 (2026-12-08)" — 전체 `./gradlew perfTest` 1회 36/36 통과 (5단계 2,000 보드·타임라인·트리 p95 34.4·48.5·50.7 ms · `listTasks` 8.8 ms · 깊이 4 잎 일정 변경 10.6 ms · 2,000 노드 보관·복원 최대 121.2·147.3 ms · 최상위 다시 매기기 p95 37.3 ms, 계획 가드 `tasks` SELECT 55 전체 훑기 0). 대표 규모 시드에 다단계 계층 (`database/seed/` — 3단계 6·5단계 2 프로젝트, 요약 날짜 집계 D-129) 과 `representative-seed-check.sql` 계층 검사 (규칙 8개 위반 0 · 집계 어긋남 0행). 테스트: `RepresentativeScalePerformanceTest` 가 적재 직후 그 검사를 단언하고 WBS-07 의 보관·복원 맞추기를 뺌 (R6), `BoardTimelinePerformanceTest` 의 `rootTaskId` 단언을 필터 문장 (`AND t.archived_at IS NULL AND t.id IN (`) 으로 묶고 (없는 요청엔 없음) 트리 응답의 부모가 앞에 있음을 단언, `SubtreeCascadePerformanceTest` 시드 줄에 perf DB 에 남는 2,000 Task 메모 | developer |

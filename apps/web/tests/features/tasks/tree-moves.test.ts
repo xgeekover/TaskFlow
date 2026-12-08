@@ -212,6 +212,50 @@ describe('a filtered tree: moves only within fully shown sibling groups (review 
   });
 });
 
+describe('a tree without filters past its 2,000 nodes (WBS-10 review c2)', () => {
+  /**
+   * An unfiltered response cut by the 2,000-node cap in pre-order: the last top-level task's children are cut off.
+   * 1 A        — 2 children, both shown
+   *   1.1 A1
+   *   1.2 A2
+   * 2 Z        — 3 children, 1 shown (1 … 2,000 end here)
+   *   2.1 Z1
+   */
+  const nodes = () => [
+    node('A', null, 0, '1', { subtaskCount: 2 }),
+    node('A1', 'A', 1, '1.1'),
+    node('A2', 'A', 1, '1.2'),
+    node('Z', null, 0, '2', { subtaskCount: 3 }),
+    node('Z1', 'Z', 1, '2.1'),
+  ];
+
+  it('says the cap, not the filters, when a move needs a group the cap cut', () => {
+    const index = moveIndex(nodes());
+    // Its own group cut: up and down, and an indent with no sibling shown before it.
+    expect(keyboardMove(index, 'Z1', 'up')).toEqual({ blocked: 'truncated' });
+    expect(keyboardMove(index, 'Z1', 'down')).toEqual({ blocked: 'truncated' });
+    expect(keyboardMove(index, 'Z1', 'indent')).toEqual({ blocked: 'truncated' });
+    // An indent under the cut group (it would land before the children past the cap).
+    const underCut = moveIndex([...nodes(), node('Y', null, 0, '3')]);
+    expect(keyboardMove(underCut, 'Y', 'indent')).toEqual({ blocked: 'truncated' });
+    // A drop into it is refused as in a filtered tree.
+    expect(dropTarget(index, 'A2', 'Z1', 'after')).toBeNull();
+  });
+
+  it('still moves where every sibling is shown, and the top level is whole without filters', () => {
+    const index = moveIndex(nodes());
+    expect(keyboardMove(index, 'A2', 'up')).toEqual({ target: { parentTaskId: 'A', afterTaskId: null } });
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Z' } });
+    expect(keyboardMove(index, 'A2', 'indent')).toEqual({ target: { parentTaskId: 'A1', afterTaskId: null } });
+  });
+
+  it('says the filters when the same tree was asked with filters', () => {
+    const index = moveIndex(nodes(), { filtered: true });
+    expect(keyboardMove(index, 'Z1', 'up')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ blocked: 'hidden' });
+  });
+});
+
 describe('every tree filter counts for the move guard (WBS-10 F1 — the hierarchy filters of WBS-12 included)', () => {
   const ROOT = '0192f5d0-0000-7000-8000-000000000a01';
   const STATUS = '0192f5d0-0000-7000-8000-000000000a02';

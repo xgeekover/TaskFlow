@@ -9,8 +9,10 @@
  * test is marked `test.fail()` with its DEF id: it turns red once the defect is fixed (then the mark comes off). The mark
  * is set right before the DEF assertion, after the automatic checks (`watch`), so every step before it stays a hard check.
  * No test of this file is marked now: its one defect, DEF-20261113-05 (K-8 route change), was fixed by P8-FIX-F1.
+ *
+ * K-9 (WBS-13, AC-391 — the list's WBS tree keys, D-132) is a block of its own at the end, in the same style.
  */
-import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
+import type { APIRequestContext, Locator, Page, Request, TestInfo } from '@playwright/test';
 
 import {
   addProjectMember,
@@ -772,6 +774,124 @@ test.describe('P8-T12 keyboard flows (K-1 ~ K-8)', () => {
       await page.goBack();
       await expect(page).toHaveURL('/');
       await expect(h1(page, t('pages:dashboard.title')), 'back: the previous page\'s title has the focus').toBeFocused();
+    },
+  );
+});
+
+/**
+ * K-9 (WBS-13, AC-391): the list's WBS tree (D-132) by keyboard — one Tab stop for the grid, then its keys only. The
+ * gantt's ← → on a summary bar are E2E-08's (`e2e-08-gantt-schedule.spec.ts`, the summary step) and not repeated here.
+ */
+test.describe('WBS-13 the list tree by keyboard (K-9 — AC-391, D-132)', () => {
+  test(
+    'K-9 the list tree: ↑ ↓ Home End go between rows, → ← expand, collapse and go to the parent, Alt+Shift+arrows move a task, Enter opens it',
+    { tag: ['@NFR-082', '@AC-391', '@SCR-09'] },
+    async ({ page, t, lang }, testInfo) => {
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const account = newAccount('p8k', testInfo, lang === 'ko' ? '트리' : 'Tree');
+      const me = await register(page.request, account, { locale: lang, timeZone });
+      const [personal] = await workspaceProjects(page.request, me.personalWorkspaceId);
+      const projectId = personal?.id ?? '';
+      const titled = (ko: string, en: string) => named(lang, ko, en, account.suffix);
+      // 1 plan · 1.1 design · 1.1.1 sketch · 1.2 build · 2 release (WBS order — created in this order per parent).
+      const plan = await createTask(page.request, projectId, { title: titled('계획', 'Plan') });
+      const release = await createTask(page.request, projectId, { title: titled('출시', 'Release') });
+      const design = await createTask(page.request, projectId, { title: titled('설계', 'Design'), parentTaskId: plan.id });
+      const build = await createTask(page.request, projectId, { title: titled('구현', 'Build'), parentTaskId: plan.id });
+      const sketch = await createTask(page.request, projectId, { title: titled('스케치', 'Sketch'), parentTaskId: design.id });
+      await page.goto(`/projects/${projectId}/list`);
+      await expect(h1(page, t('pages:projectTaskList.title'))).toBeVisible();
+      const grid = page.getByRole('treegrid', { name: t('task:tree.caption') });
+      const row = (task: Task) => grid.locator(`tr[data-task-id="${task.id}"]`);
+      const code = (task: Task) => row(task).getByRole('gridcell').first();
+      await expect(grid.getByRole('row').filter({ has: page.getByRole('rowheader') })).toHaveCount(5);
+      await expect(code(sketch)).toHaveText('1.1.1');
+      await expect(row(sketch)).toHaveAttribute('aria-level', '3');
+      const press = async (key: string, focused: Task, why: string) => {
+        await page.keyboard.press(key);
+        await expect(row(focused), `${key}: ${why}`).toBeFocused();
+      };
+
+      await test.step('one Tab stop, then ↑ ↓ Home End between the rows', async () => {
+        await tabTo(page, row(plan), 80);
+        await press('ArrowDown', design, 'the next row');
+        await press('ArrowDown', sketch, 'the next row, a level deeper');
+        await press('ArrowDown', build, 'the next row, back a level');
+        await press('ArrowDown', release, 'the last row');
+        await press('ArrowDown', release, 'nothing after the last row');
+        await press('ArrowUp', build, 'the row before');
+        await press('Home', plan, 'the first row');
+        await press('End', release, 'the last row');
+        await press('Home', plan, 'the first row again');
+      });
+
+      await test.step('→ ← expand and collapse, go to the first child and to the parent', async () => {
+        await press('ArrowRight', design, 'an expanded row goes to its first child');
+        await expect(row(design)).toHaveAttribute('aria-expanded', 'true');
+        await press('ArrowLeft', design, 'an expanded row collapses and keeps the focus');
+        await expect(row(design)).toHaveAttribute('aria-expanded', 'false');
+        await expect(row(sketch), 'a collapsed row\'s children are not shown').toHaveCount(0);
+        await press('ArrowDown', build, 'the collapsed children are skipped');
+        await press('ArrowUp', design, 'the row before');
+        await press('ArrowLeft', plan, 'a collapsed row goes to its parent');
+        await press('ArrowDown', design, 'the next row');
+        await press('ArrowRight', design, 'a collapsed row expands and keeps the focus');
+        await expect(row(design)).toHaveAttribute('aria-expanded', 'true');
+        await press('ArrowRight', sketch, 'then to its first child');
+        await press('ArrowRight', sketch, 'a leaf has nothing to expand');
+        await press('ArrowLeft', design, 'a leaf goes to its parent');
+      });
+
+      await test.step('Alt+Shift+arrows move the focused task (D-132) and keep the focus on it', async () => {
+        // The grid's polite live region (`TaskTreeGrid` — a status of its own, next to the refusal alert).
+        const announced = page.locator('.tf-tree-moves');
+        // A move stays pending until every view has reloaded (`use-tree-moves` — a key pressed before that is refused
+        // as "busy"), so the next key waits for the reloaded tree and for no API request left in flight.
+        const inFlight = new Set<Request>();
+        const isApi = (request: Request) => new URL(request.url()).pathname.startsWith('/api/');
+        const finished = (request: Request) => inFlight.delete(request);
+        page.on('request', (request) => {
+          if (isApi(request)) {
+            inFlight.add(request);
+          }
+        });
+        page.on('requestfinished', finished);
+        page.on('requestfailed', finished);
+        const treePath = `/api/v1/projects/${projectId}/task-tree`;
+        const move = async (key: string, parent: Task, expected: string) => {
+          const reloaded = page.waitForResponse(
+            (response) => response.request().method() === 'GET' && new URL(response.url()).pathname === treePath,
+          );
+          const moved = await apiResponseTo(page, 'POST', `/api/v1/tasks/${build.id}/move`, () => page.keyboard.press(key));
+          expect(moved.status(), key).toBe(200);
+          await expect(code(build), `${key}: the new WBS code`).toHaveText(expected);
+          await expect(row(build), `${key}: the moved task keeps the focus`).toBeFocused();
+          await expect(announced, `${key}: announced`).toContainText(
+            t('task:tree.move.movedUnder', { title: build.title, parent: parent.title, code: expected }),
+          );
+          await reloaded;
+          await expect.poll(() => inFlight.size, { message: `${key}: every view reloaded` }).toBe(0);
+          await settled(page);
+          await expect(row(build), `${key}: the focus is still on the moved task once it has settled`).toBeFocused();
+        };
+        await press('ArrowDown', sketch, 'the next row');
+        await press('ArrowDown', build, 'the next row');
+        await move('Alt+Shift+ArrowUp', plan, '1.1');
+        await expect(code(design), 'the sibling it passed').toHaveText('1.2');
+        await move('Alt+Shift+ArrowDown', plan, '1.2');
+        await expect(code(design)).toHaveText('1.1');
+        await move('Alt+Shift+ArrowRight', design, '1.1.2');
+        await expect(row(build)).toHaveAttribute('aria-level', '3');
+        await move('Alt+Shift+ArrowLeft', plan, '1.2');
+        await expect(row(build)).toHaveAttribute('aria-level', '2');
+        expect((await getTask(page.request, build.id)).parentTaskId, 'the API agrees').toBe(plan.id);
+      });
+
+      await test.step('Enter opens the focused task', async () => {
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(`/tasks/${build.id}`);
+        await expect(h1(page, build.title)).toBeVisible();
+      });
     },
   );
 });

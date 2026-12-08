@@ -262,6 +262,7 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         report.seed("행 수: " + database.snapshot.entrySet().stream().filter(entry -> entry.getValue().rows() > 0)
                 .map(entry -> entry.getKey() + " " + PerformanceReport.number(entry.getValue().rows()))
                 .collect(Collectors.joining(" · ")));
+        checkTheSeedHierarchy();
 
         measurer = uuid("SELECT id FROM users WHERE email = ?", MEASURER);
         bigMeasurer = uuid("SELECT id FROM users WHERE email = ?", BIG_MEASURER);
@@ -294,6 +295,25 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
         m = HttpBrowser.loggedIn(port, MEASURER, RepresentativeSeedDatabase.PASSWORD);
         b = HttpBrowser.loggedIn(port, BIG_MEASURER, RepresentativeSeedDatabase.PASSWORD);
+    }
+
+    /**
+     * 시드의 WBS 계층(WBS-13 — D-128·D-129·D-130): {@code representative-seed-check.sql} 의 계층 세 문장을 적재 직후의 측정 DB 에서 돌려
+     * 모양을 시드 줄에 남기고, 규칙마다 위반 0(깊이 0..4·순환 없음·같은 프로젝트 부모·보관된 부모 아래 활성 자식 없음·자식 200·자손 1,999·
+     * {@code wbs_position} 순위)과 요약 날짜 집계 일치 0행을 단언한다 — 아래 쓰기 측정(Order 12 의 보관·복원)이 날짜를 바꾸지 않는 전제다.
+     */
+    private void checkTheSeedHierarchy() {
+        RepresentativeSeedDatabase.HierarchyCheck hierarchy = RepresentativeSeedDatabase.hierarchyCheck(database.name);
+        hierarchy.stats().forEach((name, value) -> report.seed("계층 (representative-seed-check.sql ①): " + name + " = " + value));
+        report.seed("계층 규칙 위반 수 (②): " + hierarchy.violations().entrySet().stream()
+                .map(entry -> entry.getKey() + " " + entry.getValue()).collect(Collectors.joining(" · "))
+                + " — 요약 날짜 집계 어긋남 (③) " + hierarchy.rollupViolations().size() + "행");
+        assertThat(hierarchy.stats()).as("계층 모양 문장(①)을 읽었다").isNotEmpty();
+        assertThat(hierarchy.violations()).as("계층 규칙(②) 여덟 줄을 읽었다").hasSize(8);
+        SoftAssertions soft = new SoftAssertions();
+        hierarchy.violations().forEach((rule, violations) -> soft.assertThat(violations).as("계층 규칙 위반 — %s", rule).isZero());
+        soft.assertThat(hierarchy.rollupViolations()).as("요약 날짜 = 자식 집계 (D-129 — ③ 0행)").isEmpty();
+        soft.assertAll();
     }
 
     @AfterAll
@@ -1221,14 +1241,9 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
         assertThat(candidate.exists()).as("측정 DB 에 덮는 인덱스 후보가 아직 없다 (마이그레이션 그대로)").isFalse();
         List<String> secondary = candidate.secondaryIndexes();
         CandidateTargets targets = candidateTargets();
-        // 보관 연쇄 대상 부모의 날짜를 단계 A 전에 한 번 맞춘다: 시드는 마이그레이션 뒤 적재라 부모(요약)의 날짜가 자식 집계와 다를 수 있고,
-        // 복원은 복원된 하위 트리의 요약 날짜를 다시 계산한다(D-129 — WBS-06). 맞추지 않으면 단계 A 의 복원이 날짜를 바꿔 B·A′ 읽기 응답이
-        // A 와 달라진다(WBS-07 perfTest 에서 드러남). 한 번 맞춘 뒤의 보관·복원은 날짜를 바꾸지 않는다.
-        for (UUID parent : targets.parents().keySet()) {
-            restoreIfArchived(parent);
-            m.postJson(TaskApi.taskPath(parent.toString()) + "/archive", "{\"version\":" + taskVersion(parent) + "}").expect(200);
-            restoreIfArchived(parent);
-        }
+        // 보관 연쇄 대상 부모의 날짜는 시드가 이미 자식 집계다(D-129 — 적재 직후 lookUpTheSeed 가 representative-seed-check.sql ③ 0행을
+        // 단언한다). 그래서 복원(복원된 하위 트리의 요약 날짜를 다시 계산 — WBS-06)이 날짜를 바꾸지 않고 B·A′ 읽기 응답이 A 와 같다.
+        // WBS-07 이 단계 A 전에 넣었던 부모마다의 보관·복원 맞추기는 시드가 D-129 를 어겨서였다 — WBS-13 이 시드를 고치며 뺐다(followups R6).
         report.seed(String.format(Locale.ROOT, "덮는 인덱스 후보 측정(P8-T09 1단계): tasks 보조 인덱스 %d개(마이그레이션 그대로) → 후보를 더하면 %d개 · 쓰기 대상 P101 —"
                         + " 수정(마감일 있음) %d · 상태 변경(진행 전·중) %d · 보관 연쇄 부모 %d (하위 활성 합 %d, 부모당 최대 %d) · 생성은 P103",
                 secondary.size(), secondary.size() + 1, targets.updates().size(), targets.statuses().size(),

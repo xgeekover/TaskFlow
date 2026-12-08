@@ -207,6 +207,31 @@ describe('GanttRow (WBS-11)', () => {
     },
   );
 
+  it('opens a summary on a click with no press after a press released off the bar (WBS-11 N1)', async () => {
+    const props = renderRow(rows().summary);
+    const bar = await screen.findByRole('button', { name: /^업무 RS,/ });
+
+    // A mouse press on the bar released elsewhere: a summary bar has no pointer capture, so the browser clicks the
+    // common ancestor, never the bar — the press is over without a click of its own.
+    fireEvent.pointerDown(bar, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(document.body, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 900 });
+    expect(props.onOpen).not.toHaveBeenCalled();
+    // The next click on the bar — an assistive technology's, with no press before it — is not swallowed.
+    fireEvent.click(bar);
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+
+    // The control case: a press released on the bar (its text included) still keeps its own click from opening it.
+    fireEvent.pointerDown(bar, { button: 0, pointerId: 2, pointerType: 'mouse', clientX: 300 });
+    fireEvent.pointerUp(bar.querySelector('.tf-gantt-bar-text') as HTMLElement, {
+      button: 0,
+      pointerId: 2,
+      pointerType: 'mouse',
+      clientX: 300,
+    });
+    fireEvent.click(bar);
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('drags a leaf bar as before (the control case)', async () => {
     const props = renderRow(rows().leaf);
     const bar = await screen.findByRole('button', { name: /^업무 RL,/ });
@@ -238,7 +263,7 @@ describe('GanttRow (WBS-11)', () => {
 describe('SummaryDialog progress (D-129)', () => {
   it.each([
     ['ko', { done: 1, total: 2 }, '1/2 완료 (취소된 하위 업무 제외)', false],
-    ['ko', { done: 0, total: 0 }, '— (셀 하위 업무 없음, 모두 취소됨)', true],
+    ['ko', { done: 0, total: 0 }, '— (집계할 하위 업무 없음, 모두 취소됨)', true],
     ['ko', null, '—', false],
     ['en', { done: 0, total: 0 }, '— (nothing to count, all cancelled)', true],
     ['en', null, '—', false],

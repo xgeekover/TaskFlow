@@ -74,6 +74,13 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
     private static final String SKELETON_INDEX = "ix_tasks__project_id_archived_at_parent_task_id_wbs_position";
     /** 리스트 개수·타임라인 id 문장의 고정 인덱스({@code JdbcTaskQueryRepository.PROJECT_COUNT_INDEX}). */
     private static final String LIST_COUNT_INDEX = "ix_tasks__project_id_archived_at_created_at";
+    /** 보드 열 개수 문장의 고정 인덱스({@code JdbcTaskQueryRepository.STATUS_SCOPE_INDEX}). */
+    private static final String BOARD_COUNT_INDEX = "ix_tasks__project_id_archived_at_status_id_position";
+    /**
+     * {@code rootTaskId}(D-131)의 조건 — {@code TaskFilterSql} 이 범위({@code t.project_id = ? AND t.archived_at IS NULL}) 바로 뒤에 붙인다.
+     * {@code summariesByIds}·{@code countsByTask} 의 {@code t.id IN} 은 보관 조건보다 앞이라 이 글자가 없다.
+     */
+    private static final String SUBTREE_FILTER = " AND t.archived_at IS NULL AND t.id IN (";
 
     private static final int JUDGED_WARMUP = 20;
     private static final int JUDGED_RUNS = 200;
@@ -349,9 +356,16 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
                         + LIST_COUNT_INDEX + ")"))).as("%s — 필터가 있을 때만 id 문장", request.getKey())
                         .isEqualTo(request.getKey().contains("leafOnly") || request.getKey().contains("rootTaskId"));
             }
+            // rootTaskId 의 t.id IN (…) 은 필터 문장(TaskFilterSql — id·개수 문장)의 조건이어야 한다. 창의 행 문장(summariesByIds)·마일스톤
+            // 집계(countsByTask)도 t.id IN 을 쓰므로 "어느 문장에든 있다" 로는 부족하다(WBS-13 — WBS-08 c2): 그 문장의 머리와 범위 바로 뒤의
+            // 글자(SUBTREE_FILTER)로 묶는다. rootTaskId 가 없는 요청에는 그 글자가 없다.
+            softly.assertThat(statements.stream().anyMatch(sql -> sql.contains(SUBTREE_FILTER)))
+                    .as("%s — 하위 트리 조건(범위 뒤 t.id IN)은 rootTaskId 가 있을 때만", request.getKey())
+                    .isEqualTo(request.getKey().contains("rootTaskId"));
             if (request.getKey().contains("rootTaskId")) {
-                softly.assertThat(statements).as("%s — 하위 트리는 t.id IN (…) (D-131)", request.getKey())
-                        .anyMatch(sql -> sql.contains("t.id IN ("));
+                String filterStatement = subtreeFilterStatement(request.getKey());
+                softly.assertThat(statements).as("%s — 하위 트리는 필터 문장의 t.id IN (…) (D-131): %s…", request.getKey(),
+                        filterStatement).anyMatch(sql -> sql.startsWith(filterStatement) && sql.contains(SUBTREE_FILTER));
             }
             if (request.getKey().contains("leafOnly")) {
                 softly.assertThat(statements).as("%s — leafOnly 는 부모 인덱스 고정 스칼라 하위 쿼리 (D-069 P5-S-05)", request.getKey())
@@ -373,6 +387,21 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         report.note(String.format(Locale.ROOT, "계획 가드 (WBS-07): 요청 %d · tasks SELECT %d — 전체 훑기·고정 어긋남은 위 줄마다.",
                 requests.size(), checked));
         softly.assertAll();
+    }
+
+    /**
+     * {@code rootTaskId} 요청에서 하위 트리 조건을 받는 필터 문장의 머리 — 보드는 열 개수({@code boardCountSql}), 리스트는 개수
+     * ({@code pageCountSql}), 트리·타임라인은 id 만 거른 문장({@code timelineIdsSql}).
+     */
+    private static String subtreeFilterStatement(String request) {
+        if (request.contains("getBoard")) {
+            return "SELECT t.status_id, COUNT(*) AS task_count FROM tasks t FORCE INDEX (" + BOARD_COUNT_INDEX
+                    + ") WHERE t.project_id = ";
+        }
+        if (request.contains("listTasks")) {
+            return "SELECT COUNT(*) FROM tasks t FORCE INDEX (" + LIST_COUNT_INDEX + ") WHERE t.project_id = ";
+        }
+        return "SELECT t.id FROM tasks t FORCE INDEX (" + LIST_COUNT_INDEX + ") WHERE t.project_id = ";
     }
 
     // ── 판정·확인 ───────────────────────────────────────────────────────────────────
@@ -476,7 +505,18 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
         List<Boolean> matched = json.read("$.nodes[*].matched");
         long context = matched.stream().filter(value -> !value).count();
         assertThat(context).as("맥락 행").isEqualTo(leafOnly ? tree.progress().size() : 0);
-        return String.format(Locale.ROOT, "노드 %,d 전위 일치 · 맥락 %,d", depths.size(), context);
+        // 맞는 노드(와 맥락 노드)의 부모는 모두 응답에 있고 자기보다 앞에 있다(D-131 — 거른 트리도 조상을 맥락으로 싣는다, WBS-13).
+        List<Map<String, Object>> nodes = json.read("$.nodes[*]");
+        Set<Object> seen = new HashSet<>();
+        for (Map<String, Object> node : nodes) {
+            Object parent = node.get("parentTaskId");
+            if (parent != null) {
+                assertThat(seen).as("노드 %s 의 부모가 앞에 있다 (matched=%s)", node.get("id"), node.get("matched"))
+                        .contains(parent);
+            }
+            seen.add(node.get("id"));
+        }
+        return String.format(Locale.ROOT, "노드 %,d 전위 일치 · 맥락 %,d · 부모 모두 앞", depths.size(), context);
     }
 
     /** 타임라인의 {@code depth} 열 — 전위 순서 그대로(시드의 깊이). */

@@ -42,10 +42,11 @@ export type MoveDirection = 'up' | 'down' | 'indent' | 'outdent';
 export const MOVE_DIRECTIONS: readonly MoveDirection[] = ['indent', 'outdent', 'up', 'down'];
 
 /**
- * Why a keyboard or menu move does nothing: an edge of the siblings, the top level, the depth limit (D-128), or siblings
- * the filters hide in the group the move needs (`hidden`).
+ * Why a keyboard or menu move does nothing: an edge of the siblings, the top level, the depth limit (D-128), or
+ * siblings missing from the group the move needs — hidden by the filters (`hidden`), or, in a tree without filters,
+ * past the response's 2,000 nodes (`truncated` — WBS-10 review c2: clearing filters would not help there).
  */
-export type MoveBlock = 'first' | 'last' | 'noPrevious' | 'root' | 'depth' | 'hidden';
+export type MoveBlock = 'first' | 'last' | 'noPrevious' | 'root' | 'depth' | 'hidden' | 'truncated';
 
 /**
  * Where a drop lands relative to the row under the pointer: before or after it among its siblings, inside it as its
@@ -93,6 +94,14 @@ export function groupShown<T extends MoveNode>(index: MoveIndex<T>, parentId: st
   }
   const parent = index.byId.get(parentId);
   return parent !== undefined && parent.subtaskCount <= childrenOf(index, parentId).length;
+}
+
+/**
+ * Why a group is not shown in full: the filters (`hidden`), or — in a tree without filters, where only the 2,000-node
+ * cap of the response leaves children out — that cap (`truncated`).
+ */
+function notShown<T extends MoveNode>(index: MoveIndex<T>): MoveBlock {
+  return index.filtered ? 'hidden' : 'truncated';
 }
 
 /** A node's level (`aria-level` — 1 at the top): its depth + 1, else counted up its chain in the response. */
@@ -206,14 +215,14 @@ export function keyboardMove<T extends MoveNode>(
   switch (direction) {
     case 'up':
       if (!ownGroupShown) {
-        return { blocked: 'hidden' };
+        return { blocked: notShown(index) };
       }
       return previous
         ? { target: { parentTaskId: node.parentTaskId, afterTaskId: siblings[position - 2]?.id ?? null } }
         : { blocked: 'first' };
     case 'down': {
       if (!ownGroupShown) {
-        return { blocked: 'hidden' };
+        return { blocked: notShown(index) };
       }
       const next = siblings[position + 1];
       return next ? { target: { parentTaskId: node.parentTaskId, afterTaskId: next.id } } : { blocked: 'last' };
@@ -221,14 +230,14 @@ export function keyboardMove<T extends MoveNode>(
     case 'indent':
       if (!previous) {
         // A sibling the filters hide may be the one before it.
-        return { blocked: ownGroupShown ? 'noPrevious' : 'hidden' };
+        return { blocked: ownGroupShown ? 'noPrevious' : notShown(index) };
       }
       if (!canPlaceUnder(index, taskId, previous.id)) {
         return { blocked: 'depth' };
       }
       if (!groupShown(index, previous.id)) {
         // "Last child" would be the last one shown, before the hidden ones.
-        return { blocked: 'hidden' };
+        return { blocked: notShown(index) };
       }
       return { target: { parentTaskId: previous.id, afterTaskId: childrenOf(index, previous.id).at(-1)?.id ?? null } };
     case 'outdent': {
@@ -243,7 +252,7 @@ export function keyboardMove<T extends MoveNode>(
       // Right after the old parent, among the grandparent's children — all of them shown.
       return groupShown(index, parent.parentTaskId)
         ? { target: { parentTaskId: parent.parentTaskId, afterTaskId: parent.id } }
-        : { blocked: 'hidden' };
+        : { blocked: notShown(index) };
     }
   }
 }

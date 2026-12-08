@@ -1,9 +1,10 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { useSearchParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { components } from '@/api/generated/schema';
+import { taskKeys } from '@/features/tasks/keys';
 import { TaskFilterBar } from '@/features/tasks/TaskFilterBar';
 import { readListSearch } from '@/features/tasks/view-search';
 import { changeLanguage } from '@/i18n/i18n';
@@ -128,6 +129,54 @@ describe('the shared filter bar\'s hierarchy filters (D-132, WBS-12)', () => {
     await waitFor(() => expect(picker).toHaveValue(UNKNOWN));
   });
 
+  it('names a nested task the address names by its code and title from the same tree (WBS-12 R5)', async () => {
+    open(`?rootTaskId=${DESIGN}`);
+
+    const picker = await screen.findByRole('combobox', { name: '최상위 업무' });
+    await waitFor(() => expect(picker).toHaveValue('1.1 디자인'));
+    expect(treeCalls()).toHaveLength(1);
+  });
+
+  it('does not reload the tree when the task views are refreshed once the chosen task is named (WBS-12 R1)', async () => {
+    const user = userEvent.setup();
+    const { address, queryClient } = open(`?rootTaskId=${LAUNCH}`);
+
+    const picker = await screen.findByRole('combobox', { name: '최상위 업무' });
+    await waitFor(() => expect(picker).toHaveValue('1 출시 준비'));
+    expect(treeCalls()).toHaveLength(1);
+    // The picker used: opened, another task chosen (the dropdown closes).
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: '2 운영' }));
+    await waitFor(() => expect(address().get('rootTaskId')).toBe(OPS));
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+
+    // What every task write does (`refreshTaskViews`): the tree is not reloaded, and the name stays.
+    await act(() => queryClient.invalidateQueries({ queryKey: taskKeys.all }));
+    expect(treeCalls()).toHaveLength(1);
+    expect(picker).toHaveValue('2 운영');
+
+    // Opened again, the stale tree is asked for once more (fresh choices).
+    await user.click(picker);
+    await waitFor(() => expect(treeCalls()).toHaveLength(2));
+  });
+
+  it('says the choices may miss top-level tasks when the tree is past its 2,000 nodes (WBS-12 R6)', async () => {
+    const user = userEvent.setup();
+    api = installFakeApi();
+    // A cap of 2 nodes here: 출시 준비 and 디자인 — 운영 is past it.
+    installTasks(api, { tasks: tasks(), treeLimit: 2 });
+    open();
+
+    const picker = await screen.findByRole('combobox', { name: '최상위 업무' });
+    expect(picker).toHaveAccessibleDescription('고른 업무와 그 하위 업무만');
+    await user.click(picker);
+    expect(await screen.findByRole('option', { name: '1 출시 준비' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '2 운영' })).not.toBeInTheDocument();
+    expect(picker).toHaveAccessibleDescription(
+      '고른 업무와 그 하위 업무만 · 업무가 많아 트리의 앞 2,000개에 든 최상위 업무만 고를 수 있습니다',
+    );
+  });
+
   it('turns leaf tasks only on and off in the address', async () => {
     const user = userEvent.setup();
     const { address } = open('?q=x');
@@ -168,14 +217,23 @@ describe('the shared filter bar\'s hierarchy filters (D-132, WBS-12)', () => {
     expect(screen.getByRole('checkbox', { name: '잎 업무만' })).toBeEnabled();
   });
 
-  it('lets an address that still names a top-level task in the archived view clear it', async () => {
+  it('lets an address that still names a top-level task in the archived view clear it, and offers nothing else (WBS-12 R2)', async () => {
     const user = userEvent.setup();
     const { address } = open(`?archived=true&rootTaskId=${LAUNCH}`, { archived: true });
 
     const picker = await screen.findByRole('combobox', { name: '최상위 업무' });
     expect(picker).toBeEnabled();
+    await user.click(picker);
+    // The current value is the only choice — another top-level task would always give an empty list (D-131) — and
+    // the tree is not asked for (no name for it then: the ID as it is).
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).getAllByRole('option').map((option) => option.textContent)).toEqual([LAUNCH]);
+    expect(treeCalls()).toHaveLength(0);
+    await user.keyboard('{Escape}');
+
     await user.click(screen.getByLabelText('지우기'));
     await waitFor(() => expect(address().toString()).toBe('archived=true'));
+    expect(treeCalls()).toHaveLength(0);
   });
 
   it('says so when the top-level tasks cannot be loaded', async () => {

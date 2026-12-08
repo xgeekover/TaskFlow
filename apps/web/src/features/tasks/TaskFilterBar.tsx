@@ -1,5 +1,5 @@
 import { Button, Checkbox, Group, MultiSelect, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -172,13 +172,22 @@ export function TaskFilterBar({
   );
 }
 
+/** A tree node as a choice: its WBS code and title. */
+function nodeLabel(node: { wbsCode?: string | null; title: string }): string {
+  return node.wbsCode ? `${node.wbsCode} ${node.title}` : node.title;
+}
+
 /**
  * The top-level node picker (D-132): one of the project's top-level tasks, by WBS code and title, narrows the view to
- * it and its subtree (`rootTaskId`). The choices are the tree query's top-level tasks, asked for only once the picker
- * opens — or at once when the address already names one, to show its title — so a view that never filters by it does
- * not load the tree. A task the choices do not list (an ID from elsewhere, or past the tree's 2,000 nodes) stays
- * visible as it is. In the archived view there is nothing to pick (archived tasks are not in the tree); a value the
- * address still carries can be cleared there.
+ * it and its subtree (`rootTaskId`). The choices are the tree query's top-level tasks, observed only while the dropdown
+ * is open — or, when the address already names a task, until the tree is in the cache once, to show its title — so a
+ * view that never filters by it does not load the tree, and a view filtered by it does not reload the whole tree (up
+ * to 2,000 nodes) after every change of a task (`refreshTaskViews` refetches active queries only — WBS-12 R1); the
+ * cached tree still names the chosen task. A nested task the address names is named from the same tree (R5); one the
+ * tree does not hold (an ID from elsewhere, or past its 2,000 nodes) stays visible as it is, and a tree past 2,000
+ * nodes says that its last top-level tasks may be missing (R6). In the archived view there is nothing to pick
+ * (archived tasks are not in the tree — D-131): the tree is not asked for, and a value the address still carries is
+ * the only choice, to be removed (R2).
  */
 function RootTaskFilter({
   projectId,
@@ -193,28 +202,41 @@ function RootTaskFilter({
 }) {
   const { t } = useTranslation('task');
   const { t: tCommon } = useTranslation();
-  const [wanted, setWanted] = useState(false);
-  const roots = useQuery({ ...topLevelTasksQuery(projectId), enabled: wanted || value !== null });
-  const options = (roots.data ?? []).map((node) => ({
-    value: node.id,
-    label: node.wbsCode ? `${node.wbsCode} ${node.title}` : node.title,
-  }));
-  const settled = roots.data !== undefined || roots.isError;
-  const data = settled ? withUnknown(options, value ? [value] : []) : options;
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const query = topLevelTasksQuery(projectId);
+  // A disabled observer still reads the cache: the chosen task keeps its name while the tree is not refetched.
+  const labelCached = queryClient.getQueryData(query.queryKey) !== undefined;
+  const choices = useQuery({ ...query, enabled: !archived && (open || (value !== null && !labelCached)) });
+  const known = value === null ? undefined : choices.data?.nodes.find((node) => node.id === value);
+  const current = value === null ? [] : [{ value, label: known ? nodeLabel(known) : value }];
+  const options = (choices.data?.roots ?? []).map((node) => ({ value: node.id, label: nodeLabel(node) }));
+  const settled = choices.data !== undefined || choices.isError;
+  const data = archived
+    ? current
+    : settled
+      ? [...options, ...current.filter((item) => !options.some((option) => option.value === item.value))]
+      : options;
+  const description = archived
+    ? t('filters.rootArchived')
+    : choices.data?.truncated
+      ? t('filters.rootTruncated')
+      : t('filters.rootHint');
   return (
     <Select
       label={t('filters.root')}
-      description={archived ? t('filters.rootArchived') : t('filters.rootHint')}
+      description={description}
       placeholder={value ? undefined : t('filters.any')}
       data={data}
       value={value}
       onChange={onChange}
-      onDropdownOpen={() => setWanted(true)}
+      onDropdownOpen={() => setOpen(true)}
+      onDropdownClose={() => setOpen(false)}
       searchable
       clearable
       clearButtonProps={{ 'aria-label': tCommon('actions.clear') }}
       nothingFoundMessage={
-        roots.isError ? t('filters.rootLoadFailed') : settled ? t('filters.nothingFound') : tCommon('loading')
+        choices.isError ? t('filters.rootLoadFailed') : settled ? t('filters.nothingFound') : tCommon('loading')
       }
       disabled={archived && value === null}
     />

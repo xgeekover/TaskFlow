@@ -131,15 +131,29 @@ export function projectTaskTreeQuery(projectId: string, params: TaskTreeParams) 
   });
 }
 
+/** What the filters' top-level node picker reads of the unfiltered tree (D-132, WBS-12). */
+export interface TopLevelChoices {
+  /** The top-level tasks, in WBS order: the choices. */
+  roots: TaskTreeNode[];
+  /** Every node of the response — a nested task an address names is shown by its code and title too (WBS-12 R5). */
+  nodes: TaskTreeNode[];
+  /** Past 2,000 nodes: the last top-level tasks may be missing from the choices (WBS-12 R6). */
+  truncated: boolean;
+}
+
+function selectTopLevelChoices(tree: TaskTree): TopLevelChoices {
+  return { roots: tree.nodes.filter((node) => node.parentTaskId === null), nodes: tree.nodes, truncated: tree.truncated };
+}
+
 /**
  * The project's top-level tasks — the choices of the filters' top-level node picker (D-132, WBS-12): the roots of the
  * unfiltered tree query, in WBS order. The same query (and cache entry) as the list's unfiltered tree; like it, only the
- * first 2,000 nodes in pre-order, so a project past that may miss its last top-level tasks.
+ * first 2,000 nodes in pre-order, so a project past that may miss its last top-level tasks (`truncated`).
  */
 export function topLevelTasksQuery(projectId: string) {
   return queryOptions({
     ...projectTaskTreeQuery(projectId, UNFILTERED_TREE_PARAMS),
-    select: (tree: TaskTree) => tree.nodes.filter((node) => node.parentTaskId === null),
+    select: selectTopLevelChoices,
   });
 }
 

@@ -88,6 +88,8 @@ class SubtreeCascadePerformanceTest extends PerformanceTestBase {
         report.seed(String.format(Locale.ROOT, "프로젝트 하나에 활성 Task %,d — 5단계 트리 하나(단계별 %d / %d / %d / %d / %,d), 뿌리를 포함한"
                 + " 하위 트리 %,d — %.1f s", counter[0], perLevel[0], perLevel[1], perLevel[2], perLevel[3], perLevel[4],
                 SUBTREE, (System.nanoTime() - started) / 1e9));
+        report.seed("정리하지 않는다: 이 프로젝트(Task 2,000)는 perfTest 의 Testcontainers DB 에 남는다 — 같은 DB 를 쓰는 성능 클래스가 뒤에"
+                + " 돌면 tasks 표가 그만큼 크다(대표 규모 시드 DB 는 따로라 영향 없음). (WBS-13)");
         browser = login(measurer);
     }
 

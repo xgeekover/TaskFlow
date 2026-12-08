@@ -440,6 +440,32 @@ describe('kanban board (SCR-10, FR-061·062)', () => {
     expect(api.callsTo('GET', '/projects/:projectId/board').at(-1)?.query.has('leafOnly')).toBe(false);
   });
 
+  it('moves a card of a board narrowed by the top-level picker without reloading the task tree (WBS-12 R1)', async () => {
+    const { api, router, user } = await openBoard({ path: `${BOARD}?rootTaskId=${PAYMENT_ID}` });
+    const treeCalls = () => api.callsTo('GET', '/projects/:projectId/task-tree');
+    const picker = screen.getByRole('combobox', { name: '최상위 업무' });
+    await waitFor(() => expect(picker).toHaveValue('2 결제 연동'));
+
+    // The picker used: another top-level task chosen.
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: '1 로그인 화면 설계' }));
+    await waitFor(() => expect(router.state.location.search).toBe(`?rootTaskId=${LOGIN_ID}`));
+    expect(await within(column('할 일')).findByRole('link', { name: '로그인 화면 설계' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    const treeRequests = treeCalls().length;
+    const boardRequests = api.callsTo('GET', '/projects/:projectId/board').length;
+
+    await moveWithMenu(user, '로그인 화면 설계', '진행 중');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'진행 중'으로 이동했습니다"));
+    // The board is reloaded after the move (`refreshTaskViews`) — the whole task tree, only to name the choice, is not.
+    await waitFor(() => expect(api.callsTo('GET', '/projects/:projectId/board').length).toBeGreaterThan(boardRequests));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(treeCalls()).toHaveLength(treeRequests);
+    expect(picker).toHaveValue('1 로그인 화면 설계');
+  });
+
   it('names a wrong top-level task or leaf-only value in the address without asking the server (D-068)', async () => {
     const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
     api.on('GET', '/projects/:projectId', json(project()));

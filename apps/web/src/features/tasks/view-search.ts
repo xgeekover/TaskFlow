@@ -131,13 +131,16 @@ class Reader {
     return raw[0] ?? null;
   }
 
-  /** A strict query boolean (D-069 P5-S-03): `true` or `false` only — an empty value is refused too. */
+  /**
+   * A strict query boolean (D-069 P5-S-03): `true` or `false` only — an empty value is refused too. The same value
+   * repeated is merged (D-068, WBS-12 R3); two different ones are wrong.
+   */
   private strictBoolean(name: 'unassigned' | 'leafOnly'): boolean {
-    const value = this.single(name);
-    if (value !== null && value !== 'true' && value !== 'false') {
+    const values = [...new Set(this.search.getAll(name))];
+    if (values.length > 1 || values.some((value) => value !== 'true' && value !== 'false')) {
       this.flag(name);
     }
-    return value === 'true';
+    return values[0] === 'true';
   }
 
   unassigned(): boolean {

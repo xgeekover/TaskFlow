@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +62,7 @@ final class RepresentativeSeedDatabase {
     /** 시드 계정의 비밀번호 — 시험 전용 값(시드 머리말·README). */
     static final String PASSWORD = "seed-test-only-Passw0rd";
 
-    /** 앱 스키마의 표 전부(V1~V10 — flyway_schema_history 는 적용 시각이 있어 뺀다). representative-seed-check.sql 과 같은 목록. */
+    /** 앱 스키마의 표 전부(V1~V11 — flyway_schema_history 는 적용 시각이 있어 뺀다). representative-seed-check.sql 과 같은 목록. */
     static final List<String> TABLES = List.of("users", "password_reset_tokens", "SPRING_SESSION", "SPRING_SESSION_ATTRIBUTES",
             "audit_logs", "workspaces", "workspace_members", "teams", "team_members", "projects", "project_members",
             "project_settings", "project_views", "workflow_statuses", "workflow_transitions", "tasks", "task_participants",
@@ -72,6 +74,7 @@ final class RepresentativeSeedDatabase {
     private static final String SEED_DIR_PROPERTY = "taskflow.seed.dir";
     private static final String DEFAULT_SEED_DIR = "../../database/seed";
     private static final String SEED_FILE = "representative-seed.sql";
+    private static final String CHECK_FILE = "representative-seed-check.sql";
     private static final String DB_NAME_PLACEHOLDER = "${TASKFLOW_DB_NAME:taskflow}";
 
     private static RepresentativeSeedDatabase measurement;
@@ -244,7 +247,15 @@ final class RepresentativeSeedDatabase {
     }
 
     static Path seedFile() {
-        Path file = Path.of(System.getProperty(SEED_DIR_PROPERTY, DEFAULT_SEED_DIR)).resolve(SEED_FILE).toAbsolutePath()
+        return seedDirFile(SEED_FILE);
+    }
+
+    static Path checkFile() {
+        return seedDirFile(CHECK_FILE);
+    }
+
+    private static Path seedDirFile(String fileName) {
+        Path file = Path.of(System.getProperty(SEED_DIR_PROPERTY, DEFAULT_SEED_DIR)).resolve(fileName).toAbsolutePath()
                 .normalize();
         if (!Files.isRegularFile(file)) {
             throw new IllegalStateException("대표 규모 시드가 없다(NFR-121 — database/seed/): " + file);
@@ -252,7 +263,81 @@ final class RepresentativeSeedDatabase {
         return file;
     }
 
+    /**
+     * 계층 검사(WBS-13 — D-128·D-129·D-130): {@code representative-seed-check.sql} 의 계층 세 문장을 <b>그 파일에서 읽어</b> 그 DB 에서
+     * 돌린다(사람이 CLI 로 돌리는 것과 같은 글자 — 테스트가 옮겨 적지 않는다). 문장은 첫 열 이름으로 가른다: {@code hierarchy_stat}(모양 —
+     * 이름 → 값), {@code hierarchy_check}(규칙 → 위반 수 — 모두 0 이어야 한다), {@code rollup_violation_task_id}(요약 날짜가 자식 집계와
+     * 어긋난 행 — 0행이어야 한다). 표 행 수·검사합 문장은 돌리지 않는다({@link #snapshot} 이 따로 잰다).
+     */
+    static HierarchyCheck hierarchyCheck(String name) {
+        MariaDBContainer container = MariaDbTestContainer.started();
+        Map<String, String> stats = new LinkedHashMap<>();
+        Map<String, Long> violations = new LinkedHashMap<>();
+        List<String> rollupViolations = new ArrayList<>();
+        try (Connection connection = DriverManager.getConnection(directUrl(name), container.getUsername(),
+                container.getPassword()); Statement statement = connection.createStatement()) {
+            for (String sql : statements(checkFile())) {
+                if (!sql.contains("hierarchy_") && !sql.contains("rollup_violation_task_id")) {
+                    continue;
+                }
+                try (ResultSet rs = statement.executeQuery(sql)) {
+                    ResultSetMetaData meta = rs.getMetaData();
+                    String kind = meta.getColumnLabel(1);
+                    while (rs.next()) {
+                        switch (kind) {
+                            case "hierarchy_stat" -> stats.put(rs.getString(1), rs.getString(2));
+                            case "hierarchy_check" -> violations.put(rs.getString(1), rs.getLong(2));
+                            case "rollup_violation_task_id" -> {
+                                StringBuilder row = new StringBuilder();
+                                for (int i = 1; i <= meta.getColumnCount(); i++) {
+                                    row.append(i == 1 ? "" : " · ").append(meta.getColumnLabel(i)).append('=')
+                                            .append(rs.getString(i));
+                                }
+                                rollupViolations.add(row.toString());
+                            }
+                            default -> throw new IllegalStateException("모르는 계층 검사 문장(첫 열 " + kind + "): " + sql);
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("계층 검사 실패: " + name, e);
+        }
+        return new HierarchyCheck(stats, violations, rollupViolations);
+    }
+
+    /** SQL 파일의 문장들 — {@code --} 로 시작하는 줄을 빼고, 줄 끝의 {@code ;} 에서 끊는다(검사 파일은 문자열 안에 {@code ;} 를 쓰지 않는다). */
+    private static List<String> statements(Path file) {
+        List<String> statements = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String trimmed = line.strip();
+                if (trimmed.isEmpty() || trimmed.startsWith("--")) {
+                    continue;
+                }
+                if (trimmed.endsWith(";")) {
+                    current.append(line, 0, line.lastIndexOf(';'));
+                    statements.add(current.toString().strip());
+                    current.setLength(0);
+                } else {
+                    current.append(line).append('\n');
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        if (!current.toString().isBlank()) {
+            throw new IllegalStateException("끝나지 않은 문장(';' 없음): " + file);
+        }
+        return statements;
+    }
+
     /** 표 하나의 적재 직후 상태. */
     record TableSnapshot(long rows, long checksum) {
+    }
+
+    /** 계층 검사의 결과 — 모양(이름 → 값), 규칙마다 위반 수, 집계가 어긋난 요약 행. */
+    record HierarchyCheck(Map<String, String> stats, Map<String, Long> violations, List<String> rollupViolations) {
     }
 }

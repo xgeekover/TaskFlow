@@ -1,3 +1,8 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import {
   type ConvertCSSVariablesInput,
   type CssVariable,
@@ -142,6 +147,10 @@ const TOKEN_PAIRS: ColourPair[] = [
   { usage: 'gantt bar: done (fixed)', text: '--mantine-color-white', background: '--mantine-color-teal-9' },
   { usage: 'gantt bar: cancelled (fixed)', text: '--mantine-color-white', background: '--mantine-color-red-9' },
   { usage: 'notification badge, danger dialog button (fixed red.9)', text: '--mantine-color-white', background: '--mantine-color-red-9' },
+  // WBS-13 F-b: a table row under the pointer (`highlightOnHover` — the list tree's title links, global.css).
+  { usage: 'link in a table row under the pointer', text: '--mantine-color-anchor', background: '--tf-table-hover' },
+  { usage: 'text in a table row under the pointer', text: '--mantine-color-text', background: '--tf-table-hover' },
+  { usage: 'dimmed text in a table row under the pointer', text: '--mantine-color-dimmed', background: '--tf-table-hover' },
 ];
 
 /** WCAG 1.4.11 non-text contrast: focus indicators and the parts of graphics that carry meaning. */
@@ -256,10 +265,39 @@ describe('light-scheme colour tokens', () => {
       '--tf-gantt-bar-edge': 'transparent',
       // New with the brand mark (D-122), not a shade from before the dark scheme: the primary filled colour.
       '--tf-brand': 'var(--mantine-primary-color-filled)',
+      // New with WBS-13 F-b: a hovered table row was Mantine's gray.1 (see below), now the hovered control's gray.0.
+      '--tf-table-hover': 'var(--mantine-color-gray-0)',
     });
     // The light focus ring is exactly the ring Mantine draws, and the default border the gantt uses is gray.4.
     expect(schemeColor('light', '--tf-focus-ring')).toBe(schemeColor('light', '--mantine-primary-color-filled'));
     expect(schemeColor('light', '--mantine-color-default-border')).toBe(DEFAULT_THEME.colors.gray[4]);
+  });
+});
+
+describe('table rows under the pointer (WBS-13 F-b — WCAG 1.4.3)', () => {
+  // Read from disk like tests/features/tasks/TaskTreeGrid.test.tsx: Vitest leaves imported stylesheets out.
+  const GLOBAL_CSS = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), '../../src/app/global.css'),
+    'utf8',
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+
+  it("binds every table's hover colour to the app token, in both schemes", () => {
+    expect(declarationsFor(GLOBAL_CSS, '[data-mantine-color-scheme] .mantine-Table-table')).toEqual({
+      '--table-hover-color': 'var(--tf-table-hover)',
+    });
+  });
+
+  it("replaces Mantine's light gray.1, under which the link fell to 4.47:1, and still shows the hover", () => {
+    const link = schemeColor('light', '--mantine-color-anchor');
+    expect(contrastRatio(link, schemeColor('light', '--mantine-color-gray-1'))).toBeLessThan(AA_NORMAL_TEXT);
+    expect(contrastRatio(link, schemeColor('light', '--tf-table-hover'))).toBeGreaterThan(AA_NORMAL_TEXT);
+    expect(relativeLuminance(schemeColor('light', '--tf-table-hover'))).toBeLessThan(
+      relativeLuminance(schemeColor('light', BODY)),
+    );
+  });
+
+  it("keeps Mantine's dark hover colour dark.5 (its link contrast already passed)", () => {
+    expect(schemeColor('dark', '--tf-table-hover')).toBe(DEFAULT_THEME.colors.dark[5]);
   });
 });
 

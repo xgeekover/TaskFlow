@@ -482,6 +482,9 @@ export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false
                   }
                 }}
                 position="bottom-end"
+                // The menu opens on its first available item (`data-autofocus`), not on Mantine's hidden focus
+                // placeholder, which would take the initial focus and cost an extra ↓ (WBS-13 F-a).
+                withInitialFocusPlaceholder={false}
               >
                 <Menu.Target>
                   <ActionIcon

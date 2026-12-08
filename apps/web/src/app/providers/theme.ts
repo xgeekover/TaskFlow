@@ -49,6 +49,10 @@ function shade(color: string, index: number): string {
  *   header and on the sign-in pages, a non-text mark (at least 3:1): Mantine's primary filled colour indigo.7 #4263eb
  *   in light, 4.98 on the white header and 4.73 on the sign-in background gray.0; indigo.4 #748ffc in dark, 5.23 on
  *   the header dark.7 and 5.55 on the sign-in background dark.8 (indigo.7 would keep only ~3.1 and ~3.3 there).
+ * - `--tf-table-hover` (WBS-13 F-b, new — WCAG 1.4.3) — a table row under the pointer (Mantine `highlightOnHover`,
+ *   global.css binds every table's `--table-hover-color` to it): Mantine's light gray.1 #f1f3f5 left the title link
+ *   indigo.7 of the list tree at 4.47; gray.0 #f8f9fa (the hovered default control) keeps it at 4.73, still darker than
+ *   the white body. Dark keeps Mantine's dark.5 (the link indigo.3 4.89 there).
  */
 function appTokens(primary: string): { light: Record<string, string>; dark: Record<string, string> } {
   const tokens: Record<string, [light: string, dark: string]> = {
@@ -75,6 +79,7 @@ function appTokens(primary: string): { light: Record<string, string>; dark: Reco
     '--tf-gantt-warning-text': [shade('gray', 9), shade('dark', 0)],
     '--tf-gantt-bar-edge': ['transparent', shade('dark', 1)],
     '--tf-brand': ['var(--mantine-primary-color-filled)', shade(primary, 4)],
+    '--tf-table-hover': [shade('gray', 0), shade('dark', 5)],
   };
   const entries = Object.entries(tokens);
   return {

@@ -345,6 +345,13 @@ export async function getTimeline(request: APIRequestContext, projectId: string)
   return apiGet<Timeline>(request, `/projects/${projectId}/timeline`);
 }
 
+export type TaskTree = components['schemas']['TaskTree'];
+
+/** The project's WBS tree as the API gives it (contract `getTaskTree`, D-131): pre-order nodes with `wbsCode`·`depth`. */
+export async function getTaskTree(request: APIRequestContext, projectId: string): Promise<TaskTree> {
+  return apiGet<TaskTree>(request, `/projects/${projectId}/task-tree`);
+}
+
 /**
  * Turns the project's transition rules on (or off) with exactly these allowed transitions, replacing what was there
  * (contract `replaceWorkflowTransitions` — a manager's request with the settings' current version).

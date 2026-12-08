@@ -68,6 +68,13 @@ h1[tabindex='-1']:focus-visible {
   text-decoration: underline;
 }
 
+/* A table row under the pointer (Mantine `highlightOnHover` — the list tree) keeps its links above 4.5:1 (WCAG 1.4.3,
+   WBS-13 F-b): every table's hover colour is the app token `--tf-table-hover` (providers/theme.ts) — Mantine's light
+   gray.1 left the indigo.7 link at 4.47. Mantine sets the variable on the table itself, so the rule names the table. */
+[data-mantine-color-scheme] .mantine-Table-table {
+  --table-hover-color: var(--tf-table-hover);
+}
+
 /* Touch targets of at least 44 × 44 CSS px (NFR-104, WCAG 2.5.5) on a phone — narrower than Mantine's `sm` (768 px,
    the mobile range of NFR-103) — or wherever the primary pointer is a finger (`pointer: coarse` — Chromium also
    reports it for touch emulation). A fine pointer from 768 px up keeps Mantine's desktop density. Each control's own

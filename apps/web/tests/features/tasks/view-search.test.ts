@@ -94,6 +94,8 @@ describe('task list state in the URL (FR-082~084)', () => {
     ['statusId=not-a-uuid', ['statusId']],
     ['assigneeId=123', ['assigneeId']],
     ['unassigned=yes', ['unassigned']],
+    ['unassigned=true&unassigned=false', ['unassigned']],
+    ['unassigned=true&unassigned=', ['unassigned']],
     ['dueAfter=2026-13-01', ['dueAfter']],
     ['dueBefore=tomorrow', ['dueBefore']],
     [`q=${'가'.repeat(101)}`, ['q']],
@@ -336,6 +338,23 @@ describe('hierarchy filters in the URL (D-131, D-132 — WBS-12, AC-390(d))', ()
     expect(readBoardSearch(cleared).params).toMatchObject({ rootTaskId: null, leafOnly: false });
   });
 
+  it.each([
+    ['leafOnly=true&leafOnly=true', { leafOnly: true, unassigned: false }],
+    ['leafOnly=false&leafOnly=false', { leafOnly: false, unassigned: false }],
+    ['unassigned=true&unassigned=true', { leafOnly: false, unassigned: true }],
+    ['unassigned=false&unassigned=false&leafOnly=true', { leafOnly: true, unassigned: false }],
+  ])('merges the same strict boolean repeated (D-068, WBS-12 R3): %s', (query, expected) => {
+    const list = readListSearch(search(query));
+    const board = readBoardSearch(search(query));
+
+    expect(list.invalid).toEqual([]);
+    expect(board.invalid).toEqual([]);
+    expect(list.params).toMatchObject(expected);
+    expect(board.params).toMatchObject(expected);
+    // Sent once, as any other value (`false` never).
+    expect(viewFilterSearch(list.params).getAll('leafOnly')).toEqual(expected.leafOnly ? ['true'] : []);
+  });
+
   it('merges the same top-level task repeated (D-068), in any letter case', () => {
     const state = readListSearch(search(`rootTaskId=${ROOT}&rootTaskId=${ROOT.toUpperCase()}`));
 
@@ -351,6 +370,8 @@ describe('hierarchy filters in the URL (D-131, D-132 — WBS-12, AC-390(d))', ()
     ['leafOnly=', ['leafOnly']],
     ['leafOnly=TRUE', ['leafOnly']],
     ['leafOnly=true&leafOnly=false', ['leafOnly']],
+    ['leafOnly=true&leafOnly=yes', ['leafOnly']],
+    ['leafOnly=true&leafOnly=TRUE', ['leafOnly']],
     ['rootTaskId=1&leafOnly=1&priority=SUPER', ['priority', 'rootTaskId', 'leafOnly']],
   ])('names a value the server would refuse and does not send it: %s', (query, invalid) => {
     const list = readListSearch(search(query));

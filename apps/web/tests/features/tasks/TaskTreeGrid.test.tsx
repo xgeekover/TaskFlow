@@ -404,6 +404,10 @@ describe('task treegrid (SCR-09 tree mode — D-132, AC-390(a))', () => {
 
     await user.keyboard('{Shift>}{F10}{/Shift}');
     const item = await screen.findByRole('menuitem', { name: '하위 업무 추가' });
+    // The menu opens on its first item (WBS-13 F-a): Mantine's hidden focus placeholder, which would take the focus
+    // first and cost an extra ↓, is off (`withInitialFocusPlaceholder={false}`).
+    expect(screen.getByRole('menu').querySelector('[role="presentation"][data-autofocus]')).toBeNull();
+    await waitFor(() => expect(item).toHaveFocus());
     await user.click(item);
     const dialog = await screen.findByRole('dialog', { name: '하위 업무 추가' });
     expect(dialog).toHaveTextContent('상위 업무: 빌드');
@@ -435,6 +439,8 @@ describe('task treegrid (SCR-09 tree mode — D-132, AC-390(a))', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: '하위 업무 추가' })).not.toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: /내어쓰기/ })).not.toHaveAttribute('aria-disabled');
+    // Without "add subtask" the menu opens on the first move it allows (WBS-13 F-a — no focus placeholder first).
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: /내어쓰기/ })).toHaveFocus());
     // Its only sibling-less, deepest place: nothing to indent under, nothing to swap with. The blocked items stay in
     // the arrow-key order, marked unavailable with the reason (WBS-10 review R5).
     const blocked = {

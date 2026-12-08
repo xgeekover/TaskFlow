@@ -16,6 +16,12 @@
  *   frame intervals (60 Hz = 16.7 ms) say how well the main thread keeps up.
  * - interaction: a real click (Playwright mouse) → the frame after its result is on screen, from the press's
  *   `timeStamp`; plus the Event Timing duration of the press (input delay + handlers + next paint, ≥ 16 ms recorded).
+ *
+ * A second record (WBS-13, AC-389 — ADR-014, D-130·D-132) seeds, in an account of its own, 2,000 active tasks as a
+ * 5-level tree (6 top-level tasks, 4 children per task down to level 5, the last level-4 tasks short of children — the
+ * tree's, the timeline's and the board's response cap) with every leaf scheduled, so every summary has derived dates
+ * (D-129), and records the list's treegrid (2,000 rows, virtualised) and the gantt with its summary bars the same way:
+ * load, scroll, a jump to the last row, and collapsing the first top-level task by its toggle (a real click).
  */
 import { cpus, loadavg, platform, release, totalmem } from 'node:os';
 
@@ -28,6 +34,7 @@ import {
   createTask,
   createTeamWorkspace,
   getBoard,
+  getTaskTree,
   getTimeline,
   newAccount,
   register,
@@ -52,6 +59,40 @@ const REPLIES_PER_COMMENT = 5;
 const FILES_PER_COMMENT = 5;
 /** Parallel API requests while seeding (the server serialises dependency writes per project — D-022). */
 const SEED_WIDTH = 8;
+/** The WBS record's tree (D-128 — at most 5 levels): top-level tasks, children per task, levels. */
+const TREE_ROOTS = 6;
+const TREE_FANOUT = 4;
+const TREE_LEVELS = 5;
+
+interface PlannedNode {
+  /** Position in breadth-first order (the order of creation — parents first). */
+  index: number;
+  parent: number | null;
+  level: number;
+}
+
+/**
+ * The WBS record's tree, breadth first: {@link TREE_ROOTS} top-level tasks, {@link TREE_FANOUT} children for each task
+ * of the level above, level by level, until {@link TASKS} — 6 × (1 + 4 + 16 + 64 + 256) = 2,046, so the last level-4
+ * tasks get fewer (or no) children. Never more than 4 children (≤ 200) nor 340 descendants (< 2,000) per task (D-128).
+ */
+function treePlan(): PlannedNode[][] {
+  const levels: PlannedNode[][] = [
+    Array.from({ length: TREE_ROOTS }, (_, index) => ({ index, parent: null, level: 1 })),
+  ];
+  let count = TREE_ROOTS;
+  for (let level = 2; level <= TREE_LEVELS && count < TASKS; level += 1) {
+    const nodes: PlannedNode[] = [];
+    for (const parent of levels[level - 2] ?? []) {
+      for (let child = 0; child < TREE_FANOUT && count < TASKS; child += 1) {
+        nodes.push({ index: count, parent: parent.index, level });
+        count += 1;
+      }
+    }
+    levels.push(nodes);
+  }
+  return levels;
+}
 
 /** Collected before any page script runs: long tasks, event timings, LCP and the last press, on `window.__render`. */
 const INSTRUMENT = `(() => {
@@ -525,4 +566,187 @@ test('render record: a 2,000-card board, a 2,000-bar gantt with 1,900 arrows, a 
   const json = JSON.stringify(record, null, 2);
   await testInfo.attach('render-record.json', { body: json, contentType: 'application/json' });
   console.log(`[render] record\n${json}`);
+});
+
+test('render record: a 2,000-row WBS treegrid in 5 levels and a gantt with 2,000 bars and their summaries', async ({
+  page,
+  browser,
+}, testInfo) => {
+  const t = (key: Parameters<typeof translate>[1], values?: Parameters<typeof translate>[2]) =>
+    translate('ko', key, values);
+  const record: Record<string, unknown> = {
+    startedAt: new Date().toISOString(),
+    stack: process.env['E2E_BASE_URL'],
+    machine: {
+      cpu: cpus()[0]?.model ?? '?',
+      cores: cpus().length,
+      memoryGb: Math.round(totalmem() / 2 ** 30),
+      os: `${platform()} ${release()}`,
+      browser: `Chromium ${browser.version()}`,
+      viewport: page.viewportSize(),
+      node: process.version,
+    },
+    loadAverage: { atStart: loadavg().map(round) },
+  };
+  await page.addInitScript(INSTRUMENT);
+
+  const account = newAccount('render-wbs', testInfo, '렌더');
+  await register(page.request, account, { locale: 'ko', timeZone: 'Asia/Seoul' });
+  const workspace = await createTeamWorkspace(page.request, `렌더 WBS ${account.suffix}`);
+  const project = await createProject(page.request, { workspaceId: workspace.id, name: `렌더 WBS 2000 ${account.suffix}` });
+  const { today } = await getTimeline(page.request, project.id);
+  const plan = treePlan();
+  const hasChildren = new Set(plan.flat().flatMap((node) => (node.parent === null ? [] : [node.parent])));
+  const ids: string[] = new Array<string>(TASKS);
+  const titleOf = (index: number) => `WBS 업무 ${String(index + 1).padStart(4, '0')}`;
+
+  const seconds = await test.step('seed: 2,000 tasks in a 5-level tree, every leaf scheduled', async () => {
+    const started = Date.now();
+    // Level by level, so every parent exists before its children; only leaves get dates (summaries derive them). The
+    // top-level tasks one after another, so the first made is WBS 1 (siblings are ordered by arrival — D-130).
+    for (const [depth, level] of plan.entries()) {
+      await inParallel(level, depth === 0 ? 1 : SEED_WIDTH, async ({ index, parent }) => {
+        const leaf = !hasChildren.has(index);
+        const start = 1 + (index % 60);
+        const task = await createTask(page.request, project.id, {
+          title: titleOf(index),
+          ...(parent === null ? {} : { parentTaskId: ids[parent] ?? '' }),
+          ...(leaf ? { startDate: addDays(today, start), dueDate: addDays(today, start + 3) } : {}),
+        });
+        ids[index] = task.id;
+      });
+    }
+    return Math.round((Date.now() - started) / 100) / 10;
+  });
+  const shape = {
+    levels: plan.map((level) => level.length),
+    leaves: TASKS - hasChildren.size,
+    summaries: hasChildren.size,
+  };
+  record['seed'] = { seconds, ...shape };
+
+  const firstRoot = titleOf(0);
+  const firstRootDescendants = await test.step('the API holds the seed (nothing cut off)', async () => {
+    const tree = await getTaskTree(page.request, project.id);
+    expect(tree.truncated).toBe(false);
+    expect(tree.nodes).toHaveLength(TASKS);
+    expect(Math.max(...tree.nodes.map((node) => node.depth ?? 0)), 'five levels (depth 0 … 4)').toBe(TREE_LEVELS - 1);
+    expect(tree.nodes[0]?.title, 'the first top-level task made is WBS 1').toBe(firstRoot);
+    const timeline = await getTimeline(page.request, project.id);
+    expect(timeline.truncated).toBe(false);
+    expect(timeline.tasks).toHaveLength(TASKS);
+    expect(timeline.tasks.filter((task) => task.startDate === null || task.dueDate === null)).toHaveLength(0);
+    expect(timeline.tasks.filter((task) => task.subtaskCount > 0)).toHaveLength(shape.summaries);
+    return tree.nodes.filter((node) => node.wbsCode?.startsWith('1.')).length;
+  });
+
+  const scenarios: Record<string, unknown> = {};
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const collapsedRowCount = TASKS + 1 - firstRootDescendants;
+
+  await test.step('list: a 2,000-row treegrid in 5 levels (virtualised rows)', async () => {
+    const loadAtStart = loadavg().map(round);
+    const grid = `document.querySelector('[role="treegrid"]')`;
+    const load = await measureLoad(
+      page,
+      cdp,
+      `/projects/${project.id}/list`,
+      `${grid}?.getAttribute('aria-rowcount') === '${TASKS + 1}' && ` +
+        `document.querySelector('[role="treegrid"] tr[aria-rowindex="2"][data-task-id]') !== null`,
+      [`/api/v1/projects/${project.id}/task-tree`],
+    );
+    const scroller = `document.querySelector('.tf-tree-scroller')`;
+    // Ten rows a frame (TaskTreeGrid TREE_ROW_HEIGHT = 44 px).
+    const scroll = await measureScroll(page, scroller, 440);
+    const jump = await page.evaluate<{ seenMs: number; paintedMs: number } | null>(`(async () => {
+      const element = ${scroller};
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      element.scrollTop = 0;
+      await frame();
+      await frame();
+      const start = performance.now();
+      element.scrollTop = element.scrollHeight;
+      while (!document.querySelector('[role="treegrid"] tr[aria-rowindex="${TASKS + 1}"][data-task-id]')) {
+        if (performance.now() - start > 30000) { return null; }
+        await frame();
+      }
+      const seen = performance.now();
+      await frame();
+      return { seenMs: Math.round((seen - start) * 10) / 10, paintedMs: Math.round((performance.now() - start) * 10) / 10 };
+    })()`);
+    expect(jump, 'the last row is rendered after the jump').not.toBeNull();
+    await page.evaluate(`${scroller}.scrollTop = 0`);
+    const toggle = page.getByRole('button', { name: t('task:tree.collapse', { title: firstRoot }), exact: true });
+    await expect(toggle).toBeVisible();
+    const collapse = await measureClick(
+      page,
+      () => toggle.click(),
+      `${grid}.getAttribute('aria-rowcount') === '${collapsedRowCount}'`,
+    );
+    scenarios['wbsTree'] = {
+      load,
+      scroll,
+      jumpToLastRow: jump,
+      collapseFirstTopLevel: { ...collapse, rowsHidden: firstRootDescendants },
+      loadAverage: { atStart: loadAtStart, atEnd: loadavg().map(round) },
+    };
+  });
+
+  await test.step('gantt: 2,000 bars in 5 levels, summary bars derived from the leaves', async () => {
+    const loadAtStart = loadavg().map(round);
+    const grid = `document.querySelector('[role="grid"]')`;
+    const load = await measureLoad(
+      page,
+      cdp,
+      `/projects/${project.id}/timeline`,
+      `${grid}?.getAttribute('aria-rowcount') === '${TASKS + 1}' && ` +
+        `document.querySelector('[role="grid"] [role="row"][aria-rowindex="2"] [data-task-id][data-summary]') !== null`,
+      [`/api/v1/projects/${project.id}/timeline`],
+    );
+    await expect(page.getByRole('grid', { name: t('timeline:grid.label', { count: TASKS }) })).toBeVisible();
+    const summaryBars = await page.evaluate<number>(`document.querySelectorAll('[role="grid"] [data-summary]').length`);
+    const scroller = `document.querySelector('.tf-gantt-scroller')`;
+    const scroll = await measureScroll(page, scroller, 360);
+    const jump = await page.evaluate<{ seenMs: number; paintedMs: number } | null>(`(async () => {
+      const element = ${scroller};
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      element.scrollTop = 0;
+      await frame();
+      await frame();
+      const start = performance.now();
+      element.scrollTop = element.scrollHeight;
+      while (!document.querySelector('[role="grid"] [aria-rowindex="${TASKS + 1}"] [data-task-id]')) {
+        if (performance.now() - start > 30000) { return null; }
+        await frame();
+      }
+      const seen = performance.now();
+      await frame();
+      return { seenMs: Math.round((seen - start) * 10) / 10, paintedMs: Math.round((performance.now() - start) * 10) / 10 };
+    })()`);
+    expect(jump, 'the last row is rendered after the jump').not.toBeNull();
+    await page.evaluate(`${scroller}.scrollTop = 0`);
+    const toggle = page.getByRole('button', { name: t('timeline:tree.collapse', { title: firstRoot }), exact: true });
+    await expect(toggle).toBeVisible();
+    const collapse = await measureClick(
+      page,
+      () => toggle.click(),
+      `${grid}.getAttribute('aria-rowcount') === '${collapsedRowCount}'`,
+    );
+    scenarios['wbsGantt'] = {
+      load,
+      summaryBarsInFirstScreen: summaryBars,
+      scroll,
+      jumpToLastRow: jump,
+      collapseFirstTopLevel: { ...collapse, rowsHidden: firstRootDescendants },
+      loadAverage: { atStart: loadAtStart, atEnd: loadavg().map(round) },
+    };
+  });
+
+  record['scenarios'] = scenarios;
+  record['finishedAt'] = new Date().toISOString();
+  (record['loadAverage'] as Record<string, unknown>)['atEnd'] = loadavg().map(round);
+  const json = JSON.stringify(record, null, 2);
+  await testInfo.attach('render-record-wbs.json', { body: json, contentType: 'application/json' });
+  console.log(`[render] WBS record\n${json}`);
 });

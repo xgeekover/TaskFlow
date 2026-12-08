@@ -5,6 +5,7 @@ import {
   memo,
   type PointerEvent,
   type ReactNode,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -171,6 +172,9 @@ export const GanttRow = memo(function GanttRow({
    * the one an assistive technology sends, with no pointer events before it — opens the dialog, as Enter does.
    */
   const pressed = useRef(false);
+  /** Stops watching for the release of the last press (`watchRelease`). */
+  const stopWatch = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopWatch.current?.(), []);
   const [preview, setPreview] = useState<{ start: number; due: number; dragging: boolean } | null>(null);
   const { task } = row;
   const start = preview?.start ?? row.start;
@@ -187,6 +191,27 @@ export const GanttRow = memo(function GanttRow({
     setPreview(null);
   };
 
+  /**
+   * A press released off the bar is over without a click on the bar — a summary bar (and a mouse press that started no
+   * drag) has no pointer capture, so the browser clicks their common ancestor instead. The next click on the bar is then
+   * not that press's own: an assistive technology's click, with no press before it, opens the dialog (WBS-11 N1).
+   */
+  const watchRelease = (bar: HTMLElement) => {
+    stopWatch.current?.();
+    const onRelease = (event: Event) => {
+      stop();
+      if (!(event.target instanceof Node && bar.contains(event.target))) {
+        pressed.current = false;
+      }
+    };
+    const stop = () => {
+      document.removeEventListener('pointerup', onRelease, true);
+      stopWatch.current = null;
+    };
+    document.addEventListener('pointerup', onRelease, true);
+    stopWatch.current = stop;
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     // A new press: a tap whose click never came (a long press, say) opens nothing later.
     tapArmed.current = false;
@@ -195,6 +220,7 @@ export const GanttRow = memo(function GanttRow({
       return;
     }
     pressed.current = true;
+    watchRelease(event.currentTarget);
     if (event.pointerType !== 'mouse') {
       // Touch and pen scroll the chart; a tap opens the date dialog instead (NFR-103 — dates by dialog on mobile).
       tap.current = event.pointerId;

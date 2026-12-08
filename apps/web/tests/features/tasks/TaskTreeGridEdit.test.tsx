@@ -102,9 +102,18 @@ interface Setup {
   tasks?: TaskListItem[];
   account?: CurrentUser;
   prepare?: (api: FakeApi) => void;
+  /** The tree's response limit (2,000 in the contract); small to cut a sibling group (`truncated`). */
+  treeLimit?: number;
 }
 
-async function openTree({ location = LIST, shown = project(), tasks = treeTasks(), account = USER, prepare }: Setup = {}) {
+async function openTree({
+  location = LIST,
+  shown = project(),
+  tasks = treeTasks(),
+  account = USER,
+  prepare,
+  treeLimit,
+}: Setup = {}) {
   const api = installFakeApi({ user: account, workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
   api.on('GET', '/projects/:projectId', () => Response.json(shown));
   api.on('GET', '/projects/:projectId/members', () =>
@@ -113,7 +122,7 @@ async function openTree({ location = LIST, shown = project(), tasks = treeTasks(
   api.on('GET', '/projects/:projectId/workflow-statuses', () => Response.json({ items: workflowStatuses() }));
   api.on('GET', '/projects/:projectId/custom-fields', () => Response.json({ items: [] }));
   api.on('GET', '/projects/:projectId/workflow-transitions', () => Response.json(transitionConfig()));
-  const fake = installTasks(api, { tasks });
+  const fake = installTasks(api, { tasks, treeLimit });
   prepare?.(api);
   const view = renderRoute(location);
   const grid = await screen.findByRole('treegrid', { name: account.locale === 'en' ? 'Task tree' : '업무 트리' });
@@ -431,9 +440,9 @@ describe('task treegrid editing (D-132, WBS-10, AC-390(b))', () => {
     await focusRow(user, rowOf(grid, '빌드'));
     await user.keyboard('{Shift>}{F10}{/Shift}');
     const menu = await screen.findByRole('menu');
-    // The first arrow enters the items; Mantine's arrows skip disabled ones (`:disabled`, `data-disabled`).
-    await user.keyboard('{ArrowDown}');
-    expect(within(menu).getByRole('menuitem', { name: '하위 업무 추가' })).toHaveFocus();
+    // The menu opens on its first item — no focus placeholder first (WBS-13 F-a); Mantine's arrows skip disabled
+    // items (`:disabled`, `data-disabled`), not `aria-disabled` ones.
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: '하위 업무 추가' })).toHaveFocus());
 
     // 하위 업무 추가 → 들여쓰기 → 내어쓰기 → 위로 옮기기 → 아래로 옮기기 (blocked: 빌드 is the last sibling).
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
@@ -586,6 +595,34 @@ describe('task treegrid: a filtered tree moves only within fully shown sibling g
       [`/tasks/${ALONE}/move`, { version: 3, parentTaskId: LEAFY, afterTaskId: HIDDEN_CHILD }],
       [`/tasks/${TWO}/move`, { version: 3, parentTaskId: GROUP, afterTaskId: ONE }],
     ]);
+  });
+});
+
+describe('task treegrid: a tree without filters cut by its 2,000-node cap (WBS-10 review c2)', () => {
+  it.each([
+    [
+      'ko' as const,
+      USER,
+      "트리가 커서 앞부분 2,000개만 보여 형제 업무가 다 보이지 않으므로 '알파 하나' 업무를 옮길 수 없습니다 — 최상위 업무로 범위를 좁혀 옮기세요.",
+    ],
+    [
+      'en' as const,
+      { ...USER, locale: 'en' as const },
+      "The tree is large and shows only its first 2,000 tasks, so some sibling tasks are not shown and '알파 하나' cannot be moved there — narrow the tree to a top-level task to move it.",
+    ],
+  ])('says the cap, not the filters, when the siblings a move needs are past it (%s)', async (language, account, reason) => {
+    await changeLanguage(language);
+    // The cap here is 2 nodes: 알파 묶음 and 알파 하나 — its two later siblings are cut off.
+    const { api, grid, user } = await openTree({ tasks: alphaTasks(), treeLimit: 2, account });
+    expect(dataRows(grid)).toHaveLength(2);
+
+    await focusRow(user, rowOf(grid, '알파 하나'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(reason);
+    // Not the filters' wording: there are none to clear.
+    expect(liveRegion()?.textContent).not.toMatch(/필터|filters/);
+    expect(moveBodies(api)).toEqual([]);
+    await changeLanguage('ko');
   });
 });
 
