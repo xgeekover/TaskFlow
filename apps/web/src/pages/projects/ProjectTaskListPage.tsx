@@ -328,7 +328,14 @@ function TreeResults({
         </Alert>
       ) : null}
       {/* While the tree of the previous filters is still shown (`busy`), it takes no moves: they belong to the new one. */}
-      <TaskTreeGrid projectId={projectId} nodes={tree.nodes} canWrite={canWrite} params={params} stale={busy} />
+      <TaskTreeGrid
+        projectId={projectId}
+        nodes={tree.nodes}
+        canWrite={canWrite}
+        params={params}
+        stale={busy}
+        truncated={tree.truncated}
+      />
     </Stack>
   );
 }

@@ -1373,3 +1373,101 @@ G19·G20 이 ③ 에 대해 보이는 것(리뷰 c2 R7): G19 는 ③ 에서 **�
 - 트리의 새 페이지·이름 바꾸기 입력 상태(treeitem 안의 입력·단추)는 axe 로 재지 않았다 — 입력 중에만 보이는 상태라 `label-content-name-mismatch`·`nested-interactive` 가 걸릴 수 있다(접근성, 보안 아님 — 후속 후보).
 - ~~react-router 8.5.3 고정 변경(사용자 결정)~~ → 2026-12-06 조치됨(W14-4 "조치됨" — `npm audit --omit=dev` 0), dev 의존성 `npm audit fix`(사용자 결정 — 아직 열림).
 - Java 의존성 OSV 재조회(UNVERIFIED).
+
+---
+
+# Phase 9 (WBS-14) — WBS 계층 경로 보안 검토 (반증형)
+
+> 작성: developer (WBS-14 part A1, 작업 T-20261208-090148-0016) · 2026-12-08 · 방식: `.claude/skills/taskflow-security-review` — 가설을 세우고 코드 읽기·기존 테스트·새 부정 테스트로 반증한다.
+> 근거 결정: D-010(404), D-013a(역할), D-019(같은 프로젝트 복합 FK), D-031·D-093(레이트 리밋), D-042(READ COMMITTED), D-069 P5-S-02·D-071(남의 행 잠금 오라클), D-086(쿼리 스칼라 엄격), D-128~D-133, ADR-014, ADR-011 §3.4.
+> 대상: 기준 `cc5fe07`(WBS-13) + 이 작업의 새 보안 테스트 3 클래스. **서버 프로덕션 코드는 바꾸지 않았다** — 가설 5 의 판정으로 `moveTask` 레이트 리밋을 넣지 않았다(아래 WBS14-2 #5). 웹 코드는 이 부분의 범위 밖(part A2).
+
+## WBS14-1. 범위
+
+| 오퍼레이션 (WBS 카드) | 리소스 → 소속 | 필요한 역할 (계약) |
+|---|---|---|
+| `moveTask` POST `/tasks/{taskId}/move` (WBS-05) — `parentTaskId`·`afterTaskId` | Task → 프로젝트 | MEMBER 이상 (VIEWER 403, 비구성원 404) |
+| `getTaskTree` GET `/projects/{projectId}/task-tree` (WBS-08) | 프로젝트 | VIEWER 이상 (보관된 프로젝트도 읽기) |
+| `createTask`·`updateTask` 의 다단계 `parentTaskId` (WBS-04) | Task → 프로젝트 | MEMBER 이상 |
+| `rootTaskId`·`leafOnly` — `listTasks`·`getBoard`·`getTimeline`·`getTaskTree` (WBS-08) | 프로젝트 | VIEWER 이상 |
+| `archiveTask`·`restoreTask` 의 5단계 연쇄 (WBS-03) | Task → 프로젝트 | MEMBER 이상 |
+| 요약 집계·`SCHEDULE_DERIVED` — `updateTask`·`changeTaskSchedule` (WBS-06) | Task → 프로젝트 | MEMBER 이상 |
+| `addTaskDependency` 의 조상·자손 순환 (WBS-03) | Task → 프로젝트 | MEMBER 이상 |
+| 마일스톤 Task 연결 POST `/milestones/{milestoneId}/tasks` 의 새 잠금 순서 (WBS-03 — 깊이, `id` 순) | 마일스톤 → 프로젝트 | 계약 그대로 (바뀌지 않음) |
+
+## WBS14-2. 가설별 증거·판정
+
+| # | 영역 | 반증 가설 | 증거 (읽은 것·실행한 것) | 판정 |
+|---|---|---|---|---|
+| 1 | 남의 ID 존재·잠금 대기 오라클 (`parentTaskId`·`afterTaskId`·`rootTaskId`) | 다른 워크스페이스·같은 워크스페이스 다른 프로젝트·없는 ID 의 답(상태·코드·본문)이 다르거나, 접근 판정 전에 남의 행 잠금을 잡거나 기다린다 | **순서(코드)**: 이동·부모 변경은 `lockForShapeChange`(`TaskService.java:698`) — 역할 403 → `idsInProject`(`JdbcTaskRepository.java:78` — `SELECT id FROM tasks WHERE project_id = :p AND id IN (:ids)`, 잠그지 않는 한 문장, `TaskService.java:703`) → 보관·version 사전 판정 → 그다음에야 자기 프로젝트 행 `FOR UPDATE`(`:715`). 생성은 자기 프로젝트 공유 잠금(`requireWritable`) 뒤 `requireInProject`(`:231` — 같은 `idsInProject`)를 사슬 잠금(`lockChain`)보다 먼저. 잠그는 행은 모두 자기 프로젝트의 것이다. `afterTaskId` 는 잠금 뒤에도 `findById(...).filter(프로젝트)`(`:458`)로 다시 거른다. 읽기 `rootTaskId` 는 그 프로젝트 골격의 하위 트리 집합으로만 푼다(`TaskViewAssembler.java:473` — 남의 행을 읽지도 잠그지도 않음), 읽기 서비스는 `@Transactional(readOnly = true)`(`TaskQueryService.java:100`). **기존 테스트**: `HierarchyAccessMatrixSecurityTest#foreignParentAndAfterTaskIdsLookLikeRandomIds`·`#foreignRootTaskIdsLookLikeRandomIdsInEveryView`, `TaskMoveIntegrationTest#rejectedMovesChangeNothing`, `TaskHierarchyConcurrencyIntegrationTest#aForeignParentIsRejectedLikeARandomIdWithoutWaitingForItsRowLock` — 이것은 **같은 워크스페이스 다른 프로젝트의 Task 행만** 쥐고 **쓰기만** 본다(빈칸). **새 테스트** `ForeignHierarchyIdLockSecurityTest`: 다른 워크스페이스·같은 워크스페이스 다른 프로젝트 Task 마다 **그 Task 행과 그 프로젝트 행**을 다른 연결이 `FOR UPDATE` 로 쥔 채 — 쓰기 4(생성·부모 변경·이동 `parentTaskId`·이동 `afterTaskId`)는 곧바로(잠금 대기 0) 무작위 UUID 와 같은 422 `INVALID_PARENT_TASK` 본문, 읽기 4(`getTaskTree`·`listTasks`·`getBoard`·`getTimeline` 의 `rootTaskId`)는 곧바로 무작위 UUID 와 같은 200 본문(빈 결과), 어느 본문에도 남의 제목 없음, 변화 없음 | 반증 실패 — 결함 없음 (가드 깨뜨려 보기 GB1·GB2·GB3 — WBS14-5) |
+| 2 | IDOR·역할 | VIEWER 가 이동·쓰기를 한다, 비구성원이 이동·트리로 존재를 안다, 목록·트리·보드·타임라인(`rootTaskId` 포함)이 접근 불가 프로젝트의 Task 를 담는다 | `HierarchyAccessMatrixSecurityTest#moveTaskCells`(ANON 401 · OTHER·NONMEM 404 = 무작위 UUID 본문 · VIEWER·참여 VIEWER 403 · MEMBER·MANAGER·WS-ADMIN·WS-OWNER 200, 거부 뒤 부모·version·활동 그대로), `#getTaskTreeCells`, `#anArchivedProjectRejectsMovesWithProjectArchived`. **새 테스트** `HierarchyInputSecurityTest#viewersAndNonMembersCannotTellForeignReferenceIdsFromRandomOnes`: VIEWER 는 `moveTask`(`parentTaskId`·`afterTaskId`)·`updateTask`·`createTask` 의 참조가 다른 워크스페이스·다른 프로젝트·무작위·이 프로젝트 Task 어느 것이든 **같은 403**(역할이 소속 사전 판정과 배타 잠금보다 먼저 — VIEWER 는 프로젝트 행 배타 잠금을 잡지 못한다), 비구성원은 같은 404(Task 경로·프로젝트 경로·`getTaskTree?rootTaskId`). 읽기 범위: 행은 `summariesByIds(projectId, …)`·골격(`projectId`)에서만 — 다른 프로젝트 행이 섞일 문장이 없다 | 반증 실패 — 결함 없음 (GB4) |
+| 3 | 순환·깊이 경쟁 | 동시 모양 변경 둘이 서로를 보지 못해 고리나 6단계가 커밋된다 | 기존: `TaskHierarchyConcurrencyIntegrationTest` — 순환 50회·최대 깊이 50회(**둘 다 `updateTask.parentTaskId` 경로**)·WBS-03 c2 N1 의 결정적 세 요청, `TaskLockOrderIntegrationTest#archiveCascadeLeafScheduleChangeAndMilestoneLinkOnAMovedDeepTreeNeverDeadlockInFiftyRounds`(보관 연쇄 ∥ 잎 일정 ∥ 마일스톤 연결 ∥ `moveTask` — 1213·5xx 0, 순환·깊이는 단언하지 않음), `TaskAccessSecurityTest#swappingTwoTasksParentsConcurrentlyNeverAnswers500`, `migration/DepthGuardConcurrencyTest`. 실제로 성질을 증명한다: 매회 200 하나·422 하나, 끝에 네 Task 사슬이 뿌리에서 끝나고 깊이 ≤ 4, 프로젝트 최대 깊이 ≤ 4. **빈칸**: `moveTask` 진입점(트리 규칙 사이에 `afterTaskId` 판정을 끼우는 다른 경로)으로의 순환·깊이 경쟁. **새 테스트** `HierarchyMoveRaceSecurityTest`: 순환 50회(짝수 회 이동 ∥ 이동, 홀수 회 이동 ∥ 부모 변경 — 분포 `{이동 a→b=25, 섞임 c→d=25}`: `moveTask` 가 이긴 쪽·진 쪽 모두로 돈다), 최대 깊이 50회(생성 ∥ 이동 — `{생성 성공=25, 이동 성공=25}`). 둘 다 `projects` 행 `FOR UPDATE`(`TaskService.java:715`)로 직렬화된다 | 반증 실패 — 결함 없음 (GB8) |
+| 4 | 연쇄 크기 (한도 안의 DoS) | 한도 안에서 요청 하나가 서버에 묶이지 않은 일을 시킨다 | 한도: 깊이 5(단계별 문장 ≤ 4, `requireCascadeDepth`), 자식 200(보관 포함), 보관되지 않은 자손 1,999(생성·부모 변경·다른 뿌리로의 이동). 깊이 판정은 들어갈 수 있는 높이 + 1 단계까지만 내려가고(`subtreeHeight` 상한), 의존성 규칙은 간선 끝점만 올라간다(`withinSubtree`). 보관·복원은 단계마다 묶음 한 문장(`TaskSubtreeCascadeIntegrationTest#archiveAndRestoreWalkAMovedFiveLevelTreeOneBatchPerLevelAndStopAtASelfArchivedNode`). 응답은 2,000 상한(`truncated`). **측정(testing-strategy §12 "WBS-13 실행 결과")**: 2,000 노드 하위 트리 보관 최대 121.2 ms · 복원 최대 147.3 ms(목표 < 3 s), 5단계 2,000 트리·보드·타임라인 p95 ≤ 58.7 ms, 최상위 18,000 묶음 다시 매기기 p95 37.3 ms. **그러나** 복원은 자손 한도를 보지 않는다(부드러운 한도 — README §4.1 한도 표, ADR-014 L81). 보관 → 빈자리 채우기 → 복원을 되풀이하면 보관된 하위 트리가 쌓였다가 한꺼번에 돌아와 보관되지 않은 자손이 1,999 를 계속 넘을 수 있다 — 남는 상한은 자식 200 × 깊이 5 와 생성 한도(사용자당 60회/분)뿐. 그 하위 트리의 보관·복원은 요청 하나가 O(N) 행을 잠그고 쓰며, 보관·복원은 세는 쓰기가 아니다 | **WBS14-S-01** (LOW · PLAUSIBLE — 코드·문서로 추론, 2,000 넘는 규모는 재지 않음) |
+| 5 | `moveTask` 쓰기 레이트 리밋 (P8-T02, D-031) | 비슷한 Task 쓰기는 세는데 `moveTask` 만 빠졌다 | 쓰기 한도 키는 넷뿐 — `comment-create`·`attachment-upload`·`task-create`·`project-create`(`RateLimitKey`, `RateLimitRules.java:58`), 네 키 모두 `acquireForWrite` 로 판정 순서 마지막에 센다(`TaskService` 생성·`CommentService`·`ProjectService`·`TaskAttachments`). D-093 사용자 결정 ①: "Task 수정 등 다른 쓰기는 제한하지 않는다(보드 끌기처럼 정상 사용에서도 잦다)". 그래서 `updateTask`(부모 변경 포함 — `moveTask` 와 같은 모양 변경·같은 `projects` 배타 잠금)·`changeTaskStatus`·`changeTaskSchedule`·`archiveTask`·`restoreTask`·`addTaskDependency`(역시 `projects` 배타 잠금 — D-022) 모두 세지 않는다. `moveTask` 가 빠진 것은 이 정책과 같다 — 카드 기준의 "비슷한 쓰기는 세는데 빠짐"이 아니다. 넣으려면 새 키·한도 값·계약 429·E2E 런처 상향이 필요하다(정책 선택) → 코드 변경 없음, 사용자 질문. 남는 가용성 메모는 WBS14-S-02 | 반증 — 정책상 빈칸 아님(코드 그대로). **WBS14-S-02** (LOW · PLAUSIBLE) |
+| 6 | 엄격한 쿼리 불리언·입력 검증 | `leafOnly`·`rootTaskId` 의 이상한 값, 반복, 알 수 없는 본문 필드, 형제가 아닌 `afterTaskId`, 거대·괴상한 값이 500·내부 정보·접근 오라클을 낸다 | 기존: `TaskTreeIntegrationTest#leafOnlyKeepsTasksWithoutActiveChildrenAndQueryValuesAreStrict`(트리 `TRUE`·`yes`·`1`·빈 값, 다른 셋 `on`·`x`), `TaskMoveIntegrationTest#rejectedMovesChangeNothing`(자기 자신·다른 부모의 자식·남의 `afterTaskId` 422@`afterTaskId`, 빠진 속성 `REQUIRED`), 전역 `StrictJsonDuplicateKeySecurityTest`·`JsonBodyReadLimitsHttpSecurityTest`·`QueryScalarStrictnessSecurityTest`. **새 테스트** `HierarchyInputSecurityTest`: ① `leafOnly` 12값(`TRUE`·`True`·`1`·`0`·`yes`·`on`·빈 값·앞뒤 공백·`tru`·`false1`·`null`) + `rootTaskId` 11값(`x`·빈 값·중괄호·대시 없음·꼬리 공백·`urn:uuid:`·37자·Base64·`1-2-3-4-5`·4,000자·반복) × 네 읽기 × 세 프로젝트(읽을 수 있음·비구성원·없음) = 276 요청 모두 400 `VALIDATION_FAILED`(`INVALID_FORMAT`, 위치 그 파라미터 하나)이고 **세 프로젝트가 같은 본문**(쿼리 판정이 접근보다 먼저) ② 같은 `leafOnly` 두 번은 첫 값(README §2.2) ③ `moveTask` 본문 43가지(알 수 없는·서버 소유 필드 8 `UNKNOWN_FIELD`, `version` null `REQUIRED`·−1 `OUT_OF_RANGE`·형 다름 7 `INVALID_FORMAT`·int64 넘침 2, `parentTaskId`·`afterTaskId` 형식 9 × 2 `INVALID_FORMAT`, 깨진 본문 6) — 모두 400, 없는 Task 경로와 있는 Task 경로가 같은 본문(본문 판정이 Task 조회보다 먼저), 내부 정보 없음, Task 그대로 | 반증 실패 — 결함 없음 (GB5·GB6·GB7). 관찰 O-1 |
+| 7 | 민감 정보 | 접근 불가 Task 의 제목이 오류 상세나 트리의 `ancestors`·`matched=false` 노드로 샌다 | `TaskErrors` 의 `detail` 은 모두 고정 문장(요청 값·제목 없음), 트리의 맥락 노드는 그 프로젝트 골격의 부모 사슬(`TaskViewAssembler#tree`)이고 `Task.ancestors` 는 같은 프로젝트 FK 사슬(D-019). 새 테스트 셋이 모든 거부 본문과 `rootTaskId` 응답에서 남의 제목(`secret-…`·`외부 Task`) 없음과 `assertNoInternals`(예외·SQL·스택·패키지 이름 없음)를 단언 | 반증 실패 — 결함 없음 |
+| 8 | 나머지 범위 — 보관·복원 연쇄, 집계·`SCHEDULE_DERIVED`, 조상·자손 의존성, 마일스톤 연결 | 연쇄가 다른 프로젝트로 넘어간다, `SCHEDULE_DERIVED` 가 볼 수 없는 정보를 드러낸다, 의존성 조상 판정이 남의 사슬을 읽는다, 새 잠금 순서의 연결이 남의 행을 잠근다 | 연쇄의 단계 잠금은 `lockChildLevel(projectId, …)` — 프로젝트 범위, 보관된 부모 아래 복원 409(`TaskSubtreeCascadeIntegrationTest#archivingAMiddleLevelCascadesOnlyDownwardAndADeepTaskUnderAnArchivedParentCannotBeRestoredAlone`), VIEWER 403 은 `TaskAccessSecurityTest` 행렬. `SCHEDULE_DERIVED` 는 "보관되지 않은 자식이 있다"만 알리는데 그것은 그 Task 를 읽을 수 있는 MEMBER 가 이미 아는 값이고 VIEWER 는 403 이 먼저(`TaskRollupIntegrationTest`·`TaskRollupInvariantTest`·`TaskScheduleChangeIntegrationTest`). 의존성: 남의 선행 Task 는 없는 ID 와 같은 422 `TASK_NOT_IN_PROJECT`(기존 AC-108), 조상 판정은 `ancestorIds(projectId, …)`(`TaskDependencyIntegrationTest#anEdgeBetweenATaskAndItsAncestorOrDescendantIsACycleInEitherDirection`), 잠금은 자기 프로젝트 행뿐. 마일스톤 연결: `lockForLinking`(`TaskMilestoneLinks.java:69`)이 `idsInProject` 사전 판정 뒤에야 `lockByDepth`, 교착 없음(`TaskLockOrderIntegrationTest` 318–479, `MilestoneLinkConcurrencyIntegrationTest`) | 반증 실패 — 결함 없음 |
+
+## WBS14-3. 결함 표
+
+| ID | 심각도 | 판정 | 위치 | 재현·증거 | 권고 | 소유 |
+|---|---|---|---|---|---|---|
+| WBS14-S-01 | LOW | PLAUSIBLE | `TaskService#restore`(복원은 자손 한도를 보지 않음 — README §4.1 한도 표 "부드러운 한도", ADR-014 L81) · `TaskService.java:952` 연쇄 | 뿌리 R 아래 활성 1,999 → 자식 하위 트리 S₁ 보관(스스로) → 같은 수만큼 새로 만들기 → S₂ 보관 → 채우기 … → S₁..Sₙ 복원 = 활성 1,999 + ΣSᵢ. 되풀이로 한 뿌리의 활성 하위 트리가 묶이지 않고 커지고(상한은 자식 200 × 깊이 5·생성 60회/분/사용자), 그 뿌리의 보관·복원 한 요청이 O(N) 행을 잠그고 쓴다(프로젝트 공유 잠금 + N 행 잠금, 레이트 리밋 없음). 2,000 노드 = 0.12~0.15 s(측정), 그 위는 재지 않음. 영향: 그 프로젝트 안의 지연·잠금 경합, 데이터 무결성은 그대로, 구성원(MEMBER 이상)만 가능 | 사용자 결정: (a) 그대로 두고 릴리스 한계에 적는다 (b) 복원도 자손 한도로 422 `LIMIT_EXCEEDED`(D-128·AC 변경) (c) 보관·복원을 세는 쓰기에 넣는다. 결정 전에는 코드를 바꾸지 않는다 | Queen / 사용자 |
+| WBS14-S-02 | LOW | PLAUSIBLE | `TaskService#move`(`:416`) — `projects` 행 `FOR UPDATE`(`:715`), 다시 매기기(`:475` — 최상위 묶음은 상한 없음, D-130) | 레이트 리밋 없는 `moveTask` 를 한 구성원이 되풀이하면 요청마다 프로젝트의 다른 모든 Task 쓰기가 그 배타 잠금 뒤에 줄을 선다. 같은 틈으로 약 16번 옮기면 간격 65,536 이 다 써져 형제 묶음 전체를 다시 매긴다(최상위 18,000 행 p95 37.3 ms — 측정). 같은 성격의 길이 이미 있다 — `updateTask.parentTaskId`(같은 모양 변경), `addTaskDependency`·`removeTaskDependency`(같은 배타 잠금 — D-022·D-066·D-069 P5-S-01), 모두 D-093 에 따라 세지 않는다. 영향: 그 프로젝트 쓰기의 지연(큐 — 중단 아님), 재지 않음 | 사용자 결정(D-093 범위 변경): 넣는다면 새 키(예: `task-move:user` 또는 모양 변경·의존성을 함께 세는 한 키)와 한도 값, 계약 `moveTask`·`updateTask` 429, E2E 런처 상향. 그대로 두면 릴리스 한계에 적는다 | Queen / 사용자 |
+
+**WBS 계층 경로의 열린 CRITICAL/HIGH/MEDIUM 0.** 프로덕션 코드 변경 없음.
+
+### 관찰 (결함 아님)
+
+- **O-1**: `moveTask` 의 `version` 이 int64 를 넘으면(`9223372036854775808`) 위치 없는 400 `MALFORMED_REQUEST` 다 — 파서가 본문을 읽는 단계의 공통 처리(`RequestErrors` 기본 분기)이고 `Phase5InputSecurityTest`(L324, 마일스톤 수정의 같은 넘침 — 400 만 단언)와 같다. WBS 가 들인 것이 아니다. 500·내부 정보 없음.
+- **O-2**: 남의 `parentTaskId` 를 막는 422 는 소속 사전 판정(`idsInProject`) 하나가 만든다. 그 판정을 빼면(GB2) 부모 변경·이동이 트리 규칙을 지나 UPDATE 에서 같은 프로젝트 복합 FK(D-019)에 걸리고, 그 위반이 매핑되지 않아 **500** 이 된다(무작위 UUID 는 422 — 존재 오라클). FK 는 무결성을 지키지만 오라클은 막지 못한다 — 이제 `ForeignHierarchyIdLockSecurityTest` 가 이 판정을 고정한다.
+- **O-3**: 읽기 경로(`@Transactional(readOnly = true)`)에 잠금 읽기를 넣으면(GB3) MariaDB 가 그 문장을 거부해 500 이다 — 읽기가 남의 행 잠금을 기다리게 바뀔 수 없다는 구조적 보장. 그 대신 그런 회귀는 500 으로 드러난다(같은 테스트가 빨강).
+
+## WBS14-4. 의존성 (2026-12-08 실행)
+
+- `cd apps/web && npm audit --omit=dev --audit-level=high` — exit 0, 출력 그대로: `found 0 vulnerabilities`.
+- **다시 실행 (part B2, 2026-12-08)**: `cd apps/web && npm audit --omit=dev` — exit 0, 출력 그대로: `found 0 vulnerabilities`(운영 의존성).
+- **전체 트리 (개발 포함, part B2, 2026-12-08)**: `cd apps/web && npm audit` — exit 1, 출력 끝 줄 그대로: `8 vulnerabilities (7 moderate, 1 critical)`. high 0.
+  - **critical `cross-spawn` 7.0.0 - 7.1.0**(설치 7.0.6 — GHSA-ghv9-86vm-4v8m·GHSA-m6qr-m48x-3xhh·GHSA-w3gc-668g-rf8f, 모두 Windows 의 배치 파일·인자 주입, `fix available via npm audit fix`): `npm ls cross-spawn` → `eslint@9.39.5` → `cross-spawn@7.0.6` 하나, lock 의 `dev: true`, `npm ls cross-spawn --omit=dev` → `(empty)`. `eslint` 는 `devDependencies` — **dev 전용**.
+  - **moderate 7**: `minimatch` 7.0.0 - 11.0.7(설치 10.2.6 — `@typescript-eslint/typescript-estree` 아래, GHSA-g3hv-75wg-m249·GHSA-c859-jr93-m5j4) · 그것에 기대는 `@typescript-eslint/typescript-estree`·`@typescript-eslint/parser`·`@typescript-eslint/type-utils`·`@typescript-eslint/eslint-plugin`·`@typescript-eslint/utils`·`typescript-eslint`(모두 8.72.0, lock `dev: true`, `npm ls minimatch --omit=dev` → `(empty)` — 고치려면 `npm audit fix --force` 가 범위 밖 `typescript-eslint@8.75.0` 을 넣는다).
+  - **판정**: 운영 번들 영향 없음 — dev 도구 사슬(린트). 잠금 파일은 WBS 동안 바뀌지 않았다(마지막 변경 `d6351d8` react-router — W14-4 의 critical·moderate 와 같은 버전). `npm audit fix`(또는 `--force`)는 사용자 결정(열림) — 이 작업은 고치거나 올리지 않았다. 출력 원본: 팩토리 `runtime/reports/T-20261208-090148-0016/b2-npm-audit-full.txt`·`b2-npm-audit-omit-dev.txt`·`b2-npm-ls-cross-spawn.txt`.
+- WBS 범위(`d38fe89^..cc5fe07`)에서 `apps/api/build.gradle.kts`·`apps/web/package.json`·`apps/web/package-lock.json` 을 바꾼 커밋 0(`git log` — 새 의존성 없음, 요구사항 "No new npm or Gradle dependency" 와 같다).
+- Java 의존성 취약점: **미검증** — 이 환경에 무료 로컬 점검 수단이 없다(W14-4 와 같음).
+
+## WBS14-5. 작성·실행한 테스트
+
+새 클래스 3·테스트 8 (`apps/api/src/test/java/com/taskflow/security/`):
+
+| 클래스 | 테스트 | 가설 |
+|---|---|---|
+| `ForeignHierarchyIdLockSecurityTest` | `writesNamingAForeignParentOrAfterTaskAnswerAtOnceWhileItsTaskAndProjectRowsAreLocked` · `viewsFilteredByAForeignRootTaskIdAnswerAtOnceWhileItsTaskAndProjectRowsAreLocked` | 1·7 |
+| `HierarchyInputSecurityTest` | `hierarchyQueryValuesAreStrictAndJudgedBeforeProjectAccess` · `aRepeatedLeafOnlyUsesTheFirstValue` · `oddMoveTaskBodiesAre400sBeforeTheTaskIsLookedUp` · `viewersAndNonMembersCannotTellForeignReferenceIdsFromRandomOnes` | 2·6·7 |
+| `HierarchyMoveRaceSecurityTest` | `twoMovesThatWouldCloseACycleNeverBothCommitInFiftyRounds` · `creatingAChildAtMaxDepthWhileAMoveDeepensItsParentNeverExceedsFiveLevelsInFiftyRounds` | 3 |
+
+**실행 (2026-12-08, worktree, Testcontainers)**: `./gradlew test --tests` 새 3 클래스 + `HierarchyAccessMatrixSecurityTest`·`ForeignStatusLockSecurityTest`·`TaskHierarchyConcurrencyIntegrationTest` — exit 0, 6 클래스 23 테스트 모두 통과(실패·오류·건너뜀 0). 첫 실행은 테스트 쪽 실수 둘(목록 응답 키 `items`, int64 넘침의 기대 위치 — O-1)로 6/8, 고친 뒤 녹색. 전체 `./gradlew test` 는 돌리지 않았다(게이트가 돈다 — 스위트 한도).
+
+**가드 깨뜨려 보기 (D-030, 테스트 전략 §14.2)** — 세 차례, 차례마다 서로 다른 테스트를 겨눈 가드를 함께 부수고 그 두 클래스만 돌림. 끝난 뒤 네 프로덕션 파일(`TaskService.java`·`TaskRequests.java`·`QueryBooleanBindingAdvice.java`·`TaskViewAssembler.java`)을 `HEAD` 원본으로 되돌렸고 sha256 이 `HEAD` 블롭과 같음(`shasum -c` OK), `git diff` 0 줄:
+
+| 부순 가드 | 빨강이 된 테스트 | 관찰 |
+|---|---|---|
+| GB1 생성의 `requireInProject` 제거 (`TaskService.java:231`) | `ForeignHierarchyIdLock…#writes…` | 생성이 남의 Task 행 잠금을 15 초 넘게 기다림(LOCK WAIT > 0) — `lockChain` 이 남의 ID 를 기본 키로 잠근다(D-069 P5-S-02 와 같은 오라클). 같은 테스트의 뒤 요청들의 "대기 0" 실패는 그 기다리는 생성 때문 |
+| GB2 `lockForShapeChange` 의 `idsInProject` 사전 판정 끔 | `ForeignHierarchyIdLock…#writes…` | 부모 변경·이동의 남의 `parentTaskId` → 500(FK) vs 무작위 422 — O-2. `afterTaskId` 는 `requireAfterTask` 의 프로젝트 필터로 여전히 같은 422 |
+| GB3 `TaskViewAssembler.scope` 에 `rootTaskId` 잠금 읽기 삽입 | `ForeignHierarchyIdLock…#views…` | 500 — O-3 |
+| GB4 `requireRole` 을 사전 판정 뒤로 | `HierarchyInput…#viewersAndNonMembers…` | VIEWER 가 403 대신 422(참조 판정이 역할보다 먼저 — 21 실패) |
+| GB5 `MoveTaskRequest.version` 의 `@Min(0)` 제거 | `HierarchyInput…#oddMoveTaskBodies…` | `version` −1 이 있는 Task 409·없는 Task 404 — 400 아님, 두 경로 본문이 다름 |
+| GB6 쿼리 불리언 대소문자 무시 (`QueryBooleanBindingAdvice`) | `HierarchyInput…#hierarchyQueryValues…` | `leafOnly=TRUE` 가 읽을 수 있는 프로젝트 200·비구성원 404 — 400 이 아니고 프로젝트마다 다름 |
+| GB7 반복 불리언의 마지막 값 | `HierarchyInput…#aRepeatedLeafOnly…` | `true&false` 가 필터 없음(두 Task) |
+| GB8 `lockForShapeChange` 의 `projects` 행 `FOR UPDATE` 제거 (`:715`) | `HierarchyMoveRace…` 두 테스트 | 순환 0회차에 두 이동 모두 200(고리), 깊이 경쟁에서 6단계 생성(계약 검증기가 `depth` > 4 로 거부) |
+
+## WBS14-6. 검증하지 못한 범위·남은 위험
+
+- 2,000 노드를 넘는 하위 트리의 보관·복원 시간(WBS14-S-01 — 재지 않음, 2,000 노드 측정에서 선형 추정만).
+- `moveTask` 를 되풀이할 때 같은 프로젝트의 다른 쓰기 지연(WBS14-S-02 — 재지 않음).
+- 레이트 리밋의 다중 인스턴스 한계(ADR-005 — 그대로).
+- 웹(트리그리드·간트·보드의 계층 화면)은 이 부분에서 보지 않았다 — part A2.
+- Java 의존성 OSV 조회(미검증), 전체 백엔드·E2E 스위트(이 부분에서 돌리지 않음 — 게이트).
+
+### 넘길 것
+
+- **사용자 결정 둘**: WBS14-S-02(`moveTask`·모양 변경 쓰기 레이트 리밋 — D-093 범위 변경 여부와 값), WBS14-S-01(복원의 부드러운 자손 한도를 유지할지 — 릴리스 한계 vs 422 vs 세는 쓰기).
+- part B(문서 마무리): 백엔드 테스트 수 +8(클래스 +3 — 이 작업의 새 보안 테스트), testing-strategy §6 의 보안 테스트 지도에 세 클래스. → part B2 에서 반영: 전체 `./gradlew test` 2785 / 300 클래스(실패·오류·건너뜀 0 — 2026-12-08), testing-strategy §6.9 "WBS 계층 경로" 행.

@@ -86,6 +86,8 @@ interface TaskTreeGridProps {
   params: TaskTreeParams;
   /** The previous tree is still on screen while one for new filters loads: no moves until it is there. */
   stale?: boolean;
+  /** The response was cut at its 2,000 nodes (`truncated`): its top level takes no moves (WBS-13 review R2). */
+  truncated?: boolean;
 }
 
 /**
@@ -101,15 +103,22 @@ interface TaskTreeGridProps {
  * a mouse drag drops it before, after or inside another row (`use-tree-drag` — the board's pointer rules, D-068). Each
  * is one `moveTask` call (`use-tree-moves`): shown at once, undone with the server's reason when refused, announced in
  * a polite live region — also when a dated leaf becomes a summary and takes its children's dates (D-129) — and the
- * focus stays on the moved row. A VIEWER (and an archived project) gets none of it. In a filtered tree, moves are
- * offered only within fully shown sibling groups (`groupShown` in `tree-moves`): elsewhere the key says why, the menu
- * item is marked with the reason, and a drop is refused.
+ * focus stays on the moved row. A VIEWER (and an archived project) gets none of it. In a filtered tree — and in one cut
+ * at its 2,000 nodes — moves are offered only within fully shown sibling groups (`groupShown` in `tree-moves`):
+ * elsewhere the key says why, the menu item is marked with the reason, and a drop is refused.
  *
  * The scroller has no fixed height (at most `min(70vh, 720px)`), so its height follows the rows until it reaches the
  * cap: it is measured whenever its box changes size (a ResizeObserver) and whenever the number of visible rows
  * changes, so a grid that mounted with a few rows renders enough of them once the data grows.
  */
-export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false }: TaskTreeGridProps) {
+export function TaskTreeGrid({
+  projectId,
+  nodes,
+  canWrite,
+  params,
+  stale = false,
+  truncated = false,
+}: TaskTreeGridProps) {
   const { t } = useTranslation('task');
   const navigate = useNavigate();
   const formatters = useFormatters();
@@ -131,11 +140,12 @@ export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false
    */
   const keepFocus = useRef<string | null>(null);
   const canMove = canWrite && !stale;
-  // A filtered tree takes moves only within sibling groups it shows in full (`groupShown` — WBS-10 review R1).
+  // A filtered tree takes moves only within sibling groups it shows in full (`groupShown` — WBS-10 review R1), and so
+  // does a tree cut at its 2,000 nodes, whose top level may leave out its last tasks (WBS-13 review R2).
   const filtered = treeHasFilters(params);
 
   const model = useMemo(() => buildTreeRows(nodes, collapsed), [nodes, collapsed]);
-  const treeIndex = useMemo(() => moveIndex(nodes, { filtered }), [nodes, filtered]);
+  const treeIndex = useMemo(() => moveIndex(nodes, { filtered, truncated }), [nodes, filtered, truncated]);
   const currentId = visibleFallback(model, activeId);
   const activeIndex = currentId === null ? -1 : (model.indexOf.get(currentId) ?? -1);
   const visibleCount = model.rows.length;
@@ -144,6 +154,7 @@ export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false
     projectId,
     params,
     nodes,
+    truncated,
     onPlaced: (taskId, parentTaskId, keep) => {
       if (parentTaskId !== null) {
         // The row must be shown where it went: its new parent (and that parent's ancestors) expanded.
@@ -162,6 +173,7 @@ export function TaskTreeGrid({ projectId, nodes, canWrite, params, stale = false
   const { drag, control: dragControl, ghost } = useTreeDrag({
     nodes: () => nodes,
     filtered,
+    truncated,
     canStart: () => canMove && !moves.pending,
     onDrop: moves.move,
     scroller: scrollerRef,

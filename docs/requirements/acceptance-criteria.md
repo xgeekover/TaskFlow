@@ -807,7 +807,7 @@
 
 > 결정 D-128~D-133, 설계 ADR-014, 요구 FR-367~380·NFR-234~241(`requirements-v1.md` §5.20·§6.14). 번호는 블록 규칙의 예외로 연속(`requirements-v1.md` §0) — WBS umbrella 의 AC 16개(순서대로 1~16)와의 대응은 ADR-014 §9(umbrella *n* 번째 = AC-(377 + *n*)).
 > 머리줄: `US` · 우선순위 `—`(v1.0 뒤 기능 — §5.20) · Ph9 · 검증 수준 · **카드**(구현 계획 §5I). umbrella AC 가 여러 카드에 걸치면 카드를 모두 적고, 본문의 (a)(b)… 앞에 그 부분을 맡는 카드를 적는다 — 마지막에 적은 카드가 그 AC 를 완성한다. 검증 수준 DOC·CONTRACT·GATE 는 F19 블록과 같은 뜻. PERF = `./gradlew perfTest` 기록(게이트 아님 — NFR-123 방식).
-> 기준 데이터: 별도 언급이 없으면 §0 의 `P1`(MEMBER `pmember1`·VIEWER `viewer1`·비구성원 `wsmember2`)·`P2`. "깊이 d" 는 최상위 = 0 인 깊이, "n단계" 는 n = d + 1. 오류 코드 `SCHEDULE_DERIVED` 는 카드 WBS-06 이 계약 `ErrorCode` 에 넣는다.
+> 기준 데이터: 별도 언급이 없으면 §0 의 `P1`(MEMBER `pmember1`·VIEWER `viewer1`·비구성원 `wsmember2`)·`P2`. "깊이 d" 는 최상위 = 0 인 깊이, "n단계" 는 n = d + 1. 오류 코드 `SCHEDULE_DERIVED` 는 카드 WBS-06 이 계약 `ErrorCode` 에 넣었다(57개). 카드별 main 커밋은 ADR-014 §8, 잰 수치(AC-389)는 D-128~D-131 의 "구현 결과"·testing-strategy §12 "WBS-13 실행 결과".
 
 - **AC-378** · — · — · Ph9 · DB · WBS-02
   - Given 빈 MariaDB(Testcontainers) / When `cd apps/api && ./gradlew test --tests 'com.taskflow.migration.*'`

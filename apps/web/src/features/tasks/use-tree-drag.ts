@@ -110,6 +110,8 @@ interface TreeDragOptions<T extends MoveNode> {
    * (`dropTarget` — the top level of a filtered tree among them).
    */
   filtered?: boolean;
+  /** The tree was cut at its 2,000 nodes: a drop into its top level is refused too (WBS-13 review R2). */
+  truncated?: boolean;
   /** No drag starts while this is false (a move on its way). */
   canStart: () => boolean;
   /** The same move the keys and the row menu make — the drag is only another way to ask for it. */
@@ -135,6 +137,7 @@ interface TreeDragOptions<T extends MoveNode> {
 export function useTreeDrag<T extends MoveNode>({
   nodes,
   filtered = false,
+  truncated = false,
   canStart,
   onDrop,
   scroller,
@@ -145,9 +148,9 @@ export function useTreeDrag<T extends MoveNode>({
   const dragging = useRef(false);
   const pointer = useRef({ x: 0, y: 0 });
   const frame = useRef<number | null>(null);
-  const latest = useRef({ nodes, filtered, canStart, onDrop });
+  const latest = useRef({ nodes, filtered, truncated, canStart, onDrop });
   useEffect(() => {
-    latest.current = { nodes, filtered, canStart, onDrop };
+    latest.current = { nodes, filtered, truncated, canStart, onDrop };
   });
 
   const control = useMemo(() => {
@@ -165,10 +168,16 @@ export function useTreeDrag<T extends MoveNode>({
       setDrag(null);
     };
 
-    const targetOf = (node: T, { overId, zone }: Over): MoveTarget | null =>
-      overId === null || zone === null
-        ? null
-        : dropTarget(moveIndex(latest.current.nodes(), { filtered: latest.current.filtered }), node.id, overId, zone);
+    const targetOf = (node: T, { overId, zone }: Over): MoveTarget | null => {
+      if (overId === null || zone === null) {
+        return null;
+      }
+      const index = moveIndex(latest.current.nodes(), {
+        filtered: latest.current.filtered,
+        truncated: latest.current.truncated,
+      });
+      return dropTarget(index, node.id, overId, zone);
+    };
 
     /** Shows what is under the pointer now (the rows move under it while the box scrolls). */
     const point = (current: Press<T>, x: number, y: number) => {

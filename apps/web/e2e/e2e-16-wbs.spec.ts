@@ -12,7 +12,7 @@
  * dates change in the schedule dialog (keyboard — K-4) and both summary bars move with it: their dates, names and boxes
  * follow, and the server derives the same range (D-129). On the board the top-level picker narrows the cards to the
  * plan's subtree and "leaf tasks only" to the sketch; the address keeps both, a reload shows the same. axe on the list
- * (tree), the timeline (summary bars) and the board (filtered).
+ * (tree, then a row under the mouse), the timeline (summary bars) and the board (filtered) — four checks.
  */
 import type { Locator, Page, Request } from '@playwright/test';
 
@@ -86,7 +86,7 @@ test.describe('E2E-16 WBS', () => {
     'E2E-16 builds a 3-level tree in the list and moves it by keyboard, a leaf moves its summary bars, the board narrows to a top-level task and its leaves',
     { tag: ['@E2E-16', '@AC-391', '@AC-380', '@AC-383', '@AC-386', '@AC-390'] },
     async ({ page, t, lang }, testInfo) => {
-      test.slow(); // two subtask forms, four moves that each wait for every view, a schedule dialog and three axe checks
+      test.slow(); // two subtask forms, four moves that each wait for every view, a schedule dialog and four axe checks
       const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
       const manager = newAccount('16', testInfo, lang === 'ko' ? '관리자' : 'Manager');
       await register(page.request, manager, { locale: lang, timeZone });

@@ -1,14 +1,14 @@
 # TaskFlow 현재 상태 (Current Status)
 
-> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-12-06 — **위키(Phase 9, D-123~D-127) 카드 W1~W14 구현 완료**(카드마다 미커밋 worktree — 아래 "위키 카드" 절, W14 가 마지막: E2E-15·보안 검토·문서 마무리). 그 전 갱신 2026-11-16 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). **Phase 8 1차 완료**(2026-11-08 — P8-T07·P8-T11·P8-T14, main `906db1a`, D-095 — Queen 재검증 백엔드 2149·FE 868·E2E 30/30). **Phase 8 2차 완료**(2026-11-08 — P8-FIX-B1·P8-T10·P8-T04, main `570d34e`, D-096 — Queen 재검증 백엔드 2170·FE 876·E2E 30/30·가드 3). 새 결정 대기 **D-097**(prod `sslMode` 허용 값). **Phase 8 3차 완료**(2026-11-08 — P8-T05·P8-T08·P8-T20 1단계 + 차수 중 HIGH 수정 **P8-FIX-B3**, main `f5f4865`, D-098 — Queen 재검증 백엔드 2199·FE 876·E2E 30/30·가드 3). **Phase 8 4차 완료**(2026-11-08 — P8-T25·P8-T09 1단계·P8-T06, main `1302297`, D-099 — Queen 재검증 백엔드 2217·FE 876·E2E 30/30·perfTest 21·가드 2). 새 결정 대기 **D-100**(운영 쿠키 `__Host-` 접두사). **Phase 8 5차 완료**(2026-11-09 — P8-T15·P8-T23, main `832bd2a`, D-101 — Queen 재검증 백엔드 2217·FE 876·E2E 30/30·**풀스택 E2E 30/30**(§3.4.1 명령 그대로)·가드 2). **Phase 8 6차 완료**(2026-11-10 — P8-T21·P8-FIX-B2·P8-T17, main `8c48a31`, D-102 — Queen 재검증 백엔드 2234·FE 876·E2E 30/30·가드 2·풀스택 확인). **Phase 8 7차 완료**(2026-11-10 — P8-T13 1단계·P8-FIX-B4·P8-FIX-B5, main `b87b1a2`, D-103 — Queen 재검증 백엔드 2252·FE 876·**E2E 47/47**(ko 23 + en 24)·가드 2·P-21 54/54·P-12 재집계·풀스택 확인). **Phase 8 8차 완료**(2026-11-13 — P8-T12·P8-T16 1단계·P8-FIX-B6, main `a8752dd`, D-104 — Queen 재검증 백엔드 2256·FE 876·**E2E 109 기대대로**(ko 54 + en 55 — 통과 101 + 알려진 결함의 기대 실패 8)·가드 4·P-21 54/54). 화면 점검 결함 6건(P0 NFR 3 포함) 열림 → P8-FIX-F1·F2. **Phase 8 9차 완료**(2026-11-14 — P8-FIX-B7·P8-FIX-F1·P8-T22, main `535a814`, D-105 — Queen 재검증 백엔드 2291·FE 889·**E2E 109 기대대로**(통과 103 + 기대 실패 6)·풀스택 기동·가드 3·P-21 54/54). 결함 3건 해결(DEF-20261110-01·DEF-20261113-03·05), 남은 3건 + 새 DEF-20261114-01 → P8-FIX-F2. **Phase 8 10차 완료**(2026-11-16 — P8-FIX-F2·P8-FIX-B8·P8-T01, main `31f9d53`, D-106 — Queen 재검증 백엔드 2329·FE 897·**E2E 113 모두 통과**(기대 실패 0)·가드 4·P-21 54/54·F6 재측정·풀스택). 화면 점검 결함 모두 해결. 다음은 **11차 제안(P8-FIX-F3 ∥ P8-FIX-B9 ∥ P8-T18) — 사용자 승인 대기**.
+> 다음 Claude Code 세션이 이어서 작업할 수 있도록 Queen 이 갱신한다. 마지막 갱신: 2026-12-08 — **WBS(Phase 9 둘째 기능, D-128~D-134) 카드 WBS-01~WBS-14 구현 완료**(WBS-01~13 은 main `d38fe89`~`cc5fe07` 에 커밋, WBS-14 는 worktree `T-20261208-090148-0016` 미커밋 — 계층 경로 보안 검토·웹 후속·문서 마무리, 아래 "WBS 카드" 절). ⏸ **배포 보류(사용자)**: V11 을 담은 main 은 서버 DB 덤프 전에 내부망 :8083 에 올리지 않는다 — WBS-14 게이트가 끝나도 사용자의 진행 결정과 덤프가 먼저다. 그 전 갱신 2026-12-06 — **위키(Phase 9, D-123~D-127) 카드 W1~W14 구현 완료**(카드마다 미커밋 worktree — 아래 "위키 카드" 절, W14 가 마지막: E2E-15·보안 검토·문서 마무리 — 뒤에 main `263fb78`). 그 전 갱신 2026-11-16 — **Phase 0·1·2·3·4·5·6·7 게이트 통과**(Phase 7 통합 대시보드 — D-081~D-090, 계약 89/89). **Phase 8 카드화 완료**(`implementation-plan.md` §5G — D-091, 결정 대기 D-092~D-094). **Phase 8 1차 완료**(2026-11-08 — P8-T07·P8-T11·P8-T14, main `906db1a`, D-095 — Queen 재검증 백엔드 2149·FE 868·E2E 30/30). **Phase 8 2차 완료**(2026-11-08 — P8-FIX-B1·P8-T10·P8-T04, main `570d34e`, D-096 — Queen 재검증 백엔드 2170·FE 876·E2E 30/30·가드 3). 새 결정 대기 **D-097**(prod `sslMode` 허용 값). **Phase 8 3차 완료**(2026-11-08 — P8-T05·P8-T08·P8-T20 1단계 + 차수 중 HIGH 수정 **P8-FIX-B3**, main `f5f4865`, D-098 — Queen 재검증 백엔드 2199·FE 876·E2E 30/30·가드 3). **Phase 8 4차 완료**(2026-11-08 — P8-T25·P8-T09 1단계·P8-T06, main `1302297`, D-099 — Queen 재검증 백엔드 2217·FE 876·E2E 30/30·perfTest 21·가드 2). 새 결정 대기 **D-100**(운영 쿠키 `__Host-` 접두사). **Phase 8 5차 완료**(2026-11-09 — P8-T15·P8-T23, main `832bd2a`, D-101 — Queen 재검증 백엔드 2217·FE 876·E2E 30/30·**풀스택 E2E 30/30**(§3.4.1 명령 그대로)·가드 2). **Phase 8 6차 완료**(2026-11-10 — P8-T21·P8-FIX-B2·P8-T17, main `8c48a31`, D-102 — Queen 재검증 백엔드 2234·FE 876·E2E 30/30·가드 2·풀스택 확인). **Phase 8 7차 완료**(2026-11-10 — P8-T13 1단계·P8-FIX-B4·P8-FIX-B5, main `b87b1a2`, D-103 — Queen 재검증 백엔드 2252·FE 876·**E2E 47/47**(ko 23 + en 24)·가드 2·P-21 54/54·P-12 재집계·풀스택 확인). **Phase 8 8차 완료**(2026-11-13 — P8-T12·P8-T16 1단계·P8-FIX-B6, main `a8752dd`, D-104 — Queen 재검증 백엔드 2256·FE 876·**E2E 109 기대대로**(ko 54 + en 55 — 통과 101 + 알려진 결함의 기대 실패 8)·가드 4·P-21 54/54). 화면 점검 결함 6건(P0 NFR 3 포함) 열림 → P8-FIX-F1·F2. **Phase 8 9차 완료**(2026-11-14 — P8-FIX-B7·P8-FIX-F1·P8-T22, main `535a814`, D-105 — Queen 재검증 백엔드 2291·FE 889·**E2E 109 기대대로**(통과 103 + 기대 실패 6)·풀스택 기동·가드 3·P-21 54/54). 결함 3건 해결(DEF-20261110-01·DEF-20261113-03·05), 남은 3건 + 새 DEF-20261114-01 → P8-FIX-F2. **Phase 8 10차 완료**(2026-11-16 — P8-FIX-F2·P8-FIX-B8·P8-T01, main `31f9d53`, D-106 — Queen 재검증 백엔드 2329·FE 897·**E2E 113 모두 통과**(기대 실패 0)·가드 4·P-21 54/54·F6 재측정·풀스택). 화면 점검 결함 모두 해결. 다음은 **11차 제안(P8-FIX-F3 ∥ P8-FIX-B9 ∥ P8-T18) — 사용자 승인 대기**.
 >
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-122) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-134) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
-4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173).
+4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173). ⚠ main 에는 V11(WBS — 되돌릴 수 없음)이 있다: `bootRun` 은 개발 DB `taskflow` 에 V11 을 적용한다 — WBS-14 게이트 전에는 하지 않고(D-128 배포 창, 구현 계획 §5I.1) 손으로 보는 확인은 `./gradlew bootTestRun`(Testcontainers). 서버(:8083)는 사용자의 진행 결정과 DB 덤프가 먼저다.
 5. ⚠ 오류 코드·권한·상한의 정본은 `contracts/openapi.yaml`(+`docs/api/README.md` §16·§17). 결정을 내릴 때 정본 파일을 **직접** 확인한다(D-047 교훈).
 
 ## 현재 단계
@@ -50,6 +50,7 @@
 - **Phase 6 (협업 — 댓글·첨부(P0), 활동 이력·알림(P1))** — ✅ 통과 (2026-11-06, 아래 "Phase 6 게이트" 표 — 카드: `implementation-plan.md` §5E, 결정 D-073~D-080). 진행 기록은 아래 "Phase 6 진행 기록" 절
 - **Phase 7 (대시보드)** — ✅ 통과 (2026-11-07, 아래 "Phase 7 게이트" 표 — 카드: `implementation-plan.md` §5F, 결정 D-081~D-090). 진행 기록은 아래 "Phase 7 진행 기록" 절
 - **Phase 8 (안정화·배포 준비)** — ✅ 통과 (2026-11-21, 아래 "Phase 8 게이트" 표 — D-116). 카드화(2026-11-07 — `implementation-plan.md` §5G, D-091: 결정 카드 P8-D01~D03 · 실행 카드 P8-T01~T25 · 수정 카드 P8-FIX-B1·B2·B3). ✅ 1차(P8-T07·T11·T14 — 2026-11-08, D-095). ✅ 2차(P8-FIX-B1·T10·T04 — 2026-11-08, D-096). ✅ 3차(P8-T05·T08·T20 1단계 + FIX-B3 — 2026-11-08, D-098). ✅ 4차(P8-T25·T09 1단계·T06 — 2026-11-08, D-099). ✅ 5차(P8-T15·T23 — 2026-11-09, D-101). ✅ 6차(P8-T21·FIX-B2·T17 — 2026-11-10, D-102). ✅ 7차(P8-T13 1단계·FIX-B4·FIX-B5 — 2026-11-10, D-103). ✅ 8차(P8-T12·T16 1단계·FIX-B6 — 2026-11-13, D-104). ✅ 9차(P8-FIX-B7·FIX-F1·T22 — 2026-11-14, D-105). ✅ 10차(P8-FIX-F2·FIX-B8·T01 — 2026-11-16, D-106). ✅ 11차(P8-FIX-F3·FIX-B9·T18 — 2026-11-17, D-107). ✅ 12차(P8-FIX-F4 — 2026-11-17, D-108). ✅ 13차(P8-FIX-F5 — 2026-11-18, D-109). ✅ 14차(P8-FIX-F6 — 2026-11-18, D-110). ✅ 15차(P8-T26·P8-FIX-F7 — 2026-11-18, D-111). ✅ 16차(P8-T02·P8-FIX-B2 ⑤·P8-FIX-B10 — 2026-11-18~19, D-112). ✅ 17차(P8-T20 2단계·P8-T09 2단계·P8-FIX-B11 — 2026-11-19~20, D-113). ✅ 18차(P8-FIX-B12·P8-FIX-B13·P8-T16 2단계·P8-T19 — 2026-11-20~21, D-114). ✅ 19차(P8-T18 최종본·P8-FIX-B14 — 2026-11-21, D-115). ✅ 20차(P8-T24 — **Phase 8 게이트 통과**, 2026-11-21, D-116)(아래 "다음 작업"·"Phase 8 진행 기록")
+- **Phase 9 (v1.0 뒤 기능 — 계약 `x-taskflow-phase: 9`)** — 위키(D-123~D-127, 카드 W1~W14) ✅ 구현 완료 2026-12-06(main `263fb78`) · WBS(D-128~D-134, 카드 WBS-01~WBS-14) ✅ 구현 완료 2026-12-08 — WBS-01~13 main `d38fe89`~`cc5fe07`, WBS-14 미커밋(이 카드의 팩토리 게이트가 판정 — 아래 "WBS 카드" 절). ⏸ 배포 보류(사용자 — V11, 서버 DB 덤프 먼저)
 
 ### Phase 8 게이트 (P8-T24 — 원본 §11 Phase 8 + 릴리스 체크리스트 최종본) — ✅ 통과 (Queen, 2026-11-21)
 | 기준 | 결과 (Queen 재실행 — 코드 main `060b805`, 21:16~22:47 KST, 다른 TaskFlow 작업자 없음 — 근거는 `release-checklist.md` 결과 칸·D-116) |
@@ -144,6 +145,42 @@
 | E2E | `npm run e2e` **10 통과**(재시도 0, ko + `@en`), axe serious/critical 0 |
 | 프런트 | lint 0 · typecheck 0 · **test 203** · build 성공 |
 | CI | actionlint 0(e2e 잡 포함) — GitHub 미실행 |
+
+### WBS 카드 WBS-01~WBS-14 — 계층 업무(Phase 9 둘째 기능) 마무리 (2026-12-06~08, umbrella `T-20261124-085218-6bcc` · WBS-14 `T-20261208-090148-0016` 미커밋 — WBS 마지막 카드)
+- **범위**(D-128~D-133, ADR-014, FR-367~380·NFR-234~241·AC-378~393 — 구현 계획 §5I): 지금의 Task 트리를 5단계로(자식 200·보관되지 않은 자손 1,999 — 뿌리 포함 2,000, 복원은 부드러운 한도), 형제 순서 `wbs_position`(V11)과 파생 WBS 코드, 요약 Task 의 시작·마감은 자식에서 집계해 저장(읽기 전용 — 422 `SCHEDULE_DERIVED`)·진척 `{done, total}`, 새 오퍼레이션 `moveTask`·`getTaskTree`(계약 104 → 106, `ErrorCode` 56 → 57), 필터 `rootTaskId`·`leafOnly`, 리스트 트리그리드·간트 요약 막대·보드 WBS 코드. 새 의존성 0(WBS 범위의 `package.json`·lock·`build.gradle.kts` 변경 0).
+- **카드와 main 커밋**(카드마다 sibling 팩토리 task, 앞 카드가 main 에 합쳐진 뒤 차례로):
+
+| 카드 | 내용 | main |
+|---|---|---|
+| WBS-01 | 설계 기준선 — D-128~D-133·ADR-014·요구사항·수용 기준·V11 설계 (문서만) | `d38fe89` |
+| WBS-02 | V11 마이그레이션(`wbs_position`·요약 날짜 채우기·깊이 장치 삭제·`SUBTASK_ROLLUP`)과 영속성 | `a25cf8d` |
+| WBS-03 | 깊이와 무관한 하위 트리 연쇄, `TaskHierarchyLocks`, 의존성 계층 규칙 — 부모 변경은 중간 단계로 자기·새 부모를 `lockByDepth`(Queen 결정 R1(a)) | `95c5050` |
+| WBS-04 | 생성·수정의 다단계 부모(5단계·자식 200·자손 1,999·순환), 상세 조상 — 모양 변경의 첫 잠금은 `projects` 행 `FOR UPDATE`(WBS-03 의 `lockByDepth` 를 대신) | `1b95435` |
+| WBS-05 | `moveTask` — 부모·순서 바꾸기, 형제 묶음 다시 매기기 | `b5a7171` |
+| WBS-06 | 요약 날짜 집계(쓰기 쪽)와 `SCHEDULE_DERIVED` | `912ff12` |
+| WBS-07 | 읽기 모델 — 골격 한 문장, `TaskSummary.depth`·`wbsCode`·`progress`, WBS 전위 타임라인 | `d13057e` |
+| WBS-08 | `getTaskTree` 와 `rootTaskId`·`leafOnly` 필터 | `ff0959b` |
+| WBS-09 | 리스트 트리그리드(읽기·접기/펼치기·하위 만들기), 상세 조상 이동 경로, 요약 날짜 읽기 전용 | `007d7d0` |
+| WBS-10 | 트리그리드 편집 — Alt+Shift·행 메뉴 들여쓰기·내어쓰기·이동, 끌어 놓기 | `1ca2f40` |
+| WBS-11 | 간트 계층 — 들여쓰기·WBS 코드, 요약 막대(끌기 없음), 접기/펼치기 | `f5f2e80` |
+| WBS-12 | 보드 WBS 코드·요약 배지, 공유 계층 필터(최상위 업무 고르개·잎만) | `88bb787` |
+| WBS-13 | E2E-16·K-9 트리 키·대량 렌더 기록·대표 계층 시드·perfTest 기록 | `cc5fe07` |
+| WBS-14 | 계층 경로 보안 검토·웹 후속·문서 마무리 (아래) | 미커밋 — worktree `T-20261208-090148-0016` |
+
+- **WBS-14 (이 카드)**:
+  - **A1 보안 검토**(`security-review.md` "Phase 9 (WBS-14)" WBS14-1~6 — AC-392): 남의 ID(`parentTaskId`·`afterTaskId`·`rootTaskId`) 잠금 대기·존재 오라클·IDOR·순환/깊이 경쟁·연쇄 크기·`moveTask` 레이트 리밋·엄격한 쿼리 불리언 — **열린 CRITICAL/HIGH/MEDIUM 0**, LOW 둘(WBS14-S-01·S-02 → D-134). 새 보안 테스트 3 클래스 8 테스트(`ForeignHierarchyIdLockSecurityTest` 2·`HierarchyInputSecurityTest` 4·`HierarchyMoveRaceSecurityTest` 2) — 가드 깨뜨려 보기 GB1~GB8 모두 빨강 확인 뒤 원복(프로덕션 파일 sha256 = HEAD). 서버 프로덕션 코드 변경 0.
+  - **A2 웹 후속**: WBS-13 리뷰 R1 — `GanttRow` 가 pointercancel 도 들어 누름을 끝내고, `CANCEL_GRACE_MS`(500 ms) 안의 클릭은 떠도는 클릭(DEF-20261113-04 — P8-FIX-F2 단언 그대로)·그 뒤 클릭은 연다(Queen 결정) · R2 — 2,000 노드에서 잘린 트리의 최상위 이동을 막는다(이유 'truncated' — `tree-moves.ts`·`TaskTreeGrid`·`use-tree-moves`·`use-tree-drag`·`ProjectTaskListPage`) · 주석(e2e-16 의 axe 넷, `BoardTimelinePerformanceTest` SUBTREE_FILTER). 새 웹 테스트 9(1798 → 1807). 깊이 1 잔재는 WBS-09 가 이미 정리했다(변경 없음).
+  - **B1 설계 문서**: D-128~D-133 "구현 결과"(잰 수치·main 커밋)·D-134(보안 결과), ADR-011 §3.4 부록·ADR-014(§8 체크리스트)·요구사항·수용 기준·명세 §2.16·ERD(V1~V11)·`docs/api/README.md`(§4·§16.4·§18·§19)의 "계획" 표시 정리.
+  - **B2 운영 문서**: 이 절·CLAUDE.md §3 수·README 기능 줄·구현 계획 §5I(카드 결과)·testing-strategy(§5.6 태그된 테스트 — P-12 태그 없는 WBS AC 0, §6.9 보안 지도, 깊이 1 잔재, 부록 B)·ADR-009 §3.7·`architecture-overview.md` §7.3 L3b 의 "계획" 표시·`security-review.md` WBS14-4 의존성.
+- **검증(이 카드의 개발 실행 — 판정 수는 팩토리 게이트가 다시 잰다)**: `./gradlew test` **2785 통과**(300 클래스, 실패·오류·건너뜀 0 — 2026-12-08, 3분 56초; WBS-13 의 2777 / 297 + 보안 3 클래스 8) · web `npm run lint`·`typecheck` 0 · `npm run test` **1807 통과**(110 파일 — A2) · E2E **151**(ko 75 + en 76 — WBS-13 게이트 `CI=1 npm run e2e` 151 통과 5.9 분; 이 카드는 e2e-16 의 주석만 바꿔 다시 돌리지 않음) · perfTest **36**(9 클래스 — WBS-13 1회 36/36: 5단계 2,000 보드·타임라인·트리 p95 34.4·48.5·50.7 ms(`leafOnly` 58.7), `listTasks` 8.8 ms, 깊이 4 잎 일정 변경 10.6 ms, 2,000 노드 보관·복원 최대 121.2·147.3 ms, 최상위 18,000 다시 매기기 p95 37.3 ms, 계획 가드 `tasks` SELECT 55 전체 훑기 0 — testing-strategy §12 "WBS-13 실행 결과") · `npm audit --omit=dev` **found 0 vulnerabilities**.
+- **알려진 한계·열린 항목**:
+  - **WBS14-S-01**(LOW · PLAUSIBLE — 복원은 자손 한도를 보지 않아 보관·채우기·복원을 되풀이하면 한 뿌리의 활성 하위 트리가 1,999 를 넘어 커진다)·**WBS14-S-02**(LOW · PLAUSIBLE — 레이트 리밋 없는 `moveTask` 반복이 그 프로젝트의 다른 쓰기를 `projects` 배타 잠금 뒤에 줄 세운다): D-128·D-093 ① 아래 수용, **사용자 결정 대기**(D-134 — 선택지는 `security-review.md` WBS14-3). 결정 전에는 코드를 바꾸지 않는다.
+  - ⏸ **배포 보류(사용자)**: V11(되돌릴 수 없음 — 기존 부모의 날짜를 활동 행 없이 덮어쓴다)을 담은 main 은 서버 DB 덤프 전에 내부망 :8083 에 적용하지 않는다. 구현 계획 §5I.1 의 "WBS-14 가 끝나면 배포할 수 있다" 는 **사용자의 진행 결정이 있을 때만**이고 덤프가 먼저다. V11 릴리스 노트(부모 날짜 덮어쓰기)도 그때.
+  - 전체 `npm audit`(개발 포함) exit 1 — **8 vulnerabilities (7 moderate, 1 critical)**: critical `cross-spawn` 7.0.6(`eslint` 사슬)·moderate `minimatch` 10.2.6 과 `@typescript-eslint/*`·`typescript-eslint` 사슬 — 모두 dev 전용(lock `dev: true`, `npm ls … --omit=dev` 비어 있음), 운영 0. lock 은 WBS 동안 바뀌지 않았다(마지막 변경 `d6351d8`). 고치기·올리기는 사용자 승인이 필요한 열린 항목(`security-review.md` WBS14-4).
+  - Java 의존성 OSV 조회: 미검증(로컬 수단 없음 — W14-4 와 같음).
+  - 간트 요약 막대의 실제 터치 기기(pointercancel·떠도는 클릭)는 jsdom 으로만 확인 — 실기기 미검증.
+  - 선택 후속(하지 않음 — umbrella `followups.md`): WBS-02 R5 `DepthGuardConcurrencyTest` 이름, WBS-13 R4(대표 시드 검사에 "조상 → 자손 의존성 간선 없음" 규칙)·R5(시드 모양 단언)·R6(`apiRequestsInFlight` 를 `e2e/support/ui.ts` 로).
+- **앞 기록 정정(WBS-14)**: 위키 W14 절의 "perfTest 클래스 26" 은 **6**(그때 `@Tag("performance")` 클래스 — `git grep` `263fb78`). 27 → 36 은 WBS 의 새 클래스 셋(`SubtreeCascadePerformanceTest`·`TaskMoveRenumberPerformanceTest`·`LeafScheduleRollupPerformanceTest` — 5 테스트)과 `BoardTimelinePerformanceTest`·`RepresentativeScalePerformanceTest` 에 더한 4 테스트.
 
 ### 위키 카드 W6 — 본문 저장 `replaceWikiPageContent` (2026-11-24, `T-20261124-180141-bfd7`, 미커밋)
 - 구현: 상한 판독(`WikiContentBody` — 1 MiB + 1 바이트까지만, 선언 길이 초과는 읽지 않고 413) · `consumes` JSON(415) · 위키 전용 `JsonFactory`(`STRICT_DUPLICATE_DETECTION`, 중첩 67 — Jackson 3.1 은 최상위 객체 = 1, 문서·문자열·토큰 = 1 MiB) 스트리밍 검증·정규형 복사(`wiki.infrastructure.content.StreamingWikiDocumentCodec` — databind 의존 없음) · 순수 도메인 `WikiLinkPolicy`·`WikiNodeType`·`WikiMarkType`·`WikiDocumentRules`·`WikiTableGrid` · `WikiContentService`(판독은 트랜잭션 밖 → 404 → 409 → 422 → version 조건 UPDATE) · attachment `WikiFileQueryService.workspaceOf` + 포트 `WikiFileRepository` + 최소 어댑터 `JdbcWikiFileRepository`(W7 이 넓힌다). 계약 1 오퍼레이션 `implemented`.
@@ -658,6 +695,8 @@
 ## 미해결 위험·이슈
 | 항목 | 상태 / 대응 |
 |---|---|
+| WBS V11 배포 (D-128 배포 창) | ⏸ **사용자 보류** — V11 은 되돌릴 수 없다(기존 부모 날짜를 활동 행 없이 덮어씀). 내부망 :8083 에는 사용자의 진행 결정과 서버 DB 덤프 뒤에만, V11 릴리스 노트와 함께. 개발 DB `taskflow` 도 WBS-14 게이트 전에는 `bootRun` 하지 않는다(위 "WBS 카드" 절) |
+| WBS 계층 경로 LOW 둘 (D-134) | WBS14-S-01 복원의 부드러운 자손 한도(D-128)·WBS14-S-02 `moveTask` 레이트 리밋 없음(D-093 ①) — 수용, 사용자 결정 대기(`security-review.md` WBS14-3). 전체 `npm audit` 의 dev 전용 critical 1·moderate 7 도 승인 대기(WBS14-4) |
 | 루트 `.env.example` 없음 | 템플릿 정본은 `deploy/env/taskflow.env.example`(D-056). 루트에도 원하면 사용자가 `cp deploy/env/taskflow.env.example .env.example` |
 | Flyway 12.4 ↔ MariaDB 12.3 | "검증된 최신(11.7)보다 새 버전" 경고만, 실제 적용·테스트 정상(D-038) |
 | Java 의존성 취약점 점검 | ✅ **CI 에 추가**(P8-T16 1단계 — main `db85adf`..`63c776b`, D-104: OSV-Scanner v2.7.1 이미지 다이제스트 고정, 런타임 CRITICAL·HIGH·UNKNOWN·판정 불가 → 실패). 남은 것: **GitHub 원격 실행 미실행**(push 필요 — 첫 원격 실행 때 익명 ghcr pull·api.osv.dev 확인), 빌드 스크립트 클래스패스의 commons-lang3 3.16.0 MODERATE(경고만 — 카드로 올릴지 사용자 결정), T16 2단계 입력(C2-R1·R2·R4·R5) |

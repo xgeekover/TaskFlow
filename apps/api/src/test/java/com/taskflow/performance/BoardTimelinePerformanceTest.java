@@ -79,6 +79,8 @@ class BoardTimelinePerformanceTest extends PerformanceTestBase {
     /**
      * {@code rootTaskId}(D-131)의 조건 — {@code TaskFilterSql} 이 범위({@code t.project_id = ? AND t.archived_at IS NULL}) 바로 뒤에 붙인다.
      * {@code summariesByIds}·{@code countsByTask} 의 {@code t.id IN} 은 보관 조건보다 앞이라 이 글자가 없다.
+     * 마일스톤 필터({@code TaskScope.onlyTaskIds} — {@code AND t.id IN (:onlyTaskIds)})도 범위 바로 뒤에 붙어 같은 글자를 낸다:
+     * 이 검사가 rootTaskId 만 가리키는 것은 계획 가드 요청에 마일스톤 필터가 없기 때문이다(WBS-13 리뷰).
      */
     private static final String SUBTREE_FILTER = " AND t.archived_at IS NULL AND t.id IN (";
 

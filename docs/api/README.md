@@ -8,7 +8,7 @@
 > 반영한 결정: D-001 ~ D-050(D-012a, D-013a, D-015a, D-018a, D-019b, D-021a/b, D-026a, D-027a, D-040, D-041 C-01~C-07,
 > D-045 P-09, D-046, D-047, D-048 A-03·A-04·A-16~A-23, D-049, D-050 포함) · 갱신: P4-T06(2026-10-31 — D-060 ~ D-062 의
 > 고정 순서·위치 재번호·사용자 정의 필드 값 규칙, §4·§5·§8·§9) · 갱신: 카드 W2(2026-11-24 — 위키 15 오퍼레이션·오류 코드 둘, D-123~D-127·ADR-013 —
-> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량) · 갱신: WBS 카드 WBS-01(2026-12-06 — 계약 변경 없음, **계획**만: §4.1 에 트리 깊이 5·자손 1,999 행과 `moveTask`·`getTaskTree`, §16.4 `SCHEDULE_DERIVED`·넓히는 뜻·동작 변경 다섯 — D-128~D-133, ADR-014) · 갱신: WBS 카드 WBS-06(2026-12-06 — §16.4 `SCHEDULE_DERIVED` 구현 표시, 계약 `ErrorCode` 56 → 57 — D-129)
+> §0·§1.3·§2.2·§4.1·§12·§15·§16.3·§17.3·§17.5·§19) · 갱신: 카드 W14(2026-12-05 — 위키 15개 모두 `implemented`, §0·§2.2·§4.1·§12·§16.3·§17.3·§17.5 의 "계획" 표시 정리, `LIMIT_EXCEEDED` 의미 칸에 D-092 할당량) · 갱신: WBS 카드 WBS-01(2026-12-06 — 계약 변경 없음, **계획**만: §4.1 에 트리 깊이 5·자손 1,999 행과 `moveTask`·`getTaskTree`, §16.4 `SCHEDULE_DERIVED`·넓히는 뜻·동작 변경 다섯 — D-128~D-133, ADR-014) · 갱신: WBS 카드 WBS-06(2026-12-06 — §16.4 `SCHEDULE_DERIVED` 구현 표시, 계약 `ErrorCode` 56 → 57 — D-129) · 갱신: WBS 카드 WBS-14(2026-12-08 — §4 쿼리 표기 표에 `leafOnly`·`rootTaskId`, 계층 필터 규칙(`archived=true` + `rootTaskId` 는 늘 빈 결과), 고정 순서 표의 `Timeline.tasks`·`Task.subtasks`·`TaskTree.nodes`, §4.1·§16.4 의 "계획" 정리·`LIMIT_EXCEEDED` 자식 200·자손 1,999(복원은 부드러운 한도), §18·§19 의 원인 7값·`ErrorCode` 57·WBS 열린 항목 — D-131·D-134)
 
 ## 0. 한눈에
 
@@ -20,7 +20,7 @@
 | 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | **105개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS `moveTask`(Phase 9 — 카드 WBS-05, 구현하면서 바로 `implemented` 로 넣었다 — 구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조) |
+| 구현 상태 | **106개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS 2개 — `moveTask`(Phase 9 — 카드 WBS-05 `b5a7171`)·`getTaskTree`(Phase 9 — 카드 WBS-08 `ff0959b`), 둘 다 구현하면서 바로 `implemented` 로 넣었다(구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조 · WBS-14 재확인 2026-12-08 — 계약 `operationId` 106·`implemented` 106·`planned` 0) |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키·WBS) | 합계 |
 |---|---|---|---|---|---|---|---|---|
@@ -181,10 +181,10 @@
 
   | 종류 | 받는 표기 | 거부(코드) |
   |---|---|---|
-  | 불리언(`archived`·`includeArchived`·`unassigned`·`dueSoon`·`unreadOnly`) | `true`·`false`(소문자 그대로) | 그 밖의 값(`yes`·`1`·`TRUE` …) — `INVALID_FORMAT`(D-071, §7) |
+  | 불리언(`archived`·`includeArchived`·`unassigned`·`dueSoon`·`unreadOnly`·`leafOnly`) | `true`·`false`(소문자 그대로) | 그 밖의 값(`yes`·`1`·`TRUE` …) — `INVALID_FORMAT`(D-071, §7) |
   | 정수(`page`·`size`·`version`) | ASCII 10진 숫자 `-?[0-9]+` | 16진수(`0x10`·`#10`)·`+` 부호·공백(`" 20"`·`"1 0"`)·소수·지수·전각 숫자, 형(int32·int64)의 범위 밖 — `INVALID_FORMAT`. 계약 범위(`minimum`·`maximum`) 밖 — `OUT_OF_RANGE` |
   | 날짜(`dueBefore`·`dueAfter`) | `YYYY-MM-DD`(4자리 연도, 달력에 있는 날), 1000-01-01 ~ 9999-12-31 | 오프셋·시각 꼬리(`2026-10-25Z`·`2026-10-25+09:00`·`T00:00:00`)·부호 있는 확장 연도(`+10000-01-01`)·5자리 연도 — `INVALID_FORMAT`. 0000~0999 년 — `OUT_OF_RANGE`(본문 날짜와 같은 판정 — D-063, §7) |
-  | UUID(`workspaceId`·`projectId`·`teamId`·`milestoneId`) | 8-4-4-4-12 16진(대소문자 무관 — §3) | 그 밖의 값·공백뿐인 값 — `INVALID_FORMAT` |
+  | UUID(`workspaceId`·`projectId`·`teamId`·`milestoneId`·`rootTaskId`) | 8-4-4-4-12 16진(대소문자 무관 — §3) | 그 밖의 값·공백뿐인 값 — `INVALID_FORMAT` |
 
   - **빈 값**(`?x=`, 이름만 `?x`)은 "보내지 않음"이나 기본값으로 바꿔 읽지 않는다: 선택·기본값 있는 파라미터는 `INVALID_FORMAT`(빈 `workspaceId=` 가 범위를 넓히거나
     빈 `page=` 가 0 이 되지 않는다), 필수 파라미터(`version`)는 보내지 않은 것과 같은 `REQUIRED`.
@@ -209,6 +209,7 @@
   (Task 는 제목만). `unassigned=true` 는 담당자 필터에 "담당자 없음"을 더한다(FR-082).
 - 보관 필터: 콘텐츠 목록(프로젝트·Task·마일스톤)은 `archived`(기본 false = 보관 안 된 것만, true = 보관된 것만), 설정 목록(상태·필드)은
   `includeArchived`(true 면 보관된 것도 함께).
+- 계층 필터(WBS — D-131, `listTasks`·`getBoard`·`getTimeline`·`getTaskTree`): `rootTaskId` = 그 Task 와 하위 트리 — 보관되지 않은 트리(골격)에서 찾으므로 없는·보관된·다른 프로젝트의 ID 는 빈 결과(`milestoneId` 와 같다 — D-064)이고, **`archived=true` 와 함께면 늘 빈 결과**다(보관된 자식을 부모로 거르는 길은 없다). `leafOnly=true` = 보관되지 않은 자식이 없는 Task — `archived=true` 범위에서는 자식이 모두 보관된 보관된 요약도 잎이다. 읽기는 골격을 먼저 읽고 행을 읽는다(READ COMMITTED — D-042): 그 사이에 생긴 Task 는 `getTaskTree` 에 없고(다음 읽기에 나온다), 타임라인은 전위 뒤에 붙이고, 리스트·보드는 `depth`·`wbsCode`·`progress` 를 null 로 보인다.
 
 정렬 파라미터가 있는 목록(지정한 정렬과 기본 정렬 모두 뒤에 `id` 가 붙는다):
 
@@ -236,8 +237,9 @@
 | `listTaskAttachments` | `createdAt` 내림차순 → `id` 내림차순(최신순) |
 | `listNotifications` | **`createdAt` 내림차순 → `id` 내림차순 고정 — `sort` 파라미터 없음**(D-048 A-22) |
 | `Board.columns` · `ProjectDashboard.byStatus` | `position` → `id` |
-| `Timeline.tasks` | `startDate`(null 은 마지막) → `createdAt` → `id` |
-| `CommentThread.replies` · `Comment.attachments` · `Task.subtasks` | `createdAt` 오름차순 → `id` |
+| `Timeline.tasks` · `TaskTree.nodes` | WBS 전위 — 뿌리들의 형제 순서 → 각 뿌리 아래 깊이 우선, 형제는 (`wbs_position`, `id`)(WBS-07·WBS-08 — 그 전 타임라인은 `startDate` → `createdAt` → `id`, D-131) |
+| `CommentThread.replies` · `Comment.attachments` | `createdAt` 오름차순 → `id` |
+| `Task.subtasks` | (`wbs_position`, `id`) — 보관된 자식 포함(WBS-04 — 그 전 `createdAt` → `id`, D-131) |
 | `ProjectDashboard.byAssignee` | 표시 이름 → 사용자 `id`, "담당자 없음"은 마지막 |
 
 ### 4.1 개수 상한 (D-048 A-23·D-049)
@@ -264,7 +266,7 @@
 | 프로젝트당 활성 사용자 정의 필드 | 50 | 보관되지 않은 필드 | `createCustomField`, `restoreCustomField` | `listCustomFields`(기본) | D-021a |
 | 필드당 활성 옵션 | 100 | 보관되지 않은 옵션 | `createCustomFieldOption`(생성 요청의 처음 `options` 는 스키마 `maxItems: 100` → 400) | `CustomFieldDefinition.options` | D-048 A-23(기존 상한 확정) |
 | Task 참여자 | 50 | 요청 목록의 길이 | `createTask`·`replaceTaskParticipants` — 본문만으로 판정하므로 **400 `VALIDATION_FAILED`**(`TOO_LONG`), `LIMIT_EXCEEDED` 아님 | `Task.participants` | D-047 |
-| 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline`, `getTaskTree`(계획 — WBS-08, 전위 앞부분 — 필터가 있어도 같은 상한이고 맥락(조상, `matched=false`) 행도 센다). WBS 뒤 `getTimeline` 도 전위 앞부분(D-130) | D-011, D-048 A-04 |
+| 보드·타임라인 Task | 2,000 | 한 응답에 담는 Task | (거부 없음 — **응답 상한**, `truncated`) | `getBoard`, `getTimeline`, `getTaskTree`(WBS-08 — 전위 앞부분, 필터가 있어도 같은 상한이고 맥락(조상, `matched=false`) 행도 센다). WBS 뒤 `getTimeline` 도 전위 앞부분(D-130) | D-011, D-048 A-04 |
 | 댓글 스레드의 대댓글 | 5(서버 설정) | `listComments` 의 스레드 하나에 싣는 대댓글(작성순 앞쪽부터) | (거부 없음 — **응답 상한**, 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-080 |
 | 댓글 목록 한 응답의 대댓글 본문 | 1 MiB(서버 설정, 64 KiB ~ 16 MiB) | `listComments` 한 응답에 싣는 대댓글 `body` 의 합 — JSON 으로 실리는 바이트(이스케이프 포함), 삭제된 자리 표시는 0 | (거부 없음 — **바이트 응답 상한**: 넘기게 되는 대댓글부터 그 스레드의 `replies` 를 끊는다 — 0건일 수 있다. 전체 수는 `replyCount`, 나머지는 `listCommentReplies`) | `listComments`(`CommentThread.replies`) | D-106 |
 | 워크스페이스당 위키 페이지 | 2,000 | 그 워크스페이스의 살아 있는 + **휴지통** 페이지 | `createWikiPage` | `listWikiPages`·`listWikiTrash` | D-123(FR-355) — 카드 W4 |
@@ -423,7 +425,7 @@
   ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
   같은 변경에서 `implemented` 로 바꾼다.
 - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키 15개(tag `wiki`,
-  D-127 — 구현 계획 §5H 의 카드 W4~W7 이 구현했다)와 WBS `moveTask`(tag `task`, D-131 — 카드 WBS-05, WBS-08 이 `getTaskTree` 를 더한다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
+  D-127 — 구현 계획 §5H 의 카드 W4~W7 이 구현했다)와 WBS `moveTask`·`getTaskTree`(tag `task`, D-131 — 카드 WBS-05 `b5a7171` 이 `moveTask` 를, WBS-08 `ff0959b` 이 `getTaskTree` 를 더했다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
   (예: `listTasks` 의 필터·정렬은 Phase 5, Task 의 `customFieldValues` 는 Phase 4).
 
 ## 13. 계약 검증 방법
@@ -619,7 +621,7 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 "휴지통에 없는 페이지" 코드를 만들지 않는다 — 그런 ID 는 404 다.
 
 
-### 16.4 WBS 가 더할 코드와 넓히는 뜻 (Phase 9 — 계획, D-131)
+### 16.4 WBS 가 더한 코드와 넓힌 뜻 (Phase 9 — 구현 WBS-03~WBS-08, D-131)
 
 계약 `ErrorCode` 가 정본이다 — 새 코드는 그 카드가 계약·백엔드 `ErrorCode`·웹 `apiErrors` ko/en·소진 매핑에 한 변경으로 넣은 뒤에야 쓸 수 있다(D-028). `SCHEDULE_DERIVED` 는 WBS-06 이 넣었다(2026-12-06 — 계약 `ErrorCode` 57개).
 
@@ -628,13 +630,14 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 | `SCHEDULE_DERIVED`(새 — **구현 WBS-06**, 계약 `ErrorCode` 표·`updateTask`·`changeTaskSchedule` 설명) | 422 | ② 서버 상태(그 Task 에 보관되지 않은 자식이 있는가)와 비교 — 요약 Task 에 `startDate`·`dueDate` 를 보냈다(값이 지금과 같아도). 판정 순서는 일정 422 자리의 `INVALID_SCHEDULE` 앞 | `updateTask`, `changeTaskSchedule` | D-129·D-131 · WBS-06 |
 | `INVALID_PARENT_TASK`(뜻 넓힘 — **구현 WBS-04**: `createTask`·`updateTask` 의 순환·깊이 > 5·새 조상–하위 트리 의존성, 계약 설명·`ErrorCode` 표 · **구현 WBS-05**: `moveTask` 와 `afterTaskId` 경우) | 422 | ② 트리 상태와 비교 — 지금의 없는·다른 프로젝트·자기 자신 + 자기 자손 아래(순환)·깊이 > 5·대상 부모의 보관되지 않은 자식이 아닌 `afterTaskId`(위치 `afterTaskId`)·`afterTaskId` = `taskId`(자기 자신과 같은 코드 — 요청만으로 판정되지만 422, §17.3 E-3 행)·이동하면 조상–자손이 되는 의존성 | `createTask`, `updateTask`, `moveTask` | D-128·D-131 · WBS-04·WBS-05 |
 | `DEPENDENCY_CYCLE`(뜻 넓힘 — **구현 WBS-03**, 계약 `addTaskDependency` 설명·`ErrorCode` 표) | 422 | ② — 지금의 순환·자기 참조 + Task 와 자기 조상·자손 사이의 **새** 간선(방향 무관 — 선행이 조상이든 자손이든). 판정 순서는 그대로 같은 쌍 409 `DEPENDENCY_ALREADY_EXISTS` 뒤·`LIMIT_EXCEEDED` 앞이다. V11 전에 만든 부모–자식 간선은 남는다(지우지 않는다) | `addTaskDependency` | D-131 · WBS-03 |
-| `LIMIT_EXCEEDED`(뜻 넓힘 — **구현 WBS-04**: `createTask`·`updateTask`, **WBS-05**: `moveTask`) | 422 | ② — §4.1 에 자손 1,999 행 | `createTask`, `updateTask`, `moveTask` | D-128 · WBS-04·WBS-05 |
+| `LIMIT_EXCEEDED`(뜻 넓힘 — **구현 WBS-04**: `createTask`·`updateTask`, **WBS-05**: `moveTask`) | 422 | ② — §4.1 의 자식 200(그대로 — D-049)·자손 1,999 행(뿌리를 포함한 하위 트리 ≤ 2,000, 복원은 거부하지 않는다 — 부드러운 한도, D-134) | `createTask`, `updateTask`, `moveTask` | D-128 · WBS-04·WBS-05 |
 
 - 계약 `ErrorCode` 는 56 → 57(`SCHEDULE_DERIVED`), 오퍼레이션은 104 → 106(`moveTask` POST `/tasks/{taskId}/move` — WBS-05, `getTaskTree` GET `/projects/{projectId}/task-tree` — WBS-08, 둘 다 `x-taskflow-phase: 9`). `TaskActivityCause` 에 `SUBTASK_ROLLUP`(WBS-02).
 - **WBS-04 에서 바뀐 것**(2026-12-06): 다단계 `parentTaskId`(`createTask`·`updateTask` — 깊이 5·자식 200·자손 1,999·순환·새 조상 의존성), `subtaskCount` = 보관되지 않은 자식 수(어느 단계든), `Task.subtasks` = (`wbs_position`, `id`) 순(어느 단계든), 새 필수 필드 `Task.ancestors`(`TaskRef` 뿌리 → 부모 — 쓰기 응답도 부모 사슬만 읽는다). 부모 변경은 프로젝트 행 배타 잠금이 첫 잠금이라(D-133) 같은 프로젝트의 다른 Task 쓰기와 차례로 판정된다. `updateTask` 의 새 부모 소속 사전 판정(없는·다른 프로젝트 → 422 `INVALID_PARENT_TASK`)은 `moveTask` 와 같이 403 바로 뒤·409(`PROJECT_ARCHIVED`·`TASK_ARCHIVED`·`VERSION_CONFLICT`) 앞이다(D-131 판정 순서 — 낡은 `version` + 다른 프로젝트 부모는 이제 409 가 아니라 422). 그 밖의 트리 규칙(자기 자신·순환·깊이·보관된 부모·한도·의존성)은 409 뒤.
 - **문서에 적는 동작 변경 다섯**(`/api/v1` 그대로 — D-131): 다단계 `parentTaskId` · `subtaskCount` = 보관되지 않은 자식 수(어느 단계든) · `Task.subtasks`(createdAt → WBS 순서)와 `Timeline.tasks`(startDate → WBS 전위) 순서 · 요약 날짜 읽기 전용(`SCHEDULE_DERIVED`) · 부모·자식 사이 새 의존성 거부(`DEPENDENCY_CYCLE`).
 - `moveTask`(**구현 WBS-05** — 2026-12-06, 계약 `implemented`) 판정 순서(정본 D-131 — §2.2 를 따르고, 여러 문제가 겹치면 앞의 것이 이긴다): 400 → 404(Task) → 403 → **`parentTaskId`·`afterTaskId` 소속 사전 판정**(없는·다른 프로젝트 ID 는 무작위 UUID 와 같은 422 `INVALID_PARENT_TASK` 본문 — 잠그지 않고, 잠근 뒤 다시) → 프로젝트 행 `FOR UPDATE` → 409 `PROJECT_ARCHIVED` → 409 `TASK_ARCHIVED` → 409 `VERSION_CONFLICT` → 트리 규칙(422 `INVALID_PARENT_TASK` — 자기 자신·순환·깊이, 그다음 `afterTaskId`(대상 부모의 보관되지 않은 자식이 아님·`taskId` 자신 — `fieldErrors[].field` = `afterTaskId`) · 409 `PARENT_ARCHIVED` · 422 `LIMIT_EXCEEDED` — 부모가 바뀔 때만(자손 1,999 는 하위 트리가 다른 뿌리의 트리로 들어갈 때만 — 같은 뿌리 안은 보지 않는다, §4.1) · 422 `INVALID_PARENT_TASK` — 의존성 규칙) → 같은 자리(같은 부모이고 `afterTaskId` = 보관되지 않은 바로 앞 형제, 맨 앞이면 null)면 200·version·활동 그대로(D-055). 그래서 낡은 `version` + 다른 프로젝트 `parentTaskId` 는 422, 낡은 `version` + 같은 자리는 409 다. 자리는 D-130(형제는 보관 포함 — 간격이 없으면 그 형제 묶음 전체를 다시 매기고 다른 Task 의 version 은 그대로). 성공하면 옮긴 Task 는 `afterTaskId` 바로 뒤(null 이면 맨 앞), version+1, 부모가 바뀔 때만 활동 `PARENT_TASK`. `rootTaskId` 필터는 빈 결과(`milestoneId` 처럼 — D-064).
 - `Task` 를 돌려주는 쓰기(`createTask`·`updateTask`·`changeTaskSchedule`·`moveTask`·`archiveTask`·`restoreTask`)의 `depth`·`ancestors`·`wbsCode`·`progress` 는 프로젝트 전체 골격이 아니라 사슬만 읽는 문장으로 채운다(D-131 — 쓰기 비용 NFR-238).
+- `getTaskTree`(**구현 WBS-08** — 2026-12-07, 계약 `implemented`): 응답 `TaskTree {projectId, today, nodes, truncated}`, `TaskTreeNode` = `TaskListItem` + `matched`. 계층 필터·읽기 경쟁 규칙은 §4(`archived=true` + `rootTaskId` 는 늘 빈 결과). 한도·오류 표: 깊이 5·자식 200·자손 1,999 는 §4.1, `SCHEDULE_DERIVED` 는 위 표.
 
 ## 17. 오류 코드 경계 원칙과 계약 규칙
 
@@ -821,12 +824,11 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
   (입력 한도 가정 A-13 은 폐기되어 계약 요청 스키마가 정본, FR-121 의 마감일은 필수).
 - 명세 §8.3 대응표는 `users`·`teams`·`workspace_members`·`project_members`·`project_settings` 의 `version` 노출(D-041 C-01)과
   `task_activities.cause` 를 반영했다. C-04 정밀도는 앱 검증(BigDecimal, 유효 15자리·소수 9자리)으로 해소했다.
-- 남은 차이(DB 명세 담당): 명세 §2 의 `task_activities.cause` 컬럼 설명이 아직 "NULL 허용 — NULL = 사람이 직접 한 변경, 계약 필드 예정, 예
-  `ROLE_CHANGED_TO_VIEWER`"로 적혀 있다(2026-10-25 확인). 정본은 D-048 A-02 — `NOT NULL DEFAULT 'USER'` + `CHECK IN`(6값 = 계약 `TaskActivityCause`:
-  `USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`).
+- ~~남은 차이: 명세 §2 의 `task_activities.cause` 설명이 "NULL 허용"~~ — 해소: 명세 §2.19 는 D-048 A-02 대로 `NOT NULL DEFAULT 'USER'` + `CHECK IN`이고, V11 부터 7값(계약 `TaskActivityCause`:
+  `USER`·`MEMBER_REMOVED`·`ROLE_CHANGED`·`STATUS_ARCHIVED`·`PARENT_ARCHIVED`·`PARENT_RESTORED`·`SUBTASK_ROLLUP` — D-129, 2026-12-08 WBS-14 확인).
 
 ## 19. 미해결·후속
-- 백엔드 `ErrorCode` enum 56개(위키 둘 포함 — 카드 W2, `ContractDriftTest` 녹색)의 이름·HTTP 상태는 이 계약의 표와 같다(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함 — 2026-10-25 소스 대조,
+- 백엔드 `ErrorCode` enum 57개(위키 둘 — 카드 W2, `SCHEDULE_DERIVED` — WBS-06, `ContractDriftTest` 녹색)의 이름·HTTP 상태는 이 계약의 표와 같다(D-049 의 `CUSTOM_FIELD_ARCHIVED` 409 포함 — 2026-10-25 소스 대조,
   백엔드 테스트 실행 결과는 백엔드 작업 보고를 따른다). `ApiProblem` 의 `currentVersion` 항상 출력과 `FieldErrorCode` 매핑(`FieldErrorCodes`)도
   P1-T06 에서 들어갔다(소스 기준).
 - D-050 의 첨부 검사(서식 문자 제거·형식 이중 검사)와 필드 오류 경로 규칙은 첨부(Phase 6)·사용자 정의 필드(Phase 4) 구현에서 테스트로 고정한다 —
@@ -835,5 +837,6 @@ W6 — 본문 1 · W7 — 파일 5, 구현 계획 §5H)가 자기 오퍼레이�
 - ✅ `info-license` 경고 — MIT 로 정해 `info.license` 추가(D-120 — Redocly 경고 0).
 - **위키(Phase 9) — 열린 항목**: §17.5 의 "결정 로그 밖 계약 규칙" 일곱 가지는 Queen 확인 대상이다. (닫힘 — 카드 W7: 위키 파일은 워크스페이스 첨부
   용량(2 GiB — D-092)에 Task·댓글 첨부와 **한 용량**으로 든다 — Queen 결정, §4.1·계약 `uploadWikiPageFile`·ADR-013 §3.8·D-125.)
+- **WBS(Phase 9) — 열린 항목**(D-134, 사용자 결정): 복원의 부드러운 자손 한도(WBS14-S-01 — 복원도 422 `LIMIT_EXCEEDED` 로 할지), `moveTask` 쓰기 레이트 리밋(WBS14-S-02 — D-093 범위를 넓혀 429 를 더할지). 결정 전에는 계약 그대로.
 - 범위 밖으로 남긴 것: 워크스페이스 보관(P2), 팀 삭제·보관(P2), 저장된 뷰(P1/P2), 칸반 수동 순서(P1), 옵션·상태 복원, 사용자 정의 필드로 필터·정렬,
   이메일 변경, 프로젝트·Task 삭제(보관·복원만 제공), 보관분 목록의 페이지네이션(위험 수용 — §4.1, 필요하면 P2).

@@ -8,10 +8,13 @@
 - 프런트엔드: React 19 · TypeScript 6 · Vite 8 · TanStack Query 5 · Mantine 9
 - 정확한 버전과 근거는 [`docs/development/decision-log.md`](docs/development/decision-log.md) D-002
 
-> **상태: Phase 7(통합 대시보드) 완료** — 인증·워크스페이스(Phase 2), 프로젝트·Task(Phase 3), 워크플로·사용자 정의 필드(Phase 4),
+> **상태: v1.0.0 발행(2026-11-22) 뒤 Phase 9 — 위키(W1~W14)·계층 업무 WBS(WBS-01~14) 구현 완료(로컬 main), V11 배포는 보류(사용자 — 서버 DB 덤프 먼저).** 기능 — 인증·워크스페이스(Phase 2), 프로젝트·Task(Phase 3), 워크플로·사용자 정의 필드(Phase 4),
 > 업무 뷰(리스트·칸반·간트·의존성·마일스톤 — Phase 5), 댓글·첨부·활동 이력·알림(Phase 6)에 더해 통합 대시보드(내 담당 업무 수·지연·마감 임박,
-> 프로젝트 진행률 — 120초 폴링), 내 업무 화면, 프로젝트 대시보드(상태별·담당자별)가 동작한다(API 오퍼레이션 104개 모두 `implemented` — Phase 2~7 의 89개와 Phase 9 위키 15개).
-> 다음은 Phase 8(안정화·배포 준비). 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
+> 프로젝트 진행률 — 120초 폴링), 내 업무 화면, 프로젝트 대시보드(상태별·담당자별)가 동작한다(API 오퍼레이션 106개 모두 `implemented` — Phase 2~7 의 89개, Phase 9 위키 15개와 WBS 2개 `moveTask`·`getTaskTree`).
+> Phase 9 계층 업무(WBS — D-128~D-133): Task 를 5단계까지 하위로 나누고 WBS 코드(`1`·`1.1`·`1.1.1`)를 붙인다. 자식이 있는 요약 Task 의 시작·마감은 자식에서 집계한
+> 읽기 전용 값이고, 진척은 완료된 잎 업무 수 / 취소되지 않은 잎 업무 수다. 리스트는 트리그리드(접기·펼치기, Alt+Shift+화살표·행 메뉴·마우스 끌어 놓기로 들여쓰기·내어쓰기·순서 바꾸기),
+> 간트는 요약 막대(끌기·크기 조절 없음)와 접기·펼치기, 보드 카드는 WBS 코드와 요약 배지를 보인다. 리스트·보드·타임라인 필터에 최상위 업무 고르기와 잎 업무만 보기가 있다.
+> 진행 상황은 [`docs/development/current-status.md`](docs/development/current-status.md).
 > 아래 명령에는 상태를 붙였다. **검증됨** 은 이 저장소에서 실제로 실행해 확인한 명령이고(날짜는 각 행),
 > 그렇지 않은 명령은 실행되는 것처럼 읽지 말 것.
 
@@ -78,7 +81,7 @@ cp deploy/env/taskflow.env.example .env   # 그다음 .env 에서 필요한 값�
 | 빌드(단위·Testcontainers 통합·마이그레이션·ArchUnit·계약 드리프트·응답 스키마 검증 테스트 포함) | `cd apps/api && ./gradlew build` | **검증됨** — 테스트 2138개 통과(2026-11-07, Phase 7 — 보안 부정 테스트·실패 주입 원자성·N+1 SQL 수·JSON 타입 엄격 검사·잠금 결정적 검증 포함. 성능 테스트는 기본 빌드에서 빠진다) |
 | 성능 기록(NFR-122·123 — CI 게이트 아님) | `cd apps/api && ./gradlew perfTest` | **검증됨** — 19개 통과(2026-11-07, 대표 규모 시드 Task 2만 — 대시보드 p95 ≤ 13 ms, 활성 2,000 Task 보드 p95 33 ms·타임라인 53 ms) |
 | 테스트만 | `./gradlew test` | **검증됨** |
-| 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V10 적용, http://localhost:8090/actuator/health → `UP`(db 포함) |
+| 실행(compose DB 사용) | `./gradlew bootRun` — 먼저 `docker compose up -d --wait` | **검증됨** — 기동 시 Flyway 가 V1~V10 적용, http://localhost:8090/actuator/health → `UP`(db 포함) · ⚠ main 에는 V11(WBS — 되돌릴 수 없음)이 있다: 첫 `bootRun` 은 개발 DB `taskflow` 에 V11 을 적용하고 되돌릴 수 없다 — WBS-14 게이트 전에는 하지 않고(D-128 배포 창, 구현 계획 §5I.1), 그 뒤에도 먼저 DB 를 덤프한다. 둘러보기는 `./gradlew bootTestRun`(Testcontainers) |
 | 실행(compose 없이, Testcontainers 로 DB 자동 기동) | `./gradlew bootTestRun` | 검증됨(P1-T01 작업자 실행) |
 
 - 전역 `gradle` 이 아니라 래퍼 `./gradlew` 만 쓴다. Java 21 은 Gradle toolchain 이 내려받는다(`JAVA_HOME` 은 17 이어도 된다).

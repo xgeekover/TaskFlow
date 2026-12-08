@@ -99,6 +99,11 @@ interface TreeMovesOptions {
   /** The tree on screen — the cache's is read first (it may already show a move). */
   nodes: readonly TaskTreeNode[];
   /**
+   * The tree on screen was cut at its 2,000 nodes (`truncated`; the cache's is read first): its top level may leave
+   * out its last tasks, so moves there are blocked (`groupShown` in `tree-moves` — WBS-13 review R2).
+   */
+  truncated?: boolean;
+  /**
    * The moved row is in its new place (the optimistic step), back in its old one (a refusal), or stays (a move to the
    * same place, a move while another is on its way): the grid shows it — expanding the new parent — and, with
    * `keepFocus` (a row that moves, or may), keeps the focus on it until the move has settled (D-132). A move to the same
@@ -126,7 +131,7 @@ export interface TreeMoves {
  * and announced politely when saved, with the dates of a dated leaf that became a summary (D-129). One move at a time:
  * the tree is reloaded after each (`refreshTaskViews`, every task view), and the next waits for that.
  */
-export function useTreeMoves({ projectId, params, nodes, onPlaced }: TreeMovesOptions): TreeMoves {
+export function useTreeMoves({ projectId, params, nodes, truncated = false, onPlaced }: TreeMovesOptions): TreeMoves {
   const { t } = useTranslation('task');
   const formatters = useFormatters();
   const queryClient = useQueryClient();
@@ -195,7 +200,8 @@ export function useTreeMoves({ projectId, params, nodes, onPlaced }: TreeMovesOp
     },
   });
 
-  const liveNodes = () => queryClient.getQueryData<TaskTree>(treeKey)?.nodes ?? nodes;
+  const liveTree = () => queryClient.getQueryData<TaskTree>(treeKey);
+  const liveNodes = () => liveTree()?.nodes ?? nodes;
 
   const range = ({ startDate, dueDate }: DateRange) =>
     startDate === dueDate || startDate === null || dueDate === null
@@ -245,7 +251,12 @@ export function useTreeMoves({ projectId, params, nodes, onPlaced }: TreeMovesOp
   };
 
   const moveBy = (node: TaskTreeNode, direction: MoveDirection) => {
-    const result = keyboardMove(moveIndex(liveNodes(), { filtered: treeHasFilters(params) }), node.id, direction);
+    const tree = liveTree();
+    const index = moveIndex(tree?.nodes ?? nodes, {
+      filtered: treeHasFilters(params),
+      truncated: tree?.truncated ?? truncated,
+    });
+    const result = keyboardMove(index, node.id, direction);
     if (result === null) {
       return;
     }

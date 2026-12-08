@@ -2,8 +2,8 @@
 
 > 작성 database-engineer · P0-T04(설계) → P1-T02(마이그레이션 구현) → **P0-T08-DB(Phase 0 데이터·계약 검토 P0-T07-A 반영)** · 상태 **확정**(D-041·D-042·D-044·D-046·D-048·D-049 반영, 2026-10-25)
 >
-> - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 이 문서는 그 결정을 MariaDB 스키마로 옮긴 **테이블·컬럼·제약·인덱스의 정본**이고, 실제 스키마는 `apps/api/src/main/resources/db/migration/V1~V10`(V10 = 위키 — 카드 W3, §2.35·§2.36)이 만든다 — **§2 는 그 마이그레이션 파일을 빈 DB 에 적용한 결과에서 생성**했으므로 둘은 같다. 관계 그림·불변식 목록·삭제 정책은 `erd-v1.md`. 감사 로그 `event_type` 허용 목록의 정본도 이 문서(§2.5 표)다.
-> - 스키마를 바꿀 때는 이 명세 → 새 버전 마이그레이션(V10~, 커밋한 파일은 고치지 않음 — V1~V9 는 아직 한 번도 커밋되지 않아 P0-T08-DB 가 V5·V8 을 직접 고쳤다, 첫 커밋 뒤에는 불변) → `com.taskflow.migration` 테스트(스냅샷 포함) 순서로 함께 바꾼다. 계약(OpenAPI) 이름 정합은 **§8**, 미해결 문제는 **§9**.
+> - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 이 문서는 그 결정을 MariaDB 스키마로 옮긴 **테이블·컬럼·제약·인덱스의 정본**이고, 실제 스키마는 `apps/api/src/main/resources/db/migration/V1~V11`(V10 = 위키 — 카드 W3, §2.35·§2.36 · V11 = WBS 다단계 트리 — 카드 WBS-02 `a25cf8d`, §2.16.1)이 만든다 — **§2 는 그 마이그레이션 파일을 빈 DB 에 적용한 결과에서 생성**했으므로 둘은 같다. 관계 그림·불변식 목록·삭제 정책은 `erd-v1.md`. 감사 로그 `event_type` 허용 목록의 정본도 이 문서(§2.5 표)다.
+> - 스키마를 바꿀 때는 이 명세 → 새 버전 마이그레이션(다음은 V12, 커밋한 파일은 고치지 않음 — V1~V9 는 아직 한 번도 커밋되지 않아 P0-T08-DB 가 V5·V8 을 직접 고쳤다, 첫 커밋 뒤에는 불변) → `com.taskflow.migration` 테스트(스냅샷 포함) 순서로 함께 바꾼다. 계약(OpenAPI) 이름 정합은 **§8**, 미해결 문제는 **§9**.
 
 ## 목차
 0. 이 명세는 어떻게 검증됐나 · 1. 공통 규칙(1.13 앱이 강제하는 개수 상한 · 1.14 CHECK 와 NULL) · 2. 테이블 명세(36개) · 3. 조회 패턴 → 인덱스 · 4. 칸반 순서 `position` · 5. 제목 검색 `q` · 6. 마이그레이션(구현)과 테스트 · 7. 결정 로그와의 관계 · 8. 계약 이름 정합 · 9. 미해결 문제 · 부록 A 실측 기록 · 부록 B Spring Session 공식 DDL
@@ -135,8 +135,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | 위키 페이지당 파일 | 100 | 그 페이지의 삭제되지 않은 파일 | `ix_wiki_files__workspace_id_page_id_created_at` | D-125 · FR-355 |
 | 위키 페이지 깊이 | 10 | 루트 = 1, 하위 트리 포함(행 사이 성질 — `WikiTreeRules`) | — | D-123 · FR-355 |
 | 부모 Task 당 하위 Task | 200 | 보관된 하위 Task 포함 | `ix_tasks__project_id_parent_task_id_wbs_position`(V11 — 그 전 `ix_tasks__project_id_parent_task_id_parent_depth`, §2.16.1) | D-049 |
-| Task 트리 깊이(WBS) | 5단계(깊이 0..4) — 카드 WBS-04 부터. V11(WBS-02) 뒤 DB 는 깊이를 강제하지 않고(§2.16 비고), 그때까지 앱 규칙은 깊이 1(`TaskService.requireValidParent` — 부모는 최상위, 하위를 가진 Task 는 하위가 될 수 없음) | 새 부모의 깊이 + 1 + 옮기는 하위 트리 높이(행 사이 성질 — `TaskHierarchy`, 단계별 순회 ≤ 4 문장) | `ix_tasks__project_id_parent_task_id_wbs_position` | D-128 · FR-367 |
-| Task 당 보관되지 않은 자손(WBS) — 카드 WBS-04 부터 | 1,999 | 새 사슬의 뿌리의 보관되지 않은 자손 — 뿌리를 포함한 하위 트리 ≤ 2,000(생성·다른 뿌리의 트리로 이동해 들어올 때 — 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음) | `ix_tasks__project_id_archived_at_parent_task_id_wbs_position`(골격) | D-128 · FR-367 |
+| Task 트리 깊이(WBS) | 5단계(깊이 0..4) — 앱(카드 WBS-04 `1b95435`·WBS-05 `b5a7171`). V11(WBS-02) 뒤 DB 는 깊이를 강제하지 않는다(§2.16 비고) | 새 부모의 깊이 + 1 + 옮기는 하위 트리 높이(행 사이 성질 — `TaskHierarchy`, 단계별 순회 ≤ 4 문장) | `ix_tasks__project_id_parent_task_id_wbs_position` | D-128 · FR-367 |
+| Task 당 보관되지 않은 자손(WBS) — 카드 WBS-04·WBS-05 | 1,999 | 새 사슬의 뿌리의 보관되지 않은 자손 — 뿌리를 포함한 하위 트리 ≤ 2,000(생성·다른 뿌리의 트리로 이동해 들어올 때 — 같은 뿌리 안의 이동·최상위로 옮기기·복원은 보지 않음) | `ix_tasks__project_id_archived_at_parent_task_id_wbs_position`(골격) | D-128 · FR-367 |
 | 최상위 댓글당 대댓글 | 500 | 삭제된 대댓글 포함 | `ix_task_comments__task_id_parent_comment_id_created_at` | D-049 |
 | Task 당 의존성 | 100 | 선행 + 후행(보관된 상대 포함) | `uq_task_dependencies__predecessor_task_id_successor_task_id` + `ix_task_dependencies__project_id_successor_task_id` | D-049 |
 | Task 참여자 | 50 | 요청 목록의 길이(본문만으로 판정 → 400) | — | D-047 |
@@ -824,7 +824,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 |---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | — | PK. UUIDv7 — 애플리케이션 생성(D-006). DB 기본값 없음 |
 | `project_id` | `UUID` | NOT NULL | — | 소속 프로젝트(불변 — 프로젝트 간 이동 미지원) |
-| `parent_task_id` | `UUID` | NULL | NULL | 부모 Task(같은 프로젝트 — 복합 FK). 깊이·순환은 V11 부터 앱 불변식(D-128·D-133 — 지금 앱 규칙은 깊이 1) |
+| `parent_task_id` | `UUID` | NULL | NULL | 부모 Task(같은 프로젝트 — 복합 FK). 깊이·순환은 V11 부터 앱 불변식(D-128·D-133 — 5단계, 카드 WBS-04 부터) |
 | `status_id` | `UUID` | NOT NULL | — | 현재 상태(같은 프로젝트) |
 | `status_category` | `VARCHAR(20)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | 상태 `category` 사본 — 복합 FK 로 일치 강제(D-015 보강). 읽기 전용으로 노출 가능(`statusCategory`) |
 | `title` | `VARCHAR(200)` | NOT NULL | — | 제목(≤200자) |
@@ -896,7 +896,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ix_tasks__project_id_status_id_status_category` | `(project_id, status_id, status_category)` | FK(→workflow_statuses) 자식 + 상태 보관 시 그 상태의 Task 일괄 이동(`project_id = ? AND status_id = ?`) |
 
 - **비고**
-  - **계층 깊이 — V11 부터 앱 불변식**(D-128·D-133): V5 는 깊이 1(D-017)을 `depth`·`parent_depth`·복합 부모 FK 로 DB 가 강제했다(D-041 P-01). V11 이 그 장치를 지웠다 — `ON UPDATE RESTRICT` 로는 하위 트리를 옮길 수 없다. DB 는 같은 프로젝트(부모 FK)·자기 자신 금지(`ck_tasks__not_own_parent`)만 강제하고(INV-14, `DepthGuardConcurrencyTest` — 커밋 전 부모·부모 이동과의 경쟁), 깊이·순환·한도는 잠금 아래 앱이 판정한다(WBS-02 시점 앱 규칙은 깊이 1 — `TaskService.requireValidParent`).
+  - **계층 깊이 — V11 부터 앱 불변식**(D-128·D-133): V5 는 깊이 1(D-017)을 `depth`·`parent_depth`·복합 부모 FK 로 DB 가 강제했다(D-041 P-01). V11 이 그 장치를 지웠다 — `ON UPDATE RESTRICT` 로는 하위 트리를 옮길 수 없다. DB 는 같은 프로젝트(부모 FK)·자기 자신 금지(`ck_tasks__not_own_parent`)만 강제하고(INV-14, `DepthGuardConcurrencyTest` — 커밋 전 부모·부모 이동과의 경쟁), 깊이·순환·한도는 잠금 아래 앱이 판정한다(카드 WBS-04 부터 5단계 — `TaskService` 의 부모 판정·`moveTask`, D-128·D-133).
   - **상태 카테고리 사본(D-041 P-02)**: `status_category` 를 복합 FK 로 상태와 일치시켜, 대시보드·지연 판정이 조인 없이 미완료(NOT_STARTED/IN_PROGRESS)만 거르고, `completed_at` 이 `DONE` 과 정확히 일치함을 CHECK 로 강제한다. 상태 변경 UPDATE 는 `status_id`·`status_category`·`completed_at`·`position` 을 함께 바꾼다.
   - 보관된 Task 는 읽기 전용(D-018)이지만 **구성원 제거 정리(D-019a)는 보관된 Task 의 담당자·참여자·USER 값도 바꿔야** FK 가 풀린다 → 그 시스템 정리 경로는 `TASK_ARCHIVED` 검사의 예외로 둔다(D-041 P-03 확정).
   - 프로젝트 간 이동은 지원하지 않는다(`project_id` 불변 — 모든 하위 행이 같은 project_id 를 복합 FK 로 갖고 있다).
@@ -918,7 +918,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `wbs_position` | **새 컬럼** `BIGINT NOT NULL` — 형제(같은 `project_id`·`parent_task_id`, 보관 포함) 사이 순서, 간격 65,536, 서버만 채움·API 비노출. 순서는 (`wbs_position`, `id`) — 같은 값 허용(UNIQUE 아님). 맨 뒤 = 최댓값 + 65,536, 맨 앞 = 첫 형제 − 65,536, 정수가 없으면 형제 묶음 전체를 다시 매김(최상위 묶음은 상한 없음) | D-130 — 칸반 `position` 과 다른 컬럼 |
 | `ck_tasks__wbs_position_range` | **새 CHECK** `wbs_position between -9007199254740991 and 9007199254740991` | `ck_tasks__position_range` 와 같은 JS 안전 정수 범위 |
 | `ix_tasks__project_id_parent_task_id_wbs_position` | **새 인덱스** `(project_id, parent_task_id, wbs_position)` | 부모 FK 자식 + 자식 목록 순서·형제 맨 뒤 값·자식 수·단계별 순회·집계(부모 단위) |
-| `ix_tasks__project_id_archived_at_parent_task_id_wbs_position` | **새 인덱스** `(project_id, archived_at, parent_task_id, wbs_position)` | 골격 문장(`WHERE project_id = ? AND archived_at IS NULL` — D-130). 대표 규모 EXPLAIN 에서 `status_category` 조회로 30 ms 를 넘으면 WBS-02 가 병합 전에 `status_category` 를 더한다 |
+| `ix_tasks__project_id_archived_at_parent_task_id_wbs_position` | **새 인덱스** `(project_id, archived_at, parent_task_id, wbs_position)` | 골격 문장(`WHERE project_id = ? AND archived_at IS NULL` — D-130). 대표 규모 EXPLAIN 에서 `status_category` 조회로 30 ms 를 넘으면 WBS-02 가 병합 전에 `status_category` 를 더한다 — 넘지 않아 더하지 않았다(실측은 위 인덱스 표) |
 | 그대로 | `ck_tasks__not_own_parent`·`ck_tasks__archived_via_parent_scope`·`position`·그 인덱스 | 자기 자신 금지·부모 경유 보관 표시 범위는 깊이와 무관 |
 | `task_activities.cause`·`ck_task_activities__cause` | 허용 값에 `SUBTASK_ROLLUP`(7값) | 요약 날짜 집계의 활동 원인(D-129) — 계약 `TaskActivityCause`·Java enum·ko/en 문구와 한 변경(`ContractEnumAlignmentTest`) |
 
@@ -926,7 +926,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 - **배포 메모**(D-128): V11 은 되돌릴 수 없다(컬럼·제약 삭제, 부모 날짜 덮어쓰기). WBS-14(WBS 게이트)가 끝나기 전에는 V11 을 공유·배포 DB(내부망 서버(:8083), `bootRun` 의 로컬 개발 DB `taskflow`)에 적용하지 않고 main 을 배포하지 않는다 — 카드의 테스트는 Testcontainers 와 `taskflow_e2e` 만. 그 뒤 배포할 때는 먼저 서버 DB 를 덤프한다.
 - **복원 재계산**(앱 — WBS-06, D-129): 복원은 복원된 하위 트리의 요약 날짜를 아래에서 위로(가장 깊은 단계부터 복원된 노드까지) 다시 계산하고 그다음 조상 사슬을 계산한다 — ②와 함께 보관된 동안 낡은 요약 날짜를 남기지 않는다.
 - **함께 바꾸는 테스트·목록**(WBS-02): `MigrationFilesTest`·`MigrationHistoryTest`(V1~V11)·`SchemaSnapshotTest`(테이블 수 그대로, `tasks` 의 컬럼·인덱스·FK·CHECK 수와 합계)·`TaskConstraintsTest`(INV-14 를 새 FK·자기 참조로)·`DepthGuardConcurrencyTest`(DB 깊이 경쟁 가드가 없어지므로 새 DB 가드로 다시 씀)·`InvariantCoverageTest`·`ContractEnumAlignmentTest`, 시드 SQL·성능 시드·`depth`/`parent_depth` 를 넣는 테스트 픽스처. 이 문서 §1.13·§2.16·§2.19·§3(Q11)·§6.1·§7.2 P-01 과 `erd-v1.md` §2.3·§3 23번·§4 INV-14·§5 를 실측으로.
-- **앱 불변식이 되는 것**(D-128·D-133): 깊이 ≤ 5(새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4), 순환 없음, 자식 200(보관 포함), 보관되지 않은 자손 1,999(새 사슬의 뿌리 기준 — 하위 트리 ≤ 2,000, 같은 뿌리 안의 이동은 보지 않음). 모양 변경은 `projects` 행 배타 잠금 뒤 판정. 여러 Task 행 잠금은 깊이 단계마다 한 문장(D-133).
+- **앱 불변식이 되는 것**(D-128·D-133): 깊이 ≤ 5(새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4), 순환 없음, 자식 200(보관 포함), 보관되지 않은 자손 1,999(새 사슬의 뿌리 기준 — 하위 트리 ≤ 2,000. 생성과 다른 뿌리의 트리로 들어가는 이동만 본다: 같은 뿌리 안의 이동·최상위로 옮기기는 보지 않고, 복원도 보지 않는다 — 부드러운 한도, D-128·D-134). 모양 변경은 `projects` 행 배타 잠금 뒤 판정. 여러 Task 행 잠금은 깊이 단계마다 한 문장(D-133).
 
 ### 2.17 `task_participants`
 
@@ -2089,7 +2089,7 @@ P0-T08-DB 회차(E~H)는 `./gradlew test --tests 'com.taskflow.migration.*'` 로
 | project_settings | project_id→projectId, enforce_transitions→enforceTransitions, version | created_at, updated_at | transitions(← workflow_transitions) |
 | workflow_statuses | id, project_id, category, name_ko→nameKo, name_en→nameEn, position, color, is_default→isDefault, archived_at, version, created_at, updated_at | default_marker | taskCount, archived |
 | workflow_transitions | from_status_id, to_status_id | project_id, created_at | — |
-| tasks | id, project_id, parent_task_id, status_id, title, description, assignee_id, priority, start_date, due_date, completed_at, archived_at, archived_by→archivedBy(UserSummary), archived_via_parent, created_by→createdBy(UserSummary), version, created_at, updated_at | wbs_position (D-130), position(C-02), status_category(`status.category`·`TaskRef.statusCategory` 로 노출) | project, parentTask, status, assignee, participants·participantIds(← task_participants), subtasks, subtaskCount, milestone(← milestone_tasks), customFieldValues(← 값 테이블), overdue, dueSoon(사용자 시간대), archived |
+| tasks | id, project_id, parent_task_id, status_id, title, description, assignee_id, priority, start_date, due_date, completed_at, archived_at, archived_by→archivedBy(UserSummary), archived_via_parent, created_by→createdBy(UserSummary), version, created_at, updated_at | wbs_position (D-130), position(C-02), status_category(`status.category`·`TaskRef.statusCategory` 로 노출) | project, parentTask, status, assignee, participants·participantIds(← task_participants), subtasks, subtaskCount, ancestors·depth·wbsCode·progress(← 골격 또는 사슬 — D-130·D-131, WBS), milestone(← milestone_tasks), customFieldValues(← 값 테이블), overdue, dueSoon(사용자 시간대), archived |
 | task_dependencies | id, predecessor_task_id, successor_task_id, type, created_at | project_id, created_by | predecessor, successor, scheduleConflict |
 | task_activities | id, task_id, actor_id→actor(UserSummary), type, field, custom_field_id, cause, old_value, new_value, created_at | project_id | — |
 | custom_field_definitions | id, project_id, field_key, name, field_type, required, position, settings, archived_at, version, created_at, updated_at | — | options, archived |

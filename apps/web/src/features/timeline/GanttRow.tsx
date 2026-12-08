@@ -72,6 +72,13 @@ export type NavigationKey = Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | '
 /** Pixels each tree level indents the title (level 1 is not indented). */
 const INDENT = 12;
 
+/**
+ * How long a press the browser cancelled (a touch it turned into a scroll) still counts as a press. A click right after
+ * the cancel is a stray one and opens nothing (DEF-20261113-04); no click of the press's own follows a `pointercancel`,
+ * so a click later than this has no press before it — an assistive technology's — and opens the dialog (WBS-13 R1).
+ */
+export const CANCEL_GRACE_MS = 500;
+
 interface Drag {
   pointerId: number;
   mode: DragMode;
@@ -172,9 +179,25 @@ export const GanttRow = memo(function GanttRow({
    * the one an assistive technology sends, with no pointer events before it — opens the dialog, as Enter does.
    */
   const pressed = useRef(false);
-  /** Stops watching for the release of the last press (`watchRelease`). */
+  /** Stops watching for the release (or the cancel) of the last press (`watchRelease`). */
   const stopWatch = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopWatch.current?.(), []);
+  /** Ends a cancelled press's grace ({@link CANCEL_GRACE_MS}): `pressed` is cleared when it fires. */
+  const cancelGrace = useRef<number | null>(null);
+  const clearGrace = () => {
+    if (cancelGrace.current !== null) {
+      window.clearTimeout(cancelGrace.current);
+      cancelGrace.current = null;
+    }
+  };
+  useEffect(
+    () => () => {
+      stopWatch.current?.();
+      if (cancelGrace.current !== null) {
+        window.clearTimeout(cancelGrace.current);
+      }
+    },
+    [],
+  );
   const [preview, setPreview] = useState<{ start: number; due: number; dragging: boolean } | null>(null);
   const { task } = row;
   const start = preview?.start ?? row.start;
@@ -194,21 +217,34 @@ export const GanttRow = memo(function GanttRow({
   /**
    * A press released off the bar is over without a click on the bar — a summary bar (and a mouse press that started no
    * drag) has no pointer capture, so the browser clicks their common ancestor instead. The next click on the bar is then
-   * not that press's own: an assistive technology's click, with no press before it, opens the dialog (WBS-11 N1).
+   * not that press's own: an assistive technology's click, with no press before it, opens the dialog (WBS-11 N1). So
+   * is a press the browser cancelled (a touch it turned into a scroll), once its grace is over: a stray click right
+   * after the cancel still opens nothing ({@link CANCEL_GRACE_MS} — WBS-13 R1). The next press ends the grace.
    */
   const watchRelease = (bar: HTMLElement) => {
     stopWatch.current?.();
+    clearGrace();
     const onRelease = (event: Event) => {
       stop();
       if (!(event.target instanceof Node && bar.contains(event.target))) {
         pressed.current = false;
       }
     };
+    const onCancel = () => {
+      stop();
+      cancelGrace.current = window.setTimeout(() => {
+        cancelGrace.current = null;
+        pressed.current = false;
+      }, CANCEL_GRACE_MS);
+    };
     const stop = () => {
       document.removeEventListener('pointerup', onRelease, true);
+      document.removeEventListener('pointercancel', onCancel, true);
+      clearGrace();
       stopWatch.current = null;
     };
     document.addEventListener('pointerup', onRelease, true);
+    document.addEventListener('pointercancel', onCancel, true);
     stopWatch.current = stop;
   };
 

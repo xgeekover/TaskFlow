@@ -1,8 +1,8 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GanttRow, type GanttRowProps } from '@/features/timeline/GanttRow';
+import { CANCEL_GRACE_MS, GanttRow, type GanttRowProps } from '@/features/timeline/GanttRow';
 import { buildLayout, DAY_WIDTH, type GanttRow as GanttRowData } from '@/features/timeline/layout';
 import { SummaryDialog } from '@/features/timeline/ScheduleDialog';
 import { changeLanguage } from '@/i18n/i18n';
@@ -230,6 +230,59 @@ describe('GanttRow (WBS-11)', () => {
     });
     fireEvent.click(bar);
     expect(props.onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a touch the browser cancelled (WBS-13 review R1)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A touch press the browser turns into a scroll: a pointercancel (here on the document), and no click follows. */
+    const cancelledTouch = (bar: HTMLElement, pointerId: number) => {
+      fireEvent.pointerDown(bar, { button: 0, pointerId, pointerType: 'touch' });
+      fireEvent.pointerCancel(document, { pointerId, pointerType: 'touch' });
+    };
+
+    it('opens nothing on a stray click right after the cancel, and opens on a click with no press after its grace', async () => {
+      const props = renderRow(rows().summary);
+      const bar = await screen.findByRole('button', { name: /^업무 RS,/ });
+      // Only the grace's own timer is faked (from the press on); nothing below waits for a timer.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // A click right after the cancel — or at any time within its grace — is a stray one (DEF-20261113-04).
+      cancelledTouch(bar, 1);
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+      cancelledTouch(bar, 2);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS - 1);
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+
+      // Once the grace is over, the next click on the bar — an assistive technology's, with no press before it — is
+      // not swallowed.
+      cancelledTouch(bar, 3);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS);
+      fireEvent.click(bar);
+      expect(props.onOpen).toHaveBeenCalledTimes(1);
+      expect(props.onOpen).toHaveBeenLastCalledWith(summaryTask);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ends the grace on the next press: that press keeps its own click from opening the dialog', async () => {
+      const props = renderRow(rows().summary);
+      const bar = await screen.findByRole('button', { name: /^업무 RS,/ });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      cancelledTouch(bar, 1);
+      // A mouse press within the grace, released on the bar after it would have ended: its own click opens nothing.
+      vi.advanceTimersByTime(CANCEL_GRACE_MS / 2);
+      fireEvent.pointerDown(bar, { button: 0, pointerId: 2, pointerType: 'mouse', clientX: 300 });
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS);
+      fireEvent.pointerUp(bar, { button: 0, pointerId: 2, pointerType: 'mouse', clientX: 300 });
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+    });
   });
 
   it('drags a leaf bar as before (the control case)', async () => {
