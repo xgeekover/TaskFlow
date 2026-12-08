@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -84,7 +85,9 @@ class TaskHierarchyConcurrencyIntegrationTest extends IntegrationTest {
     private ExecutorService pool;
 
     @BeforeAll
-    void createWorld() {
+    void createWorld() throws SQLException {
+        // 남의 행 잠금을 기다린 요청이 15초 상한 안에 1205 로 끝나 "기다리지 않았다"처럼 보이지 않게(WBS-14 리뷰 R1).
+        LockWaits.assertLockWaitTimeoutOutlasts(dataSource, Duration.ofSeconds(15));
         world = ProjectWorld.create(new TestApi(mockMvc), "hconc");
     }
 
@@ -423,17 +426,12 @@ class TaskHierarchyConcurrencyIntegrationTest extends IntegrationTest {
     }
 
     /**
-     * 요청이 끝날 때까지(최대 {@code seconds}) 50 ms 마다 잠금 대기 수({@link LockWaits#current})를 보고 가장 큰 값을 돌려준다 — 다른
+     * 요청이 끝날 때까지(최대 {@code seconds}) 잠금 대기 수의 가장 큰 값 — {@link LockWaits#maxUntilDone}(매 조회 전에
+     * {@link LockWaits#POLL_INTERVAL} 만큼 쉰다; 50 ms 마다 물으면 InnoDB 캐시가 첫 조회의 0 을 계속 돌려준다 — WBS-14 리뷰 R1). 다른
      * 테스트는 이 클래스와 동시에 돌지 않으므로 0 이 아니면 이 요청이 기다린 것이다.
      */
     private static long maxLockWaitsUntilDone(Future<ApiResponse> response, long seconds) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
-        long max = 0;
-        while (!response.isDone() && System.nanoTime() < deadline) {
-            max = Math.max(max, LockWaits.current());
-            Thread.sleep(50);
-        }
-        return Math.max(max, response.isDone() ? 0 : LockWaits.current());
+        return LockWaits.maxUntilDone(response, Duration.ofSeconds(seconds));
     }
 
     /** 깊이(0 = 최상위) — 부모 사슬의 길이(순환이면 실패). */

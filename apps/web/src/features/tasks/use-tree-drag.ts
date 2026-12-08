@@ -110,7 +110,10 @@ interface TreeDragOptions<T extends MoveNode> {
    * (`dropTarget` — the top level of a filtered tree among them).
    */
   filtered?: boolean;
-  /** The tree was cut at its 2,000 nodes: a drop into its top level is refused too (WBS-13 review R2). */
+  /**
+   * The tree was cut at its 2,000 nodes: a drop into a group the cut left out siblings of is refused too, and so is a
+   * task from below dropped into its top level (`entersCutTopLevel` — WBS-14 review R3).
+   */
   truncated?: boolean;
   /** No drag starts while this is false (a move on its way). */
   canStart: () => boolean;

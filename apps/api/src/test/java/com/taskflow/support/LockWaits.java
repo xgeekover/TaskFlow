@@ -7,6 +7,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.Future;
+import javax.sql.DataSource;
 import org.testcontainers.mariadb.MariaDBContainer;
 
 /**
@@ -25,7 +27,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
 public final class LockWaits {
 
     /** 조회 간격 — InnoDB 캐시의 최소 유휴 시간(100ms)의 두 배. */
-    static final Duration POLL_INTERVAL = Duration.ofMillis(200);
+    public static final Duration POLL_INTERVAL = Duration.ofMillis(200);
 
     /** 이만큼 기다려도 대기가 보이지 않으면 실패 — 잠금 순서 가정이 바뀌었거나 요청이 이미 끝났다. */
     static final Duration TIMEOUT = Duration.ofSeconds(30);
@@ -46,6 +48,53 @@ public final class LockWaits {
              ResultSet rs = waiting.executeQuery()) {
             rs.next();
             return rs.getLong(1);
+        }
+    }
+
+    /**
+     * 일이 끝날 때까지(최대 {@code limit}) 잠금 대기 수의 가장 큰 값을 본다 — "기다리지 않는다"를 단언하는 테스트용(WBS-14 리뷰 R1).
+     * 매 조회 <b>전에</b> {@link #POLL_INTERVAL} 만큼 쉰다: 위의 캐시 때문에 간격이 100ms 보다 짧으면 첫 조회(요청이 아직 기다리기 전)의
+     * 0 이 계속 돌아온다. 예전 50ms 루프가 대기를 본 것은 조회마다 root 연결을 여는 시간이 간격을 늘려 준 덕일 뿐이다(WBS-15 실측 — 가드를
+     * 지운 GB1 에서 옛 루프와 이 루프 모두 대기 1 을 봤다). 일이 기다리면 blocker 를 놓을 때까지 끝나지 않으므로 첫 조회({@code POLL_INTERVAL}
+     * 뒤)부터 대기가 보인다. 상한을 넘기면 그때의 조회(역시 쉬고 물은 값)까지 넣고 돌려준다 — 끝났는지는 호출자가 {@code work} 로 본다.
+     */
+    public static long maxUntilDone(Future<?> work, Duration limit) throws InterruptedException, SQLException {
+        long deadline = System.nanoTime() + limit.toNanos();
+        long max = 0;
+        while (!work.isDone()) {
+            Thread.sleep(POLL_INTERVAL);
+            max = Math.max(max, current());
+            if (System.nanoTime() - deadline >= 0) {
+                break;
+            }
+        }
+        return max;
+    }
+
+    /**
+     * 앱 연결이 보는 {@code innodb_lock_wait_timeout} 이 {@code limit} 보다 긴지 확인한다 — 풀 연결 하나의 세션 값({@code @@SESSION} — 따로
+     * 정하지 않았으면 전역 값)과 전역 값({@code @@GLOBAL} — 새 연결과 {@code DEFAULT} 로 되돌린 세션이 받는 값) 둘 다. 짧으면 남의 행 잠금을
+     * 기다린 요청이 상한 안에 1205 로 끝나 "곧바로 끝났다"처럼 보이고, {@link #maxUntilDone} 의 상한도 의미가 없다.
+     *
+     * <p>⚠ 세션 값은 풀 연결마다 다를 수 있다 — Hikari 는 돌려받은 연결의 자동 커밋·격리 수준은 되돌리지만 세션 변수는 되돌리지 않는다. 그래서
+     * 연결 하나의 세션 값만으로는 요청이 쓸 모든 연결을 보장하지 못하고, 전역 값도 본다. {@code src/main} 은 이 값을 정하지 않는다. 세션 값을
+     * 바꾸는 테스트({@code ParentFkConcurrencyTest} 의 20초)는 연결을 풀에 돌려주기 전에 {@code DEFAULT} 로 되돌린다(WBS-15 리뷰 L3).
+     */
+    public static void assertLockWaitTimeoutOutlasts(DataSource dataSource, Duration limit) throws SQLException {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT @@SESSION.innodb_lock_wait_timeout, @@GLOBAL.innodb_lock_wait_timeout");
+             ResultSet rs = statement.executeQuery()) {
+            rs.next();
+            requireLonger("세션", rs.getLong(1), limit);
+            requireLonger("전역", rs.getLong(2), limit);
+        }
+    }
+
+    private static void requireLonger(String scope, long seconds, Duration limit) {
+        if (seconds <= limit.toSeconds()) {
+            throw new AssertionError("%s innodb_lock_wait_timeout %d초가 상한 %d초보다 길어야 한다 — 기다린 요청이 상한 안에 1205 로 끝나면 "
+                    .formatted(scope, seconds, limit.toSeconds()) + "'곧바로'로 보인다");
         }
     }
 

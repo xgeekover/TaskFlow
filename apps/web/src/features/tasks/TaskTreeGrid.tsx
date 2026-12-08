@@ -86,7 +86,10 @@ interface TaskTreeGridProps {
   params: TaskTreeParams;
   /** The previous tree is still on screen while one for new filters loads: no moves until it is there. */
   stale?: boolean;
-  /** The response was cut at its 2,000 nodes (`truncated`): its top level takes no moves (WBS-13 review R2). */
+  /**
+   * The response was cut at its 2,000 nodes (`truncated`): no move into a group the cut left tasks out of, and no task
+   * from below into its top level (WBS-14 review R3).
+   */
   truncated?: boolean;
 }
 
@@ -141,7 +144,7 @@ export function TaskTreeGrid({
   const keepFocus = useRef<string | null>(null);
   const canMove = canWrite && !stale;
   // A filtered tree takes moves only within sibling groups it shows in full (`groupShown` — WBS-10 review R1), and so
-  // does a tree cut at its 2,000 nodes, whose top level may leave out its last tasks (WBS-13 review R2).
+  // does a tree cut at its 2,000 nodes, whose top level takes reorders of its own tasks only (WBS-14 review R3).
   const filtered = treeHasFilters(params);
 
   const model = useMemo(() => buildTreeRows(nodes, collapsed), [nodes, collapsed]);

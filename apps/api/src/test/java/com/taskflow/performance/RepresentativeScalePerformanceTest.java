@@ -299,8 +299,11 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
 
     /**
      * 시드의 WBS 계층(WBS-13 — D-128·D-129·D-130): {@code representative-seed-check.sql} 의 계층 세 문장을 적재 직후의 측정 DB 에서 돌려
-     * 모양을 시드 줄에 남기고, 규칙마다 위반 0(깊이 0..4·순환 없음·같은 프로젝트 부모·보관된 부모 아래 활성 자식 없음·자식 200·자손 1,999·
-     * {@code wbs_position} 순위)과 요약 날짜 집계 일치 0행을 단언한다 — 아래 쓰기 측정(Order 12 의 보관·복원)이 날짜를 바꾸지 않는 전제다.
+     * 모양을 시드 줄에 남기고, 규칙마다 위반 0(깊이 0..4·순환 없음[재진술]·같은 프로젝트 부모[재진술]·보관된 부모 아래 활성 자식 없음·자식
+     * 200·자손 1,999·3단계 이상 프로젝트의 조상–자손 의존성 없음(D-131 — WBS-13 리뷰 R4)·{@code wbs_position} 순위 — 9줄)과 요약 날짜
+     * 집계 일치 0행을 단언한다 — 아래 쓰기 측정(Order 12 의 보관·복원)이 날짜를 바꾸지 않는 전제다. 모양도 단언한다(WBS-13 리뷰 R5 —
+     * {@code testing-strategy.md} 의 시드 계층): 3단계 프로젝트 6·5단계 프로젝트 2, 깊이 4 에 닿는 뿌리 1개 이상(그 프로젝트 수 = 5단계
+     * 프로젝트 수).
      */
     private void checkTheSeedHierarchy() {
         RepresentativeSeedDatabase.HierarchyCheck hierarchy = RepresentativeSeedDatabase.hierarchyCheck(database.name);
@@ -309,8 +312,15 @@ class RepresentativeScalePerformanceTest extends PerformanceTestBase {
                 .map(entry -> entry.getKey() + " " + entry.getValue()).collect(Collectors.joining(" · "))
                 + " — 요약 날짜 집계 어긋남 (③) " + hierarchy.rollupViolations().size() + "행");
         assertThat(hierarchy.stats()).as("계층 모양 문장(①)을 읽었다").isNotEmpty();
-        assertThat(hierarchy.violations()).as("계층 규칙(②) 여덟 줄을 읽었다").hasSize(8);
+        assertThat(hierarchy.violations()).as("계층 규칙(②) 아홉 줄을 읽었다").hasSize(9);
         SoftAssertions soft = new SoftAssertions();
+        Map<Integer, Long> levels = hierarchy.projectsByLevels();
+        soft.assertThat(levels).as("단계 수 → 프로젝트 수 (①) — 3단계 6").containsEntry(3, 6L);
+        soft.assertThat(levels).as("단계 수 → 프로젝트 수 (①) — 5단계 2").containsEntry(5, 2L);
+        soft.assertThat(levels.keySet()).as("단계 수는 1..5 (①)").allSatisfy(level -> assertThat(level).isBetween(1, 5));
+        long[] depth4 = hierarchy.depth4RootsAndProjects();
+        soft.assertThat(depth4[0]).as("깊이 4 에 닿는 뿌리 (①)").isPositive();
+        soft.assertThat(depth4[1]).as("깊이 4 에 닿는 트리의 프로젝트 수 = 5단계 프로젝트 수 (①)").isEqualTo(levels.get(5));
         hierarchy.violations().forEach((rule, violations) -> soft.assertThat(violations).as("계층 규칙 위반 — %s", rule).isZero());
         soft.assertThat(hierarchy.rollupViolations()).as("요약 날짜 = 자식 집계 (D-129 — ③ 0행)").isEmpty();
         soft.assertAll();

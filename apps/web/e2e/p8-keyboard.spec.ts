@@ -12,7 +12,7 @@
  *
  * K-9 (WBS-13, AC-391 — the list's WBS tree keys, D-132) is a block of its own at the end, in the same style.
  */
-import type { APIRequestContext, Locator, Page, Request, TestInfo } from '@playwright/test';
+import type { APIRequestContext, Locator, Page, TestInfo } from '@playwright/test';
 
 import {
   addProjectMember,
@@ -39,6 +39,7 @@ import { expect, test } from './support/fixtures';
 import { type Language, translate } from './support/i18n';
 import {
   addDays,
+  apiRequestsInFlight,
   apiResponseTo,
   hasFocus,
   settled,
@@ -847,16 +848,7 @@ test.describe('WBS-13 the list tree by keyboard (K-9 — AC-391, D-132)', () => 
         const announced = page.locator('.tf-tree-moves');
         // A move stays pending until every view has reloaded (`use-tree-moves` — a key pressed before that is refused
         // as "busy"), so the next key waits for the reloaded tree and for no API request left in flight.
-        const inFlight = new Set<Request>();
-        const isApi = (request: Request) => new URL(request.url()).pathname.startsWith('/api/');
-        const finished = (request: Request) => inFlight.delete(request);
-        page.on('request', (request) => {
-          if (isApi(request)) {
-            inFlight.add(request);
-          }
-        });
-        page.on('requestfinished', finished);
-        page.on('requestfailed', finished);
+        const inFlight = apiRequestsInFlight(page);
         const treePath = `/api/v1/projects/${projectId}/task-tree`;
         const move = async (key: string, parent: Task, expected: string) => {
           const reloaded = page.waitForResponse(
@@ -870,7 +862,7 @@ test.describe('WBS-13 the list tree by keyboard (K-9 — AC-391, D-132)', () => 
             t('task:tree.move.movedUnder', { title: build.title, parent: parent.title, code: expected }),
           );
           await reloaded;
-          await expect.poll(() => inFlight.size, { message: `${key}: every view reloaded` }).toBe(0);
+          await expect.poll(inFlight, { message: `${key}: every view reloaded` }).toBe(0);
           await settled(page);
           await expect(row(build), `${key}: the focus is still on the moved task once it has settled`).toBeFocused();
         };

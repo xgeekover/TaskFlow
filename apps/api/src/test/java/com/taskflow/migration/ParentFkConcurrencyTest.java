@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.taskflow.support.IntegrationTest;
 import com.taskflow.support.LockWaits;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -22,17 +25,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * 부모 FK 가드(INV-14 — V11 뒤: 같은 프로젝트 + 자기 자신 금지, D-128)가 동시 요청 경쟁에서도 깨지지 않음을 READ COMMITTED(D-042)에서
- * 확인한다. V11 전에는 이 클래스가 깊이 1 경쟁("A 아래 자식 추가" ↔ "A 를 하위로 변경")을 DB 가 막는 것을 봤다 — V11 이 깊이 장치
+ * 부모 FK 가드(INV-14 — V11 뒤: 같은 프로젝트 + 자기 자신 금지, D-019·D-128)가 동시 요청 경쟁에서도 깨지지 않음을 READ COMMITTED(D-042)에서
+ * 확인한다. 가드는 {@code V11__task_hierarchy_multi_level.sql} 이 다시 만든 복합 FK {@code fk_tasks__tasks__parent}
+ * ({@code (project_id, parent_task_id) → tasks(project_id, id)} — 같은 프로젝트 무결성은 복합 FK 로 DB 가 강제한다, D-019)와
+ * {@code ck_tasks__not_own_parent} 다. 옛 이름 {@code DepthGuardConcurrencyTest} — 깊이 가드가 V11 에서 사라져 WBS-15 에서 이름을 바꿨다
+ * (WBS-02 리뷰 R5). V11 전에는 이 클래스가 깊이 1 경쟁("A 아래 자식 추가" ↔ "A 를 하위로 변경")을 DB 가 막는 것을 봤다 — V11 이 깊이 장치
  * (depth·parent_depth·복합 FK)를 지워 깊이·순환은 잠금 아래 앱 불변식이 됐다(D-133, 지금은 {@code TaskService} 의 깊이 1 규칙). 남은 DB
  * 가드는 부모 FK {@code (project_id, parent_task_id) → tasks(project_id, id)} 와 {@code ck_tasks__not_own_parent} 다: 커밋 전 부모를
  * 가리키는 자식은 그 부모의 결말을 기다리고(롤백되면 고아 없이 1452), 커밋 전 자식이 있는 부모는 다른 프로젝트로 옮길 수 없다(1451).
  * 뒤쪽 세션이 실제로 잠금 대기(LOCK WAIT)에 들어간 것을 root 관찰 연결로 확인한 뒤 앞쪽을 끝낸다 — 타이밍 운으로 통과하지
  * 않게({@link LockWaits} — 관찰 간격이 InnoDB 캐시의 100ms 최소 유휴 시간보다 길어야 하는 이유도 거기 있다).
  *
- * <p>여러 연결이 서로의 변경을 봐야 하므로 이 테스트만 실제로 커밋하고, 끝나면 만든 행을 모두 지운다.
+ * <p>여러 연결이 서로의 변경을 봐야 하므로 이 테스트만 실제로 커밋하고, 끝나면 만든 행을 모두 지운다. 경쟁 연결의 잠금 대기 상한(세션
+ * 20초)도 풀에 돌려주기 전에 서버 기본값으로 되돌린다({@link #readCommitted()} — WBS-15 리뷰 L3).
  */
-class DepthGuardConcurrencyTest extends IntegrationTest {
+class ParentFkConcurrencyTest extends IntegrationTest {
 
     private static final String TS = Fixture.TS;
     private static final String INSERT_TASK = "INSERT INTO tasks (id, project_id, parent_task_id, status_id, status_category, title, position, wbs_position, created_by, created_at, updated_at) "
@@ -176,7 +183,13 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
         }
     }
 
-    /** D-042: 앱 연결의 격리 수준은 READ COMMITTED. 서버 기본값에 기대지 않고 명시한다. */
+    /**
+     * D-042: 앱 연결의 격리 수준은 READ COMMITTED. 서버 기본값에 기대지 않고 명시한다. 잠금 대기 상한은 이 연결에서만 20초로 줄인다 — 엉킨
+     * 경쟁이 서버 기본(50초)까지 끌지 않게. 연결은 앱 풀(Hikari)의 것이고, 풀은 돌려받은 연결의 자동 커밋·격리 수준은 되돌리지만 세션 변수는
+     * 되돌리지 않는다: 그대로 두면 같은 물리 연결을 다음에 빌리는 테스트·요청이 20초를 물려받는다({@link LockWaits#assertLockWaitTimeoutOutlasts}
+     * 가 연결 하나만 보는 이유). 그래서 돌려주는 연결의 {@code close()} 는 먼저 {@code SET SESSION innodb_lock_wait_timeout = DEFAULT}
+     * (전역 값)로 되돌리고, finally 에서 풀에 돌려준다(WBS-15 리뷰 L3).
+     */
     private Connection readCommitted() throws SQLException {
         Connection c = dataSource.getConnection();
         c.setAutoCommit(false);
@@ -188,7 +201,28 @@ class DepthGuardConcurrencyTest extends IntegrationTest {
         try (Statement s = c.createStatement()) {
             s.execute("SET SESSION innodb_lock_wait_timeout = 20");
         }
-        return c;
+        return restoringLockWaitTimeoutOnClose(c);
+    }
+
+    /** {@code close()} 만 가로채는 연결 — 세션의 잠금 대기 상한을 되돌린 뒤 풀에 돌려준다. 다른 호출은 그대로 넘긴다. */
+    private static Connection restoringLockWaitTimeoutOnClose(Connection pooled) {
+        InvocationHandler handler = (proxy, method, args) -> {
+            if (method.getName().equals("close") && !pooled.isClosed()) {
+                try (Statement s = pooled.createStatement()) {
+                    s.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT");
+                } finally {
+                    pooled.close();
+                }
+                return null;
+            }
+            try {
+                return method.invoke(pooled, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        };
+        return (Connection) Proxy.newProxyInstance(ParentFkConcurrencyTest.class.getClassLoader(),
+                new Class<?>[] {Connection.class}, handler);
     }
 
     /** 문장을 실행하고 커밋한다. 실패하면 롤백하고 그 예외를 돌려준다. */

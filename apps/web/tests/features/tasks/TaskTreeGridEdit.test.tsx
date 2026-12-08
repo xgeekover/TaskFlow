@@ -91,6 +91,13 @@ function alphaTasks(): TaskListItem[] {
   ];
 }
 
+/**
+ * {@link treeTasks} with a third top-level task, for a cap of 6 nodes: 2 문서 is the last top-level task shown, 3 부록
+ * is past the cap (WBS-14 review R3).
+ */
+const APPENDIX = id(990);
+const cutTasks = () => [...treeTasks(), taskListItem({ id: APPENDIX, title: '부록' })];
+
 const FILTERED_LIST = `${LIST}?q=${encodeURIComponent('알파')}`;
 const HIDDEN_REASON = (title: string) =>
   `필터로 가려진 형제 업무가 있어 '${title}' 업무를 옮길 수 없습니다 — 필터를 풀고 옮기세요.`;
@@ -626,16 +633,71 @@ describe('task treegrid: a tree without filters cut by its 2,000-node cap (WBS-1
   });
 });
 
-describe('task treegrid: the top level of a tree cut at its 2,000-node cap (WBS-13 review R2)', () => {
+describe('task treegrid: the top level of a tree cut at its 2,000-node cap (WBS-13 review R2, WBS-14 review R3)', () => {
   beforeEach(async () => {
     await changeLanguage('ko');
   });
 
-  const CUT_REASON = (title: string) =>
-    `트리가 커서 앞부분 2,000개만 보여 형제 업무가 다 보이지 않으므로 '${title}' 업무를 옮길 수 없습니다 — 최상위 업무로 범위를 좁혀 옮기세요.`;
+  /** The top level's own reason: no advice to narrow the tree (a narrowed tree is filtered — moves there are hidden). */
+  const TOP_REASON =
+    '목록이 2,000개에서 잘려 뒤쪽 최상위 업무가 보이지 않아, 최상위 업무를 늘리거나 마지막으로 보이는 최상위 업무 뒤로 넘기는 이동은 할 수 없습니다.';
 
-  it('says the cap for a move in the top level — by key and in the row menu — and asks the server nothing', async () => {
-    // The cap here is 5 nodes: 2 문서, the last top-level task, is cut off; 출시 준비's group is shown in full.
+  it('1. reorders top-level tasks among the ones shown — right after the last one too — but the last one does not go down', async () => {
+    // The cap here is 6 nodes: 3 부록 is cut off, 2 문서 is the last top-level task shown.
+    const { api, grid, user } = await openTree({ tasks: cutTasks(), treeLimit: 6 });
+    const topLevel = () => outline(grid).filter((line) => line.endsWith('@1'));
+    expect(topLevel()).toEqual(['1:출시 준비@1', '2:문서@1']);
+
+    // ↓ lands right after 문서, the last one shown: their order and number stay, 부록 keeps its code.
+    await focusRow(user, rowOf(grid, '출시 준비'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'출시 준비' 업무를 맨 위 단계 2 자리로 옮겼습니다."));
+    await waitFor(() => expect(topLevel()).toEqual(['1:문서@1', '2:출시 준비@1']));
+    // Now the last one shown: its ↓ would pass 부록, past the cap.
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(TOP_REASON);
+    // The last one's ↑ goes.
+    await user.keyboard('{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'출시 준비' 업무를 맨 위 단계 1 자리로 옮겼습니다."));
+    // The first one's ↑ is "first" again, not the cap.
+    await user.keyboard('{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent("'출시 준비' 업무는 이미 형제 가운데 맨 앞입니다.");
+
+    await act(() => new Promise((done) => window.setTimeout(done, 10)));
+    expect(moveBodies(api)).toEqual([
+      [`/tasks/${LAUNCH}/move`, { version: 3, parentTaskId: null, afterTaskId: DOCS }],
+      [`/tasks/${LAUNCH}/move`, { version: 4, parentTaskId: null, afterTaskId: null }],
+    ]);
+  });
+
+  it('2. blocks an outdent into the top level, whatever the parent — by key and in the row menu — and asks the server nothing', async () => {
+    // The cap here is 6 nodes: 출시 준비 is not the last top-level task shown (문서 is).
+    const { api, grid, user } = await openTree({ tasks: cutTasks(), treeLimit: 6 });
+    await focusRow(user, rowOf(grid, '빌드'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(TOP_REASON);
+    expect(rowOf(grid, '빌드')).toHaveFocus();
+
+    // The row menu marks the same item with the reason; up within 출시 준비's whole group stays offered.
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    const menu = await screen.findByRole('menu');
+    const outdent = within(menu).getByRole('menuitem', { name: /내어쓰기/ });
+    expect(outdent).toHaveAttribute('aria-disabled', 'true');
+    expect(outdent).toHaveAccessibleDescription(TOP_REASON);
+    expect(within(menu).getByRole('menuitem', { name: /위로 옮기기/ })).not.toHaveAttribute('aria-disabled');
+
+    // A deeper outdent is not into the top level: it goes (출시 준비's children are all shown).
+    await user.keyboard('{Escape}');
+    await focusRow(user, rowOf(grid, '화면 설계'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'화면 설계' 업무를 '출시 준비' 아래 1.2 자리로 옮겼습니다."));
+    expect(moveBodies(api)).toEqual([
+      [`/tasks/${SCREENS}/move`, { version: 3, parentTaskId: LAUNCH, afterTaskId: DESIGN }],
+    ]);
+  });
+
+  it('2. blocks the outdent under the last top-level task shown too (here the only one shown)', async () => {
+    // The cap here is 5 nodes: 2 문서 is cut off, so 출시 준비 (its group shown in full) is the only top-level task shown.
     const { api, grid, user } = await openTree({ treeLimit: 5 });
     expect(outline(grid)).toEqual([
       '1:출시 준비@1',
@@ -644,27 +706,70 @@ describe('task treegrid: the top level of a tree cut at its 2,000-node cap (WBS-
       '1.1.2:문구 다듬기@3',
       '1.2:빌드@2',
     ]);
-
-    // ↓ on the last top-level task shown: not "last" — 문서 comes after it, past the cap.
     await focusRow(user, rowOf(grid, '출시 준비'));
     await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
-    expect(liveRegion()).toHaveTextContent(CUT_REASON('출시 준비'));
-    // An outdent into the top level: it would renumber top-level tasks nobody sees.
+    expect(liveRegion()).toHaveTextContent(TOP_REASON);
+    await user.keyboard('{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent("'출시 준비' 업무는 이미 형제 가운데 맨 앞입니다.");
     await focusRow(user, rowOf(grid, '빌드'));
     await user.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
-    expect(liveRegion()).toHaveTextContent(CUT_REASON('빌드'));
-    expect(rowOf(grid, '빌드')).toHaveFocus();
-
-    // The row menu marks the same item with the reason; up within 출시 준비's whole group stays offered.
-    await user.keyboard('{Shift>}{F10}{/Shift}');
-    const menu = await screen.findByRole('menu');
-    const outdent = within(menu).getByRole('menuitem', { name: /내어쓰기/ });
-    expect(outdent).toHaveAttribute('aria-disabled', 'true');
-    expect(outdent).toHaveAccessibleDescription(CUT_REASON('빌드'));
-    expect(within(menu).getByRole('menuitem', { name: /위로 옮기기/ })).not.toHaveAttribute('aria-disabled');
+    expect(liveRegion()).toHaveTextContent(TOP_REASON);
 
     await act(() => new Promise((done) => window.setTimeout(done, 10)));
     expect(moveBodies(api)).toEqual([]);
+  });
+
+  it.each([
+    ['ko' as const, USER, TOP_REASON],
+    [
+      'en' as const,
+      { ...USER, locale: 'en' as const },
+      "The tree is cut at 2,000 tasks and later top-level tasks aren't shown, so moves that add a top-level task or pass the last one shown aren't available.",
+    ],
+  ])('says the top level\'s own reason, without the advice to narrow the tree (%s)', async (language, account, reason) => {
+    await changeLanguage(language);
+    const { grid, user } = await openTree({ tasks: cutTasks(), treeLimit: 6, account });
+    await focusRow(user, rowOf(grid, '문서'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(reason);
+    expect(liveRegion()?.textContent).not.toMatch(/좁혀|narrow/);
+    // Leaving the top level is allowed (3.), so the text must not say every change to the count is blocked (WBS-15 L1).
+    expect(liveRegion()?.textContent).not.toMatch(/업무 수|순서를 바꾸|number of/);
+    await changeLanguage('ko');
+  });
+
+  it('3. takes a top-level task out of the top level into a group it shows in full', async () => {
+    // The cap here is 6 nodes: 출시 준비's two children are both shown.
+    const { api, grid, user } = await openTree({ tasks: cutTasks(), treeLimit: 6 });
+    await focusRow(user, rowOf(grid, '문서'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'문서' 업무를 '출시 준비' 아래 1.3 자리로 옮겼습니다."));
+    expect(moveBodies(api)).toEqual([[`/tasks/${DOCS}/move`, { version: 3, parentTaskId: LAUNCH, afterTaskId: BUILD }]]);
+  });
+
+  it('4. keeps the filters\' reason in a cut tree asked with filters — for the first top-level task too', async () => {
+    // The cap here is 4 of the filtered tree's 5 nodes: 알파 단독 is cut off.
+    const { api, grid, user } = await openTree({ location: FILTERED_LIST, tasks: alphaTasks(), treeLimit: 4 });
+    await focusRow(user, rowOf(grid, '알파 묶음'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(HIDDEN_REASON('알파 묶음'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    expect(liveRegion()).toHaveTextContent(HIDDEN_REASON('알파 묶음'));
+    expect(moveBodies(api)).toEqual([]);
+  });
+
+  it('4. moves past the same top-level task and up into the top level as before in a tree that was not cut', async () => {
+    const { api, grid, user } = await openTree({ tasks: cutTasks() });
+    await focusRow(user, rowOf(grid, '문서'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'문서' 업무를 맨 위 단계 3 자리로 옮겼습니다."));
+    await focusRow(user, rowOf(grid, '빌드'));
+    await user.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'빌드' 업무를 맨 위 단계 2 자리로 옮겼습니다."));
+    expect(moveBodies(api)).toEqual([
+      [`/tasks/${DOCS}/move`, { version: 3, parentTaskId: null, afterTaskId: APPENDIX }],
+      [`/tasks/${BUILD}/move`, { version: 3, parentTaskId: null, afterTaskId: LAUNCH }],
+    ]);
   });
 });
 
@@ -761,23 +866,52 @@ describe('task treegrid: dragging rows with the mouse (D-132, D-068)', () => {
     expect(moveBodies(api)).toEqual([]);
   });
 
-  it('refuses a drop into the top level of a tree cut at its 2,000-node cap (WBS-13 review R2)', async () => {
-    // The cap here is 5 nodes: 2 문서, the last top-level task, is cut off.
-    const { api, grid } = await openTree({ treeLimit: 5 });
-    // Before 출시 준비: the top level, which the cap does not show in full.
-    pointAt(grid, '출시 준비');
-    const row = startDrag(grid, '빌드', 2);
-    expect(rowOf(grid, '출시 준비')).toHaveAttribute('data-drop', 'none');
+  it('2. refuses a deeper task dropped into the top level of a tree cut at its 2,000-node cap, before or after any row (WBS-14 review R3)', async () => {
+    // The cap here is 6 nodes: 3 부록 is cut off, 2 문서 (a leaf) is the last top-level task shown.
+    const { api, grid } = await openTree({ tasks: cutTasks(), treeLimit: 6 });
+    // After 문서, before 문서 and before 출시 준비 (first): each would add a top-level task in front of 부록.
+    pointAt(grid, '문서');
+    const row = startDrag(grid, '빌드', 40);
+    expect(rowOf(grid, '문서')).toHaveAttribute('data-drop', 'none');
     expect(scrollerOf(grid)).toHaveAttribute('data-refused');
-    // Inside 디자인 (both of its children shown): allowed.
-    pointAt(grid, '디자인');
-    fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 22 });
-    expect(rowOf(grid, '디자인')).toHaveAttribute('data-drop', 'inside');
-    expect(scrollerOf(grid)).not.toHaveAttribute('data-refused');
+    fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 2 });
+    expect(rowOf(grid, '문서')).toHaveAttribute('data-drop', 'none');
     pointAt(grid, '출시 준비');
     fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 2 });
-    fireEvent.pointerUp(row, { ...MOUSE, clientX: 40, clientY: 2 });
+    expect(rowOf(grid, '출시 준비')).toHaveAttribute('data-drop', 'none');
+    expect(scrollerOf(grid)).toHaveAttribute('data-refused');
+    // Inside 문서 (no children at all): not the top level — allowed.
+    pointAt(grid, '문서');
+    fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 22 });
+    expect(rowOf(grid, '문서')).toHaveAttribute('data-drop', 'inside');
+    expect(scrollerOf(grid)).not.toHaveAttribute('data-refused');
+    fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 40 });
+    fireEvent.pointerUp(row, { ...MOUSE, clientX: 40, clientY: 40 });
 
+    await act(() => new Promise((done) => window.setTimeout(done, 10)));
+    expect(moveBodies(api)).toEqual([]);
+  });
+
+  it('1. drops a top-level task anywhere among the top-level rows of a cut tree — right after the last one shown too', async () => {
+    const { api, grid } = await openTree({ tasks: cutTasks(), treeLimit: 6 });
+    pointAt(grid, '문서');
+    const row = startDrag(grid, '출시 준비', 40);
+    expect(rowOf(grid, '문서')).toHaveAttribute('data-drop', 'after');
+    expect(scrollerOf(grid)).not.toHaveAttribute('data-refused');
+    fireEvent.pointerUp(row, { ...MOUSE, clientX: 40, clientY: 40 });
+
+    await waitFor(() => expect(liveRegion()).toHaveTextContent("'출시 준비' 업무를 맨 위 단계 2 자리로 옮겼습니다."));
+    expect(moveBodies(api)).toEqual([[`/tasks/${LAUNCH}/move`, { version: 3, parentTaskId: null, afterTaskId: DOCS }]]);
+  });
+
+  it('4. still refuses a top-level drop in a cut tree asked with filters, the first row included', async () => {
+    // Filtered (and cut at 4 of its 5 nodes): the top level is not shown in full, in front of its last task too.
+    const { api, grid } = await openTree({ location: FILTERED_LIST, tasks: alphaTasks(), treeLimit: 4 });
+    pointAt(grid, '알파 묶음');
+    const row = startDrag(grid, '알파 하나', 2);
+    expect(rowOf(grid, '알파 묶음')).toHaveAttribute('data-drop', 'none');
+    expect(scrollerOf(grid)).toHaveAttribute('data-refused');
+    fireEvent.pointerUp(row, { ...MOUSE, clientX: 40, clientY: 2 });
     await act(() => new Promise((done) => window.setTimeout(done, 10)));
     expect(moveBodies(api)).toEqual([]);
   });

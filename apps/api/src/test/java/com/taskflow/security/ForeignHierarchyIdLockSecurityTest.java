@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +73,9 @@ class ForeignHierarchyIdLockSecurityTest extends IntegrationTest {
     private String sameWorkspaceTask;
 
     @BeforeAll
-    void createWorld() {
+    void createWorld() throws SQLException {
+        // 기다린 요청이 상한 안에 1205(잠금 대기 시간 초과)로 끝나면 "곧바로"처럼 보인다 — 대기 시간이 상한보다 길어야 한다(WBS-14 리뷰 R1).
+        LockWaits.assertLockWaitTimeoutOutlasts(dataSource, Duration.ofSeconds(NO_WAIT_SECONDS));
         world = SecurityWorld.create(new TestApi(mockMvc), "hidlock");
         otherProject = world.freshProject(world.uniqueName("다른 프로젝트"), false);
         sameWorkspaceTask = TaskApi.createTask(world.manager, otherProject, "secret-hidlock 같은 워크스페이스 남의 Task");
@@ -187,22 +190,15 @@ class ForeignHierarchyIdLockSecurityTest extends IntegrationTest {
     }
 
     /**
-     * 요청을 보내고 {@link #NO_WAIT_SECONDS} 안에 끝나는지, 도는 동안 잠금 대기 수가 0 인지 본다. 끝나지 않았으면 단언을 남기고 null —
+     * 요청을 보내고 {@link #NO_WAIT_SECONDS} 안에 끝나는지, 도는 동안 잠금 대기 수가 0 인지 본다({@link LockWaits#maxUntilDone} — 매 조회 전에
+     * {@link LockWaits#POLL_INTERVAL} 만큼 쉰다, WBS-14 리뷰 R1). 끝나지 않았으면 단언을 남기고 null —
      * 호출자는 blocker 를 놓은 뒤에야 끝날 요청의 본문을 보지 않는다(놓으면 {@link Blocker#close} 가 끝낸다).
      */
     private ApiResponse expectImmediately(SoftAssertions softly, String label, Callable<ApiResponse> request)
             throws Exception {
         Future<ApiResponse> future = pool.submit(request);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(NO_WAIT_SECONDS);
-        long maxWaits = 0;
-        while (!future.isDone() && System.nanoTime() < deadline) {
-            maxWaits = Math.max(maxWaits, LockWaits.current());
-            Thread.sleep(50);
-        }
+        long maxWaits = LockWaits.maxUntilDone(future, Duration.ofSeconds(NO_WAIT_SECONDS));
         boolean done = future.isDone();
-        if (!done) {
-            maxWaits = Math.max(maxWaits, LockWaits.current());
-        }
         softly.assertThat(done).as("%s — 남의 행 잠금을 기다리지 않고 %d초 안에 끝난다", label, NO_WAIT_SECONDS).isTrue();
         softly.assertThat(maxWaits).as("%s — 도는 동안 잠금 대기(LOCK WAIT) 0", label).isZero();
         return done ? future.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) : null;

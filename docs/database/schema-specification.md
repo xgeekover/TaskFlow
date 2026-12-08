@@ -99,7 +99,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 ### 1.11 세션·서버 설정 전제 (backend·devops 와 공유)
 - 서버 설정 정본은 `deploy/docker/mariadb/conf.d/taskflow.cnf`(devops 소유, compose 와 Testcontainers 가 같은 파일을 씀 — D-035): `character-set-server = utf8mb4`, `collation-server = utf8mb4_uca1400_ai_ci`, `default-time-zone = '+00:00'`, **`transaction-isolation = READ-COMMITTED`**(D-042). `sql_mode` 는 건드리지 않는다.
 - `sql_mode` 에 `STRICT_TRANS_TABLES` 가 있어야 한다. 12.3.3 기본값: `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`(실측). 이 명세의 길이·범위 보장(1264·1406)은 strict 모드 전제다.
-- **격리 수준 READ COMMITTED(D-042)**: 앱 연결 풀이 명시한다(서버 설정에 기대지 않음). 부모 FK 가드의 동시성 안전은 이 격리 수준에서 다시 확인했다 — `DepthGuardConcurrencyTest`(V11 뒤 — 깊이 1 장치는 V11 이 지웠다, P-01·D-128): 커밋 전 부모를 가리키는 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 모두 뒤쪽 세션이 실제 `LOCK WAIT` 에 들어간 뒤 앞쪽을 끝낸다(FK 검사는 격리 수준과 무관하게 잠금 읽기를 쓴다).
+- **격리 수준 READ COMMITTED(D-042)**: 앱 연결 풀이 명시한다(서버 설정에 기대지 않음). 부모 FK 가드의 동시성 안전은 이 격리 수준에서 다시 확인했다 — `ParentFkConcurrencyTest`(V11 뒤 — 깊이 1 장치는 V11 이 지웠다, P-01·D-128): 커밋 전 부모를 가리키는 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 모두 뒤쪽 세션이 실제 `LOCK WAIT` 에 들어간 뒤 앞쪽을 끝낸다(FK 검사는 격리 수준과 무관하게 잠금 읽기를 쓴다).
 - `check_constraint_checks = 1`, `foreign_key_checks = 1`(기본값, 실측) — 앱은 끄지 않는다.
 - JDBC 세션 `time_zone = '+00:00'`(D-007a). `lower_case_table_names = 0`(리눅스 컨테이너 기본, 실측) — SQL 의 테이블 이름은 이 문서와 **정확히 같은 대소문자**로 쓴다(특히 `SPRING_SESSION`).
 - DB 기본 문자셋·콜레이션 `utf8mb4` / `utf8mb4_uca1400_ai_ci` — Spring Session 테이블이 이것을 상속한다(`SchemaSnapshotTest` 가 전 테이블 콜레이션을 단언).
@@ -896,7 +896,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `ix_tasks__project_id_status_id_status_category` | `(project_id, status_id, status_category)` | FK(→workflow_statuses) 자식 + 상태 보관 시 그 상태의 Task 일괄 이동(`project_id = ? AND status_id = ?`) |
 
 - **비고**
-  - **계층 깊이 — V11 부터 앱 불변식**(D-128·D-133): V5 는 깊이 1(D-017)을 `depth`·`parent_depth`·복합 부모 FK 로 DB 가 강제했다(D-041 P-01). V11 이 그 장치를 지웠다 — `ON UPDATE RESTRICT` 로는 하위 트리를 옮길 수 없다. DB 는 같은 프로젝트(부모 FK)·자기 자신 금지(`ck_tasks__not_own_parent`)만 강제하고(INV-14, `DepthGuardConcurrencyTest` — 커밋 전 부모·부모 이동과의 경쟁), 깊이·순환·한도는 잠금 아래 앱이 판정한다(카드 WBS-04 부터 5단계 — `TaskService` 의 부모 판정·`moveTask`, D-128·D-133).
+  - **계층 깊이 — V11 부터 앱 불변식**(D-128·D-133): V5 는 깊이 1(D-017)을 `depth`·`parent_depth`·복합 부모 FK 로 DB 가 강제했다(D-041 P-01). V11 이 그 장치를 지웠다 — `ON UPDATE RESTRICT` 로는 하위 트리를 옮길 수 없다. DB 는 같은 프로젝트(부모 FK)·자기 자신 금지(`ck_tasks__not_own_parent`)만 강제하고(INV-14, `ParentFkConcurrencyTest` — 커밋 전 부모·부모 이동과의 경쟁), 깊이·순환·한도는 잠금 아래 앱이 판정한다(카드 WBS-04 부터 5단계 — `TaskService` 의 부모 판정·`moveTask`, D-128·D-133).
   - **상태 카테고리 사본(D-041 P-02)**: `status_category` 를 복합 FK 로 상태와 일치시켜, 대시보드·지연 판정이 조인 없이 미완료(NOT_STARTED/IN_PROGRESS)만 거르고, `completed_at` 이 `DONE` 과 정확히 일치함을 CHECK 로 강제한다. 상태 변경 UPDATE 는 `status_id`·`status_category`·`completed_at`·`position` 을 함께 바꾼다.
   - 보관된 Task 는 읽기 전용(D-018)이지만 **구성원 제거 정리(D-019a)는 보관된 Task 의 담당자·참여자·USER 값도 바꿔야** FK 가 풀린다 → 그 시스템 정리 경로는 `TASK_ARCHIVED` 검사의 예외로 둔다(D-041 P-03 확정).
   - 프로젝트 간 이동은 지원하지 않는다(`project_id` 불변 — 모든 하위 행이 같은 project_id 를 복합 FK 로 갖고 있다).
@@ -925,7 +925,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 - **채우기(한 번, V11 안)**: ① `wbs_position = 65536 × ROW_NUMBER() OVER (PARTITION BY project_id, parent_task_id ORDER BY created_at, id)` — 지금 `Task.subtasks` 의 `createdAt` 순이라 보이는 순서가 바뀌지 않는다. ② 부모의 `start_date`/`due_date` = 자식의 `MIN(COALESCE(start_date, due_date))`/`MAX(COALESCE(due_date, start_date))`(그 자식이 모두 날짜 없음이면 null) — 보관되지 않은 부모는 보관되지 않은 자식으로, **보관된 부모는 `archived_via_parent = 1` 자식**(복원하면 함께 돌아올 자식 — 스스로 보관된 자식은 빼고)으로(D-129 — 복원 뒤 낡은 요약 날짜가 남지 않게). 그런 자식이 없는 부모는 그대로. 지금 데이터는 깊이 1 이라 한 단계 집계. 두 채우기 모두 `version`·`updated_at` 을 건드리지 않고 활동·알림을 만들지 않는다(D-129). 순서: 컬럼 추가(기본값 없이 채운 뒤 NOT NULL) → 채우기 → 옛 FK·CHECK·인덱스·컬럼 삭제 → 새 인덱스 → 새 FK.
 - **배포 메모**(D-128): V11 은 되돌릴 수 없다(컬럼·제약 삭제, 부모 날짜 덮어쓰기). WBS-14(WBS 게이트)가 끝나기 전에는 V11 을 공유·배포 DB(내부망 서버(:8083), `bootRun` 의 로컬 개발 DB `taskflow`)에 적용하지 않고 main 을 배포하지 않는다 — 카드의 테스트는 Testcontainers 와 `taskflow_e2e` 만. 그 뒤 배포할 때는 먼저 서버 DB 를 덤프한다.
 - **복원 재계산**(앱 — WBS-06, D-129): 복원은 복원된 하위 트리의 요약 날짜를 아래에서 위로(가장 깊은 단계부터 복원된 노드까지) 다시 계산하고 그다음 조상 사슬을 계산한다 — ②와 함께 보관된 동안 낡은 요약 날짜를 남기지 않는다.
-- **함께 바꾸는 테스트·목록**(WBS-02): `MigrationFilesTest`·`MigrationHistoryTest`(V1~V11)·`SchemaSnapshotTest`(테이블 수 그대로, `tasks` 의 컬럼·인덱스·FK·CHECK 수와 합계)·`TaskConstraintsTest`(INV-14 를 새 FK·자기 참조로)·`DepthGuardConcurrencyTest`(DB 깊이 경쟁 가드가 없어지므로 새 DB 가드로 다시 씀)·`InvariantCoverageTest`·`ContractEnumAlignmentTest`, 시드 SQL·성능 시드·`depth`/`parent_depth` 를 넣는 테스트 픽스처. 이 문서 §1.13·§2.16·§2.19·§3(Q11)·§6.1·§7.2 P-01 과 `erd-v1.md` §2.3·§3 23번·§4 INV-14·§5 를 실측으로.
+- **함께 바꾸는 테스트·목록**(WBS-02): `MigrationFilesTest`·`MigrationHistoryTest`(V1~V11)·`SchemaSnapshotTest`(테이블 수 그대로, `tasks` 의 컬럼·인덱스·FK·CHECK 수와 합계)·`TaskConstraintsTest`(INV-14 를 새 FK·자기 참조로)·`ParentFkConcurrencyTest`(DB 깊이 경쟁 가드가 없어지므로 새 DB 가드로 다시 씀)·`InvariantCoverageTest`·`ContractEnumAlignmentTest`, 시드 SQL·성능 시드·`depth`/`parent_depth` 를 넣는 테스트 픽스처. 이 문서 §1.13·§2.16·§2.19·§3(Q11)·§6.1·§7.2 P-01 과 `erd-v1.md` §2.3·§3 23번·§4 INV-14·§5 를 실측으로.
 - **앱 불변식이 되는 것**(D-128·D-133): 깊이 ≤ 5(새 부모 깊이 + 1 + 하위 트리 높이 ≤ 4), 순환 없음, 자식 200(보관 포함), 보관되지 않은 자손 1,999(새 사슬의 뿌리 기준 — 하위 트리 ≤ 2,000. 생성과 다른 뿌리의 트리로 들어가는 이동만 본다: 같은 뿌리 안의 이동·최상위로 옮기기는 보지 않고, 복원도 보지 않는다 — 부드러운 한도, D-128·D-134). 모양 변경은 `projects` 행 배타 잠금 뒤 판정. 여러 Task 행 잠금은 깊이 단계마다 한 문장(D-133).
 
 ### 2.17 `task_participants`
@@ -1934,7 +1934,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `CollaborationConstraintsTest` | 14 | INV-23~28, 31, 34, 37, **39~43**(P0-T08-DB: INV-39 재정의 — `cause` 계약 6값·NOT NULL·기본 `USER`, INV-41 `field` ⇔ `UPDATED`, INV-42 삭제된 댓글 본문 NULL, INV-43 첨부 1바이트 이상) |
 | `ContractEnumAlignmentTest` | 1 | (P0-T08-DB) DB 코드 CHECK 14개의 허용 목록 = 계약 enum(`TaskActivityCause`·`Priority`·`StatusCategory`·`NotificationType` 등) — 계약 파일은 빌드가 `taskflow.contract.path` 로 넘김, 없으면 건너뜀(통과 아님) |
 | `MemberRemovalOrderTest` | 2 | D-019a·P-03 절차: 프로젝트 구성원(담당 — 보관된 Task 포함 — · 참여 · USER 값을 모두 정리해야 삭제), 워크스페이스 구성원(프로젝트 멤버십 · 소유권 · 팀 소속 정리 후 삭제) |
-| `DepthGuardConcurrencyTest` | 4 | INV-14 동시성(READ COMMITTED, D-042) — V11 뒤 남은 DB 가드(같은 프로젝트·자기 참조, WBS-02 가 다시 씀): 커밋 전 부모 아래 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽을 끝낸다 · 자기 참조 INSERT·UPDATE 4025. 이 테스트만 실제로 커밋하고 끝에 지운다 |
+| `ParentFkConcurrencyTest` | 4 | INV-14 동시성(READ COMMITTED, D-042) — V11 뒤 남은 DB 가드(같은 프로젝트·자기 참조, WBS-02 가 다시 씀): 커밋 전 부모 아래 자식은 부모 롤백 뒤 1452, 커밋 전 자식이 있는 부모를 다른 프로젝트로 옮기기는 1451, 반대 순서는 1452 — 뒤쪽 세션이 `LOCK WAIT` 에 들어간 것을 root 로 관찰한 뒤 앞쪽을 끝낸다 · 자기 참조 INSERT·UPDATE 4025. 이 테스트만 실제로 커밋하고 끝에 지운다 |
 | `TaskHierarchyMigrationTest` | 2 | (WBS-02) AC-378: V11 뒤 구조(깊이 컬럼 없음·`wbs_position` NOT NULL·새 부모 FK·새 인덱스 둘·`SUBTASK_ROLLUP` 허용) · AC-379: 새 DB 를 Flyway `target 10` 까지 → 한 단계 부모들(한쪽 날짜만 있는 자식·보관된 부모의 함께/스스로 보관된 자식 포함) → V11: 형제 순서 65,536 × (created_at, id) 순위·부모 날짜·다른 컬럼과 활동·알림 그대로 |
 | `NopadCollationTest` | 3 | ③ D-041 P-08 재검증: 끝 공백 코드 값 4025 거부, 끝 공백만 다른 키 공존·`=` 구분, 서버 비교 동작 고정 |
 | `WikiSchemaMigrationTest` | 5 | (카드 W3) INV-44~48: 다른 워크스페이스의 부모 1452·`parent_id = id` 4025·워크스페이스 변경 1451/1452 · 휴지통 세 컬럼 조합 4025·다른 워크스페이스의 묶음 뿌리 1452 · 본문 `JSON_VALID`·정확히 1,048,576 바이트 통과 / +1 바이트·한글로 넘긴 바이트 4025·`content` 기본값 없음 1364·제목·`position`·`content_schema` · 위키 파일의 같은 워크스페이스 페이지 1452·저장 키·MIME·크기·삭제 짝 · 영구 삭제 순서 — 테스트가 실행하는 순서(파일 → 잎부터 → 다른 묶음 루트로 → 남은 자식 → 뿌리의 휴지통 표시를 비운 뒤 → 뿌리 삭제 — 뿌리의 자기 참조도 1451; 서비스의 순서는 §2.35·INV-48) |
@@ -1952,7 +1952,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 |---|---|---|
 | A | `fk_tasks__workflow_statuses` 삭제 | INV-10, INV-11, 스냅샷(개수·FK 규칙) — 4건 |
 | B | `workspace_members.role`·`tasks.priority` 를 `utf8mb4_bin` 으로 | `NopadCollationTest`(끝 공백 코드), 스냅샷(콜레이션), `MigrationFilesTest`(금지 구문) — 3건 |
-| C | `fk_tasks__tasks__parent` 삭제 | INV-14, `DepthGuardConcurrencyTest` 2건("잠금 대기에 들어가지 않았다"), 스냅샷 2건 — 5건 |
+| C | `fk_tasks__tasks__parent` 삭제 | INV-14, `ParentFkConcurrencyTest` 2건("잠금 대기에 들어가지 않았다"), 스냅샷 2건 — 5건 |
 | D | `uq_workspace_members__personal_workspace_id`·`ck_task_field_text_values__field_type`·`ck_task_activities__description_without_values` 삭제 + Spring Session `BLOB`→`LONGBLOB` | INV-02, INV-19, INV-40, Spring Session 체크섬, nopad(값 테이블 타입 CHECK 가 없어 다른 코드로 거부), 스냅샷 — 6건 |
 | E (P0-T08-DB) | 댓글 CHECK 를 **D-048 A-01 의 원래 식**으로(`body IS NOT NULL` 제거) | INV-42 1건 — 살아 있는 댓글의 NULL 본문이 통과해 "거부돼야 함" 실패. 나머지 68건 통과(개수·이름이 같아 스냅샷은 못 잡음 → 행 단위 부정 테스트가 유일한 방어선) |
 | F (P0-T08-DB) | `ck_task_activities__field_matches_type` 삭제 | INV-41, 스냅샷(CHECK 개수) — 2건 |
@@ -1994,7 +1994,7 @@ P0-T08-DB 회차(E~H)는 `./gradlew test --tests 'com.taskflow.migration.*'` 로
 | D-049 | 추가 상한(하위 Task 200·대댓글 500·의존성 100 — 앱, §1.13), D-011 의 2,000 = 응답 상한 정정 |
 | D-029 | 테이블별 소유 모듈(`erd-v1.md` §1.1) |
 | D-035·D-041 P-08 | 기본 `utf8mb4_uca1400_ai_ci` 명시, 정확 일치 37개 `utf8mb4_nopad_bin` |
-| D-042 | READ COMMITTED 에서 깊이 가드 동시성 재검증(`DepthGuardConcurrencyTest`) |
+| D-042 | READ COMMITTED 에서 깊이 가드 동시성 재검증(`ParentFkConcurrencyTest`) |
 
 ### 7.2 P0-T04 제안의 결정 결과 (D-041)
 

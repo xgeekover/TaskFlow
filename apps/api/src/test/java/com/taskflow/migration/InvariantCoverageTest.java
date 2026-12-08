@@ -27,7 +27,7 @@ class InvariantCoverageTest {
             CustomFieldConstraintsTest.class,
             CollaborationConstraintsTest.class,
             MemberRemovalOrderTest.class,
-            DepthGuardConcurrencyTest.class,
+            ParentFkConcurrencyTest.class,
             NopadCollationTest.class,
             WikiSchemaMigrationTest.class);
 

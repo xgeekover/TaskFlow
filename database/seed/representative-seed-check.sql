@@ -7,7 +7,8 @@
 --
 -- 끝의 계층 검사(V11 — D-128·D-129·D-130, 카드 WBS-13): 모양(hierarchy_stat), 규칙마다 위반 수(hierarchy_check — 모두 0),
 -- 요약 날짜 집계 일치(rollup_violation_task_id — 0행). perfTest(RepresentativeScalePerformanceTest)가 적재 직후 이 세 문장을 같은 파일에서
--- 읽어 돌리고 0 을 단언한다. 사슬은 조상 다섯 단계까지 잇는다 — 다섯째 조상이 있으면 6단계 이상(순환도 여기서 걸린다).
+-- 읽어 돌리고 0 을 단언한다(규칙 줄 수와 모양 — 3단계 6·5단계 2 프로젝트, 깊이 4 뿌리 ≥ 1 — 도 단언). 사슬은 조상 다섯 단계까지
+-- 잇는다 — 다섯째 조상이 있으면 6단계 이상(순환도 여기서 걸린다).
 -- =============================================================================
 
 SELECT 'users' AS table_name, COUNT(*) AS row_count FROM users
@@ -100,7 +101,11 @@ SELECT 'Task 당 보관되지 않은 자손 최대 (한도 1,999)',
                                WHERE c.archived_at IS NULL
                                GROUP BY anc) x);
 
--- ② 규칙마다 위반 수 — 모두 0 이어야 한다.
+-- ② 규칙마다 위반 수 — 모두 0 이어야 한다. [재진술] 표시 줄은 다른 장치가 이미 보장해 0 일 수밖에 없지만 읽는 사람을 위해 남긴다
+--    (WBS-13 리뷰 R4): 같은 프로젝트 부모 = 복합 FK fk_tasks__tasks__parent (project_id, parent_task_id) → tasks (project_id, id),
+--    순환 = 깊이 줄 — 순환에 든 Task 는 사슬이 끝나지 않아 다섯째 조상(a5)이 있다.
+--    조상–자손 의존성 줄(D-131)은 3단계 이상 프로젝트(깊이 2 인 Task 가 있는 프로젝트)만 센다 — 2단계 프로젝트의 부모 → 하위 간선은
+--    V11 전에 만든 간선이라 남는다(TaskDependencyService·시드 §10 과 같은 결정). 방향은 상관없다(선행이 조상이든 자손이든).
 WITH chain AS (
   SELECT t.id, t.project_id, t.parent_task_id, t.archived_at, a1.id AS a1, a2.id AS a2, a3.id AS a3, a4.id AS a4, a5.id AS a5
     FROM tasks t
@@ -112,9 +117,10 @@ WITH chain AS (
 )
 SELECT '깊이 0..4 — 5단계 이하 (D-128)' AS hierarchy_check, COUNT(*) AS violations FROM chain WHERE a5 IS NOT NULL
 UNION ALL
-SELECT '순환 없음 — 조상 사슬에 자기 자신 없음 (더 긴 순환은 위 줄)', COUNT(*) FROM chain WHERE id IN (a1, a2, a3, a4, a5)
+SELECT '[재진술 — 깊이 줄에 포함] 순환 없음 — 조상 사슬에 자기 자신 없음', COUNT(*) FROM chain WHERE id IN (a1, a2, a3, a4, a5)
 UNION ALL
-SELECT '부모는 같은 프로젝트의 Task (D-019)', COUNT(*) FROM chain WHERE parent_task_id IS NOT NULL AND a1 IS NULL
+SELECT '[재진술 — 복합 FK 가 보장] 부모는 같은 프로젝트의 Task (D-019)', COUNT(*) FROM chain
+ WHERE parent_task_id IS NOT NULL AND a1 IS NULL
 UNION ALL
 SELECT '보관되지 않은 Task 의 부모는 보관되지 않음 (D-018·D-128)',
        (SELECT COUNT(*) FROM tasks t JOIN tasks p ON p.project_id = t.project_id AND p.id = t.parent_task_id
@@ -129,6 +135,14 @@ SELECT 'Task 당 보관되지 않은 자손 ≤ 1,999 — 하위 트리 ≤ 2,00
                                 FROM chain c JOIN seq_1_to_4 s ON ELT(s.seq, c.a1, c.a2, c.a3, c.a4) IS NOT NULL
                                WHERE c.archived_at IS NULL
                                GROUP BY anc HAVING COUNT(*) > 1999) x)
+UNION ALL
+SELECT '조상–자손 사이 의존성 간선 없음 — 3단계 이상 프로젝트 (D-131)',
+       (SELECT COUNT(*) FROM task_dependencies d
+          JOIN chain p ON p.project_id = d.project_id AND p.id = d.predecessor_task_id
+          JOIN chain s ON s.project_id = d.project_id AND s.id = d.successor_task_id
+         WHERE d.project_id IN (SELECT project_id FROM chain WHERE a2 IS NOT NULL)
+           AND (d.predecessor_task_id IN (s.a1, s.a2, s.a3, s.a4, s.a5)
+                OR d.successor_task_id IN (p.a1, p.a2, p.a3, p.a4, p.a5)))
 UNION ALL
 SELECT 'wbs_position = 65,536 × 형제 순위 (created_at, id) (D-130)',
        (SELECT COUNT(*) FROM (SELECT wbs_position,

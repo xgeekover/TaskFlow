@@ -219,18 +219,25 @@ export const GanttRow = memo(function GanttRow({
    * drag) has no pointer capture, so the browser clicks their common ancestor instead. The next click on the bar is then
    * not that press's own: an assistive technology's click, with no press before it, opens the dialog (WBS-11 N1). So
    * is a press the browser cancelled (a touch it turned into a scroll), once its grace is over: a stray click right
-   * after the cancel still opens nothing ({@link CANCEL_GRACE_MS} — WBS-13 R1). The next press ends the grace.
+   * after the cancel still opens nothing ({@link CANCEL_GRACE_MS} — WBS-13 R1). The next press ends the grace. Only
+   * the press's own pointer counts: another finger's (or the pen's) release or cancel elsewhere leaves it be (WBS-14 R2).
    */
-  const watchRelease = (bar: HTMLElement) => {
+  const watchRelease = (bar: HTMLElement, pointerId: number) => {
     stopWatch.current?.();
     clearGrace();
-    const onRelease = (event: Event) => {
+    const onRelease = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) {
+        return;
+      }
       stop();
       if (!(event.target instanceof Node && bar.contains(event.target))) {
         pressed.current = false;
       }
     };
-    const onCancel = () => {
+    const onCancel = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) {
+        return;
+      }
       stop();
       cancelGrace.current = window.setTimeout(() => {
         cancelGrace.current = null;
@@ -256,7 +263,7 @@ export const GanttRow = memo(function GanttRow({
       return;
     }
     pressed.current = true;
-    watchRelease(event.currentTarget);
+    watchRelease(event.currentTarget, event.pointerId);
     if (event.pointerType !== 'mouse') {
       // Touch and pen scroll the chart; a tap opens the date dialog instead (NFR-103 — dates by dialog on mobile).
       tap.current = event.pointerId;

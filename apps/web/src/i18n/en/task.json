@@ -245,7 +245,8 @@
         "root": "'{{title}}' is already at the top level.",
         "depth": "Tasks go at most {{max}} levels deep, so '{{title}}' cannot go under the task before it.",
         "hidden": "Some sibling tasks are hidden by the filters, so '{{title}}' cannot be moved there — clear the filters to move it.",
-        "truncated": "The tree is large and shows only its first 2,000 tasks, so some sibling tasks are not shown and '{{title}}' cannot be moved there — narrow the tree to a top-level task to move it."
+        "truncated": "The tree is large and shows only its first 2,000 tasks, so some sibling tasks are not shown and '{{title}}' cannot be moved there — narrow the tree to a top-level task to move it.",
+        "truncatedTop": "The tree is cut at 2,000 tasks and later top-level tasks aren't shown, so moves that add a top-level task or pass the last one shown aren't available."
       }
     }
   },

@@ -14,7 +14,7 @@
  * plan's subtree and "leaf tasks only" to the sketch; the address keeps both, a reload shows the same. axe on the list
  * (tree, then a row under the mouse), the timeline (summary bars) and the board (filtered) — four checks.
  */
-import type { Locator, Page, Request } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 
 import {
   createProject,
@@ -30,6 +30,7 @@ import { AA_NORMAL_TEXT, contrastRatio } from '../tests/support/contrast';
 import { checkScreen, expect, test } from './support/fixtures';
 import {
   addDays,
+  apiRequestsInFlight,
   apiResponseTo,
   containing,
   openOptions,
@@ -62,23 +63,6 @@ async function colourOf(locator: Locator, property: 'color' | 'backgroundColor')
   const rgb = /^rgb\((\d{1,3}), (\d{1,3}), (\d{1,3})\)$/.exec(value);
   expect(rgb, `${property} ${value} is an opaque rgb() colour`).not.toBeNull();
   return `#${(rgb ?? []).slice(1, 4).map((channel) => Number(channel).toString(16).padStart(2, '0')).join('')}`;
-}
-
-/** How many of the page's `/api/` requests are in flight — a tree move is done only when every view has reloaded. */
-function apiRequestsInFlight(page: Page): () => number {
-  const inFlight = new Set<Request>();
-  const isApi = (request: Request) => new URL(request.url()).pathname.startsWith('/api/');
-  const finished = (request: Request) => {
-    inFlight.delete(request);
-  };
-  page.on('request', (request) => {
-    if (isApi(request)) {
-      inFlight.add(request);
-    }
-  });
-  page.on('requestfinished', finished);
-  page.on('requestfailed', finished);
-  return () => inFlight.size;
 }
 
 test.describe('E2E-16 WBS', () => {

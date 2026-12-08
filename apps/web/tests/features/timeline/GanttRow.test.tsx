@@ -52,7 +52,7 @@ function renderRow(row: GanttRowData, overrides: Partial<GanttRowProps> = {}) {
     onCommit: vi.fn(),
     ...overrides,
   };
-  renderRoute('/', [
+  const { unmount } = renderRoute('/', [
     {
       path: '/',
       element: (
@@ -64,7 +64,7 @@ function renderRow(row: GanttRowData, overrides: Partial<GanttRowProps> = {}) {
       ),
     },
   ]);
-  return props;
+  return { ...props, unmount };
 }
 
 function mouseDrag(element: HTMLElement, dx: number) {
@@ -282,6 +282,87 @@ describe('GanttRow (WBS-11)', () => {
       fireEvent.pointerUp(bar, { button: 0, pointerId: 2, pointerType: 'mouse', clientX: 300 });
       fireEvent.click(bar);
       expect(props.onOpen).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['pointercancel', (pointerId: number) => fireEvent.pointerCancel(document, { pointerId, pointerType: 'touch' })],
+      ['pointerup', (pointerId: number) => fireEvent.pointerUp(document.body, { pointerId, pointerType: 'touch' })],
+    ] as const)(
+      "leaves a press be on another pointer's %s: no grace starts, and the press's own click opens nothing (WBS-14 R2)",
+      async (_kind, otherPointer) => {
+        const props = renderRow(rows().summary);
+        const bar = await screen.findByRole('button', { name: /^업무 RS,/ });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        // A mouse press on the bar; another finger ends elsewhere while it is held.
+        fireEvent.pointerDown(bar, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 300 });
+        otherPointer(2);
+        expect(vi.getTimerCount()).toBe(0);
+        // However long the press is then held, it is still a press: released on the bar, its own click opens nothing.
+        vi.advanceTimersByTime(CANCEL_GRACE_MS * 2);
+        fireEvent.pointerUp(bar, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 300 });
+        fireEvent.click(bar);
+        expect(props.onOpen).not.toHaveBeenCalled();
+
+        // The press's own pointer still ends it as before: its cancel starts the grace, a stray click within it opens
+        // nothing, and the next click (with no press before it) opens the dialog.
+        fireEvent.pointerDown(bar, { button: 0, pointerId: 3, pointerType: 'touch' });
+        otherPointer(4);
+        expect(vi.getTimerCount()).toBe(0);
+        fireEvent.pointerCancel(document, { pointerId: 3, pointerType: 'touch' });
+        expect(vi.getTimerCount()).toBe(1);
+        fireEvent.click(bar);
+        expect(props.onOpen).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(CANCEL_GRACE_MS);
+        expect(vi.getTimerCount()).toBe(0);
+        fireEvent.click(bar);
+        expect(props.onOpen).toHaveBeenCalledTimes(1);
+        expect(props.onOpen).toHaveBeenLastCalledWith(summaryTask);
+      },
+    );
+
+    it('leaves no timer behind when the row unmounts during the grace, and opens nothing (WBS-14 R6)', async () => {
+      const props = renderRow(rows().summary);
+      const bar = await screen.findByRole('button', { name: /^업무 RS,/ });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      cancelledTouch(bar, 1);
+      expect(vi.getTimerCount()).toBe(1);
+      // The row scrolls out of the chart's window (or the chart closes) while the grace runs.
+      props.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS * 2);
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+    });
+
+    it('treats a leaf bar the same: a stray click within the grace opens nothing, a click after it opens the dialog (WBS-14 R6)', async () => {
+      const props = renderRow(rows().leaf);
+      const bar = await screen.findByRole('button', { name: /^업무 RL,/ });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      /** On a leaf bar the browser's cancel reaches the bar too (its own `onPointerCancel` drops the tap). */
+      const cancelledLeafTouch = (pointerId: number) => {
+        fireEvent.pointerDown(bar, { button: 0, pointerId, pointerType: 'touch', clientX: 300 });
+        fireEvent.pointerCancel(bar, { pointerId, pointerType: 'touch' });
+      };
+
+      cancelledLeafTouch(1);
+      expect(vi.getTimerCount()).toBe(1);
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+      cancelledLeafTouch(2);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS - 1);
+      fireEvent.click(bar);
+      expect(props.onOpen).not.toHaveBeenCalled();
+
+      cancelledLeafTouch(3);
+      vi.advanceTimersByTime(CANCEL_GRACE_MS);
+      expect(vi.getTimerCount()).toBe(0);
+      fireEvent.click(bar);
+      expect(props.onOpen).toHaveBeenCalledTimes(1);
+      expect(props.onOpen).toHaveBeenLastCalledWith(leafTask);
+      // A touch never drags a bar.
+      expect(props.onCommit).not.toHaveBeenCalled();
     });
   });
 

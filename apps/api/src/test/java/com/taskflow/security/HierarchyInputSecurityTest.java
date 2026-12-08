@@ -31,7 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * <ul>
  *   <li>쿼리 {@code leafOnly}(엄격 불리언 — D-069 P5-S-03)·{@code rootTaskId}(엄격 UUID — D-086 P7-S-02, 반복은 쉼표로 이어져 형식 오류)는
  *       네 읽기 모두 400 {@code INVALID_FORMAT} 이고, 그 400 은 리소스 접근보다 먼저라 읽을 수 있는·비구성원·없는 프로젝트가 같은 본문이다.
- *       같은 불리언을 두 번 주면 첫 값(README §2.2 — {@code QueryScalarBindingAdvice}).</li>
+ *       같은 불리언을 두 번 주면 첫 값(README §4 쿼리 스칼라 규칙 — {@code QueryScalarBindingAdvice}).</li>
  *   <li>{@code moveTask} 본문의 이상한 값(알 수 없는·서버 소유 필드, 형이 다른 값, 범위 밖·넘치는 version, 깨진 본문)은 400 이고 경로의
  *       Task 를 찾기 전이라 없는 Task 경로와 있는 Task 경로가 같은 본문이다 — 500·내부 정보 없음, 아무것도 바뀌지 않는다.</li>
  *   <li>역할·가시성이 참조 판정보다 먼저다: VIEWER 는 {@code parentTaskId}·{@code afterTaskId} 가 무엇이든 같은 403, 비구성원은 같은 404 —
@@ -91,7 +91,7 @@ class HierarchyInputSecurityTest extends IntegrationTest {
         softly.assertAll();
     }
 
-    /** 같은 {@code leafOnly} 를 두 번 주면 첫 값이다(README §2.2) — {@code true&false} 는 잎만, {@code false&true} 는 필터 없음. */
+    /** 같은 {@code leafOnly} 를 두 번 주면 첫 값이다(README §4) — {@code true&false} 는 잎만, {@code false&true} 는 필터 없음. */
     @Test
     void aRepeatedLeafOnlyUsesTheFirstValue() {
         String project = world.freshProject(world.uniqueName("반복"), false);

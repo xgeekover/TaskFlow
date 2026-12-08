@@ -12,9 +12,14 @@ import { MAX_TREE_LEVEL } from './tree-model';
  * cannot see would land first or in the middle of them and renumber WBS codes nobody sees. So in a filtered tree a move
  * is offered only within fully shown sibling groups ({@link groupShown}): the group the task joins (indent, a drop
  * inside, before or after a row, an outdent into the grandparent's group) and, for up and down, its own. Anything else
- * is blocked (`hidden` — clear the filters to move it). A tree cut at 2,000 nodes (`truncated`) follows the same rule —
- * its top level among the groups it may not show in full (WBS-13 review R2) — and says the cap (`truncated`). An
- * unfiltered tree that is not cut moves as it always did.
+ * is blocked (`hidden` — clear the filters to move it). A tree cut at 2,000 nodes (`truncated`) follows the same rule
+ * for the groups under a parent and says the cap (`truncated`). Its top level is cut in pre-order, so the top-level
+ * tasks it shows are the first ones, all of them, and the hidden ones come after the last one shown: their WBS codes
+ * change only when the number of top-level tasks before them changes, or a task passes one of them. So a top-level
+ * task is reordered among the ones shown as in a whole tree — right after the last one too — but the last one does not
+ * move down, and no task comes up into the top level (`truncatedTop` — {@link entersCutTopLevel}, WBS-14 review R3).
+ * A top-level task that leaves it takes the rule of the group it joins, and a top-level task that leaves the top level
+ * renumbers the hidden ones (−1) — accepted, WBS-10 F2. An unfiltered tree that is not cut moves as it always did.
  */
 
 /** What a move needs of a node (contract `TaskTreeNode`). */
@@ -46,9 +51,11 @@ export const MOVE_DIRECTIONS: readonly MoveDirection[] = ['indent', 'outdent', '
 /**
  * Why a keyboard or menu move does nothing: an edge of the siblings, the top level, the depth limit (D-128), or
  * siblings missing from the group the move needs — hidden by the filters (`hidden`), or, in a tree without filters,
- * past the response's 2,000 nodes (`truncated` — WBS-10 review c2: clearing filters would not help there).
+ * past the response's 2,000 nodes (`truncated` — WBS-10 review c2: clearing filters would not help there). At the top
+ * level of such a tree, a move that would add a top-level task or pass the last one shown (`truncatedTop` — WBS-14
+ * review R3: narrowing the tree to a top-level task would not help either, a narrowed tree is filtered).
  */
-export type MoveBlock = 'first' | 'last' | 'noPrevious' | 'root' | 'depth' | 'hidden' | 'truncated';
+export type MoveBlock = 'first' | 'last' | 'noPrevious' | 'root' | 'depth' | 'hidden' | 'truncated' | 'truncatedTop';
 
 /**
  * Where a drop lands relative to the row under the pointer: before or after it among its siblings, inside it as its
@@ -63,7 +70,10 @@ export interface MoveIndex<T extends MoveNode> {
   children: ReadonlyMap<string | null, readonly T[]>;
   /** The response was asked with filters: the top level may then leave out tasks ({@link groupShown}). */
   filtered: boolean;
-  /** The response was cut at its 2,000 nodes (`truncated`): the top level may then leave out its last tasks. */
+  /**
+   * The response was cut at its 2,000 nodes (`truncated`): the top level may then leave out its last tasks — never
+   * one before a task it shows (pre-order).
+   */
   truncated: boolean;
 }
 
@@ -92,20 +102,32 @@ function childrenOf<T extends MoveNode>(index: MoveIndex<T>, parentId: string | 
 /**
  * Whether every task of a sibling group is in the response, so a move in it lands where the user sees it: under a
  * parent, when its `subtaskCount` (the server's count, whatever the filters) is no more than the children shown; at the
- * top level, only when the tree has no filters and was not cut at its 2,000 nodes (nothing tells how many top-level
- * tasks a filtered or cut tree leaves out — WBS-13 review R2). A parent that is not in the response counts as hidden.
+ * top level, only when the tree has no filters (nothing tells how many top-level tasks a filtered tree leaves out, or
+ * where). A tree cut at its 2,000 nodes shows the first top-level tasks, all of them (pre-order): its top level counts
+ * as shown for a reorder of its own tasks, and {@link entersCutTopLevel} keeps tasks from below out of it (WBS-14
+ * review R3). A parent that is not in the response counts as hidden.
  */
 export function groupShown<T extends MoveNode>(index: MoveIndex<T>, parentId: string | null): boolean {
   if (parentId === null) {
-    return !index.filtered && !index.truncated;
+    return !index.filtered;
   }
   const parent = index.byId.get(parentId);
   return parent !== undefined && parent.subtaskCount <= childrenOf(index, parentId).length;
 }
 
 /**
+ * Whether the move would bring a task from below into the top level of a tree cut at its 2,000 nodes (WBS-14 review
+ * R3): one more top-level task before the ones past the cap renumbers them all, out of sight. A top-level task
+ * reordered among the ones shown changes neither their number nor their order — wherever it lands, right after the
+ * last one shown too. Never in a tree that was not cut.
+ */
+export function entersCutTopLevel<T extends MoveNode>(index: MoveIndex<T>, taskId: string, target: MoveTarget): boolean {
+  return index.truncated && target.parentTaskId === null && index.byId.get(taskId)?.parentTaskId !== null;
+}
+
+/**
  * Why a group is not shown in full: the filters (`hidden`), or — in a tree without filters, where only the 2,000-node
- * cap of the response leaves tasks out (children, or the last top-level tasks) — that cap (`truncated`).
+ * cap of the response leaves tasks out — that cap (`truncated`; the top level's own case is `truncatedTop`).
  */
 function notShown<T extends MoveNode>(index: MoveIndex<T>): MoveBlock {
   return index.filtered ? 'hidden' : 'truncated';
@@ -204,7 +226,9 @@ export function samePlace(a: MoveTarget, b: MoveTarget): boolean {
  * task's outdent and an indent whose subtree would reach past level 5 — and, in a filtered tree, when the filters hide
  * siblings in the group the move needs (`hidden`): its own for up and down (and for an indent with no sibling shown
  * before it), the previous sibling's children for an indent, the grandparent's children for an outdent. A tree cut at
- * 2,000 nodes blocks the same way where the cut may have left siblings out (`truncated`). Null for an unknown task.
+ * 2,000 nodes blocks the same way where the cut may have left siblings out (`truncated`), and at its top level
+ * (`truncatedTop`) the last task shown's down (the next one is past the cap, not "last") and every outdent into the top
+ * level ({@link entersCutTopLevel}). Null for an unknown task.
  */
 export function keyboardMove<T extends MoveNode>(
   index: MoveIndex<T>,
@@ -232,7 +256,11 @@ export function keyboardMove<T extends MoveNode>(
         return { blocked: notShown(index) };
       }
       const next = siblings[position + 1];
-      return next ? { target: { parentTaskId: node.parentTaskId, afterTaskId: next.id } } : { blocked: 'last' };
+      if (!next) {
+        // The last top-level task a cut tree shows: the next one is past the cap.
+        return { blocked: index.truncated && node.parentTaskId === null ? 'truncatedTop' : 'last' };
+      }
+      return { target: { parentTaskId: node.parentTaskId, afterTaskId: next.id } };
     }
     case 'indent':
       if (!previous) {
@@ -256,10 +284,13 @@ export function keyboardMove<T extends MoveNode>(
       if (!parent) {
         return { blocked: 'root' };
       }
-      // Right after the old parent, among the grandparent's children — all of them shown.
-      return groupShown(index, parent.parentTaskId)
-        ? { target: { parentTaskId: parent.parentTaskId, afterTaskId: parent.id } }
-        : { blocked: notShown(index) };
+      // Right after the old parent, among the grandparent's children — all of them shown; never up into a cut tree's
+      // top level.
+      const target = { parentTaskId: parent.parentTaskId, afterTaskId: parent.id };
+      if (!groupShown(index, parent.parentTaskId)) {
+        return { blocked: notShown(index) };
+      }
+      return entersCutTopLevel(index, taskId, target) ? { blocked: 'truncatedTop' } : { target };
     }
   }
 }
@@ -268,7 +299,8 @@ export function keyboardMove<T extends MoveNode>(
  * The target of dropping the task on a row (`overId`): before or after that row among its siblings, inside it as its
  * last child, or as its first child (`first`). Null when the drop is refused — the task itself, one of its
  * descendants, a place past level 5, or a sibling group the filters do not show in full (the row's children for
- * inside and first, its siblings for before and after — {@link groupShown}).
+ * inside and first, its siblings for before and after — {@link groupShown}) — and, in a tree cut at 2,000 nodes, a
+ * task from below dropped into the top level ({@link entersCutTopLevel}; a top-level task may go anywhere in it).
  */
 export function dropTarget<T extends MoveNode>(
   index: MoveIndex<T>,
@@ -294,7 +326,11 @@ export function dropTarget<T extends MoveNode>(
       afterTaskId: zone === 'after' ? over.id : (siblings[position - 1]?.id ?? null),
     };
   }
-  return groupShown(index, target.parentTaskId) && canPlaceUnder(index, taskId, target.parentTaskId) ? target : null;
+  return groupShown(index, target.parentTaskId) &&
+    !entersCutTopLevel(index, taskId, target) &&
+    canPlaceUnder(index, taskId, target.parentTaskId)
+    ? target
+    : null;
 }
 
 /** The interval a set of children gives their summary (D-129): a one-date child is that one day; no dates — empty. */

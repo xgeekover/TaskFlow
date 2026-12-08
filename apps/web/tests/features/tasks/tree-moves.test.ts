@@ -4,6 +4,7 @@ import {
   applyMove,
   canPlaceUnder,
   dropTarget,
+  entersCutTopLevel,
   groupShown,
   keyboardMove,
   leafBecomesSummary,
@@ -245,11 +246,12 @@ describe('a tree without filters past its 2,000 nodes (WBS-10 review c2)', () =>
     expect(dropTarget(index, 'A2', 'Z1', 'after')).toBeNull();
   });
 
-  it('still moves where every sibling is shown — the top level aside, which the cap may cut too (WBS-13 review R2)', () => {
+  it('still moves where every sibling is shown — but no task up into the top level (WBS-14 review R3)', () => {
     const index = cut();
     expect(keyboardMove(index, 'A2', 'up')).toEqual({ target: { parentTaskId: 'A', afterTaskId: null } });
     expect(keyboardMove(index, 'A2', 'indent')).toEqual({ target: { parentTaskId: 'A1', afterTaskId: null } });
-    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ blocked: 'truncated' });
+    // One more top-level task would renumber the ones past the cap.
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ blocked: 'truncatedTop' });
     // The same nodes in a response that was not cut: the top level is whole.
     expect(keyboardMove(moveIndex(nodes()), 'Z1', 'outdent')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Z' } });
   });
@@ -261,10 +263,11 @@ describe('a tree without filters past its 2,000 nodes (WBS-10 review c2)', () =>
   });
 });
 
-describe('the top level of a tree cut at its 2,000 nodes is not shown in full (WBS-13 review R2)', () => {
+describe('the top level of a tree cut at its 2,000 nodes: reorders of its own tasks only (WBS-14 review R3)', () => {
   /**
    * An unfiltered response cut in pre-order: the top-level tasks after Z are past the cap, and so are two of Z's
-   * children.
+   * children — the ones shown (A, B, Z) are the first ones, all of them. The hidden ones' WBS codes change only when
+   * the number of top-level tasks before them changes or a task passes one of them.
    * 1 A        — 2 children, both shown
    *   1.1 A1
    *   1.2 A2
@@ -282,29 +285,70 @@ describe('the top level of a tree cut at its 2,000 nodes is not shown in full (W
   ];
   const cut = () => moveIndex(nodes(), { truncated: true });
 
-  it('counts the top level of a cut tree as not shown in full, the groups it shows whole as before', () => {
+  it('counts the top level of a cut tree as shown for its own tasks, the groups under a parent as before', () => {
     const index = cut();
-    expect(groupShown(index, null)).toBe(false);
+    expect(groupShown(index, null)).toBe(true);
     expect(groupShown(index, 'A')).toBe(true);
     expect(groupShown(index, 'B')).toBe(true);
     expect(groupShown(index, 'Z')).toBe(false);
+    // A task from below entering the top level, whatever its parent and wherever it lands.
+    expect(entersCutTopLevel(index, 'A1', { parentTaskId: null, afterTaskId: 'A' })).toBe(true);
+    expect(entersCutTopLevel(index, 'Z1', { parentTaskId: null, afterTaskId: null })).toBe(true);
+    // A top-level task reordered (right after the last one shown too), or a task going below the top level.
+    expect(entersCutTopLevel(index, 'B', { parentTaskId: null, afterTaskId: 'Z' })).toBe(false);
+    expect(entersCutTopLevel(index, 'A1', { parentTaskId: 'B', afterTaskId: null })).toBe(false);
+    expect(entersCutTopLevel(moveIndex(nodes()), 'A1', { parentTaskId: null, afterTaskId: 'A' })).toBe(false);
   });
 
-  it('blocks top-level up and down, an outdent into the top level and top-level drops — with the cap', () => {
+  it('1. reorders a top-level task anywhere among the ones shown — right after the last one too', () => {
     const index = cut();
-    expect(keyboardMove(index, 'A', 'up')).toEqual({ blocked: 'truncated' });
-    expect(keyboardMove(index, 'B', 'up')).toEqual({ blocked: 'truncated' });
-    expect(keyboardMove(index, 'B', 'down')).toEqual({ blocked: 'truncated' });
-    // The last top-level task shown is not the last one: never "last".
-    expect(keyboardMove(index, 'Z', 'down')).toEqual({ blocked: 'truncated' });
-    expect(keyboardMove(index, 'A1', 'outdent')).toEqual({ blocked: 'truncated' });
-    expect(dropTarget(index, 'A1', 'B', 'after')).toBeNull();
-    expect(dropTarget(index, 'A1', 'A', 'before')).toBeNull();
+    // The first task's up is "first" again, not the cap; its indent has nothing to go under.
+    expect(keyboardMove(index, 'A', 'up')).toEqual({ blocked: 'first' });
+    expect(keyboardMove(index, 'A', 'indent')).toEqual({ blocked: 'noPrevious' });
+    // Two early top-level tasks swap, by either of them.
+    expect(keyboardMove(index, 'B', 'up')).toEqual({ target: { parentTaskId: null, afterTaskId: null } });
+    expect(keyboardMove(index, 'A', 'down')).toEqual({ target: { parentTaskId: null, afterTaskId: 'B' } });
+    // The last two swap, by either of them: B lands right after Z, Z in front of B.
+    expect(keyboardMove(index, 'B', 'down')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Z' } });
+    expect(keyboardMove(index, 'Z', 'up')).toEqual({ target: { parentTaskId: null, afterTaskId: 'A' } });
+    // Drops of a top-level task before or after any top-level row.
+    expect(dropTarget(index, 'B', 'Z', 'after')).toEqual({ parentTaskId: null, afterTaskId: 'Z' });
+    expect(dropTarget(index, 'A', 'Z', 'after')).toEqual({ parentTaskId: null, afterTaskId: 'Z' });
+    expect(dropTarget(index, 'Z', 'A', 'before')).toEqual({ parentTaskId: null, afterTaskId: null });
+    expect(dropTarget(index, 'A', 'Z', 'before')).toEqual({ parentTaskId: null, afterTaskId: 'B' });
+  });
+
+  it('1. blocks only the last top-level task shown going down — its next one is past the cap', () => {
+    const index = cut();
+    // Never "last": it is not the last one.
+    expect(keyboardMove(index, 'Z', 'down')).toEqual({ blocked: 'truncatedTop' });
+    // Cut inside the first top-level task: the only one shown.
+    const one = moveIndex(nodes().slice(0, 2), { truncated: true });
+    expect(keyboardMove(one, 'A', 'up')).toEqual({ blocked: 'first' });
+    expect(keyboardMove(one, 'A', 'down')).toEqual({ blocked: 'truncatedTop' });
     // A top-level task's outdent is still "already at the top".
     expect(keyboardMove(index, 'B', 'outdent')).toEqual({ blocked: 'root' });
   });
 
-  it('still indents a top-level task, but only into a group it shows in full', () => {
+  it('2. blocks every move that brings a task from below into the top level — whatever its parent, wherever it lands', () => {
+    const index = cut();
+    // Outdents of a level-2 task: under the first top-level task and under the last one shown.
+    expect(keyboardMove(index, 'A1', 'outdent')).toEqual({ blocked: 'truncatedTop' });
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ blocked: 'truncatedTop' });
+    // Drops before or after a top-level row, first among them included.
+    expect(dropTarget(index, 'A1', 'A', 'before')).toBeNull();
+    expect(dropTarget(index, 'A1', 'B', 'after')).toBeNull();
+    expect(dropTarget(index, 'A1', 'Z', 'before')).toBeNull();
+    expect(dropTarget(index, 'A1', 'Z', 'after')).toBeNull();
+    expect(dropTarget(index, 'Z1', 'A', 'before')).toBeNull();
+    // Only the top level: a deeper outdent, and a drop inside a top-level row whose children are all shown, still go.
+    expect(keyboardMove(moveIndex(tree(), { truncated: true }), 'A21', 'outdent')).toEqual({
+      target: { parentTaskId: 'A', afterTaskId: 'A2' },
+    });
+    expect(dropTarget(index, 'Z1', 'B', 'inside')).toEqual({ parentTaskId: 'B', afterTaskId: null });
+  });
+
+  it('3. takes a top-level task out of the top level only into a group it shows in full', () => {
     const index = cut();
     // B as A's last child (both of A's children shown); Z under B (a leaf).
     expect(keyboardMove(index, 'B', 'indent')).toEqual({ target: { parentTaskId: 'A', afterTaskId: 'A2' } });
@@ -317,21 +361,31 @@ describe('the top level of a tree cut at its 2,000 nodes is not shown in full (W
     expect(dropTarget(index, 'B', 'Z', 'first')).toBeNull();
   });
 
-  it('keeps the filters\' reason in a cut tree asked with filters', () => {
+  it('4. keeps the filters\' reason in a cut tree asked with filters — for top-level reorders too', () => {
     const index = moveIndex(nodes(), { filtered: true, truncated: true });
+    expect(groupShown(index, null)).toBe(false);
     expect(keyboardMove(index, 'B', 'up')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'A', 'up')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'A', 'down')).toEqual({ blocked: 'hidden' });
     expect(keyboardMove(index, 'Z', 'down')).toEqual({ blocked: 'hidden' });
     expect(keyboardMove(index, 'A1', 'outdent')).toEqual({ blocked: 'hidden' });
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ blocked: 'hidden' });
+    expect(dropTarget(index, 'A1', 'A', 'before')).toBeNull();
+    expect(dropTarget(index, 'A1', 'B', 'after')).toBeNull();
   });
 
-  it('moves as before at the top level of a tree that was not cut', () => {
+  it('4. moves as before at the top level of a tree that was not cut', () => {
     const index = moveIndex(nodes(), { truncated: false });
     expect(groupShown(index, null)).toBe(true);
+    expect(keyboardMove(index, 'A', 'up')).toEqual({ blocked: 'first' });
     expect(keyboardMove(index, 'B', 'up')).toEqual({ target: { parentTaskId: null, afterTaskId: null } });
     expect(keyboardMove(index, 'B', 'down')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Z' } });
     expect(keyboardMove(index, 'Z', 'down')).toEqual({ blocked: 'last' });
     expect(keyboardMove(index, 'A1', 'outdent')).toEqual({ target: { parentTaskId: null, afterTaskId: 'A' } });
+    expect(keyboardMove(index, 'Z1', 'outdent')).toEqual({ target: { parentTaskId: null, afterTaskId: 'Z' } });
     expect(dropTarget(index, 'A1', 'B', 'after')).toEqual({ parentTaskId: null, afterTaskId: 'B' });
+    expect(dropTarget(index, 'A1', 'Z', 'after')).toEqual({ parentTaskId: null, afterTaskId: 'Z' });
+    expect(dropTarget(index, 'A1', 'A', 'before')).toEqual({ parentTaskId: null, afterTaskId: null });
     expect(keyboardMove(moveIndex(nodes()), 'Z', 'down')).toEqual({ blocked: 'last' });
   });
 });

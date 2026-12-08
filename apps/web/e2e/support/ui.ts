@@ -145,6 +145,27 @@ export async function requestsDuring(
   return seen;
 }
 
+/**
+ * Counts the page's `/api/` requests in flight from now on: the returned function says how many there are. A tree move
+ * is done only when every view has reloaded (`use-tree-moves` refuses a key pressed before that as "busy"), so a test
+ * polls it down to 0 before the next key (E2E-16, K-9 — WBS-13 review R6).
+ */
+export function apiRequestsInFlight(page: Page): () => number {
+  const inFlight = new Set<Request>();
+  const isApi = (request: Request) => new URL(request.url()).pathname.startsWith('/api/');
+  const finished = (request: Request) => {
+    inFlight.delete(request);
+  };
+  page.on('request', (request) => {
+    if (isApi(request)) {
+      inFlight.add(request);
+    }
+  });
+  page.on('requestfinished', finished);
+  page.on('requestfailed', finished);
+  return () => inFlight.size;
+}
+
 /** A date-only value as the app shows it (src/lib/format.ts `formatDate` — a calendar date, never shifted). */
 export async function shownDate(page: Page, isoDate: string, lang: Language): Promise<string> {
   return page.evaluate(

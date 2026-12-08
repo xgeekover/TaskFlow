@@ -22,6 +22,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.springframework.boot.env.YamlPropertySourceLoader;
@@ -267,7 +270,8 @@ final class RepresentativeSeedDatabase {
      * 계층 검사(WBS-13 — D-128·D-129·D-130): {@code representative-seed-check.sql} 의 계층 세 문장을 <b>그 파일에서 읽어</b> 그 DB 에서
      * 돌린다(사람이 CLI 로 돌리는 것과 같은 글자 — 테스트가 옮겨 적지 않는다). 문장은 첫 열 이름으로 가른다: {@code hierarchy_stat}(모양 —
      * 이름 → 값), {@code hierarchy_check}(규칙 → 위반 수 — 모두 0 이어야 한다), {@code rollup_violation_task_id}(요약 날짜가 자식 집계와
-     * 어긋난 행 — 0행이어야 한다). 표 행 수·검사합 문장은 돌리지 않는다({@link #snapshot} 이 따로 잰다).
+     * 어긋난 행 — 0행이어야 한다). 표 행 수·검사합 문장은 돌리지 않는다({@link #snapshot} 이 따로 잰다). 규칙은 9줄이다(WBS-15 —
+     * 조상–자손 의존성 줄이 더해졌고 같은 프로젝트 부모·순환 줄은 {@code [재진술]} 표시) — 줄 수와 모양은 호출자가 단언한다.
      */
     static HierarchyCheck hierarchyCheck(String name) {
         MariaDBContainer container = MariaDbTestContainer.started();
@@ -339,5 +343,46 @@ final class RepresentativeSeedDatabase {
 
     /** 계층 검사의 결과 — 모양(이름 → 값), 규칙마다 위반 수, 집계가 어긋난 요약 행. */
     record HierarchyCheck(Map<String, String> stats, Map<String, Long> violations, List<String> rollupViolations) {
+
+        /** "프로젝트 — 단계 수…" 줄의 값({@code 1단계: 36 · 2단계: 106 · …}) — 단계 수 → 프로젝트 수. */
+        Map<Integer, Long> projectsByLevels() {
+            String value = stat("프로젝트 — 단계 수");
+            Map<Integer, Long> levels = new TreeMap<>();
+            Matcher part = Pattern.compile("(\\d+)단계: (\\d+)").matcher(value);
+            int end = 0;
+            while (part.find()) {
+                if (!value.substring(end, part.start()).matches("( · )?")) {
+                    throw new IllegalStateException("단계 수 줄을 읽을 수 없다: " + value);
+                }
+                if (levels.put(Integer.parseInt(part.group(1)), Long.parseLong(part.group(2))) != null) {
+                    throw new IllegalStateException("단계 수가 두 번 나온다: " + value);
+                }
+                end = part.end();
+            }
+            if (levels.isEmpty() || end != value.length()) {
+                throw new IllegalStateException("단계 수 줄을 읽을 수 없다: " + value);
+            }
+            return levels;
+        }
+
+        /** "5단계(깊이 4)에 닿는 트리…" 줄의 값({@code 11 (2)}) — [뿌리 수, 프로젝트 수]. */
+        long[] depth4RootsAndProjects() {
+            String value = stat("5단계(깊이 4)에 닿는 트리");
+            Matcher matcher = Pattern.compile("(\\d+) \\((\\d+)\\)").matcher(value);
+            if (!matcher.matches()) {
+                throw new IllegalStateException("깊이 4 뿌리 줄을 읽을 수 없다: " + value);
+            }
+            return new long[] {Long.parseLong(matcher.group(1)), Long.parseLong(matcher.group(2))};
+        }
+
+        /** 이름이 {@code prefix} 로 시작하는 모양 줄 하나의 값 — 없거나 둘 이상이면 실패(이름이 바뀌면 조용히 건너뛰지 않는다). */
+        private String stat(String prefix) {
+            List<String> values = stats.entrySet().stream().filter(entry -> entry.getKey().startsWith(prefix))
+                    .map(Map.Entry::getValue).toList();
+            if (values.size() != 1 || values.get(0) == null) {
+                throw new IllegalStateException("모양 줄 '" + prefix + "…' 이 하나가 아니다: " + stats.keySet());
+            }
+            return values.get(0).strip();
+        }
     }
 }

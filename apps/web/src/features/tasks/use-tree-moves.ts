@@ -49,6 +49,7 @@ export const TREE_MOVE_BLOCKED = {
   depth: 'tree.move.blocked.depth',
   hidden: 'tree.move.blocked.hidden',
   truncated: 'tree.move.blocked.truncated',
+  truncatedTop: 'tree.move.blocked.truncatedTop',
 } as const satisfies Record<MoveBlock, string>;
 
 /**
@@ -100,7 +101,8 @@ interface TreeMovesOptions {
   nodes: readonly TaskTreeNode[];
   /**
    * The tree on screen was cut at its 2,000 nodes (`truncated`; the cache's is read first): its top level may leave
-   * out its last tasks, so moves there are blocked (`groupShown` in `tree-moves` — WBS-13 review R2).
+   * out its last tasks, so no task comes up into it and its last task shown does not move down (`entersCutTopLevel` in
+   * `tree-moves` — WBS-14 review R3).
    */
   truncated?: boolean;
   /**
