@@ -1,7 +1,7 @@
 # TaskFlow 설치 안내 (P8-T17)
 
 컨테이너 이미지(api · web)와 MariaDB 로 TaskFlow 를 처음 띄우는 방법이다. 운영 절차는 [`operations.md`](operations.md),
-백업·복구는 [`backup-recovery.md`](backup-recovery.md). 개발 환경(로컬 빌드·`bootRun`·Vite)은 [`README.md`](../../README.md) 의 빠른 시작.
+백업·복구는 [`backup-recovery.md`](backup-recovery.md). 개발 환경(로컬 빌드·`bootRun`·Vite)은 [`README.md` 의 "개발 환경 설정"](../../README.md#개발-환경-설정)(영어: [Development setup](../../README.md#development-setup)).
 
 > **표기 규칙** — 명령 블록 바로 아래에 실행 기록(종료 코드·짧은 결과)을 둔다. 기록이 없는 명령은 **미검증** 이라고 쓰고 이유를 적는다.
 > 이 문서의 기록은 모두 2026-11-09 개발 머신(macOS 27.2 arm64, Docker Desktop 29.5.2 / Compose v5.1.3)에서 compose 풀스택 프로필로 잰
@@ -77,7 +77,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8088/healthz          
 
 ### 3.2 신규 DB 설치와 마이그레이션 확인
 
-빈 DB 볼륨으로 처음 뜨면 MariaDB 이미지가 데이터베이스·계정을 만들고, api 가 기동할 때 Flyway 가 V1~V10 을 적용한다(NFR-184 — V10 은 위키 표, 카드 W3). 별도 설치 명령은 없다.
+빈 DB 볼륨으로 처음 뜨면 MariaDB 이미지가 데이터베이스·계정을 만들고, api 가 기동할 때 Flyway 가 V1~V11 을 적용한다(NFR-184 — V10 은 위키 표(카드 W3), V11 은 다단계 업무·WBS(D-128 — 기존 DB 에서는 되돌릴 수 없다, 먼저 덤프 — operations.md §10)). 별도 설치 명령은 없다. 아래 기록(2026-11-09)은 V9 까지 있던 때의 것이다.
 
 ```bash
 docker compose logs --no-log-prefix api | grep -E 'Successfully applied|Started '
