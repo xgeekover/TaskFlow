@@ -1,10 +1,11 @@
 /**
  * E2E-03 팀 워크스페이스 생성 (testing-strategy §5.4) — AC-003, with member management (AC-005 screen part, AC-006
- * hidden controls) and FR-011 switching. Korean and English (every flow runs in both since P8-T13).
+ * hidden controls) and FR-011 switching. Korean and English (every flow runs in both since P8-T13). D-136: a team
+ * project opened straight from its URL in a fresh browser makes the navigation follow the project's workspace.
  */
 import type { Page } from '@playwright/test';
 
-import { newAccount, register, workspaceMembers, workspaces } from './support/api';
+import { createProject, createTeamWorkspace, newAccount, register, workspaceMembers, workspaces } from './support/api';
 import { checkScreen, expect, test } from './support/fixtures';
 
 const ADD_MEMBER = /^\/api\/v1\/workspaces\/[^/]+\/members$/;
@@ -203,6 +204,52 @@ test.describe('E2E-03 team workspace', () => {
       ).toHaveCount(0);
       await expect(page.getByRole('row').filter({ hasText: account.email })).toContainText(t('workspace:role.OWNER'));
       await checkScreen(page, 'personal workspace');
+    },
+  );
+
+  test(
+    'E2E-03 a team project view opened from its URL in a fresh browser makes the team workspace current (D-136)',
+    { tag: ['@E2E-03', '@FR-011'] },
+    async ({ page, lang, t }, testInfo) => {
+      const account = newAccount('03', testInfo, lang === 'ko' ? '팀원' : 'Member');
+      await register(page.request, account, {
+        locale: lang,
+        timeZone: testInfo.project.use.timezoneId ?? 'Asia/Seoul',
+      });
+      const team = await createTeamWorkspace(page.request, `${lang === 'ko' ? 'E2E 팀' : 'E2E team'} ${account.suffix}`);
+      const project = await createProject(page.request, {
+        workspaceId: team.id,
+        name: `${lang === 'ko' ? '팀 프로젝트' : 'Team project'} ${account.suffix}`,
+      });
+      // A fresh browser: signed in through the API, nothing remembered (no `taskflow.lastWorkspaceId` — the run's
+      // language and colour scheme may be there).
+      const remembered = async () =>
+        (await page.context().storageState()).origins
+          .flatMap((origin) => origin.localStorage)
+          .find((item) => item.name === 'taskflow.lastWorkspaceId')?.value;
+      expect(await remembered()).toBeUndefined();
+      // Every document the page loads: the one `goto` — a reload or another page load would be a second.
+      const documents: string[] = [];
+      page.on('request', (request) => {
+        if (request.resourceType() === 'document' && request.frame() === page.mainFrame()) {
+          documents.push(request.url());
+        }
+      });
+
+      await page.goto(`/projects/${project.id}/list`);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(page.getByRole('main')).toContainText(project.name);
+
+      // The project view remembered its workspace, and the navigation follows it — no reload, no other navigation.
+      const navigation = page.getByRole('navigation', { name: t('nav:label') });
+      await expect(navigation.getByRole('combobox', { name: t('workspace:switcher.label') })).toHaveValue(team.name);
+      await expect(navigation.getByRole('link', { name: t('nav:items.projects') })).toHaveAttribute(
+        'href',
+        `/workspaces/${team.id}/projects`,
+      );
+      expect(await remembered()).toBe(team.id);
+      expect(documents).toEqual([expect.stringMatching(new RegExp(`/projects/${project.id}/list$`))]);
+      await expect(page).toHaveURL(`/projects/${project.id}/list`);
     },
   );
 });

@@ -333,7 +333,9 @@ describe('wiki editor schema — allowlist drift check (ADR-013 §3.5, AC-371)',
       { colspan: 1, rowspan: 1, colwidth: null },
       { colspan: 2, rowspan: 1, colwidth: null },
     ]);
-    const tsvCells = findAll(documents['pasted-excel-tsv']!, 'tableCell');
+    // The TSV's table has its first row as the header row (D-136): 3 header cells and 9 cells, all unmerged.
+    expect(findAll(documents['pasted-excel-tsv']!, 'tableHeader')).toHaveLength(3);
+    const tsvCells = [...findAll(documents['pasted-excel-tsv']!, 'tableHeader'), ...findAll(documents['pasted-excel-tsv']!, 'tableCell')];
     expect(tsvCells).toHaveLength(12);
     expect(new Set(tsvCells.map((cell) => JSON.stringify(cell.attrs)))).toEqual(new Set([JSON.stringify({ colspan: 1, rowspan: 1, colwidth: null })]));
     expect(findAll(documents['pasted-excel-tsv']!, 'hardBreak')).toHaveLength(2);

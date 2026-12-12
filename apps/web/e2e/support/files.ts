@@ -115,3 +115,13 @@ export function excelClipboard(): ClipboardFlavours {
     text: readFileSync(new URL('excel-range.txt', fixtures), 'utf8'),
   };
 }
+
+/**
+ * The same range as Excel itself writes it: every cell a `<td>`, the header row included (the fixture's `<th>` row is
+ * the unit tests' addition — fixtures/README.md). Pasted into a page it makes a new table whose first row becomes the
+ * header row (D-136, FR-360).
+ */
+export function excelClipboardAsExcelWritesIt(): ClipboardFlavours {
+  const { html, text } = excelClipboard();
+  return { html: html.replace(/<th\b/g, '<td').replace(/<\/th>/g, '</td>'), text };
+}

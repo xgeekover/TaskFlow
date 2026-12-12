@@ -688,7 +688,6 @@ test.describe('README GIFs', () => {
     await placeMouse(page, { x: 760, y: 380 });
     const title = 'Sprint retro';
     const editor = page.getByRole('textbox', { name: t('wiki:editor.label'), exact: true });
-    const toolbar = page.getByRole('toolbar', { name: t('wiki:editor.toolbar.label'), exact: true });
     const markdown = page.getByRole('button', { name: t('wiki:editor.markdown.toggle'), exact: true });
 
     await recordGif(page, testInfo, '12-wiki-editor', async () => {
@@ -719,7 +718,7 @@ test.describe('README GIFs', () => {
       await expect(editor.locator('strong', { hasText: 'Zero' })).toHaveText('Zero');
       await beat(page, 300);
 
-      // Cells copied from a spreadsheet (tab-separated text) become a table.
+      // Cells copied from a spreadsheet (tab-separated text) become a table whose first row is the header row (D-136).
       const caret = await editor.locator('p').last().boundingBox();
       if (!caret) {
         throw new Error('the editor is not laid out');
@@ -730,12 +729,9 @@ test.describe('README GIFs', () => {
       await pasteTsv(editor, 'Area\tPlanned\tDone\r\nDesign\t8\t8\r\nFront-end\t13\t11\r\nContent\t5\t5\r\n');
       const table = editor.locator('table');
       await expect(table.locator('tr')).toHaveCount(4);
-      await beat(page, 900);
-      // Its first row becomes the header row (the toolbar's table tools).
-      await clickOn(page, table.locator('td', { hasText: 'Planned' }));
-      await clickOn(page, toolbar.getByRole('button', { name: new RegExp(`${t('wiki:editor.toolbar.toggleHeaderRow')}$`) }));
+      await expect(table.locator('tr').first().locator('th')).toHaveCount(3);
       await expect(table.locator('th')).toHaveCount(3);
-      await beat(page, 700);
+      await beat(page, 1600);
 
       // The same page as Markdown source, and back.
       await clickOn(page, markdown);

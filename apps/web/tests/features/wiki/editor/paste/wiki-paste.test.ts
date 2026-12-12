@@ -1,12 +1,13 @@
 import { Editor, type JSONContent } from '@tiptap/core';
 import { undoDepth } from '@tiptap/pm/history';
-import type { Node as PmNode, Slice } from '@tiptap/pm/model';
+import { Fragment, type Node as PmNode, Slice } from '@tiptap/pm/model';
 import { CellSelection } from '@tiptap/pm/tables';
 import { TextSelection } from '@tiptap/pm/state';
 import { fireEvent } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import type { PasteRefusal } from '@/features/wiki/editor/paste/wiki-paste';
+import { hasMarkdownLosses, markdownLosses } from '@/features/wiki/editor/markdown/wiki-markdown';
+import { type PasteRefusal, withHeaderRow, withHeaderRows } from '@/features/wiki/editor/paste/wiki-paste';
 import { wikiExtensions } from '@/features/wiki/editor/wiki-schema';
 import { isAllowedHref } from '@/features/wiki/url-policy';
 
@@ -176,14 +177,14 @@ describe('wiki paste — Excel, TSV and web pages (FR-360, AC-372)', () => {
     expect(cells.map((cell) => cell.attrs?.['colwidth'] as unknown)).toEqual(Array(9).fill(null));
   });
 
-  it('makes a table from TSV alone: Excel quoting with a multi-line cell and doubled quotes, CRLF rows', () => {
+  it('makes a table from TSV alone: Excel quoting with a multi-line cell and doubled quotes, CRLF rows — first row header (D-136)', () => {
     const { text = '' } = excelClipboard();
     expect(text).toContain('\r\n');
     expect(text).toContain('"첫 줄\n둘째 줄"');
     const doc = pasted({ text }).getJSON();
     expect(tables(doc)).toEqual([
       [
-        ['td: 분기·월', 'td: ', 'td: 비고'],
+        ['th: 분기·월', 'th: ', 'th: 비고'],
         ['td: 상반기', 'td: 1,200', 'td: 첫 줄\n둘째 줄'],
         ['td: ', 'td: 3,400', 'td: 따옴표 "인용"\n다음 줄'],
         ['td: 합계', 'td: 4,600', 'td: '],
@@ -196,7 +197,7 @@ describe('wiki paste — Excel, TSV and web pages (FR-360, AC-372)', () => {
     const doc = pasted({ text: 'a\tb\tc\t\nd\te\t\n\t\t\t\n\n' }).getJSON();
     expect(tables(doc)).toEqual([
       [
-        ['td: a', 'td: b', 'td: c'],
+        ['th: a', 'th: b', 'th: c'],
         ['td: d', 'td: e', 'td: '],
       ],
     ]);
@@ -210,15 +211,15 @@ describe('wiki paste — Excel, TSV and web pages (FR-360, AC-372)', () => {
       expect(JSON.stringify(doc), text).toContain(text.split(/\r?\n/)[0]!.split('\t')[0]!);
     }
     // One row with a tab is enough — and an empty line in between does not count.
-    expect(tables(pasted({ text: 'x\ty' }).getJSON())).toEqual([[['td: x', 'td: y']]]);
+    expect(tables(pasted({ text: 'x\ty' }).getJSON())).toEqual([[['th: x', 'th: y']]]);
     expect(tables(pasted({ text: 'x\ty\r\n\r\nz\tw\r\n' }).getJSON())).toEqual([
-      [['td: x', 'td: y'], ['td: ', 'td: '], ['td: z', 'td: w']],
+      [['th: x', 'th: y'], ['td: ', 'td: '], ['td: z', 'td: w']],
     ]);
   });
 
   it('uses the TSV when the HTML has no table, and the HTML table when it has one', () => {
     const noTable = pasted({ html: '<meta charset="utf-8"><span style="white-space: pre">a\tb</span>', text: 'a\tb\r\nc\td\r\n' });
-    expect(tables(noTable.getJSON())).toEqual([[['td: a', 'td: b'], ['td: c', 'td: d']]]);
+    expect(tables(noTable.getJSON())).toEqual([[['th: a', 'th: b'], ['td: c', 'td: d']]]);
     const withTable = pasted({ html: '<table><tr><th>h</th></tr></table>', text: 'x\ty\r\n' });
     expect(tables(withTable.getJSON())).toEqual([[['th: h']]]);
   });
@@ -320,7 +321,9 @@ describe('wiki paste — table limits (FR-355, AC-372)', () => {
   it('accepts a paste exactly at the limits', () => {
     const cells = pasted({ text: tsv(200, 50) }).getJSON();
     expect(findAll(cells, 'tableRow')).toHaveLength(200);
-    expect(findAll(cells, 'tableCell')).toHaveLength(10_000);
+    // The first row is the header row (D-136) — the grid is the same 10,000 cells.
+    expect(findAll(cells, 'tableHeader')).toHaveLength(50);
+    expect(findAll(cells, 'tableCell')).toHaveLength(9_950);
     const rows = pasted({ text: tsv(500, 2) }).getJSON();
     expect(findAll(rows, 'tableRow')).toHaveLength(500);
     expect(refusals).toEqual([]);
@@ -344,7 +347,7 @@ describe('wiki paste — plain text (AC-372)', () => {
     ]);
     // Keys up again: the next paste is a table.
     expect(paste(editor, { text: 'x\ty' })).toBe(true);
-    expect(tables(editor.getJSON())).toEqual([[['td: x', 'td: y']]]);
+    expect(tables(editor.getJSON())).toEqual([[['th: x', 'th: y']]]);
   });
 
   it('Shift+Insert is an ordinary paste — as in ProseMirror', () => {
@@ -420,14 +423,14 @@ describe('wiki paste — TSV replaces HTML only from a spreadsheet or plain text
   it('still makes a table of the TSV with no HTML, with spreadsheet HTML, or with HTML of plain paragraphs', () => {
     expect(tables(pasted({ text: CODE }).getJSON())).toEqual([
       [
-        ['td: ', 'td: foo();'],
+        ['th: ', 'th: foo();'],
         ['td: ', 'td: bar();'],
       ],
     ]);
     expect(tables(pasted(excelClipboard()).getJSON())).toHaveLength(1);
     expect(tables(pasted({ html: '<p>a\tb</p><p>c\td</p>', text: 'a\tb\nc\td' }).getJSON())).toEqual([
       [
-        ['td: a', 'td: b'],
+        ['th: a', 'th: b'],
         ['td: c', 'td: d'],
       ],
     ]);
@@ -438,7 +441,7 @@ describe('wiki paste — TSV replaces HTML only from a spreadsheet or plain text
       '<google-sheets-html-origin>',
       '<span data-sheets-root="1"></span>',
     ]) {
-      expect(tables(pasted({ html: `${marker}<h2>a</h2>`, text: 'a\tb\r\n' }).getJSON()), marker).toEqual([[['td: a', 'td: b']]]);
+      expect(tables(pasted({ html: `${marker}<h2>a</h2>`, text: 'a\tb\r\n' }).getJSON()), marker).toEqual([[['th: a', 'th: b']]]);
     }
     const unmarked = pasted({ html: '<h2>a</h2>', text: 'a\tb\r\n' }).getJSON();
     expect(findAll(unmarked, 'table')).toEqual([]);
@@ -755,5 +758,241 @@ describe('wiki paste — attributes from a data-pm-slice marker (W11 review R3)'
     // In range, the one-cell table is within FR-355 — a 60-column cell would have been refused as 60 columns wide.
     expect(refusals).toEqual([]);
     expectInAllowlistRanges(editor.getJSON());
+  });
+});
+
+/**
+ * D-136 (FR-360): a paste that makes a new table — the TSV grid's table, or a pasted HTML table without any header cell,
+ * which is what Excel and Google Sheets write — gets its first row as the header row. A table with a header cell, the
+ * editor's own copy (`data-pm-slice`), a paste into a table, plain paste, a code block and a drop are left as they were.
+ */
+describe('wiki paste — a new table gets a header row (D-136, FR-360)', () => {
+  /** The Excel fixture as Excel itself writes it: every cell a `<td>`, the header row included (fixtures/README.md). */
+  function excelAsExcelWritesIt(): ClipboardFlavours {
+    const { html = '', text } = excelClipboard();
+    const tdOnly = html.replace(/<th\b/g, '<td').replace(/<\/th>/g, '</td>');
+    expect(tdOnly).not.toMatch(/<th\b/i);
+    return { html: tdOnly, text };
+  }
+
+  /** A Google Sheets copy: its origin marker, a `<style>`, `data-sheets-*` attributes and `<td>` cells only. */
+  const GOOGLE_SHEETS: ClipboardFlavours = {
+    html:
+      '<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #cccccc;}--></style>' +
+      '<table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" ' +
+      'style="table-layout:fixed;font-size:10pt;font-family:Arial;width:0px;border-collapse:collapse;border:none" data-sheets-root="1">' +
+      '<colgroup><col width="100"/><col width="100"/></colgroup><tbody>' +
+      '<tr style="height:21px;"><td style="overflow:hidden;padding:2px 3px 2px 3px;vertical-align:bottom;">이름</td>' +
+      '<td style="overflow:hidden;padding:2px 3px 2px 3px;vertical-align:bottom;">점수</td></tr>' +
+      '<tr style="height:21px;"><td style="overflow:hidden;">가</td>' +
+      '<td style="overflow:hidden;text-align:right;" data-sheets-value="{&quot;1&quot;:3,&quot;3&quot;:90}">90</td></tr>' +
+      '</tbody></table></google-sheets-html-origin>',
+    text: '이름\t점수\r\n가\t90',
+  };
+
+  /** The wiki editor's own copy of `content` (ProseMirror's clipboard serialiser, as Mod+C writes it), `select` chosen. */
+  function ownCopy(content: string, select: (editor: Editor) => void): ClipboardFlavours {
+    const source = editorWith(content);
+    select(source);
+    const { dom, text } = source.view.serializeForClipboard(source.state.selection.content());
+    const html = dom.innerHTML;
+    expect(html).toContain('data-pm-slice');
+    return { html, text };
+  }
+
+  it('TSV into an empty paragraph: the first row is header cells, the others are cells', () => {
+    const doc = pasted({ text: 'a\tb\r\nc\td\r\ne\tf\r\n' }, '<p></p>').getJSON();
+    const [table] = findAll(doc, 'table');
+    expect(table?.content?.map((row) => row.content?.map((cell) => cell.type))).toEqual([
+      ['tableHeader', 'tableHeader'],
+      ['tableCell', 'tableCell'],
+      ['tableCell', 'tableCell'],
+    ]);
+    expect(tables(doc)).toEqual([[['th: a', 'th: b'], ['td: c', 'td: d'], ['td: e', 'td: f']]]);
+    expectInAllowlistRanges(doc);
+  });
+
+  it("Excel's HTML without <th>: the first row's cells become header cells, merges and content kept", () => {
+    const doc = pasted(excelAsExcelWritesIt()).getJSON();
+    expect(tables(doc)).toEqual([
+      [
+        ['th colspan=2: 분기·월', 'th: 비고'],
+        ['td rowspan=2: 상반기', 'td: 1,200', 'td: 첫 줄\n둘째 줄'],
+        ['td: 3,400', 'td: 따옴표 "인용"\n다음 줄'],
+        ['td: 합계', 'td colspan=2: 4,600'],
+      ],
+    ]);
+    expectInAllowlistRanges(doc);
+    // A cell of the first row that spans rows is a header cell too — it starts in the first row.
+    const spanning = pasted({
+      html: '<table><tr><td rowspan="2">a</td><td colspan="2">b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+      text: 'a\tb\t\r\n\tc\td\r\n',
+    }).getJSON();
+    expect(tables(spanning)).toEqual([[['th rowspan=2: a', 'th colspan=2: b'], ['td: c', 'td: d']]]);
+  });
+
+  it("Google Sheets' HTML: the first row becomes the header row", () => {
+    expect(tables(pasted(GOOGLE_SHEETS).getJSON())).toEqual([[['th: 이름', 'th: 점수'], ['td: 가', 'td: 90']]]);
+  });
+
+  it('a one-row paste becomes a table of one header row; a table among other pasted blocks gets its header row too', () => {
+    expect(tables(pasted({ html: '<table><tr><td>a</td><td>b</td></tr></table>', text: 'a\tb' }).getJSON())).toEqual([
+      [['th: a', 'th: b']],
+    ]);
+    const mixed = pasted({ html: '<p>intro</p><table><tr><td>a</td></tr><tr><td>b</td></tr></table><p>outro</p>' }).getJSON();
+    expect(tables(mixed)).toEqual([[['th: a'], ['td: b']]]);
+    expect(JSON.stringify(mixed)).toContain('"intro"');
+    expect(JSON.stringify(mixed)).toContain('"outro"');
+  });
+
+  it('keeps a pasted HTML table that has a header cell anywhere as it is', () => {
+    const doc = pasted({
+      html: '<table><tr><td>a</td><td>b</td></tr><tr><th>c</th><td>d</td></tr></table>',
+      text: 'a\tb\r\nc\td\r\n',
+    }).getJSON();
+    expect(tables(doc)).toEqual([[['td: a', 'td: b'], ['th: c', 'td: d']]]);
+  });
+
+  it("keeps the editor's own copy of a header-less table header-less (data-pm-slice)", () => {
+    const table = '<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>';
+    // Every cell selected (CellSelection), and the whole document with the table between two paragraphs.
+    const cellsCopy = ownCopy(table, (editor) => {
+      const cells: number[] = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'tableCell') {
+          cells.push(pos);
+        }
+      });
+      editor.view.dispatch(editor.state.tr.setSelection(CellSelection.create(editor.state.doc, cells[0]!, cells.at(-1))));
+    });
+    expect(tables(pasted(cellsCopy, '<p></p>').getJSON())).toEqual([[['td: a', 'td: b'], ['td: c', 'td: d']]]);
+    const documentCopy = ownCopy(`<p>before</p>${table}<p>after</p>`, (editor) => editor.commands.selectAll());
+    const doc = pasted(documentCopy, '<p></p>').getJSON();
+    expect(tables(doc)).toEqual([[['td: a', 'td: b'], ['td: c', 'td: d']]]);
+    expect(findAll(doc, 'tableHeader')).toEqual([]);
+  });
+
+  it('a paste into an existing table is the prosemirror-tables insertion — no header row', () => {
+    const fromA = editorWith(TWO_BY_TWO);
+    cursorAt(fromA, 'a');
+    expect(paste(fromA, { html: '<table><tr><td>x</td><td>y</td></tr><tr><td>z</td><td>w</td></tr></table>' })).toBe(true);
+    expect(tables(fromA.getJSON())).toEqual([[['td: x', 'td: y'], ['td: z', 'td: w']]]);
+    // Blocks around a table are not cells: prosemirror-tables leaves them to ProseMirror, still without a header row.
+    const blocks = editorWith(TWO_BY_TWO);
+    cursorAt(blocks, 'a');
+    paste(blocks, { html: '<p>intro</p><table><tr><td>x</td></tr><tr><td>y</td></tr></table>' });
+    expect(findAll(blocks.getJSON(), 'tableHeader')).toEqual([]);
+    // A selection from inside a cell to the paragraph after the table: prosemirror-tables does not take it either.
+    const across = editorWith(`${TWO_BY_TWO}<p>p</p>`);
+    across.view.dispatch(
+      across.state.tr.setSelection(TextSelection.create(across.state.doc, positionOf(across, 'a') + 1, positionOf(across, 'p') + 1)),
+    );
+    paste(across, { html: '<table><tr><td>x</td></tr><tr><td>y</td></tr></table>' });
+    expect(findAll(across.getJSON(), 'tableHeader')).toEqual([]);
+    const tsvFromA = editorWith(TWO_BY_TWO);
+    cursorAt(tsvFromA, 'a');
+    expect(paste(tsvFromA, { text: '1\t2\r\n3\t4\r\n' })).toBe(true);
+    expect(tables(tsvFromA.getJSON())).toEqual([[['td: 1', 'td: 2'], ['td: 3', 'td: 4']]]);
+  });
+
+  it('a paste into an existing table adds no header row: the pasted cells replace the cells they cover, header cells included (README)', () => {
+    const withHeader =
+      '<table><tbody><tr><th><p>H1</p></th><th><p>H2</p></th></tr>' +
+      '<tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>';
+    // An HTML range without <th> (as Excel writes it), the caret in a header cell: the covered header cells become
+    // plain cells — prosemirror-tables inserts the pasted cells as they are, and the pasted first row is not promoted.
+    const html = editorWith(withHeader);
+    cursorAt(html, 'H1');
+    expect(paste(html, { html: '<table><tr><td>x</td><td>y</td></tr></table>', text: 'x\ty' })).toBe(true);
+    expect(tables(html.getJSON())).toEqual([[['td: x', 'td: y'], ['td: a', 'td: b'], ['td: c', 'td: d']]]);
+    // TSV with the caret in a header cell: the same — the header cells it covers become cells, the others stay. The
+    // table grows by a column (prosemirror-tables fills each new cell like its row's last cell: H2's is a header cell,
+    // which the pasted "2" then replaces).
+    const tsvAtHeader = editorWith(withHeader);
+    cursorAt(tsvAtHeader, 'H2');
+    expect(paste(tsvAtHeader, { text: '1\t2\r\n3\t4\r\n' })).toBe(true);
+    expect(tables(tsvAtHeader.getJSON())).toEqual([
+      [
+        ['th: H1', 'td: 1', 'td: 2'],
+        ['td: a', 'td: 3', 'td: 4'],
+        ['td: c', 'td: d', 'td: '],
+      ],
+    ]);
+    // Below the header row the header row is not covered, so it stays.
+    const tsvBelow = editorWith(withHeader);
+    cursorAt(tsvBelow, 'a');
+    expect(paste(tsvBelow, { text: '1\t2\r\n3\t4\r\n' })).toBe(true);
+    expect(tables(tsvBelow.getJSON())).toEqual([[['th: H1', 'th: H2'], ['td: 1', 'td: 2'], ['td: 3', 'td: 4']]]);
+  });
+
+  it('Mod+Shift+V, a code block and a drop are unchanged', () => {
+    const plain = editorWith();
+    expect(pasteWithShift(plain, excelAsExcelWritesIt())).toBe(true);
+    expect(findAll(plain.getJSON(), 'table')).toEqual([]);
+    const code = editorWith('<pre><code>x</code></pre>');
+    cursorAt(code, 'x');
+    expect(paste(code, excelAsExcelWritesIt())).toBe(true);
+    expect(findAll(code.getJSON(), 'table')).toEqual([]);
+    const dropped = editorWith('<p>before</p>');
+    expect(drop(dropped, { html: '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>' }, 1)).toBe(true);
+    expect(tables(dropped.getJSON())).toEqual([[['td: a', 'td: b'], ['td: c', 'td: d']]]);
+  });
+
+  it('still refuses a header-less table over the limits, from HTML or TSV', () => {
+    const editor = editorWith('<p>before</p>');
+    expectRefused(editor, { html: `<table>${'<tr><td>x</td></tr>'.repeat(501)}</table>` }, { rows: 501, columns: 1, cells: 501 });
+    expectRefused(editor, { text: tsv(201, 50) }, { rows: 201, columns: 50, cells: 10_050 });
+  });
+
+  it('undoes a header-row HTML table paste in one step', () => {
+    const editor = editorWith('<p>hello</p>');
+    const before = editor.getJSON();
+    const depth = undoDepth(editor.state) as number; // prosemirror-history types it as any
+    expect(paste(editor, GOOGLE_SHEETS)).toBe(true);
+    expect(findAll(editor.getJSON(), 'tableHeader')).toHaveLength(2);
+    expect(undoDepth(editor.state)).toBe(depth + 1);
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  it('a spreadsheet paste into an empty page holds no Markdown loss unless its cells do (AC-4)', () => {
+    const none = { mergedCells: 0, underline: 0, listStyle: 0, cellContent: 0, headerLayout: 0, headingBreak: 0 };
+    for (const clipboard of [{ text: 'a\tb\r\nc\td\r\n' }, GOOGLE_SHEETS]) {
+      const losses = markdownLosses(pasted(clipboard, '<p></p>').getJSON());
+      expect(losses).toEqual(none);
+      expect(hasMarkdownLosses(losses)).toBe(false);
+    }
+    // Excel's merged cells are still a loss of their own — but not the header layout.
+    expect(markdownLosses(pasted(excelAsExcelWritesIt(), '<p></p>').getJSON())).toMatchObject({ headerLayout: 0, mergedCells: 3 });
+  });
+
+  it('withHeaderRow / withHeaderRows: a table with a header cell and a table open at the slice edge stay as they are', () => {
+    const { schema } = editorWith();
+    const cell = (type: string, text: string) => ({ type, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+    const tdOnly = schema.nodeFromJSON({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [{ ...cell('tableCell', 'a'), attrs: { colspan: 2, rowspan: 1, colwidth: null } }] },
+        { type: 'tableRow', content: [cell('tableCell', 'b'), cell('tableCell', 'c')] },
+      ],
+    });
+    const promoted = withHeaderRow(tdOnly);
+    expect(promoted.firstChild?.firstChild?.type.name).toBe('tableHeader');
+    expect(promoted.firstChild?.firstChild?.attrs).toEqual({ colspan: 2, rowspan: 1, colwidth: null });
+    expect(promoted.firstChild?.firstChild?.textContent).toBe('a');
+    expect(promoted.child(1)).toBe(tdOnly.child(1));
+    expect(withHeaderRow(promoted)).toBe(promoted);
+    const lowerHeader = schema.nodeFromJSON({
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [cell('tableCell', 'a')] },
+        { type: 'tableRow', content: [cell('tableHeader', 'b')] },
+      ],
+    });
+    expect(withHeaderRow(lowerHeader)).toBe(lowerHeader);
+    const open = new Slice(Fragment.from(tdOnly), 1, 1);
+    expect(withHeaderRows(open)).toBe(open);
+    const closed = new Slice(Fragment.from(tdOnly), 0, 0);
+    expect(withHeaderRows(closed).content.firstChild?.firstChild?.firstChild?.type.name).toBe('tableHeader');
   });
 });

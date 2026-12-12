@@ -195,7 +195,7 @@ how to record them again, see [Regenerating the README GIFs](#regenerating-the-r
 
 ### Wiki editor
 
-![The wiki page tree, a new page "Sprint retro", Markdown-style typing for a heading, a list and bold text, a spreadsheet paste that becomes a table, the header row toggle, the Markdown source view and saving.](docs/images/readme/12-wiki-editor.gif)
+![The wiki page tree, a new page "Sprint retro", Markdown-style typing for a heading, a list and bold text, a spreadsheet paste that becomes a table with a header row, the Markdown source view and saving.](docs/images/readme/12-wiki-editor.gif)
 
 - Each workspace has one **Wiki**, and the navigation opens the wiki of the current workspace. The page tree has a
   title filter and *New page*.
@@ -553,11 +553,13 @@ tasks.
   `# `…`###### `, `- `, `* `, `1. `, `> `, ```` ``` ````, `---`, `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`.
 - **Saving** is explicit: *Save* or Ctrl+S (⌘S). If someone else saved first, your draft stays in the editor and you
   can *Load latest* or *Copy my draft*.
-- **Pasting tables:** a table copied from Excel (HTML) keeps its merged cells and header cells but loses colours and
-  fonts. Plain tab-separated text also becomes a table.
-  - A table pasted as tab-separated text has **no header row**. Turn the first row into a header with
-    *Header row on or off* before you open *Markdown source*. Otherwise the Markdown view warns that the formatting
-    is simplified and adds an empty header row.
+- **Pasting tables:** a table copied from Excel, Google Sheets, Word or a web page keeps its merged cells and any
+  header cells but loses colours and fonts. Plain tab-separated text also becomes a table.
+  - A pasted table without header cells (Excel and Google Sheets copy none) or tab-separated text that makes a
+    **new table** gets its first row as the **header row**, so *Markdown source* shows that table without simplifying
+    it (merged cells and other formatting Markdown cannot hold, such as underline, are still simplified). *Header row
+    on or off* makes it a plain row. A table copied inside the wiki keeps its rows as copied. Pasting into an existing
+    table adds no header row: the pasted cells replace the cells they cover, header cells included.
   - A paste that would make a table larger than 500 rows, 50 columns or 10,000 cells is refused.
   - Ctrl+Shift+V (⇧⌘V) pastes plain text.
 - **Markdown source** switches between the rich-text editor and the page's Markdown (GFM). Formatting that Markdown
@@ -920,7 +922,7 @@ TaskFlow는 개인 할 일과 팀 프로젝트를 한곳에서 관리하는 자�
 
 ### 위키 편집기
 
-![위키 페이지 트리, 새 페이지 "Sprint retro", Markdown 방식으로 입력한 제목·목록·굵은 글씨, 표로 바뀌는 스프레드시트 붙여넣기, 머리 행 켜기, Markdown 원문 보기와 저장.](docs/images/readme/12-wiki-editor.gif)
+![위키 페이지 트리, 새 페이지 "Sprint retro", Markdown 방식으로 입력한 제목·목록·굵은 글씨, 머리 행이 있는 표로 바뀌는 스프레드시트 붙여넣기, Markdown 원문 보기와 저장.](docs/images/readme/12-wiki-editor.gif)
 
 - 워크스페이스마다 **위키**가 하나 있고, 내비게이션은 현재 워크스페이스의 위키를 엽니다. 페이지 트리에는 제목
   필터(*제목으로 좁히기*)와 *새 페이지*가 있습니다.
@@ -1270,10 +1272,13 @@ Flyway에는 되돌리기가 없습니다. 이전 버전으로 돌아가려면 �
   `` `code` ``, `~~strike~~`.
 - **저장**은 직접 합니다: *저장* 또는 Ctrl+S(⌘S). 다른 사람이 먼저 저장했으면 내 초안은 편집기에 남고, *최신
   불러오기* 또는 *내 초안 복사*를 고를 수 있습니다.
-- **표 붙여넣기:** Excel에서 복사한 표(HTML)는 병합 셀과 머리글 셀을 지키지만 색과 글꼴은 잃습니다. 탭으로 구분한
-  일반 텍스트도 표가 됩니다.
-  - 탭으로 구분한 텍스트로 붙여넣은 표에는 **머리 행이 없습니다**. *Markdown 원문*을 열기 전에 *머리 행 켜기·끄기*로
-    첫 행을 머리 행으로 만드세요. 그러지 않으면 Markdown 보기가 서식이 단순해진다고 경고하고 빈 머리 행을 더합니다.
+- **표 붙여넣기:** Excel, Google Sheets, Word, 웹 페이지에서 복사한 표는 병합 셀과 (있으면) 머리글 셀을 지키지만
+  색과 글꼴은 잃습니다. 탭으로 구분한 일반 텍스트도 표가 됩니다.
+  - 머리글 셀이 없는 표(Excel과 Google Sheets는 머리글 셀 없이 복사합니다)나 탭으로 구분한 텍스트를 붙여넣어
+    **새 표**가 생기면 첫 행이 **머리 행**이 됩니다. 그래서 *Markdown 원문*은 그 표를 단순하게 바꾸지 않고 보여
+    줍니다(병합 셀이나 밑줄처럼 Markdown이 담지 못하는 서식은 여전히 단순해집니다). *머리 행 켜기·끄기*로 첫 행을
+    보통 행으로 만들 수 있습니다. 위키 안에서 복사한 표는 복사한 그대로 붙습니다. 기존 표 안에 붙여넣으면
+    머리 행이 새로 생기지 않고, 붙인 셀이 덮은 셀을 바꿉니다(머리글 셀 포함).
   - 표가 500행, 50열, 10,000셀보다 커지는 붙여넣기는 거부됩니다.
   - Ctrl+Shift+V(⇧⌘V)는 일반 텍스트로 붙여넣습니다.
 - **Markdown 원문**은 서식 편집기와 페이지의 Markdown(GFM) 사이를 오갑니다. 병합 셀이나 밑줄처럼 Markdown이 담지

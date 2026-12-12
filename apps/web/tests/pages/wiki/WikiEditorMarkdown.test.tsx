@@ -12,6 +12,7 @@ import { installFakeUploads } from '../../support/fake-upload';
 import { PERSONAL_WORKSPACE, TEAM_WORKSPACE_ID, teamWorkspace } from '../../support/fixtures';
 import { installWiki, wikiPage, wikiPageId, wikiPreviewUrl, wikiFileId } from '../../support/fake-wiki';
 import { cursorAtEnd, installProseMirrorDomStubs, typeInto } from '../../support/prosemirror-dom';
+import { paste } from '../../support/wiki-paste';
 import { renderRoute } from '../../test-utils';
 
 /** Makes the rich text → Markdown conversion fail, for the plain-text fallback of "copy my draft". */
@@ -206,6 +207,20 @@ describe('wiki editor — Markdown view (W13, AC-374)', () => {
       editor.commands.undo();
     });
     expect(editor.getJSON()).toEqual(before);
+  });
+
+  it('a spreadsheet paste into an empty page opens without the flattening warning: its first row is the header (D-136)', async () => {
+    setup();
+    const editor = await openEditor();
+    load(editor, '<p></p>');
+    act(() => {
+      expect(paste(editor, { text: '이름\t점수\r\n가\t90\r\n' })).toBe(true);
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: TOGGLE }));
+    const markdown = await screen.findByRole('textbox', { name: SOURCE });
+    expect(screen.queryByRole('dialog', { name: FLATTEN_TITLE })).not.toBeInTheDocument();
+    expect((markdown as HTMLTextAreaElement).value.trim()).toBe('| 이름  | 점수  |\n| --- | --- |\n| 가   | 90  |');
   });
 
   it('underline: the flattening warning comes first, and the Markdown has no underline', async () => {

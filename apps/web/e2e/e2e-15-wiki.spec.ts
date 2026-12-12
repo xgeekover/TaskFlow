@@ -34,7 +34,7 @@ import {
   type WikiPageSummary,
   wikiTrash,
 } from './support/api';
-import { excelClipboard, type ClipboardFlavours, pdfFile, pngFile, type SampleFile } from './support/files';
+import { excelClipboardAsExcelWritesIt, type ClipboardFlavours, pdfFile, pngFile, type SampleFile } from './support/files';
 import { checkScreen, expect, test, type Translate } from './support/fixtures';
 import { dragWithMouse, middleOf, settled } from './support/ui';
 
@@ -426,12 +426,17 @@ test.describe('E2E-15 wiki', () => {
       ).toBe('Now bold text');
       await expect.poll(() => image.evaluate((img) => (img as unknown as { naturalWidth: number }).naturalWidth)).toBe(48);
 
-      // ── An Excel-format paste becomes one table with its merged cells ──
+      // ── An Excel-format paste (every cell a <td>, as Excel writes it) becomes one table with its merged cells and its
+      // first row as the header row (D-136) ──
       await caretToEnd(editor);
       await page.keyboard.press('Enter');
-      await pasteInto(editor, excelClipboard());
+      const excel = excelClipboardAsExcelWritesIt();
+      expect(excel.html).not.toMatch(/<th\b/i);
+      await pasteInto(editor, excel);
       const table = editor.locator('table');
       await expect(table).toHaveCount(1);
+      await expect(table.locator('tr').first().locator('th')).toHaveCount(2);
+      await expect(table.locator('tr').first().locator('td')).toHaveCount(0);
       await expect(table.locator('th[colspan="2"]')).toHaveText('분기·월');
       await expect(table.locator('td[rowspan="2"]')).toHaveText('상반기');
       await expect(table.locator('td[colspan="2"]')).toHaveText('4,600');
@@ -463,6 +468,14 @@ test.describe('E2E-15 wiki', () => {
       const cells = nodes.filter((n) => n.type === 'tableCell' || n.type === 'tableHeader');
       expect(cells.filter((n) => n.attrs?.['colspan'] === 2)).toHaveLength(2);
       expect(cells.filter((n) => n.attrs?.['rowspan'] === 2)).toHaveLength(1);
+      // The stored table's first row is header cells, every other row plain cells (D-136).
+      const storedRows = nodes.find((n) => n.type === 'table')?.content ?? [];
+      expect(storedRows.map((row) => row.content?.map((cell) => cell.type))).toEqual([
+        ['tableHeader', 'tableHeader'],
+        ['tableCell', 'tableCell', 'tableCell'],
+        ['tableCell', 'tableCell'],
+        ['tableCell', 'tableCell'],
+      ]);
 
       // ── Read back on the page view ──
       await page.getByRole('button', { name: t('wiki:editor.close'), exact: true }).click();

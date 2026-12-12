@@ -1,6 +1,6 @@
 import { Extension } from '@tiptap/core';
 import { Fragment, type Node as PmNode, type Schema, Slice } from '@tiptap/pm/model';
-import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { handlePaste as tablesHandlePaste, isInTable, TableMap, tableNodeTypes } from '@tiptap/pm/tables';
 import type { EditorView } from '@tiptap/pm/view';
 
@@ -27,6 +27,12 @@ import { type TsvGrid, tsvGrid } from './tsv';
  *   language as given, is left out of the schema).
  * - Inside an existing table, `prosemirror-tables` inserts the pasted cells: it overwrites from the anchor cell, grows
  *   the table and splits a merged cell that the pasted area cuts through.
+ * - A paste that makes a new table — the TSV grid's table, or a pasted table without any header cell (Excel and Google
+ *   Sheets write every cell as `<td>`) — gets a header row: the cells that start in its first row become header cells,
+ *   their spans and content kept (D-136, FR-360 — `withHeaderRows`). A pasted table that has a header cell anywhere
+ *   keeps its cells; ProseMirror clipboard HTML (the `data-pm-slice` marker — the wiki's own copy and other
+ *   ProseMirror-based editors) keeps its structure as copied; a paste into an existing table (above — the pasted cells
+ *   replace the cells they cover, header cells included) and a drop are left as they are.
  * - Mod+Shift+V pastes plain text, and inside a code block a paste stays text: both are ProseMirror's own paste, except
  *   that a clipboard with only HTML is pasted into a code block as the text of what it parsed to (ProseMirror would
  *   parse it as HTML there).
@@ -143,6 +149,85 @@ export function tsvTableSlice(schema: Schema, grid: TsvGrid): Slice {
   );
   return new Slice(Fragment.from(types.table.create(null, rows)), 0, 0);
 }
+
+/** Whether the table holds a header cell anywhere. */
+function hasHeaderCell(table: PmNode): boolean {
+  let found = false;
+  table.descendants((node) => {
+    found ||= node.type.spec['tableRole'] === 'header_cell';
+    return !found;
+  });
+  return found;
+}
+
+/**
+ * The table with a header row (D-136, FR-360): the cells that start in its first row become header cells — spans,
+ * other attributes and content kept. A table that has a header cell anywhere is returned as it is.
+ */
+export function withHeaderRow(table: PmNode): PmNode {
+  const firstRow = table.firstChild;
+  if (firstRow === null || hasHeaderCell(table)) {
+    return table;
+  }
+  const header = tableNodeTypes(table.type.schema).header_cell;
+  const cells: PmNode[] = [];
+  firstRow.forEach((cell) => {
+    cells.push(cell.type.spec['tableRole'] === 'cell' ? header.create(cell.attrs, cell.content, cell.marks) : cell);
+  });
+  return table.copy(table.content.replaceChild(0, firstRow.copy(Fragment.from(cells))));
+}
+
+/** The fragment with `withHeaderRow` applied to every whole table in it — one open at the slice's edge is left alone. */
+function headerRowsIn(fragment: Fragment, openStart: number, openEnd: number): Fragment {
+  let changed = false;
+  const children: PmNode[] = [];
+  fragment.forEach((child, _offset, index) => {
+    const start = index === 0 ? openStart : 0;
+    const end = index === fragment.childCount - 1 ? openEnd : 0;
+    let next = child;
+    if (child.type.spec['tableRole'] === 'table') {
+      next = start === 0 && end === 0 ? withHeaderRow(child) : child;
+    } else if (holdsTable(child.content)) {
+      const content = headerRowsIn(child.content, Math.max(start - 1, 0), Math.max(end - 1, 0));
+      next = content === child.content ? child : child.copy(content);
+    }
+    changed ||= next !== child;
+    children.push(next);
+  });
+  return changed ? Fragment.fromArray(children) : fragment;
+}
+
+/**
+ * The slice with a header row in every new table it holds (`withHeaderRow` — D-136); the same slice when no table
+ * changes. A table open at the slice's start or end is part of one that ProseMirror merges into the document, not a
+ * new table, and is left as it is.
+ */
+export function withHeaderRows(slice: Slice): Slice {
+  const content = headerRowsIn(slice.content, slice.openStart, slice.openEnd);
+  return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+}
+
+/**
+ * Whether the selection starts or ends inside a table. A paste there is not a new table (D-136) — even where
+ * prosemirror-tables' `isInTable`, which looks at the selection's head only, says no.
+ */
+function selectionTouchesTable(state: EditorState): boolean {
+  const { $from, $to } = state.selection;
+  return [$from, $to].some(($pos) => {
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.spec['tableRole'] === 'row') {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+/**
+ * ProseMirror's clipboard HTML — the wiki editor's own copy and other ProseMirror-based editors' (e.g. TipTap apps): its
+ * first element carries the `data-pm-slice` marker.
+ */
+const PROSEMIRROR_HTML = /\sdata-pm-slice\s*=/i;
 
 function gridSize(grid: TsvGrid): TableGrid {
   const columns = grid[0]?.length ?? 0;
@@ -263,9 +348,10 @@ export function handleWikiPaste(
   if (mode !== undefined && text !== '') {
     return pasteCodeEditorText(view, text, mode);
   }
+  const html = clipboard?.getData('text/html') ?? '';
   let pasting = slice;
   let built = false;
-  if (!plain && !holdsTable(slice.content) && tsvMayReplace(clipboard?.getData('text/html') ?? '', slice)) {
+  if (!plain && !holdsTable(slice.content) && tsvMayReplace(html, slice)) {
     const grid = tsvGrid(text);
     if (grid !== null) {
       const size = gridSize(grid);
@@ -284,7 +370,8 @@ export function handleWikiPaste(
     refuse(oversized);
     return true;
   }
-  if (isInTable(state)) {
+  const inTable = isInTable(state);
+  if (inTable) {
     const captured: { transaction?: Transaction } = {};
     const capturingView = {
       state,
@@ -302,11 +389,19 @@ export function handleWikiPaste(
       return true;
     }
   }
-  const table = pasting.content.firstChild;
-  if (!built || table === null) {
+  // A new table: the TSV grid's, or a pasted one — with a header row unless it has a header cell or is ProseMirror
+  // clipboard HTML (the editor's own copy or another ProseMirror-based editor's — D-136). Inside a table (what
+  // prosemirror-tables did not take) and with no new table to change, the paste is left to ProseMirror, as before.
+  const intoTable = inTable || selectionTouchesTable(state);
+  const inserting = plain || intoTable || PROSEMIRROR_HTML.test(html) ? pasting : withHeaderRows(pasting);
+  if (!built && inserting === pasting) {
     return false;
   }
-  view.dispatch(asPaste(state.tr.replaceSelectionWith(table, false)));
+  // As ProseMirror's own paste inserts a slice: one closed node with `replaceSelectionWith`, anything else with
+  // `replaceSelection`.
+  const single =
+    inserting.openStart === 0 && inserting.openEnd === 0 && inserting.content.childCount === 1 ? inserting.content.firstChild : null;
+  view.dispatch(asPaste(single ? state.tr.replaceSelectionWith(single, false) : state.tr.replaceSelection(inserting)));
   return true;
 }
 
