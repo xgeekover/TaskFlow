@@ -798,6 +798,26 @@ describe('page file panel (W12, AC-373)', () => {
     expect(within(dialog).getByText('지금 본문에서 1곳이 이 파일을 가리킵니다.')).toBeInTheDocument();
   });
 
+  it('[AC-402] while the list loads it says so in a status; the spinner carries no label of its own (axe aria-prohibited-attr)', async () => {
+    const { api } = setup({ files: [mine] });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.on('GET', '/wiki/pages/:pageId/files', async () => {
+      await held;
+      return json({ items: [] });
+    });
+    renderRoute(`${BASE}/pages/${DESIGN.id}`);
+    const region = await screen.findByRole('region', { name: '파일' });
+    expect(await within(region).findByRole('status')).toHaveTextContent('파일 목록을 불러오는 중');
+    expect(region.querySelector('.mantine-Loader-root')).toHaveAttribute('aria-hidden', 'true');
+    expect(region.querySelector('[aria-label="파일 목록을 불러오는 중"]')).toBeNull();
+    release();
+    expect(await within(region).findByText(/이 페이지에 올린 파일이 없습니다/)).toBeInTheDocument();
+    expect(within(region).queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('with no files it says so, and nothing points to a file the page does not use', async () => {
     setup({ files: [mine] });
     renderRoute(`${BASE}/pages/${DESIGN.id}`);
@@ -842,5 +862,52 @@ describe('read view images (W12)', () => {
     fireEvent.error(unnamed as Element);
     expect(within(content).getByText('이미지를 불러올 수 없습니다')).toBeInTheDocument();
     expect(within(content).getByRole('img', { name: '이미지를 불러올 수 없습니다' })).toHaveAttribute('data-wiki-image-missing');
+  });
+});
+
+describe('the Files area folds (2026-12-13, D-138, FR-362 amendment)', () => {
+  const mine = { id: wikiFileId(1), pageId: DESIGN.id, fileName: '내 문서.pdf', uploadedBy: ME };
+  const theirs = { id: wikiFileId(2), pageId: DESIGN.id, fileName: '남의 그림.png', uploadedBy: OTHER };
+
+  it('[AC-402] the toggle beside the heading folds the list away; the region name, the heading and the count stay; open by default', async () => {
+    setup({ files: [mine, theirs] });
+    renderRoute(`${BASE}/pages/${DESIGN.id}`);
+    const region = await screen.findByRole('region', { name: '파일' });
+    const list = await within(region).findByRole('list', { name: '이 페이지의 파일' });
+    expect(within(region).getByText('2개')).toBeVisible();
+    const toggle = within(region).getByRole('button', { name: '파일 목록' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toContainElement(list);
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(region).queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '파일' })).toBe(region);
+    expect(within(region).getByRole('heading', { level: 2, name: '파일' })).toBeInTheDocument();
+    expect(within(region).getByText('2개')).toBeVisible();
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toBeInTheDocument();
+    expect(window.localStorage.getItem('taskflow.wiki.filesFolded')).toBe('true');
+
+    // The editor shows the same area: folded too.
+    await userEvent.click(screen.getByRole('button', { name: '편집' }));
+    await screen.findByRole('textbox', { name: '페이지 본문' });
+    const editorToggle = within(panel()).getByRole('button', { name: '파일 목록' });
+    expect(editorToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(panel()).queryByRole('list')).not.toBeInTheDocument();
+    expect(within(panel()).getByText('2개')).toBeVisible();
+
+    await userEvent.click(editorToggle);
+    expect(await within(panel()).findByRole('list', { name: '이 페이지의 파일' })).toBeInTheDocument();
+    expect(window.localStorage.getItem('taskflow.wiki.filesFolded')).toBe('false');
+  });
+
+  it('[AC-402] folded, the empty text is hidden too; the count says 0', async () => {
+    window.localStorage.setItem('taskflow.wiki.filesFolded', 'true');
+    setup();
+    renderRoute(`${BASE}/pages/${DESIGN.id}`);
+    const region = await screen.findByRole('region', { name: '파일' });
+    expect(await within(region).findByText('0개')).toBeVisible();
+    expect(within(region).getByRole('button', { name: '파일 목록' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(region).queryByText(/이 페이지에 올린 파일이 없습니다/)).not.toBeInTheDocument();
   });
 });

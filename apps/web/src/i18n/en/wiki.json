@@ -19,11 +19,16 @@
     "matches_one": "{{count}} page matches.",
     "matches_other": "{{count}} pages match.",
     "newPage": "New page",
+    "filterToggle": "Title filter",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "panelToggle": "Page tree panel",
     "trash": "Trash"
   },
   "actions": {
     "menuFor": "Actions for '{{title}}'",
     "addChild": "Add child page",
+    "addChildFor": "Add a child page to '{{title}}'",
     "rename": "Rename",
     "move": "Move…",
     "trash": "Move to trash"
@@ -243,6 +248,9 @@
     "loading": "Loading the files",
     "empty": "No files have been uploaded to this page. While editing, drop or paste files, or use \"Upload files\".",
     "listLabel": "Files of this page",
+    "count_one": "{{count}} file",
+    "count_other": "{{count}} files",
+    "toggle": "File list",
     "imageMissing": "The image could not be loaded",
     "imageMissingNamed": "Image not available: {{name}}",
     "upload": {

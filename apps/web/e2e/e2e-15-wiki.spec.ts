@@ -16,8 +16,17 @@
  * that answers 200 with `Content-Disposition: attachment`, and a PNG dropped on the page becomes an inline image.
  * The saved document is read back through the API.
  *
- * axe (serious/critical 0) on the tree, the page view, the editor and the trash. The real Excel / Google Sheets /
- * LibreOffice clipboards stay a person's check (implementation-plan §5H W14).
+ * Tree by mouse and layout (2026-12-13, Confluence-like pass — D-138, AC-394 … AC-408): a real mouse click on a
+ * parent's chevron folds and unfolds it without opening the page or moving anything, the row's "+" types a child page
+ * into its group, "Expand all" / "Collapse all" (also under a title filter), the keys only as the tree's visually hidden description, the title
+ * filter, the tree panel (a rail, remembered across a reload; one bar below md) and the Files area (with its count,
+ * remembered for other pages and the editor) fold, dotted guides on nested rows, 14 px rows, "+" and "…" shown on hover
+ * and on the open page, a sticky panel whose tree scrolls on its own, drop indicators above the guides, and the 24 px
+ * minimum target size.
+ *
+ * axe (serious/critical 0) on the tree, the page view, the editor and the trash, and on each new state (a hovered row,
+ * the "+" draft, the filter folded, the panel folded, Files folded). The real Excel / Google Sheets / LibreOffice
+ * clipboards stay a person's check (implementation-plan §5H W14).
  */
 import type { Locator, Page } from '@playwright/test';
 
@@ -32,6 +41,7 @@ import {
   wikiPageFiles,
   wikiPages,
   type WikiPageSummary,
+  uploadWikiFile,
   wikiTrash,
 } from './support/api';
 import { excelClipboardAsExcelWritesIt, type ClipboardFlavours, pdfFile, pngFile, type SampleFile } from './support/files';
@@ -92,6 +102,110 @@ function idOf(pages: readonly WikiPageSummary[], title: string): string {
     throw new Error(`no live wiki page '${title}'`);
   }
   return found.id;
+}
+
+/**
+ * A computed style of an element (or of its `::before` / `::after`). The E2E sources compile without the DOM library
+ * (tsconfig.node.json), so `getComputedStyle` is reached through `globalThis`.
+ */
+async function computedStyle(locator: Locator, property: string, pseudo?: '::before' | '::after'): Promise<string> {
+  return locator.evaluate(
+    (element, [name, pseudoElement]) => {
+      const browser = globalThis as unknown as {
+        getComputedStyle(target: unknown, pseudo: string | null): { getPropertyValue(name: string): string };
+      };
+      return browser.getComputedStyle(element, pseudoElement ?? null).getPropertyValue(name);
+    },
+    [property, pseudo ?? null] as const,
+  );
+}
+
+/** A pointer target of at least 24 × 24 CSS px (WCAG 2.5.8). */
+async function expectTargetSize(target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  expect(box, `${String(target)} is on screen`).not.toBeNull();
+  expect(box?.width ?? 0, `${String(target)} width`).toBeGreaterThanOrEqual(24);
+  expect(box?.height ?? 0, `${String(target)} height`).toBeGreaterThanOrEqual(24);
+}
+
+/**
+ * What a pointer (or `document.elementFromPoint`) meets at an element's middle — or 4 px from its inline start: 'itself'
+ * when that is the element or one of its children, else the tag and classes of what is drawn over it. `toBeVisible()`
+ * does not see an element covered by another one (UX-01 review R1, R2).
+ */
+async function topAt(target: Locator, where: 'middle' | 'start' = 'middle'): Promise<string> {
+  return target.evaluate((element, at) => {
+    interface Shape {
+      getBoundingClientRect(): { left: number; top: number; width: number; height: number };
+      contains(other: unknown): boolean;
+    }
+    interface Found {
+      tagName: string;
+      getAttribute(name: string): string | null;
+    }
+    const doc = (globalThis as unknown as { document: { elementFromPoint(x: number, y: number): Found | null } }).document;
+    const self = element as unknown as Shape;
+    const box = self.getBoundingClientRect();
+    const x = at === 'start' ? box.left + 4 : box.left + box.width / 2;
+    const found = doc.elementFromPoint(x, box.top + box.height / 2);
+    if (found !== null && self.contains(found)) {
+      return 'itself';
+    }
+    return found === null ? 'nothing' : `${found.tagName.toLowerCase()}.${found.getAttribute('class') ?? ''}`;
+  }, where);
+}
+
+/**
+ * Focuses the wiki panel's "skip to page content" link (its first stop) and checks it is shown on top of everything at
+ * its place — the app header is fixed above the page (W8 review N6: visible while focused, WCAG 2.4.7 and 2.4.11).
+ */
+async function expectSkipLinkOnTop(page: Page, t: Translate, state: string): Promise<void> {
+  const nav = page.getByRole('navigation', { name: t('wiki:tree.navLabel'), exact: true });
+  const link = nav.getByRole('link', { name: t('wiki:tree.skipToPage'), exact: true });
+  await link.focus();
+  await expect(link).toBeFocused();
+  await expect(link).toBeInViewport({ ratio: 1 });
+  expect(await topAt(link), `${state}: what is drawn at the focused skip link's middle`).toBe('itself');
+}
+
+/**
+ * The panel's toggle, drawn over the start of the tree's header row, leaves "New page" free: the boxes do not meet, the
+ * toggle is on the same row, and a press on "New page" near its start (its "+") reaches it (UX-01 review R2).
+ */
+async function expectToggleBesideNewPage(page: Page, t: Translate, state: string): Promise<void> {
+  const toggle = page.getByRole('button', { name: t('wiki:tree.panelToggle'), exact: true });
+  const newPage = page.getByRole('button', { name: t('wiki:tree.newPage'), exact: true });
+  const toggleBox = await toggle.boundingBox();
+  const newPageBox = await newPage.boundingBox();
+  if (!toggleBox || !newPageBox) {
+    throw new Error(`${state}: the tree header is not on screen`);
+  }
+  const boxes = `toggle ${JSON.stringify(toggleBox)}, New page ${JSON.stringify(newPageBox)}`;
+  const meet =
+    toggleBox.x < newPageBox.x + newPageBox.width &&
+    newPageBox.x < toggleBox.x + toggleBox.width &&
+    toggleBox.y < newPageBox.y + newPageBox.height &&
+    newPageBox.y < toggleBox.y + toggleBox.height;
+  expect(meet, `${state}: the boxes meet — ${boxes}`).toBe(false);
+  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+  expect(Math.abs(middle(toggleBox) - middle(newPageBox)), `${state}: one row — ${boxes}`).toBeLessThanOrEqual(2);
+  expect(await topAt(newPage, 'start'), `${state}: what a press at the start of "New page" meets`).toBe('itself');
+  expect(await topAt(toggle), `${state}: what a press on the toggle meets`).toBe('itself');
+}
+
+/**
+ * The dotted guides of a nested row end and tick at its middle (`--tf-wiki-tree-row-height` — 44 px rows on a phone or
+ * touch screen, UX-01 review R5): the `li::after` tick and, on the last child, the `li::before` line.
+ */
+async function expectGuidesAtRowMiddle(lastChildNode: Locator, lastChildRow: Locator, state: string): Promise<void> {
+  const rowBox = await lastChildRow.boundingBox();
+  if (!rowBox) {
+    throw new Error(`${state}: the row is not on screen`);
+  }
+  const tick = Number.parseFloat(await computedStyle(lastChildNode, 'top', '::after'));
+  const line = Number.parseFloat(await computedStyle(lastChildNode, 'height', '::before'));
+  expect(Math.abs(tick - rowBox.height / 2), `${state}: tick at ${tick} px in a ${rowBox.height} px row`).toBeLessThanOrEqual(1);
+  expect(Math.abs(line - rowBox.height / 2), `${state}: line end at ${line} px in a ${rowBox.height} px row`).toBeLessThanOrEqual(1);
 }
 
 /**
@@ -484,4 +598,369 @@ test.describe('E2E-15 wiki', () => {
       await expect(shown.getByRole('link', { name: pdf.name, exact: true })).toHaveAttribute('href', href ?? '');
     },
   );
+
+  test(
+    'E2E-15 the tree by mouse and its layout: the chevron folds without opening, "+" adds a child, expand and collapse all, the filter, panel and Files fold (remembered), dotted guides, 14 px rows, hover actions, a sticky panel and drop indicators',
+    {
+      tag: [
+        '@E2E-15',
+        '@AC-368',
+        '@AC-369',
+        '@AC-375',
+        '@AC-394',
+        '@AC-396',
+        '@AC-398',
+        '@AC-399',
+        '@AC-400',
+        '@AC-401',
+        '@AC-402',
+        '@AC-403',
+        '@AC-404',
+        '@AC-405',
+        '@AC-406',
+        '@AC-407',
+        '@AC-408',
+      ],
+    },
+    async ({ page, t, lang }, testInfo) => {
+      // The ACs of 2026-12-13 (D-138): AC-394, AC-396, AC-398 … AC-408 (acceptance-criteria.md, FR-366/FR-362 amendments).
+      test.slow(); // 45 pages and a file through the API, then many geometry checks and five axe runs
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const owner = newAccount('15', testInfo, lang === 'ko' ? '소유자' : 'Owner');
+      await register(page.request, owner, { locale: lang, timeZone });
+      const workspace = await createTeamWorkspace(page.request, `Wiki UI ${owner.suffix}`);
+      const request = page.request;
+      // Parent › Child › Grandchild and Parent › Sibling, a Leaf with a file, and 40 more top-level pages.
+      const parent = await createWikiPage(request, workspace.id, { title: 'Parent' });
+      const child = await createWikiPage(request, workspace.id, { title: 'Child', parentId: parent.id });
+      await createWikiPage(request, workspace.id, { title: 'Grandchild', parentId: child.id });
+      const sibling = await createWikiPage(request, workspace.id, { title: 'Sibling', parentId: parent.id });
+      const leaf = await createWikiPage(request, workspace.id, { title: 'Leaf' });
+      for (let index = 1; index <= 40; index += 1) {
+        await createWikiPage(request, workspace.id, { title: `Filler ${String(index).padStart(2, '0')}` });
+      }
+      const notes = pdfFile('notes.pdf');
+      await uploadWikiFile(request, leaf.id, notes);
+      const moves: string[] = [];
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && /\/api\/v1\/wiki\/pages\/[^/]+\/move$/.test(r.url())) {
+          moves.push(r.url());
+        }
+      });
+
+      await page.goto(`/workspaces/${workspace.id}/wiki`);
+      await expect(page.getByRole('heading', { level: 1, name: t('wiki:title'), exact: true })).toBeVisible();
+      const tree = treeOf(page, t);
+      const nav = page.getByRole('navigation', { name: t('wiki:tree.navLabel'), exact: true });
+      const parentItem = itemOf(page, t, 'Parent');
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'false');
+
+      // ── The chevron folds and unfolds with a real mouse; the page stays, nothing moves (AC-394) ──
+      const home = page.url();
+      const chevron = rowOf(page, parent.id).locator('.tf-wiki-tree-toggle');
+      await chevron.click();
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'true');
+      await expect(itemOf(page, t, 'Child')).toBeVisible();
+      expect(page.url()).toBe(home);
+      await chevron.click();
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'false');
+      await expect(itemOf(page, t, 'Child')).toHaveCount(0);
+      expect(page.url()).toBe(home);
+      const chevronMiddle = await middleOf(chevron);
+      await page.mouse.click(chevronMiddle.x, chevronMiddle.y);
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'true');
+      await expect(itemOf(page, t, 'Sibling')).toBeVisible();
+      expect(page.url()).toBe(home);
+
+      // ── Dotted guides on nested rows only, decorative (AC-403) ──
+      const childNode = itemOf(page, t, 'Child').locator('xpath=..');
+      const parentNode = parentItem.locator('xpath=..');
+      expect(await computedStyle(childNode, 'border-inline-start-style', '::before')).toBe('dotted');
+      expect(await computedStyle(childNode, 'pointer-events', '::before')).toBe('none');
+      expect(await computedStyle(childNode, 'border-block-start-style', '::after')).toBe('dotted');
+      expect(await computedStyle(parentNode, 'content', '::before')).toBe('none');
+      expect(await computedStyle(parentNode, 'content', '::after')).toBe('none');
+
+      // ── 14 px rows at least 28 px high; every new pointer target at least 24 × 24 (AC-405) ──
+      const parentRow = rowOf(page, parent.id);
+      expect(await computedStyle(parentRow, 'font-size')).toBe('14px');
+      expect(Number.parseFloat(await computedStyle(parentRow, 'min-height'))).toBeGreaterThanOrEqual(28);
+      const parentPlus = page.getByRole('button', { name: t('wiki:actions.addChildFor', { title: 'Parent' }), exact: true });
+      const parentMenu = page.getByRole('button', { name: t('wiki:actions.menuFor', { title: 'Parent' }), exact: true });
+      const filterToggle = page.getByRole('button', { name: t('wiki:tree.filterToggle'), exact: true });
+      const expandAll = page.getByRole('button', { name: t('wiki:tree.expandAll'), exact: true });
+      const collapseAll = page.getByRole('button', { name: t('wiki:tree.collapseAll'), exact: true });
+      const panelToggle = page.getByRole('button', { name: t('wiki:tree.panelToggle'), exact: true });
+      for (const target of [chevron, parentPlus, parentMenu, filterToggle, expandAll, collapseAll, panelToggle]) {
+        await expectTargetSize(target);
+      }
+      // The panel's toggle takes no row of its own: it starts the tree's header row, right before "New page" (D-138).
+      const newPageBox = await page.getByRole('button', { name: t('wiki:tree.newPage'), exact: true }).boundingBox();
+      const toggleBox = await panelToggle.boundingBox();
+      if (!newPageBox || !toggleBox) {
+        throw new Error('the tree header is not on screen');
+      }
+      expect(Math.abs(toggleBox.y + toggleBox.height / 2 - (newPageBox.y + newPageBox.height / 2))).toBeLessThanOrEqual(2);
+      expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(newPageBox.x);
+
+      // ── Drop indicators stay visible over the guides (AC-404): inside, then before a nested row; Esc drops nothing ──
+      const childRow = rowOf(page, child.id);
+      await dragWithMouse(page, await middleOf(rowOf(page, sibling.id)), await middleOf(childRow), {
+        whileDragging: async () => {
+          await expect(childRow).toHaveAttribute('data-drop', 'inside');
+          expect(await computedStyle(childRow, 'outline-style')).not.toBe('none');
+          const box = await childRow.boundingBox();
+          if (!box) {
+            throw new Error('the Child row is not on screen');
+          }
+          await page.mouse.move(box.x + box.width / 2, box.y + 2, { steps: 3 });
+          await expect(childRow).toHaveAttribute('data-drop', 'before');
+          expect(await computedStyle(childRow, 'box-shadow')).not.toBe('none');
+          await page.keyboard.press('Escape');
+          await expect(childRow).not.toHaveAttribute('data-drop');
+        },
+      });
+      await settled(page);
+      expect(moves).toEqual([]);
+      expect(childTitles(await wikiPages(request, workspace.id), parent.id)).toEqual(['Child', 'Sibling']);
+
+      // ── A click on the title opens the page (AC-394) ──
+      await parentRow.getByText('Parent', { exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/wiki/pages/${parent.id}$`));
+      await expect(page.getByRole('heading', { level: 1, name: 'Parent', exact: true })).toBeVisible();
+      const parentUrl = page.url();
+
+      // ── "+" and "…" show on hover and on the open page only (AC-406) ──
+      const leafPlus = page.getByRole('button', { name: t('wiki:actions.addChildFor', { title: 'Leaf' }), exact: true });
+      const leafMenu = page.getByRole('button', { name: t('wiki:actions.menuFor', { title: 'Leaf' }), exact: true });
+      await page.mouse.move(1270, 790);
+      await expect.poll(() => computedStyle(leafPlus, 'opacity')).toBe('0');
+      await expect.poll(() => computedStyle(leafMenu, 'opacity')).toBe('0');
+      await expect.poll(() => computedStyle(parentPlus, 'opacity')).toBe('1');
+      await expect.poll(() => computedStyle(parentMenu, 'opacity')).toBe('1');
+      await rowOf(page, leaf.id).hover();
+      await expect.poll(() => computedStyle(leafPlus, 'opacity')).toBe('1');
+      await expect.poll(() => computedStyle(leafMenu, 'opacity')).toBe('1');
+      await checkScreen(page, 'wiki tree — dotted guides and a hovered row');
+
+      // ── "+" types a child page into the row's group; the open page stays (AC-396) ──
+      await leafPlus.click();
+      const newTitle = page.getByRole('textbox', { name: t('wiki:form.newTitle'), exact: true });
+      await expect(newTitle).toBeFocused();
+      await expect(tree.getByRole('treeitem', { name: t('wiki:form.newTitle'), exact: true })).toHaveAttribute('aria-level', '2');
+      await expect(itemOf(page, t, 'Leaf')).toHaveAttribute('aria-expanded', 'true');
+      expect(page.url()).toBe(parentUrl);
+      await checkScreen(page, 'wiki tree — the "+" draft open');
+      await typeNewTitle(page, t, 'Leaf child');
+      await expect(itemOf(page, t, 'Leaf child')).toHaveAttribute('aria-level', '2');
+      expect(childTitles(await wikiPages(request, workspace.id), leaf.id)).toEqual(['Leaf child']);
+      expect(page.url()).toBe(parentUrl);
+
+      // ── Expand all, collapse all; the pressed button keeps the focus (AC-398) ──
+      await expandAll.click();
+      await expect(expandAll).toBeFocused();
+      for (const title of ['Parent', 'Child', 'Leaf']) {
+        await expect(itemOf(page, t, title)).toHaveAttribute('aria-expanded', 'true');
+      }
+      await expect(itemOf(page, t, 'Grandchild')).toBeVisible();
+      await collapseAll.click();
+      await expect(collapseAll).toBeFocused();
+      await expect(tree.locator('[role="treeitem"]:not([aria-level="1"])')).toHaveCount(0);
+      await expect(tree.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(42);
+
+      // ── The keys are the tree's description only, visually hidden (AC-399) ──
+      await expect(tree).toHaveAccessibleDescription(t('wiki:tree.hint'));
+      const hint = page.locator(`[id="${(await tree.getAttribute('aria-describedby')) ?? ''}"]`);
+      await expect(hint).toHaveText(t('wiki:tree.hint'));
+      const hintBox = await hint.boundingBox();
+      expect(hintBox === null || (hintBox.width <= 1 && hintBox.height <= 1)).toBe(true);
+
+      // ── Under a title filter, then the filter folded away (AC-398, AC-400) ──
+      const search = page.getByRole('searchbox', { name: t('wiki:tree.filterLabel'), exact: true });
+      await expect(filterToggle).toHaveAttribute('aria-expanded', 'true');
+      await search.fill('Grand');
+      await expect(itemOf(page, t, 'Grandchild')).toBeVisible();
+      await collapseAll.click();
+      await expect(tree.getByRole('treeitem')).toHaveCount(1);
+      await expandAll.click();
+      await expect(itemOf(page, t, 'Child')).toHaveAttribute('aria-expanded', 'true');
+      await expect(itemOf(page, t, 'Grandchild')).toBeVisible();
+      await filterToggle.click();
+      await expect(filterToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(filterToggle).toBeFocused();
+      await expect(search).toHaveCount(0);
+      await expect(itemOf(page, t, 'Leaf')).toBeVisible();
+      await checkScreen(page, 'wiki tree — the filter folded');
+      await filterToggle.click();
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('');
+
+      // ── A sticky panel whose tree scrolls on its own (AC-407) ──
+      await collapseAll.click();
+      expect(await computedStyle(nav, 'position')).toBe('sticky');
+      const navBox = await nav.boundingBox();
+      expect(navBox?.height ?? Infinity).toBeLessThanOrEqual(800 - 56);
+      const scroller = nav.locator('.tf-wiki-tree-scroll');
+      expect(await computedStyle(scroller, 'overflow-y')).toBe('auto');
+      const sizes = await scroller.evaluate((element) => {
+        const box = element as unknown as { scrollHeight: number; clientHeight: number };
+        return { scrollHeight: box.scrollHeight, clientHeight: box.clientHeight };
+      });
+      expect(sizes.scrollHeight).toBeGreaterThan(sizes.clientHeight);
+      const windowScroll = () => page.evaluate(() => (globalThis as unknown as { scrollY: number }).scrollY);
+      const scrollBefore = await windowScroll();
+      const scrollerMiddle = await middleOf(scroller);
+      await page.mouse.move(scrollerMiddle.x, scrollerMiddle.y);
+      await page.mouse.wheel(0, 300);
+      await expect
+        .poll(() => scroller.evaluate((element) => (element as unknown as { scrollTop: number }).scrollTop))
+        .toBeGreaterThan(0);
+      expect(await windowScroll()).toBe(scrollBefore);
+
+      // ── The panel folds into a rail, remembered across a reload (AC-401) ──
+      await chevron.click();
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'true');
+      await search.fill('Sib');
+      await expect(itemOf(page, t, 'Sibling')).toBeVisible();
+      const screenColumn = page.locator('.tf-wiki-screen');
+      const columnBefore = (await screenColumn.boundingBox())?.width ?? 0;
+      await expect(panelToggle).toHaveAttribute('aria-expanded', 'true');
+      await panelToggle.click();
+      await expect(panelToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(panelToggle).toBeFocused();
+      await expect(tree).toBeHidden();
+      await expect(nav.getByRole('link', { name: t('wiki:tree.trash'), exact: true })).toBeHidden();
+      expect((await nav.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(48);
+      expect((await screenColumn.boundingBox())?.width ?? 0).toBeGreaterThan(columnBefore);
+      await checkScreen(page, 'wiki — the tree panel folded');
+      await panelToggle.click();
+      await expect(tree).toBeVisible();
+      await expect(search).toHaveValue('Sib');
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'true');
+      await search.fill('');
+      await expect(parentItem).toHaveAttribute('aria-expanded', 'true');
+      await panelToggle.click();
+      await expect(panelToggle).toHaveAttribute('aria-expanded', 'false');
+      await page.reload();
+      await expect(page.getByRole('heading', { level: 1, name: 'Parent', exact: true })).toBeVisible();
+      await expect(panelToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(tree).toBeHidden();
+      // Below md the folded panel is one bar with its toggle.
+      await page.setViewportSize({ width: 800, height: 800 });
+      await expect(panelToggle).toBeVisible();
+      const bar = await nav.boundingBox();
+      expect(bar?.width ?? 0).toBeGreaterThan(48);
+      expect(bar?.height ?? Infinity).toBeLessThanOrEqual(60);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await panelToggle.click();
+      await expect(tree).toBeVisible();
+
+      // ── The Files area folds, with its count; remembered for other pages and the editor (AC-402) ──
+      await rowOf(page, leaf.id).getByText('Leaf', { exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Leaf', exact: true })).toBeVisible();
+      const files = page.getByRole('region', { name: t('wiki:files.title'), exact: true });
+      const fileCount = files.getByText(t('wiki:files.count', { count: 1 }), { exact: true });
+      const filesToggle = files.getByRole('button', { name: t('wiki:files.toggle'), exact: true });
+      const fileList = files.getByRole('list', { name: t('wiki:files.listLabel'), exact: true });
+      await expect(fileList.getByRole('link', { name: notes.name, exact: true })).toBeVisible();
+      await expect(fileCount).toBeVisible();
+      await expect(filesToggle).toHaveAttribute('aria-expanded', 'true');
+      await expectTargetSize(filesToggle);
+      await filesToggle.click();
+      await expect(filesToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(fileList).toHaveCount(0);
+      await expect(fileCount).toBeVisible();
+      await checkScreen(page, 'wiki page — Files folded');
+      await rowOf(page, parent.id).getByText('Parent', { exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Parent', exact: true })).toBeVisible();
+      await expect(filesToggle).toHaveAttribute('aria-expanded', 'false');
+      await page.getByRole('button', { name: t('wiki:page.edit'), exact: true }).click();
+      await expect(page.getByRole('textbox', { name: t('wiki:editor.label'), exact: true })).toBeVisible();
+      await expect(filesToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(files.getByRole('list')).toHaveCount(0);
+      expect(moves).toEqual([]);
+    },
+  );
+
+  test(
+    'E2E-15 the focused "skip to page content" link is drawn on top in every panel state: open and folded, wide and narrow',
+    { tag: ['@E2E-15', '@AC-401'] },
+    async ({ page, t, lang }, testInfo) => {
+      // UX-01 review R1: the sticky panel and the toggle overlaid on the tree header must not hide the focused link
+      // under the app header (W8 review N6 — WCAG 2.4.7, 2.4.11).
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const owner = newAccount('15', testInfo, lang === 'ko' ? '소유자' : 'Owner');
+      await register(page.request, owner, { locale: lang, timeZone });
+      const workspace = await createTeamWorkspace(page.request, `Wiki skip ${owner.suffix}`);
+      const parent = await createWikiPage(page.request, workspace.id, { title: 'Parent' });
+      await createWikiPage(page.request, workspace.id, { title: 'Child', parentId: parent.id });
+
+      await page.goto(`/workspaces/${workspace.id}/wiki`);
+      const title = page.getByRole('heading', { level: 1, name: t('wiki:title'), exact: true });
+      await expect(title).toBeVisible();
+      const tree = treeOf(page, t);
+      const panelToggle = page.getByRole('button', { name: t('wiki:tree.panelToggle'), exact: true });
+      await expect(tree).toBeVisible();
+
+      await expectSkipLinkOnTop(page, t, '1280 × 800, panel open');
+      // Still the link it was: Enter takes the focus to the screen's title.
+      await page.keyboard.press('Enter');
+      await expect(title).toBeFocused();
+
+      await panelToggle.click();
+      await expect(panelToggle).toHaveAttribute('aria-expanded', 'false');
+      await expectSkipLinkOnTop(page, t, '1280 × 800, folded rail');
+
+      await page.setViewportSize({ width: 800, height: 800 });
+      await expectSkipLinkOnTop(page, t, '800 × 800, folded bar');
+
+      await panelToggle.click();
+      await expect(tree).toBeVisible();
+      await expectSkipLinkOnTop(page, t, '800 × 800, panel open');
+    },
+  );
+
+  test.describe('on a phone and a touch screen', () => {
+    test.use({ viewport: { width: 360, height: 740 }, hasTouch: true });
+
+    test(
+      'E2E-15 on a phone and a touch screen the panel toggle leaves "New page" free, the guides meet the middle of 44 px rows and the focused skip link is on top',
+      { tag: ['@E2E-15', '@AC-401', '@AC-403', '@AC-405'] },
+      async ({ page, t, lang }, testInfo) => {
+        // UX-01 review R2, R5 and R1: 44 px touch targets below 768 px and wherever the pointer is coarse (global.css).
+        const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+        const owner = newAccount('15', testInfo, lang === 'ko' ? '소유자' : 'Owner');
+        await register(page.request, owner, { locale: lang, timeZone });
+        const workspace = await createTeamWorkspace(page.request, `Wiki touch ${owner.suffix}`);
+        const parent = await createWikiPage(page.request, workspace.id, { title: 'Parent' });
+        await createWikiPage(page.request, workspace.id, { title: 'Child', parentId: parent.id });
+        const last = await createWikiPage(page.request, workspace.id, { title: 'Sibling', parentId: parent.id });
+
+        await page.goto(`/workspaces/${workspace.id}/wiki`);
+        await expect(page.getByRole('heading', { level: 1, name: t('wiki:title'), exact: true })).toBeVisible();
+        const panelToggle = page.getByRole('button', { name: t('wiki:tree.panelToggle'), exact: true });
+        await expect(treeOf(page, t)).toBeVisible();
+        await expectTargetSize(panelToggle);
+        expect((await panelToggle.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(44);
+        await expectToggleBesideNewPage(page, t, '360 × 740 touch');
+
+        await rowOf(page, parent.id).locator('.tf-wiki-tree-toggle').click();
+        await expect(itemOf(page, t, 'Parent')).toHaveAttribute('aria-expanded', 'true');
+        const lastNode = itemOf(page, t, 'Sibling').locator('xpath=..');
+        await expectGuidesAtRowMiddle(lastNode, rowOf(page, last.id), '360 × 740 touch');
+        expect((await rowOf(page, last.id).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+        await expectSkipLinkOnTop(page, t, '360 × 740 touch, panel open');
+
+        // A touch screen in the wide layout (Mantine md up): the coarse pointer keeps the 44 px targets.
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await expect(panelToggle).toBeVisible();
+        expect((await panelToggle.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(44);
+        await expectToggleBesideNewPage(page, t, '1280 × 800 touch');
+        await expectGuidesAtRowMiddle(lastNode, rowOf(page, last.id), '1280 × 800 touch');
+      },
+    );
+  });
 });

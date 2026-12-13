@@ -7,10 +7,17 @@ import { dropTarget, type DropZone, type MoveTarget } from './tree-moves';
 /** Pixels the pointer travels before a press on a row becomes a drag, so a click stays a click (as on the board). */
 const DRAG_THRESHOLD = 5;
 /**
- * A press on these never starts a drag: the row's "…" button, the inline title input and its buttons keep their clicks
- * and keys (the keyboard and screen reader way stays Alt+Shift+arrows and the move dialog — FR-366).
+ * On a row's own pointer controls that are no buttons: the chevron of a parent (an `aria-hidden` span — the keys and
+ * `aria-expanded` are the treeitem's). A press on it must not be captured by the row, or its click would be retargeted
+ * to the row and open the page instead of folding it (2026-12-13).
  */
-const INTERACTIVE = 'a, button, input, select, textarea, [role="menuitem"]';
+export const TREE_CONTROL_ATTRIBUTE = 'data-tree-control';
+/**
+ * A press on these never starts a drag and is never captured by the row: the row's "+" and "…" buttons, a parent's
+ * chevron, the inline title input and its buttons keep their clicks and keys (the keyboard and screen reader way stays
+ * Alt+Shift+arrows and the move dialog — FR-366).
+ */
+const INTERACTIVE = `a, button, input, select, textarea, [role="menuitem"], [${TREE_CONTROL_ATTRIBUTE}]`;
 /** The tree's rows carry their page ID here; the drop target is the row under the pointer. */
 export const DROP_ROW_ATTRIBUTE = 'data-drop-page-id';
 /** On the row of a parent whose children are shown right below it (expanded, with children on screen). */
@@ -89,7 +96,7 @@ interface TreeDragOptions {
 
 /**
  * Dragging pages in the tree with pointer events (D-067 — no library, as `features/board/use-board-drag.ts`): a mouse
- * press on a row outside its button and input, a move of a few pixels to start, the pointer captured by the row so the
+ * press on a row outside its buttons, chevron and input, a move of a few pixels to start, the pointer captured by the row so the
  * drag follows it anywhere, the row under the pointer as the target — before, after or inside it by where the pointer
  * is in the row (above the first child at the bottom of an expanded parent) — with the page itself, its descendants
  * and places past the depth limit refused, and Esc (or a lost capture) to cancel without a request. A drag whose row

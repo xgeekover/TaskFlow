@@ -1,4 +1,6 @@
-import { Anchor, Box, Flex, Paper, Skeleton, Stack, Title, VisuallyHidden } from '@mantine/core';
+import './wiki-layout.css';
+
+import { ActionIcon, Anchor, Box, Flex, Paper, Skeleton, Stack, Title, VisuallyHidden } from '@mantine/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, type Ref, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +9,7 @@ import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router'
 import { ApiError } from '@/api/errors';
 import { ContentLoader } from '@/components/ContentLoader';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { SidePanelIcon } from '@/components/icons';
 import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { type BreadcrumbItem, PageBreadcrumbs } from '@/components/PageBreadcrumbs';
 import { useSignedInUser } from '@/features/auth/session';
@@ -14,6 +17,7 @@ import { forgetTrashedPages, wikiKeys, type WikiPageSummary, wikiPagesQuery } fr
 import { wikiPagePath, wikiPath, wikiTrashPath } from '@/features/wiki/paths';
 import { canTrashWikiPage } from '@/features/wiki/permissions';
 import { WikiTree } from '@/features/wiki/tree/WikiTree';
+import { useWikiUiPref } from '@/features/wiki/ui-prefs';
 import { type Workspace, workspaceQuery } from '@/features/workspaces/api';
 
 import type { WikiOutletContext } from './wiki-outlet';
@@ -51,6 +55,12 @@ interface Departure {
  * focus goes to its h1 (route focus — NFR-083, NFR-232), and the landmark lets a screen reader user skip the tree. A
  * keyboard user skips it with the panel's first link, "skip to page content" (visible while focused — W8 review N6):
  * it puts the focus where a page change would, the screen's h1 — or the screen column while it has none (loading).
+ *
+ * The panel folds with its toggle (remembered in the browser — `ui-prefs`): from Mantine md up into a rail of at most
+ * 48 px (the toggle; the skip link stays its first stop) and the screen column takes the room, below md into one bar.
+ * The tree stays mounted while folded — hidden, so out of the accessibility tree — and keeps its expanded branches,
+ * filter and active row. Unfolded from md up the panel is sticky below the app header and the tree scrolls inside it
+ * (wiki-layout.css).
  */
 function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; currentPageId: string | null }) {
   const { t } = useTranslation('wiki');
@@ -63,6 +73,8 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
   const departure = useRef<Departure | null>(null);
   const screenId = useId();
   const screenColumn = useRef<HTMLDivElement>(null);
+  const panelBodyId = useId();
+  const [panelFolded, setPanelFolded] = useWikiUiPref('treePanelFolded');
   // Where the screen is now — a trash that settles later reads it from here, not from the render that started it.
   const location = useRef({ currentPageId, pathname });
   useEffect(() => {
@@ -118,17 +130,22 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
 
   const context: WikiOutletContext = { workspace };
   return (
-    <Flex gap="lg" direction={{ base: 'column', md: 'row' }} align="flex-start" maw={1200}>
+    <Flex
+      gap="lg"
+      direction={{ base: 'column', md: 'row' }}
+      align={{ base: 'stretch', md: 'flex-start' }}
+      maw={1200}
+      className="tf-wiki-layout"
+    >
       {/* `nav`, not `aside`: a complementary landmark inside `main` is not top level (axe best practice). */}
       <Paper
         component="nav"
         aria-label={t('tree.navLabel')}
         withBorder
-        p="sm"
-        w={{ base: '100%', md: 320 }}
-        style={{ flexShrink: 0 }}
+        className="tf-wiki-nav"
+        data-folded={panelFolded || undefined}
       >
-        <Stack gap="sm">
+        <div className="tf-wiki-nav-header">
           <a
             className="skip-link"
             href={`#${screenId}`}
@@ -141,6 +158,21 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
           >
             {t('tree.skipToPage')}
           </a>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size={28}
+            aria-label={t('tree.panelToggle')}
+            aria-expanded={!panelFolded}
+            aria-controls={panelBodyId}
+            className="tf-wiki-nav-toggle"
+            onClick={() => setPanelFolded(!panelFolded)}
+          >
+            <SidePanelIcon folded={panelFolded} size={18} />
+          </ActionIcon>
+        </div>
+        {/* Hidden, not unmounted, while folded: the tree keeps its state (FR-366). */}
+        <div id={panelBodyId} className="tf-wiki-nav-body" hidden={panelFolded || undefined}>
           {pages.isPending ? (
             <Stack gap="xs" role="status">
               <VisuallyHidden>{tCommon('loading')}</VisuallyHidden>
@@ -165,10 +197,11 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
             to={wikiTrashPath(workspace.id)}
             size="sm"
             aria-current={onTrashScreen ? 'page' : undefined}
+            className="tf-wiki-nav-trash"
           >
             {t('tree.trash')}
           </Anchor>
-        </Stack>
+        </div>
       </Paper>
       <Box id={screenId} ref={screenColumn} tabIndex={-1} className="tf-wiki-screen" style={{ flex: 1, minWidth: 0 }} w="100%">
         <Outlet context={context} />

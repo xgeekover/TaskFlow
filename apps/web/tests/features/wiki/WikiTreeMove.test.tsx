@@ -102,6 +102,11 @@ const TREE_CSS = readFileSync(
   resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/features/wiki/tree/wiki-tree.css'),
   'utf8',
 );
+/** The tree's source, for what its acceptance greps (the key hint, no per-row floating components). */
+const TREE_SOURCE = readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/features/wiki/tree/WikiTree.tsx'),
+  'utf8',
+);
 
 /** The declarations of the tree stylesheet's rules with exactly this selector. */
 function cssRule(selector: string): Record<string, string> {
@@ -630,6 +635,9 @@ describe('dragging pages with the mouse (FR-366, AC-369)', () => {
     const ghost = document.querySelector('.tf-wiki-tree-ghost');
     expect(ghost).toHaveTextContent('회의록');
     expect(ghost).toHaveAttribute('aria-hidden', 'true');
+    // Drawn from the document's body, not inside the sticky side panel (a stacking context under the app header — R3).
+    expect(ghost?.parentElement).toBe(document.body);
+    expect(screen.getByRole('navigation', { name: '위키 탐색' })).not.toContainElement(ghost as HTMLElement | null);
 
     fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 16 });
     expect(rowOf('온보딩')).toHaveAttribute('data-drop', 'inside');
@@ -803,5 +811,143 @@ describe('dragging pages with the mouse (FR-366, AC-369)', () => {
       bottom: '0',
       'inset-inline': 'var(--tf-wiki-tree-drop-indent, 0) 0',
     });
+  });
+});
+
+describe('a parent\'s chevron under the mouse (2026-12-13 — the click used to open the page, D-138)', () => {
+  /** jsdom has no pointer capture; a browser's capture would retarget the click to the row (the bug). */
+  let capture: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    capture = vi.fn();
+    Object.defineProperty(Element.prototype, 'setPointerCapture', { configurable: true, writable: true, value: capture });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'setPointerCapture');
+  });
+
+  const chevronOf = (name: string) => {
+    const chevron = rowOf(name).querySelector<HTMLElement>('.tf-wiki-tree-toggle');
+    if (!chevron) {
+      throw new Error(`no chevron for ${name}`);
+    }
+    return chevron;
+  };
+
+  it('[AC-395] a mouse press on the chevron is not captured by the row and its click folds the page without opening it; a press on the title is captured', async () => {
+    const { api, router, queryClient } = await openWiki();
+    const start = router.state.location.pathname;
+    const chevron = chevronOf('설계');
+    expect(chevron).toHaveAttribute('aria-hidden', 'true');
+    expect(chevron).not.toHaveAttribute('tabindex');
+
+    fireEvent.pointerDown(chevron, { ...MOUSE, clientX: 10, clientY: 10 });
+    expect(capture).not.toHaveBeenCalled();
+    fireEvent.pointerUp(chevron, { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.click(chevron);
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    expect(item('API')).toBeInTheDocument();
+    expect(item('설계')).toHaveFocus();
+
+    fireEvent.pointerDown(chevronOf('설계'), { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(chevronOf('설계'), { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.click(chevronOf('설계'));
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'false');
+    expect(within(tree()).queryByRole('treeitem', { name: 'API' })).not.toBeInTheDocument();
+    expect(capture).not.toHaveBeenCalled();
+    await expectNoMove(api, queryClient);
+    expect(router.state.location.pathname).toBe(start);
+
+    // The title: the row captures the press (a drag may start from it), and its click opens the page.
+    fireEvent.pointerDown(within(rowOf('설계')).getByText('설계'), { ...MOUSE, clientX: 10, clientY: 10 });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith(MOUSE.pointerId);
+    expect(capture.mock.contexts[0]).toBe(rowOf('설계'));
+    fireEvent.pointerUp(rowOf('설계'), { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.click(rowOf('설계'));
+    expect(await screen.findByRole('heading', { level: 1, name: '설계' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toMatch(new RegExp(`/wiki/pages/${DESIGN.id}$`));
+  });
+
+  it('[AC-395] a leaf\'s empty chevron box is part of its row: a press there is captured and its click opens the page', async () => {
+    const { router } = await openWiki();
+    const chevron = chevronOf('회의록');
+    expect(chevron).not.toHaveAttribute('data-tree-control');
+    fireEvent.pointerDown(chevron, { ...MOUSE, clientX: 10, clientY: 10 });
+    expect(capture).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(rowOf('회의록'), { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.click(chevron);
+    expect(await screen.findByRole('heading', { level: 1, name: '회의록' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toMatch(new RegExp(`/wiki/pages/${MINUTES.id}$`));
+  });
+
+  it('[AC-395] the row\'s "+" and "…" never start a drag either', async () => {
+    const { api, queryClient } = await openWiki();
+    fireEvent.pointerDown(within(rowOf('온보딩')).getByRole('button', { name: "'온보딩'에 하위 페이지 추가" }), {
+      ...MOUSE,
+      clientX: 10,
+      clientY: 10,
+    });
+    fireEvent.pointerDown(within(rowOf('온보딩')).getByRole('button', { name: "'온보딩' 동작" }), {
+      ...MOUSE,
+      clientX: 10,
+      clientY: 10,
+    });
+    expect(capture).not.toHaveBeenCalled();
+    fireEvent.pointerMove(rowOf('온보딩'), { ...MOUSE, clientX: 60, clientY: 40 });
+    expect(document.querySelector('.tf-wiki-tree-ghost')).toBeNull();
+    await expectNoMove(api, queryClient);
+  });
+});
+
+describe('the tree\'s look (wiki-tree.css — 2026-12-13, D-138)', () => {
+  /** The stylesheet without comments — what the grep acceptance checks read. */
+  const css = TREE_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  it('[AC-405] rows are 14 px text at least 28 px high; the chevron is a 24 px target', () => {
+    expect(cssRule('.tf-wiki-tree-row')).toMatchObject({
+      'font-size': 'var(--mantine-font-size-sm)',
+      'min-height': 'var(--tf-wiki-tree-row-height, 28px)',
+    });
+    // 28 px, or the 44 px touch target on a phone or with a coarse pointer (global.css), which the guides follow (R5).
+    expect(cssRule('.tf-wiki-tree')).toMatchObject({ '--tf-wiki-tree-row-height': 'max(28px, var(--tf-touch-target, 0px))' });
+    expect(cssRule('.tf-wiki-tree-toggle')).toMatchObject({ width: '24px', height: '24px' });
+  });
+
+  it('[AC-403] nested rows get dotted, decorative guides from logical properties and Mantine colours; the top level none', () => {
+    expect(cssRule('.tf-wiki-tree-group > li::before')).toMatchObject({
+      'border-inline-start': '1px dotted var(--mantine-color-default-border)',
+    });
+    expect(cssRule('.tf-wiki-tree-group > li::after')).toMatchObject({
+      'border-block-start': '1px dotted var(--mantine-color-default-border)',
+    });
+    expect(cssRule('.tf-wiki-tree-group > li::before')).toMatchObject({ 'pointer-events': 'none', content: "''" });
+    // Only groups' children: no rule draws on the top level's `li`.
+    expect(css).not.toMatch(/\.tf-wiki-tree\s*>\s*li/);
+    // A row showing a drop indicator is above the guides.
+    expect(cssRule('.tf-wiki-tree-row[data-drop]')).toMatchObject({ position: 'relative', 'z-index': '1' });
+    // No colour literals; no physical inline properties outside the drag image's rule.
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    const withoutGhost = css.replace(/\.tf-wiki-tree-ghost\s*\{[^}]*\}/, '');
+    expect(withoutGhost).not.toMatch(/(^|[\s;{])(left|right|margin-left|margin-right|padding-left|padding-right)\s*:/);
+  });
+
+  it('[AC-406] "+" and "…" fade in on hover, focus, the open page and an open menu; always shown without hover; no transition with reduced motion', () => {
+    // Outside the media queries (which turn them on again) the buttons start faded out.
+    const base = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+    expect(base).toMatch(/\.tf-wiki-tree-row-action\s*\{\s*opacity: 0;\s*transition: opacity 120ms ease;\s*\}/);
+    expect(cssRule('.tf-wiki-tree-row:hover .tf-wiki-tree-row-action')).toMatchObject({ opacity: '1' });
+    expect(cssRule('.tf-wiki-tree-row:focus-within .tf-wiki-tree-row-action')).toMatchObject({ opacity: '1' });
+    expect(cssRule('.tf-wiki-tree-item:focus > .tf-wiki-tree-row .tf-wiki-tree-row-action')).toMatchObject({ opacity: '1' });
+    expect(cssRule('.tf-wiki-tree-row[data-current] .tf-wiki-tree-row-action')).toMatchObject({ opacity: '1' });
+    expect(cssRule(".tf-wiki-tree-row-action[aria-expanded='true']")).toMatchObject({ opacity: '1' });
+    expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\)\s*\{\s*\.tf-wiki-tree-row-action\s*\{\s*opacity: 1;/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.tf-wiki-tree-row-action[^{]*\{\s*transition: none;/);
+  });
+
+  it('[AC-399][AC-409] the tree renders the key hint only visually hidden, and no Tooltip, Popover or Collapse', () => {
+    expect(TREE_SOURCE.match(/tree\.hint/g)).toHaveLength(1);
+    expect(TREE_SOURCE).toMatch(/<VisuallyHidden id=\{`\$\{prefix\}-hint`\}>\{t\('tree\.hint'\)\}<\/VisuallyHidden>/);
+    const mantineImport = /import \{([^}]*)\} from '@mantine\/core'/.exec(TREE_SOURCE)?.[1] ?? '';
+    expect(mantineImport).not.toMatch(/\b(Tooltip|Popover|Collapse)\b/);
   });
 });

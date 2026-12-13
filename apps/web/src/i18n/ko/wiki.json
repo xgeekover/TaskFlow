@@ -18,11 +18,16 @@
     "filterPlaceholder": "페이지 제목",
     "matches_other": "{{count}}개 페이지가 맞습니다.",
     "newPage": "새 페이지",
+    "filterToggle": "제목 필터",
+    "expandAll": "모두 펼치기",
+    "collapseAll": "모두 접기",
+    "panelToggle": "페이지 트리 패널",
     "trash": "휴지통"
   },
   "actions": {
     "menuFor": "'{{title}}' 동작",
     "addChild": "하위 페이지 추가",
+    "addChildFor": "'{{title}}'에 하위 페이지 추가",
     "rename": "이름 바꾸기",
     "move": "이동…",
     "trash": "휴지통으로"
@@ -232,6 +237,8 @@
     "loading": "파일 목록을 불러오는 중",
     "empty": "이 페이지에 올린 파일이 없습니다. 편집하는 동안 파일을 끌어 놓거나 붙여넣거나 '파일 올리기' 단추로 올릴 수 있습니다.",
     "listLabel": "이 페이지의 파일",
+    "count_other": "{{count}}개",
+    "toggle": "파일 목록",
     "imageMissing": "이미지를 불러올 수 없습니다",
     "imageMissingNamed": "이미지를 불러올 수 없음: {{name}}",
     "upload": {

@@ -282,3 +282,76 @@ export function MoreIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+/** "Add" (a plus) — the wiki tree's per-row "add a child page" button and its "New page" button. */
+export function PlusIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </StrokeIcon>
+  );
+}
+
+/** A tick — the wiki tree's inline title form: "Save". */
+export function CheckIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </StrokeIcon>
+  );
+}
+
+/** A cross — the wiki tree's inline title form: "Cancel". */
+export function CloseIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M6 6l12 12" />
+      <path d="M18 6 6 18" />
+    </StrokeIcon>
+  );
+}
+
+/** A magnifier — the wiki tree's button that shows or hides its title filter. */
+export function SearchIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </StrokeIcon>
+  );
+}
+
+/** Chevrons apart (one up, one down) — "expand all" in the wiki tree. */
+export function ExpandAllIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </StrokeIcon>
+  );
+}
+
+/** Chevrons together (pointing at each other) — "collapse all" in the wiki tree. */
+export function CollapseAllIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 20 5-5 5 5" />
+      <path d="m7 4 5 5 5-5" />
+    </StrokeIcon>
+  );
+}
+
+/**
+ * A side panel with an arrow towards its edge (`folded` false — fold it) or away from it (`folded` true — unfold it): the
+ * wiki tree panel's toggle. Drawn for left-to-right; the stylesheet mirrors it in right-to-left (`.tf-wiki-nav-toggle`).
+ */
+export function SidePanelIcon({ folded, ...props }: IconProps & { folded: boolean }) {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+      {folded ? <path d="m14 9 3 3-3 3" /> : <path d="m16 15-3-3 3-3" />}
+    </StrokeIcon>
+  );
+}

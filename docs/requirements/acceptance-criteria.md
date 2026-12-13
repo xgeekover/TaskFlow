@@ -858,6 +858,82 @@
   - Given 그 카드의 문서 변경 / When 문서 확인
   - Then (a) WBS-01: `grep -cE '^## D-1(2[89]|3[0-3]) ·' docs/development/decision-log.md` = 6, D-017 이 `Superseded by D-128`, D-018 개정 · `requirements-v1.md`·이 문서에 FR-367·NFR-234·AC-378 부터 매긴 WBS 항목 · 명세·ERD 에 V11 설계 · `docs/api/README.md` 의 한도·오류 표에 깊이 5·자손 1,999·`SCHEDULE_DERIVED`(계획) · ADR-011 §3.4 와 `architecture-overview.md` §7.3 L3b 에 새 잠금 순서 · `implementation-plan.md` §5I 에 카드 WBS-01~14 (b) WBS-14: D-128~D-133 에 잰 수치, "계획" 표시 정리(`architecture-overview.md` §7.3 L3b 포함 — §5I.3 WBS-14 목록), `current-status.md`·CLAUDE.md §3 의 검증된 수(백엔드 테스트·vitest·E2E·perfTest)·README 기능 목록 갱신
 
+
+## 위키 UX — UX-01 개정 (AC-394~416)
+
+> 결정 D-138(사용자 요청·결정 2026-12-13), 요구 FR-366·FR-362 개정(`requirements-v1.md` §5.19 — FR 추가 없음). 번호는 WBS 다음부터 연속(`requirements-v1.md` §0) — 카드 요구 산출물의 AC-A~AC-W 를 글자 순서대로 매겼다(AC-A = AC-394 … AC-W = AC-416).
+> 머리줄: US 없음(`—`) · 우선순위 `—` · Ph9 · 검증 수준 · 카드 UX-01(`T-20261213-111850-8acf`). 검증 수준 DOC·GATE 는 F19 블록과 같은 뜻. E2E 는 `e2e-15-wiki.spec.ts` 의 새 테스트 하나(ko 다크·en 라이트), 1280 × 800.
+
+- **AC-394** · — · — · Ph9 · E2E · UX-01
+  - Given 실제 스택, 자식이 있고 접힌 부모 페이지 / When 실제 마우스로 그 화살표를 두 번 누르고(`locator.click()`·`page.mouse`), 그다음 부모의 제목을 누름
+  - Then 첫 누름에 `aria-expanded=true`·자식 보임, 둘째에 `false`·자식 숨음 · 그동안 주소 그대로·`POST …/move` 0 · 제목 누름은 그 페이지 주소로 간다
+- **AC-395** · — · — · Ph9 · UI · UX-01
+  - Given Vitest, `Element.prototype.setPointerCapture` 를 `vi.fn()` 으로 / When 부모 화살표에 마우스 pointerdown(`pointerType` mouse, button 0) · 행 제목에 pointerdown · 화살표 클릭
+  - Then 화살표 누름은 캡처를 부르지 않고 제목 누름은 부른다 · 화살표 클릭은 `aria-expanded` 를 바꾸고 페이지를 열지 않는다(경로 그대로) — 고침을 빼면 빨강
+- **AC-396** · — · — · Ph9 · UI · UX-01
+  - Given 트리(Vitest·E2E) / When 행의 "+"(`wiki:actions.addChildFor({title})`)를 누르고 제목을 쳐 Enter
+  - Then 그 단추는 `tabIndex -1` · 그 페이지의 그룹 안에 `wiki:form.newTitle` 입력(`aria-level` = 부모 + 1, 부모 `aria-expanded=true`) · Enter 로 자식이 생긴다(E2E 는 API 로 다시 읽어 `childTitles(parent)` 에 있음) · 주소 그대로 · 새 제목 행과 이름 바꾸는 행에는 "+" 가 없다
+- **AC-397** · — · — · Ph9 · UI · UX-01
+  - Given Vitest / When 트리 머리의 마지막 컨트롤에서 Tab, 다시 Tab
+  - Then 트리 항목 하나에 닿고 다음 Tab 은 트리를 떠난다 · 트리 항목 안의 모든 단추는 `tabIndex -1` · 화살표는 `aria-hidden=true` 이고 tabindex 없음 · 기존 `WikiTree.test.tsx`·`WikiTreeMove.test.tsx`(APG 키·Shift+F10·문맥 메뉴·Alt+Shift 이동·끌기)가 그대로 통과(선택자 변경 없음)
+- **AC-398** · — · — · Ph9 · UI · UX-01
+  - Given 트리(Vitest·E2E) / When 머리의 "모두 펼치기"(`wiki:tree.expandAll`) · "모두 접기"(`wiki:tree.collapseAll`) — 제목 필터 없이, 그리고 필터 중에
+  - Then 펼치기 뒤 자식 있는 모든 페이지의 항목이 `aria-expanded=true` · 접기 뒤 `aria-level=1` 항목만 그려진다(필터 중에는 보이는 부모 모두 접힘, 검색어 그대로) · 누른 단추가 포커스를 지킨다
+- **AC-399** · — · — · Ph9 · UI · UX-01
+  - Given 트리 / When 렌더(Vitest) · 화면(E2E)
+  - Then `role=tree` 의 접근 가능한 설명이 `wiki:tree.hint` 이고 그 글을 가진 요소는 Mantine `VisuallyHidden` · E2E 에서 그 요소의 상자는 1 × 1 px 이하 · grep: `WikiTree.tsx` 가 보이는 `Text` 로 `tree.hint` 를 그리지 않는다
+- **AC-400** · — · — · Ph9 · UI · UX-01
+  - Given Vitest / When 토글 `wiki:tree.filterToggle` 로 필터를 접고 펴기 · 검색어를 친 채 접기 · 다시 마운트
+  - Then 토글에 `aria-expanded`·`aria-controls` · 접히면 `wiki:tree.filterLabel` 입력이 DOM 에 없다 · 펴면 그 입력에 포커스 · 검색어를 친 채 접으면 검색어가 지워지고(모든 행이 돌아옴, `role=status` 영역은 마운트된 채 비어 있음) 포커스는 토글 · 다시 마운트하면 접힘이 localStorage 에서 돌아온다
+- **AC-401** · — · — · Ph9 · E2E · UX-01
+  - Given 1280 × 800, ko·en / When 패널 토글 `wiki:tree.panelToggle` 을 누름 · `page.reload()` · 다시 누름 · 800 px 너비
+  - Then 처음 `aria-expanded=true`, 누른 뒤 nav 상자 너비 ≤ 48 px·트리와 휴지통 링크 안 보임·화면 열이 넓어짐·`aria-expanded=false`·포커스는 토글 · 새로고침 뒤에도 접힘 · 펴면 접기 전 펼친 가지가 그대로 펼쳐져 있고 필터 글도 그대로 · md 아래 접힌 패널은 토글 한 줄 막대(높이 ≤ 60 px). Vitest(`WikiPages.test.tsx`): 같은 토글, 숨겨진 채 마운트된 트리, 다시 마운트 뒤 복원
+- **AC-402** · — · — · Ph9 · UI · UX-01
+  - Given `WikiFiles.test.tsx` 와 E2E / When 파일 영역의 토글 `wiki:files.toggle` 로 접고 다른 페이지·편집기를 엶
+  - Then 영역 이름 `wiki:files.title` 그대로(기존 테스트 그대로) · 목록을 받으면 두 상태 모두 제목 옆에 `wiki:files.count({count})` · 토글에 `aria-expanded`·`aria-controls` · 접으면 목록이 접근성 트리에 없다 · 다른 페이지와 편집기에서도 접힌 채 · 빈 localStorage 의 기본은 펼침
+- **AC-403** · — · — · Ph9 · E2E · UX-01
+  - Given 2단계 항목과 1단계 항목 / When 연결선 의사 요소의 계산된 스타일을 읽음 · `wiki-tree.css` grep
+  - Then 2단계 노드는 점선(`dotted` — 세로 inline-start 테두리와 가로 눈금)·`pointer-events: none`, 1단계 노드는 연결선 없음 · 새 규칙에 `#hex`·`rgb(` 색 리터럴이 없고 `.tf-wiki-tree-ghost` 규칙 밖에 물리 left/right 속성이 없다
+- **AC-404** · — · — · Ph9 · E2E · UX-01
+  - Given 중첩 행 / When `dragWithMouse(…, { whileDragging })` 로 그 행의 가운데와 위쪽 4분의 1 위
+  - Then 그 행이 `data-drop='inside'`·`'before'` 이고 계산된 outline 또는 box-shadow 가 `none` 이 아니다 · Escape 는 아무것도 옮기지 않는다 · 기존 E2E-15 키보드·마우스 이동이 그대로 통과
+- **AC-405** · — · — · Ph9 · E2E · UX-01
+  - Given 1280 × 800 / When 행과 단추의 계산된 스타일·상자
+  - Then `.tf-wiki-tree-row` 의 font-size 14px·min-height ≥ 28px · 화살표·"+"·"…"·머리 단추(필터 토글·모두 펼치기·모두 접기)·패널 토글·파일 토글이 각각 24 × 24 px 이상
+- **AC-406** · — · — · Ph9 · E2E · UX-01
+  - Given 정밀 포인터 / When 현재도·포커스도·호버도 아닌 행 · 그 행에 `hover()` · 현재 페이지의 행
+  - Then "+"·"…" 의 계산된 불투명도 0 → 1 · 현재 페이지 행은 1 · grep: `wiki-tree.css` 에 `@media (hover: none), (pointer: coarse)` 에서 1 로 두는 규칙과 전환을 없애는 `prefers-reduced-motion` 규칙
+- **AC-407** · — · — · Ph9 · E2E · UX-01
+  - Given 1280 × 800, API 로 만든 약 40 페이지 / When nav 와 트리 스크롤 상자를 재고 그 위에서 휠
+  - Then nav 의 position 은 sticky, 높이 ≤ 화면 높이 − 56 px · 트리 상자는 `overflow-y: auto` 이고 scrollHeight > clientHeight · 휠은 트리만 스크롤하고 `window.scrollY` 는 그대로
+- **AC-408** · — · — · Ph9 · E2E · UX-01
+  - Given 새 E2E 테스트, ko(다크)·en(라이트) / When `checkScreen` — 연결선과 호버한 행, "+" 로 연 새 제목 입력, 접힌 필터, 접힌 패널, 파일을 접은 페이지
+  - Then 모두 axe serious/critical 0 (인라인 제목 입력의 저장·취소는 이름 있는 아이콘 단추 — Vitest 가 새 제목 행과 이름 바꾸는 행 안에 항목 이름 밖의 글자가 없음을 확인)
+- **AC-409** · — · — · Ph9 · UI · UX-01
+  - Given Vitest, 2,000 페이지 / When `WikiTree` 를 그리고 모두 펼치기
+  - Then 트리 항목 2,000 · 문서 전체에 `.mantine-Menu-dropdown`·`role=tooltip` 0 · 위키 패널 안 `.mantine-Popover-dropdown` 0, 문서 전체 Popover 수는 펼치기 전과 같다(앱 머리의 언어 선택이 닫힌 Popover 하나를 늘 둔다) · grep: `WikiTree.tsx` 에 Tooltip·Popover·Collapse import 없음
+- **AC-410** · — · — · Ph9 · UNIT · UX-01
+  - Given 새 문자열 / When `tests/i18n/keys.test.ts` · `npm run lint`
+  - Then 새 키가 모두 `src/i18n/ko/wiki.json`·`en/wiki.json` 에 있다 · lint(jsx-a11y 포함) 0
+- **AC-411** · — · — · Ph9 · GATE · UX-01
+  - Given 이 카드의 diff(실제 기준 `e6d0b05` — INF-01 이 `apps/web/package.json` 스크립트와 `apps/api` 테스트를 바꾼 뒤) / When `git diff --stat`
+  - Then `apps/web/package.json`·`package-lock.json` 변경 없음(새 의존성 없음) · `apps/api`·`contracts/`·`database/` 아래 변경 없음
+- **AC-412** · — · — · Ph9 · GATE · UX-01
+  - Given worktree / When `cd apps/web && npm run lint && npm run typecheck && npm run test && npm run build` · 팩토리 전체 게이트(빌드·테스트·lint·`integration_test` = E2E 전체)
+  - Then 모두 통과 — E2E 에 새 E2E-15 테스트(ko·en) 포함
+- **AC-413** · — · — · Ph9 · DOC · UX-01
+  - Given 문서 / When grep
+  - Then `requirements-v1.md` 의 FR-366 개정(①~⑧ — 화살표 클릭·"+"·모두 펼치기/접기·필터 접기·숨긴 키 안내·연결선·옆 패널 레일·sticky·기억하는 접기)과 FR-362 개정(파일 접기와 수), §0 의 다음 빈 번호 문장 · 이 문서의 AC-394~416 · 새 테스트마다 `AC-nnn` 이름이나 `@AC-nnn` 태그
+- **AC-414** · — · — · Ph9 · DOC · UX-01
+  - Given 문서 / When grep
+  - Then `decision-log.md` 에 D-138(사용자 결정 2026-12-13·고른 기본값)과 변경 이력 행 · `testing-strategy.md` §5.5 에 AC-394~416 → 테스트 표와 E2E-15 행의 새 테스트 · `current-status.md` 에 이 카드 줄 · CLAUDE.md §3 의 web 테스트·E2E 수가 이 카드에서 잰 수
+- **AC-415** · — · — · Ph9 · DOC · UX-01
+  - Given README / When grep
+  - Then 영어 "Wiki editor"·"### Wiki" 와 한국어 "위키 편집기"·"### 위키" 의 페이지 트리 줄이 화살표 누르기로 접기/펴기, 하위 페이지 "+", 모두 펼치기/접기, 트리 패널·검색·파일 접기를 말한다 · 보이는 키 안내가 있다고 쓰지 않는다
+- **AC-416** · — · — · Ph9 · DOC · UX-01
+  - Given E2E 스택(원격 샌드박스) / When `npm run readme:gifs -- -g '12-|13-'`
+  - Then `docs/images/readme/12-wiki-editor.gif`·`13-wiki-files-trash.gif` 가 다시 만들어지고(git diff 에 둘 다) 다른 GIF 는 그대로 · `e2e/readme/readme.capture.ts` 가 두 장면을 그대로 돈다
+
 ---
 
 ## 부록 A. 필수 테스트 시나리오 15종 → AC 색인
@@ -904,4 +980,5 @@
 | F18 | AC-341~351 | 11 |
 | F19 위키(v1.0 뒤) | AC-352~377 | 26 |
 | WBS(v1.0 뒤) | AC-378~393 | 16 |
-| **합계** | | **249** (유효 248 — P0-T08 에서 14 추가·1 폐기, 2026-11-24 위키 카드 W1 에서 26 추가, 2026-12-06 WBS 카드 WBS-01 에서 16 추가) |
+| 위키 UX(UX-01 — v1.0 뒤 개정) | AC-394~416 | 23 |
+| **합계** | | **272** (유효 271 — P0-T08 에서 14 추가·1 폐기, 2026-11-24 위키 카드 W1 에서 26 추가, 2026-12-06 WBS 카드 WBS-01 에서 16 추가, 2026-12-13 UX-01 에서 23 추가 — D-138) |

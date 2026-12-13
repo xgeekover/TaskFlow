@@ -1,0 +1,92 @@
+/*
+ * The wiki's side panel (WikiLayout — 2026-12-13, D-138): a header with the panel's toggle (and the skip link, which
+ * stays its first stop), then the page tree and the trash link. Unfolded, the toggle takes no row of its own: it sits at
+ * the start of the tree's header row ("New page" … — WikiTree), which keeps room for it; the focus order (toggle, then
+ * "New page") stays the visual order. Folded, the body is hidden (`hidden` — the tree stays mounted):
+ * from Mantine md (62em) up the panel is a rail of at most 48 px, below md a single bar. Unfolded from md up the panel
+ * is sticky below the 56 px app header (AppLayout) at most as high as the viewport, and the tree scrolls inside it on
+ * its own (`.tf-wiki-tree-scroll` — wiki-tree.css). The sticky panel and the overlaid header are stacking contexts: the
+ * skip link (fixed at the top of the window while focused — global.css) would stay under the app header, so the panel
+ * is raised above it while the link has the focus (W8 review N6, UX-01 review R1), and the tree's drag image is
+ * rendered outside the panel (a portal — WikiTree). Logical properties and Mantine variables only.
+ */
+
+.tf-wiki-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  inline-size: 100%;
+  padding: var(--mantine-spacing-sm);
+}
+
+/* The focused skip link is drawn above the app header (AppShell — `--mantine-z-index-app`) in every panel state. */
+.tf-wiki-nav:has(.skip-link:focus) {
+  z-index: calc(var(--mantine-z-index-app) + 1);
+}
+
+.tf-wiki-nav-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+/* Unfolded with the tree's header shown: the toggle overlays the start of that row (both 28 px high) instead of adding
+   a row. While the pages load or fail there is no such row, and the header stays in the flow. */
+.tf-wiki-nav:not([data-folded]):has(.tf-wiki-tree-header) .tf-wiki-nav-header {
+  position: absolute;
+  inset-block-start: var(--mantine-spacing-sm);
+  inset-inline-start: var(--mantine-spacing-sm);
+  z-index: 1;
+}
+
+/* The room for the toggle: its 28 px — 44 px on a phone or with a coarse pointer (`--tf-touch-target`, global.css) —
+   and the row's 4 px gap (UX-01 review R2). */
+.tf-wiki-nav .tf-wiki-tree-header {
+  padding-inline-start: calc(max(28px, var(--tf-touch-target, 0px)) + 4px);
+}
+
+.tf-wiki-nav-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  min-block-size: 0;
+}
+
+/* The class sets a display, so the `hidden` attribute needs its own rule. */
+.tf-wiki-nav-body[hidden] {
+  display: none;
+}
+
+.tf-wiki-nav-trash {
+  flex: 0 0 auto;
+  align-self: flex-start;
+}
+
+/* The toggle's icon points at the panel's edge: mirrored in right-to-left. */
+.tf-wiki-nav-toggle:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+
+@media (min-width: 62em) {
+  .tf-wiki-nav {
+    position: sticky;
+    inset-block-start: calc(56px + var(--mantine-spacing-md));
+    flex: 0 0 auto;
+    inline-size: 320px;
+    max-block-size: calc(100vh - 56px - 2 * var(--mantine-spacing-md));
+    max-block-size: calc(100dvh - 56px - 2 * var(--mantine-spacing-md));
+  }
+
+  .tf-wiki-nav[data-folded] {
+    inline-size: 48px;
+    padding-block: var(--mantine-spacing-xs);
+    padding-inline: 0;
+  }
+
+  .tf-wiki-nav[data-folded] .tf-wiki-nav-header {
+    justify-content: center;
+  }
+}

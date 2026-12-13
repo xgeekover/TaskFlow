@@ -197,8 +197,13 @@ how to record them again, see [Regenerating the README GIFs](#regenerating-the-r
 
 ![The wiki page tree, a new page "Sprint retro", Markdown-style typing for a heading, a list and bold text, a spreadsheet paste that becomes a table with a header row, the Markdown source view and saving.](docs/images/readme/12-wiki-editor.gif)
 
-- Each workspace has one **Wiki**, and the navigation opens the wiki of the current workspace. The page tree has a
-  title filter and *New page*.
+- Each workspace has one **Wiki**, and the navigation opens the wiki of the current workspace. The page tree has
+  *New page* and small buttons for the title filter, *Expand all* and *Collapse all*. Click a page's arrow to fold or
+  unfold it without opening the page, and use a row's **+** to add a subpage. Dotted lines join subpages to their
+  parent.
+- The tree panel, the title filter and a page's **Files** list fold away, and the browser remembers each choice. The
+  folded tree panel becomes a thin rail. On wide screens the panel stays in view while the page scrolls, and a long
+  tree scrolls inside it.
 - *Edit* opens the rich-text editor with a formatting toolbar. Markdown-style typing works too: `## ` starts a
   heading, `- ` starts a list and `**bold**` makes bold text.
 - Paste cells from a spreadsheet and they become a table. *Markdown source* switches to the page's Markdown and back.
@@ -547,6 +552,15 @@ tasks.
 - **Page tree:** *New page*, a title filter, and an actions menu per page (*Add child page*, *Rename*, *Move…*,
   *Move to trash*). Pages can also be dragged in the tree or moved with Alt+Shift+arrow keys. Pages go up to
   10 levels deep, and a workspace can have up to 2,000 pages (pages in the trash included).
+  - Click the arrow next to a page to fold or unfold its subpages; the page itself opens only when you click its
+    title. Each row's **+** adds a subpage right there, and *Expand all* / *Collapse all* in the tree's header open or
+    close every branch (also while filtering). **+** and **…** show when you point at a row, on the open page and on
+    touch screens.
+  - **Folding:** the *Page tree panel* button folds the whole panel into a thin rail (a single bar on narrow screens),
+    the *Title filter* button hides the search box (hiding it clears the filter), and the *File list* button next to a
+    page's **Files** heading hides that list while the file count stays. This browser remembers all three.
+  - The tree's keys (arrows, Home, End, Enter, Shift+F10, Alt+Shift+arrows) are announced to screen readers and listed
+    under [Keyboard shortcuts](#keyboard-shortcuts); the tree no longer shows them as a line of text.
 - **Editor:** paragraphs, headings 1–6 (the toolbar offers 1–3), bold, italic, underline, strikethrough, inline code,
   code blocks (no syntax highlighting), quotes, nested bulleted and numbered lists, horizontal lines, links, tables
   (header row, add and delete rows and columns, merge and split cells) and inline images. Markdown-style typing:
@@ -924,8 +938,11 @@ TaskFlow는 개인 할 일과 팀 프로젝트를 한곳에서 관리하는 자�
 
 ![위키 페이지 트리, 새 페이지 "Sprint retro", Markdown 방식으로 입력한 제목·목록·굵은 글씨, 머리 행이 있는 표로 바뀌는 스프레드시트 붙여넣기, Markdown 원문 보기와 저장.](docs/images/readme/12-wiki-editor.gif)
 
-- 워크스페이스마다 **위키**가 하나 있고, 내비게이션은 현재 워크스페이스의 위키를 엽니다. 페이지 트리에는 제목
-  필터(*제목으로 좁히기*)와 *새 페이지*가 있습니다.
+- 워크스페이스마다 **위키**가 하나 있고, 내비게이션은 현재 워크스페이스의 위키를 엽니다. 페이지 트리에는 *새
+  페이지*와 작은 단추 셋(*제목 필터*, *모두 펼치기*, *모두 접기*)이 있습니다. 페이지 옆 화살표를 누르면 페이지를
+  열지 않고 접거나 펴고, 행의 **+**로 하위 페이지를 만듭니다. 하위 페이지는 점선으로 부모와 이어집니다.
+- 트리 패널, 제목 필터, 페이지의 **파일** 목록은 접을 수 있고, 브라우저가 각각 기억합니다. 접은 트리 패널은 얇은
+  막대가 됩니다. 넓은 화면에서는 페이지를 스크롤해도 패널이 그 자리에 있고, 긴 트리는 패널 안에서 스크롤됩니다.
 - *편집*을 누르면 서식 도구 모음이 있는 서식 편집기가 열립니다. Markdown 방식 입력도 됩니다. `## `는 제목, `- `는
   목록을 시작하고, `**bold**`는 굵은 글씨가 됩니다.
 - 스프레드시트에서 셀을 붙여넣으면 표가 됩니다. *Markdown 원문*은 페이지의 Markdown으로 바꿔 보여 주고, 다시 서식
@@ -1266,6 +1283,14 @@ Flyway에는 되돌리기가 없습니다. 이전 버전으로 돌아가려면 �
 - **페이지 트리:** *새 페이지*, 제목 필터, 페이지마다 동작 메뉴(*하위 페이지 추가*, *이름 바꾸기*, *이동…*,
   *휴지통으로*). 트리에서 페이지를 끌거나 Alt+Shift+화살표 키로 옮길 수도 있습니다. 페이지는 10단계 깊이까지,
   워크스페이스마다 2,000개까지(휴지통의 페이지 포함) 둘 수 있습니다.
+  - 페이지 옆 화살표를 누르면 하위 페이지를 접거나 폅니다. 페이지는 제목을 누를 때만 열립니다. 행마다 있는 **+**는
+    그 자리에 하위 페이지를 만들고, 트리 머리의 *모두 펼치기*·*모두 접기*는 모든 가지를 펴거나 접습니다(제목 필터
+    중에도). **+**와 **…**은 행에 마우스를 올렸을 때, 열린 페이지, 터치 화면에서 보입니다.
+  - **접기:** *페이지 트리 패널* 단추는 패널 전체를 얇은 막대로 접고(좁은 화면에서는 한 줄), *제목 필터* 단추는 검색
+    상자를 숨기며(숨기면 필터가 지워집니다), 페이지의 **파일** 제목 옆 *파일 목록* 단추는 목록을 숨깁니다(파일 수는
+    그대로 보입니다). 셋 다 이 브라우저가 기억합니다.
+  - 트리의 키(화살표, Home, End, Enter, Shift+F10, Alt+Shift+화살표)는 화면 읽기 프로그램에 안내되고 [키보드
+    단축키](#키보드-단축키)에 있습니다. 트리 화면에 키 안내 글은 더 이상 보이지 않습니다.
 - **편집기:** 문단, 제목 1~6(도구 모음에는 1~3), 굵게, 기울임, 밑줄, 취소선, 인라인 코드, 코드 블록(구문 강조 없음),
   인용, 중첩되는 글머리 목록과 번호 목록, 가로줄, 링크, 표(머리 행, 행·열 추가와 삭제, 셀 병합과 나누기), 본문 안
   이미지. Markdown 방식 입력: `# `…`###### `, `- `, `* `, `1. `, `> `, ```` ``` ````, `---`, `**bold**`, `*italic*`,

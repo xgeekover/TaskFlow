@@ -2,7 +2,9 @@ import './wiki-tree.css';
 
 import { ActionIcon, Button, Group, Menu, Paper, Stack, Text, TextInput, VisuallyHidden } from '@mantine/core';
 import {
+  type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   useCallback,
   useId,
@@ -12,11 +14,12 @@ import {
   useState,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { isApiError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { ChevronDownIcon, MoreIcon } from '@/components/icons';
+import { ChevronDownIcon, CollapseAllIcon, ExpandAllIcon, MoreIcon, PlusIcon, SearchIcon } from '@/components/icons';
 import { notifyError, notifySuccess } from '@/lib/notify';
 
 import {
@@ -27,6 +30,7 @@ import {
   type WikiPageSummary,
   wikiPagesQuery,
 } from '../api';
+import { useWikiUiPref } from '../ui-prefs';
 import {
   ancestorIds,
   buildWikiTree,
@@ -48,7 +52,7 @@ import {
   samePlace,
   WIKI_DEPTH_MAX,
 } from './tree-moves';
-import { useTreeDrag } from './use-tree-drag';
+import { TREE_CONTROL_ATTRIBUTE, useTreeDrag } from './use-tree-drag';
 import { WikiMoveDialog } from './WikiMoveDialog';
 import { WikiTitleForm } from './WikiTitleForm';
 
@@ -127,7 +131,11 @@ function findItem(prefix: string, pageId: string): HTMLElement | null {
  * children in `role="group"`. One item is in the Tab order (roving tabindex). Keys: Up/Down, Right (expand, then the
  * first child), Left (collapse, then the parent), Home/End and Enter (open). Shift+F10 (or the context-menu key) opens
  * the item's actions menu — add a child page, rename, move… and move to the trash; the same menu is behind each row's
- * "…" button for a pointer. New pages and renames are typed inline. A title filter narrows the tree.
+ * "…" button for a pointer, next to its "+" (add a child page). New pages and renames are typed inline. A title filter
+ * narrows the tree; it folds away behind its toggle (remembered in the browser — `ui-prefs`), and folding it clears it.
+ * "Expand all" and "Collapse all" open or close every branch (under the filter, the filter's own). A click on a parent's
+ * chevron folds or unfolds it without opening the page; the keys are described to assistive technology only (a
+ * visually hidden description — the visible hint went in 2026-12-13).
  *
  * Pages move three ways, all with the same request (`useMoveWikiPage` — shown at once, undone when refused): Alt+Shift+
  * Up/Down among the siblings, Alt+Shift+Right under the previous sibling and Alt+Shift+Left after the parent; the move
@@ -165,12 +173,19 @@ export function WikiTree({
   const actionChosen = useRef(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
   const treeList = useRef<HTMLUListElement>(null);
+  const [filterShown, setFilterShown] = useWikiUiPref('filterShown');
+  const filterToggle = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  /** The search box shown by its toggle takes the focus once it is rendered. */
+  const focusSearch = useRef(false);
+  const filterId = `${prefix}-filter`;
   const create = useCreateWikiPage(workspaceId);
   const rename = useRenameWikiPage(workspaceId);
   const trash = useTrashWikiPage(workspaceId);
   const move = useMoveWikiPage(workspaceId);
 
-  const filtering = filter.query.trim() !== '';
+  // A folded filter never narrows the tree (folding clears it; this also covers a query left from before).
+  const filtering = filterShown && filter.query.trim() !== '';
   const shown = useMemo(() => (filtering ? filterWikiTree(roots, filter.query) : roots), [filtering, roots, filter]);
   const isExpanded = useCallback(
     (pageId: string) => (filtering ? !filter.collapsed.has(pageId) : expanded.has(pageId)),
@@ -226,6 +241,13 @@ export function WikiTree({
     }
   });
 
+  useLayoutEffect(() => {
+    if (focusSearch.current && searchInput.current) {
+      focusSearch.current = false;
+      searchInput.current.focus();
+    }
+  });
+
   /** The pages alive now: the tree as last loaded (a mutation settles after the reload it causes). */
   const livePageIds = () =>
     new Set((queryClient.getQueryData(wikiPagesQuery(workspaceId).queryKey) ?? pages).map((page) => page.id));
@@ -255,7 +277,27 @@ export function WikiTree({
     }
   };
 
+  /**
+   * The rows whose fold would hide the open inline input — a new page's parent and that parent's ancestors, a renamed
+   * page's ancestors; none without an input or for one at the top level.
+   */
+  const draftBranch = (): readonly string[] => {
+    if (draft === null) {
+      return [];
+    }
+    if (draft.kind === 'create') {
+      return draft.parentId === null ? [] : [...ancestorIds(pages, draft.parentId), draft.parentId];
+    }
+    return ancestorIds(pages, draft.pageId);
+  };
+
   const setOpen = (pageId: string, open: boolean) => {
+    if (!open && draftBranch().includes(pageId)) {
+      // Folding the branch of the open inline input (its chevron, Left) ends the input as Esc does: hidden but still
+      // open, it would keep its row's drag off and come back with the branch (UX-01 review R4). The focus goes to the
+      // folded row (endDraft).
+      endDraft(pageId);
+    }
     if (filtering) {
       setFilter((current) => {
         const collapsed = new Set(current.collapsed);
@@ -320,6 +362,52 @@ export function WikiTree({
       setOpen(parentId, true);
     }
     setDraft({ kind: 'create', parentId });
+  };
+
+  /**
+   * Expand all: every page with children opens. Under the title filter, every row the filter collapsed opens again
+   * (the filter shows a match's ancestors open). The focus stays on the button.
+   */
+  const expandAll = () => {
+    if (filtering) {
+      setFilter((current) => (current.collapsed.size === 0 ? current : { ...current, collapsed: NO_IDS }));
+    } else {
+      setExpanded(new Set(pages.flatMap((page) => (page.parentId === null ? [] : [page.parentId]))));
+    }
+  };
+
+  /**
+   * Collapse all: every branch closes — under the filter, every parent it shows — so only the top level is left. An
+   * open inline input below the top level ends as Esc does (R4 — see setOpen); the focus stays on the pressed button.
+   */
+  const collapseAll = (event: MouseEvent<HTMLButtonElement>) => {
+    if (draftBranch().length > 0) {
+      const button = event.currentTarget;
+      setDraft(null);
+      pendingFocus.current = null;
+      button.focus();
+    }
+    if (filtering) {
+      setFilter((current) => ({ ...current, collapsed: new Set(parentIdsOf(shown)) }));
+    } else {
+      setExpanded(NO_IDS);
+    }
+  };
+
+  /**
+   * Shows or hides the title filter (remembered in the browser). Shown, its search box takes the focus; hidden, its
+   * query is cleared — every row is back — and the focus stays on the toggle.
+   */
+  const toggleFilter = () => {
+    if (filterShown) {
+      pendingFocus.current = null;
+      setFilter({ query: '', collapsed: NO_IDS });
+      setFilterShown(false);
+      filterToggle.current?.focus();
+    } else {
+      focusSearch.current = true;
+      setFilterShown(true);
+    }
   };
 
   const startRename = (pageId: string, version: number) => {
@@ -660,6 +748,8 @@ export function WikiTree({
                 className="tf-wiki-tree-toggle"
                 aria-hidden="true"
                 data-open={open || undefined}
+                // A parent's chevron folds it with a click: the row must not capture its press (`use-tree-drag`).
+                {...(hasChildren ? { [TREE_CONTROL_ATTRIBUTE]: '' } : {})}
                 onClick={(event) => {
                   if (hasChildren) {
                     event.stopPropagation();
@@ -708,32 +798,51 @@ export function WikiTree({
                   }}
                 />
               ) : (
-                <ItemActions
-                  page={page}
-                  opened={menuFor === page.id}
-                  onOpenRequest={() => openMenu(page.id)}
-                  onClose={closeMenu}
-                >
-                  <Menu.Item data-autofocus onClick={() => runAction(() => startCreate(page.id))}>
-                    {t('actions.addChild')}
-                  </Menu.Item>
-                  <Menu.Item
-                    onClick={() => runAction(() => startRename(page.id, page.version))}
+                // "+" and "…" show on hover, focus, the open page and an open menu (wiki-tree.css); both stay out of
+                // the Tab order — the keys are Shift+F10 and the menu's "Add child page".
+                <span className="tf-wiki-tree-row-actions">
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size={24}
+                    tabIndex={-1}
+                    aria-label={t('actions.addChildFor', { title: page.title })}
+                    className="tf-wiki-tree-row-action"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      startCreate(page.id);
+                    }}
                   >
-                    {t('actions.rename')}
-                  </Menu.Item>
-                  <Menu.Item onClick={() => runAction(() => setMoving(page))}>{t('actions.move')}</Menu.Item>
-                  {canTrash(page) ? (
-                    <Menu.Item onClick={() => runAction(() => startTrash(item))}>
-                      {t('actions.trash')}
+                    <PlusIcon size={14} />
+                  </ActionIcon>
+                  <ItemActions
+                    page={page}
+                    opened={menuFor === page.id}
+                    onOpenRequest={() => openMenu(page.id)}
+                    onClose={closeMenu}
+                  >
+                    <Menu.Item data-autofocus onClick={() => runAction(() => startCreate(page.id))}>
+                      {t('actions.addChild')}
                     </Menu.Item>
-                  ) : null}
-                </ItemActions>
+                    <Menu.Item
+                      onClick={() => runAction(() => startRename(page.id, page.version))}
+                    >
+                      {t('actions.rename')}
+                    </Menu.Item>
+                    <Menu.Item onClick={() => runAction(() => setMoving(page))}>{t('actions.move')}</Menu.Item>
+                    {canTrash(page) ? (
+                      <Menu.Item onClick={() => runAction(() => startTrash(item))}>
+                        {t('actions.trash')}
+                      </Menu.Item>
+                    ) : null}
+                  </ItemActions>
+                </span>
               )}
             </div>
           </div>
           {showGroup ? (
-            <ul role="group" className="tf-wiki-tree-group">
+            // The dotted guide of this group runs below the parent's chevron (wiki-tree.css).
+            <ul role="group" className="tf-wiki-tree-group" style={{ '--tf-wiki-tree-guide': guide(item.level) } as CSSProperties}>
               {open ? renderNodes(node.children) : null}
               {createDraft(page.id, item.level + 1, open ? node.children.length : 0)}
             </ul>
@@ -745,29 +854,59 @@ export function WikiTree({
   const shownCount = countNodes(shown);
 
   return (
-    <Stack gap="sm">
-      <Group gap="xs" justify="space-between" wrap="nowrap">
-        <Button ref={newPageButton} size="compact-sm" onClick={() => startCreate(null)}>
+    <Stack gap="xs" className="tf-wiki-tree-panel">
+      {/* The tree's header: "New page" (the root create control) and the icon buttons — the filter's toggle, expand all
+          and collapse all (named by aria-label; no per-button floating tooltip). */}
+      <Group gap={4} justify="space-between" wrap="nowrap" className="tf-wiki-tree-header">
+        <Button
+          ref={newPageButton}
+          size="compact-sm"
+          leftSection={<PlusIcon size={14} />}
+          onClick={() => startCreate(null)}
+        >
           {t('tree.newPage')}
         </Button>
+        <Group gap={2} wrap="nowrap">
+          <ActionIcon
+            ref={filterToggle}
+            {...HEADER_BUTTON}
+            aria-label={t('tree.filterToggle')}
+            aria-expanded={filterShown}
+            aria-controls={filterId}
+            onClick={toggleFilter}
+          >
+            <SearchIcon size={16} />
+          </ActionIcon>
+          <ActionIcon {...HEADER_BUTTON} aria-label={t('tree.expandAll')} onClick={expandAll}>
+            <ExpandAllIcon size={16} />
+          </ActionIcon>
+          <ActionIcon {...HEADER_BUTTON} aria-label={t('tree.collapseAll')} onClick={collapseAll}>
+            <CollapseAllIcon size={16} />
+          </ActionIcon>
+        </Group>
       </Group>
-      <TextInput
-        size="xs"
-        type="search"
-        label={t('tree.filterLabel')}
-        placeholder={t('tree.filterPlaceholder')}
-        value={filter.query}
-        onChange={(event) => {
-          // A focus still waiting for a row must not jump out of the search box when that row shows up.
-          pendingFocus.current = null;
-          keepFocus.current = null;
-          setFilter({ query: event.currentTarget.value, collapsed: NO_IDS });
-        }}
-      />
+      {/* Always mounted (the toggle's aria-controls); the search box only while the filter is shown. */}
+      <div id={filterId} className="tf-wiki-tree-filter">
+        {filterShown ? (
+          <TextInput
+            ref={searchInput}
+            size="xs"
+            type="search"
+            label={t('tree.filterLabel')}
+            placeholder={t('tree.filterPlaceholder')}
+            value={filter.query}
+            onChange={(event) => {
+              // A focus still waiting for a row must not jump out of the search box when that row shows up.
+              pendingFocus.current = null;
+              keepFocus.current = null;
+              setFilter({ query: event.currentTarget.value, collapsed: NO_IDS });
+            }}
+          />
+        ) : null}
+      </div>
       <Stack gap={4}>
-        <Text size="xs" c="dimmed" id={`${prefix}-hint`}>
-          {t('tree.hint')}
-        </Text>
+        {/* The keys, for assistive technology only: the tree's description (aria-describedby). */}
+        <VisuallyHidden id={`${prefix}-hint`}>{t('tree.hint')}</VisuallyHidden>
         {/* Always mounted, so a screen reader announces the first count too (a live region inserted together with its
             text often is not): the filter's count; empty without a filter. */}
         <Text size="xs" role="status">
@@ -785,17 +924,20 @@ export function WikiTree({
       </Stack>
       {pages.length === 0 && draft === null ? <Text size="sm">{t('tree.empty')}</Text> : null}
       {shownCount > 0 || draftParentId !== undefined ? (
-        <ul
-          ref={treeList}
-          role="tree"
-          aria-label={t('tree.label')}
-          aria-describedby={`${prefix}-hint`}
-          className="tf-wiki-tree"
-          onKeyDown={onKeyDown}
-        >
-          {renderNodes(shown)}
-          {createDraft(null, 1, shown.length)}
-        </ul>
+        // Scrolls on its own inside the sticky side panel (wiki-layout.css), the header above staying in place.
+        <div className="tf-wiki-tree-scroll">
+          <ul
+            ref={treeList}
+            role="tree"
+            aria-label={t('tree.label')}
+            aria-describedby={`${prefix}-hint`}
+            className="tf-wiki-tree"
+            onKeyDown={onKeyDown}
+          >
+            {renderNodes(shown)}
+            {createDraft(null, 1, shown.length)}
+          </ul>
+        </div>
       ) : null}
       <ConfirmDialog
         opened={trashTarget !== null}
@@ -870,30 +1012,53 @@ export function WikiTree({
           movePage(page, target);
         }}
       />
-      {drag ? (
-        // The page under the pointer; the pointer goes through it to the row below (the drop target).
-        <Paper
-          ref={ghost}
-          withBorder
-          shadow="md"
-          px="xs"
-          py={4}
-          radius="sm"
-          aria-hidden="true"
-          className="tf-wiki-tree-ghost"
-          style={{ transform: `translate(${drag.startX + 12}px, ${drag.startY + 12}px)` }}
-        >
-          <Text size="sm" fw={600} lineClamp={1}>
-            {drag.page.title}
-          </Text>
-        </Paper>
-      ) : null}
+      {drag
+        ? // The page under the pointer; the pointer goes through it to the row below (the drop target). Rendered in the
+          // document's body: inside the sticky side panel (a stacking context) it would pass under the app header and
+          // the navigation (UX-01 review R3).
+          createPortal(
+            <Paper
+              ref={ghost}
+              withBorder
+              shadow="md"
+              px="xs"
+              py={4}
+              radius="sm"
+              aria-hidden="true"
+              className="tf-wiki-tree-ghost"
+              style={{ transform: `translate(${drag.startX + 12}px, ${drag.startY + 12}px)` }}
+            >
+              <Text size="sm" fw={600} lineClamp={1}>
+                {drag.page.title}
+              </Text>
+            </Paper>,
+            document.body,
+          )
+        : null}
     </Stack>
   );
 }
 
 function indent(level: number): string {
   return `calc(var(--mantine-spacing-md) * ${level - 1})`;
+}
+
+/**
+ * Where the dotted guide of a parent's children runs: below the middle of the parent's chevron — its row's inline-start
+ * bar (3 px), its indent and half the 24 px chevron.
+ */
+function guide(parentLevel: number): string {
+  return `calc(${indent(parentLevel)} + 15px)`;
+}
+
+/** The tree header's icon buttons: quiet, and 28 px — above the 24 px minimum target (WCAG 2.5.8). */
+const HEADER_BUTTON = { variant: 'subtle', color: 'gray', size: 28 } as const;
+
+/** The pages of a (filtered) tree that show children — what "Collapse all" closes under the filter. */
+function parentIdsOf(nodes: readonly WikiTreeNode[]): string[] {
+  return nodes.flatMap((node) =>
+    node.children.length > 0 ? [node.page.id, ...parentIdsOf(node.children)] : [],
+  );
 }
 
 /** Pages of the filtered tree whose own title matches (their ancestors are shown only for context). */
@@ -925,11 +1090,11 @@ function ItemActions({ page, opened, onOpenRequest, onClose, children }: ItemAct
   const buttonProps = {
     variant: 'subtle',
     color: 'gray',
-    size: 'sm',
+    size: 24,
     tabIndex: -1,
     'aria-label': t('actions.menuFor', { title: page.title }),
     'aria-haspopup': 'menu',
-    className: 'tf-wiki-tree-actions',
+    className: 'tf-wiki-tree-actions tf-wiki-tree-row-action',
   } as const;
 
   if (!opened) {

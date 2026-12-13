@@ -38,7 +38,7 @@ export const SANDBOX_COMPOSE_FILE = join(REPOSITORY_ROOT, 'deploy', 'docker', 'e
 export const SANDBOX_LABEL_KEY = 'sandbox';
 export const SANDBOX_LABEL_VALUE = 'claude';
 export const SANDBOX_LABEL = `${SANDBOX_LABEL_KEY}=${SANDBOX_LABEL_VALUE}`;
-/** Host ports a sandbox may publish (one band away from the usual service and application ports, e.g. 3306, 8080-8091). */
+/** Host ports a sandbox may publish (a band apart from well-known service ports such as 3306 and common app ports). */
 export const SANDBOX_PORT_MIN = 18000;
 export const SANDBOX_PORT_MAX = 18999;
 /** Port defaults — the same numbers as the `${E2E_SANDBOX_*:-…}` defaults of the sandbox compose file (a test checks). */
@@ -75,7 +75,11 @@ export interface E2eServices {
   composeFile: string;
   /** Where the suite reads the mail the API sent (password reset links). */
   mailpitUrl: string;
-  /** Set on the API after the environment, so nothing in the environment can point it elsewhere. Empty in local mode. */
+  /**
+   * Set on the API after the environment, so these TASKFLOW_* variables in the environment cannot point it elsewhere;
+   * SPRING_DATASOURCE_URL / SPRING_MAIL_* would still override them (relaxed binding) — the D-058 isolation probe of
+   * globalSetup catches a redirected database. Empty in local mode.
+   */
   apiEnv: Readonly<Record<string, string>>;
   /** Set for `docker compose` (the sandbox compose file interpolates them). Empty in local mode. */
   composeEnv: Readonly<Record<string, string>>;

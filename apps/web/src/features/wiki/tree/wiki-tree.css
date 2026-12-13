@@ -4,7 +4,18 @@
  * Mantine variables and the app's scheme-aware focus token (`--tf-focus-ring`, providers/theme.ts), so the dark default (D-121) and the light
  * scheme both work. The open page is marked by weight and an inline-start bar as well as the background (never by
  * colour alone).
+ *
+ * Confluence-like (2026-12-13): compact 14 px rows (at least 28 px high), dotted guides joining a group to its parent,
+ * and the row's "+" and "…" shown on hover, focus, the open page and an open menu — always on a touch screen. Only
+ * logical properties (right-to-left works) and Mantine variables; motion is opacity and rotation only, none under
+ * prefers-reduced-motion.
  */
+
+/* A row's height, which the dotted guides end and tick at the middle of: 28 px, or the 44 px of the row's "+" and "…" on
+   a phone or with a coarse pointer (`--tf-touch-target` — global.css touch rule; UX-01 review R5). */
+.tf-wiki-tree {
+  --tf-wiki-tree-row-height: max(28px, var(--tf-touch-target, 0px));
+}
 
 .tf-wiki-tree,
 .tf-wiki-tree-group {
@@ -21,8 +32,10 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: var(--tf-wiki-tree-row-height, 28px);
   padding-inline-end: 4px;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.4;
   border-inline-start: 3px solid transparent;
   border-radius: var(--mantine-radius-sm);
   color: var(--mantine-color-text);
@@ -58,9 +71,19 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  /* A 24 × 24 target (WCAG 2.5.8) for the chevron a click folds. */
+  width: 24px;
+  height: 24px;
+  border-radius: var(--mantine-radius-sm);
   color: var(--mantine-color-dimmed);
+}
+
+.tf-wiki-tree-toggle[data-tree-control]:hover {
+  color: var(--mantine-color-text);
+}
+
+.tf-wiki-tree-toggle svg {
+  transition: transform 120ms ease;
 }
 
 .tf-wiki-tree-toggle:not([data-open]) svg {
@@ -75,6 +98,78 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/*
+ * The row's "+" and "…": faded out (opacity, so they stay in the accessibility tree and clickable) until the row is
+ * hovered, holds the focus, is the focused treeitem or the open page, or the menu is open.
+ */
+.tf-wiki-tree-row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.tf-wiki-tree-row-action {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.tf-wiki-tree-row:hover .tf-wiki-tree-row-action,
+.tf-wiki-tree-row:focus-within .tf-wiki-tree-row-action,
+.tf-wiki-tree-item:focus > .tf-wiki-tree-row .tf-wiki-tree-row-action,
+.tf-wiki-tree-row[data-current] .tf-wiki-tree-row-action,
+.tf-wiki-tree-row-action[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* No hover on a touch screen: the buttons are always there. */
+@media (hover: none), (pointer: coarse) {
+  .tf-wiki-tree-row-action {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tf-wiki-tree-row-action,
+  .tf-wiki-tree-toggle svg {
+    transition: none;
+  }
+}
+
+/*
+ * Dotted guides: each child's `li` draws the vertical line of its group below the parent's chevron
+ * (`--tf-wiki-tree-guide`, set on the group) — down through its own subtree to the next sibling, and on the last child
+ * only down to its row's middle — and a short tick towards its own row. Decorative pseudo-elements (no DOM per row, no
+ * pointer events); the rows of the top level have none. A row showing a drop indicator is lifted above them.
+ */
+.tf-wiki-tree-group > li {
+  position: relative;
+}
+
+.tf-wiki-tree-group > li::before,
+.tf-wiki-tree-group > li::after {
+  position: absolute;
+  inset-inline-start: var(--tf-wiki-tree-guide, 15px);
+  content: '';
+  pointer-events: none;
+}
+
+.tf-wiki-tree-group > li::before {
+  inset-block: 0;
+  border-inline-start: 1px dotted var(--mantine-color-default-border);
+}
+
+.tf-wiki-tree-group > li:last-child::before {
+  inset-block-end: auto;
+  block-size: calc(var(--tf-wiki-tree-row-height, 28px) / 2);
+}
+
+.tf-wiki-tree-group > li::after {
+  inset-block-start: calc(var(--tf-wiki-tree-row-height, 28px) / 2);
+  inline-size: 10px;
+  border-block-start: 1px dotted var(--mantine-color-default-border);
 }
 
 .tf-wiki-tree-form {
@@ -98,16 +193,18 @@
   opacity: 0.5;
 }
 
+/* Above the dotted guides that cross the row's indent. */
+.tf-wiki-tree-row[data-drop] {
+  position: relative;
+  z-index: 1;
+}
+
 .tf-wiki-tree-row[data-drop='before'] {
   box-shadow: inset 0 3px 0 var(--mantine-primary-color-filled);
 }
 
 .tf-wiki-tree-row[data-drop='after'] {
   box-shadow: inset 0 -3px 0 var(--mantine-primary-color-filled);
-}
-
-.tf-wiki-tree-row[data-drop='first'] {
-  position: relative;
 }
 
 .tf-wiki-tree-row[data-drop='first']::after {
@@ -137,6 +234,30 @@
   z-index: 1000;
   max-width: 280px;
   pointer-events: none;
+}
+
+/*
+ * The tree's panel (inside the wiki side panel — wiki-layout.css): the header and the filter stay, the tree scrolls on
+ * its own when the side panel is sticky with a height limit (from Mantine md up).
+ */
+.tf-wiki-tree-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.tf-wiki-tree-header {
+  flex: 0 0 auto;
+}
+
+/* The filter's toggle controls this element; while the filter is folded it holds nothing and takes no room. */
+.tf-wiki-tree-filter:empty {
+  display: none;
+}
+
+.tf-wiki-tree-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* The wiki screen column takes the focus from the sidebar's skip link only while it has no h1 (loading — W8 review

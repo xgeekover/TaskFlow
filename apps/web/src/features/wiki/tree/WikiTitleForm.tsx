@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Button, Group, TextInput } from '@mantine/core';
+import { ActionIcon, Group, TextInput } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
 import type { ErrorMessageOverrides } from '@/api/error-messages';
 import { applyServerErrors } from '@/api/form-errors';
+import { CheckIcon, CloseIcon } from '@/components/icons';
 import { useErrorText } from '@/components/use-error-text';
 import { useTranslateMessage } from '@/i18n/messages';
 
@@ -25,6 +26,10 @@ interface WikiTitleFormProps {
  * The inline title input of the wiki tree, for a new page and for a rename (RHF + Zod — the server's title rules,
  * FR-350). Enter saves, Esc cancels; the two small buttons do the same for a pointer. It takes the focus when it
  * appears, with the current title selected.
+ *
+ * The two buttons are icons (a tick and a cross) with their names in `aria-label`, not text: the form sits inside a
+ * treeitem named "new page title" or by the page's title, and visible words in it that the treeitem's name does not
+ * contain fail axe `label-content-name-mismatch` (serious — found by the E2E-15 "+" draft check, 2026-12-13).
  */
 export function WikiTitleForm({ label, initialTitle, onSubmit, onCancel, errorOverrides }: WikiTitleFormProps) {
   const { t } = useTranslation('wiki');
@@ -88,12 +93,19 @@ export function WikiTitleForm({ label, initialTitle, onSubmit, onCancel, errorOv
         style={{ flex: 1 }}
       />
       <Group gap={4} wrap="nowrap">
-        <Button type="submit" size="compact-xs" loading={pending}>
-          {t('form.save')}
-        </Button>
-        <Button type="button" size="compact-xs" variant="default" onClick={onCancel} disabled={pending}>
-          {t('form.cancel')}
-        </Button>
+        <ActionIcon type="submit" size={24} aria-label={t('form.save')} loading={pending}>
+          <CheckIcon size={14} />
+        </ActionIcon>
+        <ActionIcon
+          type="button"
+          size={24}
+          variant="default"
+          aria-label={t('form.cancel')}
+          onClick={onCancel}
+          disabled={pending}
+        >
+          <CloseIcon size={14} />
+        </ActionIcon>
       </Group>
     </form>
   );

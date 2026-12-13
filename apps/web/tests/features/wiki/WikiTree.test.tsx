@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wikiKeys } from '@/features/wiki/api';
 import { changeLanguage } from '@/i18n/i18n';
 import koCommon from '@/i18n/ko/common.json';
+import koWiki from '@/i18n/ko/wiki.json';
 
 import { installFakeApi, json } from '../../support/fake-api';
 import { PERSONAL_WORKSPACE, teamWorkspace, USER } from '../../support/fixtures';
@@ -666,6 +667,278 @@ describe('WikiTree — rows that go away (trashed here or by someone else meanwh
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(item('회의록')).toHaveFocus());
   });
+});
+
+describe('WikiTree — Confluence-like usability (2026-12-13, FR-366 amendment, D-138)', () => {
+  const plusOf = (name: string) => within(item(name)).getByRole('button', { name: `'${name}'에 하위 페이지 추가` });
+  const filterToggle = () => screen.getByRole('button', { name: '제목 필터' });
+
+  it('[AC-396] every row has a "+" out of the Tab order: it types a child page into that page\'s group, without opening it', async () => {
+    const { user, router, api } = await openWiki();
+    const start = router.state.location.pathname;
+    ['설계', '회의록', '온보딩'].forEach((name) => {
+      expect(plusOf(name)).toHaveAttribute('tabindex', '-1');
+      expect(plusOf(name)).toHaveAttribute('type', 'button');
+    });
+
+    await user.click(plusOf('회의록'));
+    const input = await screen.findByRole('textbox', { name: '새 페이지 제목' });
+    await waitFor(() => expect(input).toHaveFocus());
+    const draft = within(tree()).getByRole('treeitem', { name: '새 페이지 제목' });
+    expect(item('회의록')).toHaveAttribute('aria-expanded', 'true');
+    expect(draft).toHaveAttribute('aria-level', '2');
+    // In that page's group (its `li`), not at the root.
+    expect(item('회의록').parentElement?.querySelector(':scope > [role="group"]')).toContainElement(draft);
+    // The draft row has no "+" or "…" of its own.
+    expect(within(draft).queryByRole('button', { name: /하위 페이지 추가|동작/ })).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(start);
+
+    await user.keyboard('11월 회의{Enter}');
+    await waitFor(() => expect(item('11월 회의')).toHaveFocus());
+    expect(api.callsTo('POST', '/workspaces/:workspaceId/wiki/pages').map((call) => call.body)).toEqual([
+      { title: '11월 회의', parentId: MINUTES.id },
+    ]);
+    expect(item('11월 회의')).toHaveAttribute('aria-level', '2');
+    expect(router.state.location.pathname).toBe(start);
+
+    // A row being renamed shows its input instead of the buttons.
+    await openMenuOf(user, '온보딩');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await screen.findByRole('textbox', { name: "'온보딩'의 새 제목" });
+    expect(within(item('온보딩')).queryByRole('button', { name: "'온보딩'에 하위 페이지 추가" })).not.toBeInTheDocument();
+  });
+
+  it('[AC-408] the inline title form shows no words inside its treeitem: "Save" and "Cancel" are named icon buttons (axe label-content-name-mismatch)', async () => {
+    const { user } = await openWiki();
+    await user.click(plusOf('회의록'));
+    const draft = await within(tree()).findByRole('treeitem', { name: '새 페이지 제목' });
+    const save = within(draft).getByRole('button', { name: '저장' });
+    const cancel = within(draft).getByRole('button', { name: '취소' });
+    expect(save).toHaveAttribute('type', 'submit');
+    expect(cancel).toHaveAttribute('type', 'button');
+    // Visible words in a treeitem named "새 페이지 제목" must be part of that name; there are none.
+    expect(draft.textContent?.trim()).toBe('');
+    await user.click(cancel);
+    expect(within(tree()).queryByRole('treeitem', { name: '새 페이지 제목' })).not.toBeInTheDocument();
+
+    // The rename form inside a page's treeitem (named by its title) is the same.
+    await openMenuOf(user, '온보딩');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await screen.findByRole('textbox', { name: "'온보딩'의 새 제목" });
+    expect(within(item('온보딩')).getByRole('button', { name: '저장' })).toBeInTheDocument();
+    expect(item('온보딩').textContent?.trim()).toBe('온보딩');
+  });
+
+  it('[AC-397] is one Tab stop after the header: one treeitem, then out of the tree; row buttons out of the Tab order, chevrons aria-hidden without tabindex', async () => {
+    const { user } = await openWiki(`/pages/${TREE_VIEW.id}`);
+    await screen.findByRole('heading', { level: 1, name: '트리 보기' });
+    // The filter shown: its search box is the last control before the tree.
+    focus(searchBox());
+    await user.tab();
+    expect(item('트리 보기')).toHaveFocus();
+    await user.tab();
+    expect(tree()).not.toContainElement(document.activeElement as HTMLElement);
+    expect(screen.getByRole('link', { name: '휴지통' })).toHaveFocus();
+
+    // The filter folded: "Collapse all" is the last header control.
+    await user.click(filterToggle());
+    focus(screen.getByRole('button', { name: '모두 접기' }));
+    await user.tab();
+    expect(within(tree()).getAllByRole('treeitem').filter((element) => element === document.activeElement)).toHaveLength(1);
+    await user.tab();
+    expect(screen.getByRole('link', { name: '휴지통' })).toHaveFocus();
+
+    const buttons = Array.from(tree().querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThan(0);
+    buttons.forEach((button) => expect(button).toHaveAttribute('tabindex', '-1'));
+    const chevrons = Array.from(tree().querySelectorAll('.tf-wiki-tree-toggle'));
+    expect(chevrons.length).toBeGreaterThan(0);
+    chevrons.forEach((chevron) => {
+      expect(chevron).toHaveAttribute('aria-hidden', 'true');
+      expect(chevron).not.toHaveAttribute('tabindex');
+    });
+  });
+
+  it('[AC-398] "Expand all" opens every page with children, "Collapse all" leaves the top level; the pressed button keeps the focus', async () => {
+    const { user } = await openWiki();
+    const expandAll = screen.getByRole('button', { name: '모두 펼치기' });
+    const collapseAll = screen.getByRole('button', { name: '모두 접기' });
+    await user.click(expandAll);
+    expect(expandAll).toHaveFocus();
+    expect(itemNames()).toEqual(['설계', 'API', '화면', '트리 보기', '회의록', '온보딩']);
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    expect(item('화면')).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(collapseAll);
+    expect(collapseAll).toHaveFocus();
+    expect(within(tree()).getAllByRole('treeitem').map((element) => element.getAttribute('aria-level'))).toEqual(['1', '1', '1']);
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'false');
+    // Still one Tab stop.
+    expect(within(tree()).getAllByRole('treeitem').filter((element) => element.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it('[AC-398] under a title filter too: collapse all closes every parent it shows, expand all opens them again; the query stays', async () => {
+    const { user } = await openWiki();
+    await user.type(searchBox(), '트리');
+    await waitFor(() => expect(itemNames()).toEqual(['설계', '화면', '트리 보기']));
+    await user.click(screen.getByRole('button', { name: '모두 접기' }));
+    expect(itemNames()).toEqual(['설계']);
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    expect(itemNames()).toEqual(['설계', '화면', '트리 보기']);
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    expect(item('화면')).toHaveAttribute('aria-expanded', 'true');
+    expect(searchBox()).toHaveValue('트리');
+    expect(screen.getByRole('status')).toHaveTextContent('1개 페이지가 맞습니다.');
+  });
+
+  /** The chevron of a parent's row (aria-hidden, no button — a mouse click folds it). */
+  const chevronOf = (name: string) => {
+    const chevron = item(name).querySelector<HTMLElement>('.tf-wiki-tree-toggle');
+    if (!chevron) {
+      throw new Error(`no chevron for ${name}`);
+    }
+    return chevron;
+  };
+
+  it('[AC-398] "Collapse all" ends an open inline input below the top level as Esc does — no hidden draft comes back with its branch; the button keeps the focus (UX-01 review R4)', async () => {
+    const { user, api } = await openWiki();
+    const expandAll = screen.getByRole('button', { name: '모두 펼치기' });
+    const collapseAll = screen.getByRole('button', { name: '모두 접기' });
+    await user.click(expandAll);
+    // A new page under a level-2 page (its draft at level 3).
+    await user.click(plusOf('API'));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toHaveFocus());
+    await user.keyboard('버릴 제목');
+    await user.click(collapseAll);
+    expect(collapseAll).toHaveFocus();
+    expect(within(tree()).getAllByRole('treeitem').map((element) => element.getAttribute('aria-level'))).toEqual(['1', '1', '1']);
+    await user.click(expandAll);
+    expect(item('API')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '새 페이지 제목' })).not.toBeInTheDocument();
+    expect(item('API')).not.toHaveAttribute('aria-expanded');
+
+    // A rename at level 3 the same way.
+    await openMenuOf(user, '트리 보기');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await screen.findByRole('textbox', { name: "'트리 보기'의 새 제목" });
+    await user.click(collapseAll);
+    expect(collapseAll).toHaveFocus();
+    await user.click(expandAll);
+    expect(item('트리 보기')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: "'트리 보기'의 새 제목" })).not.toBeInTheDocument();
+
+    // A new page at the top level stays: "Collapse all" does not hide it.
+    await user.click(screen.getByRole('button', { name: '새 페이지' }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toHaveFocus());
+    await user.keyboard('맨 위');
+    await user.click(collapseAll);
+    expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toHaveValue('맨 위');
+    expect(api.callsTo('POST', '/workspaces/:workspaceId/wiki/pages')).toHaveLength(0);
+  });
+
+  it('[AC-395] a chevron or Left that folds the branch of an open inline input ends it as Esc does: the focus goes to the folded row and the input does not come back (UX-01 review R4)', async () => {
+    const { user, api } = await openWiki();
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    await user.click(plusOf('API'));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toHaveFocus());
+    await user.keyboard('버릴 제목');
+    fireEvent.click(chevronOf('설계'));
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(chevronOf('설계'));
+    expect(item('API')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '새 페이지 제목' })).not.toBeInTheDocument();
+
+    // A rename at level 3, its parent folded with Left.
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    await openMenuOf(user, '트리 보기');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await screen.findByRole('textbox', { name: "'트리 보기'의 새 제목" });
+    focus(item('화면'));
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(item('화면')).toHaveFocus());
+    expect(item('화면')).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard('{ArrowRight}');
+    expect(item('트리 보기')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: "'트리 보기'의 새 제목" })).not.toBeInTheDocument();
+    expect(api.callsTo('POST', '/workspaces/:workspaceId/wiki/pages')).toHaveLength(0);
+  });
+
+  it('[AC-399] the keys are the tree\'s description only: a visually hidden element, no visible hint', async () => {
+    await openWiki();
+    expect(tree()).toHaveAccessibleDescription(koWiki.tree.hint);
+    const hint = document.getElementById(tree().getAttribute('aria-describedby') ?? '');
+    expect(hint).toHaveClass('mantine-VisuallyHidden-root');
+    expect(hint).toHaveTextContent(koWiki.tree.hint);
+    // The only element with that text is the hidden one.
+    expect(screen.getAllByText(koWiki.tree.hint)).toEqual([hint]);
+  });
+
+  it('[AC-400] the title filter folds behind its toggle: folding clears it and keeps the focus there, unfolding focuses the box, a remount remembers it', async () => {
+    const env = setup();
+    const view = renderRoute(env.base);
+    await screen.findByRole('tree', { name: '위키 페이지' });
+    const user = userEvent.setup();
+    const toggle = filterToggle();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toContainElement(searchBox());
+    const status = screen.getByRole('status');
+    const moves = document.querySelector('.tf-wiki-tree-moves');
+
+    await user.type(searchBox(), '트리');
+    await waitFor(() => expect(itemNames()).toEqual(['설계', '화면', '트리 보기']));
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toBeInTheDocument();
+    // Every row is back; the count's region and the moves' live region are still the same elements, empty.
+    expect(itemNames()).toEqual(['설계', '회의록', '온보딩']);
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+    expect(document.querySelector('.tf-wiki-tree-moves')).toBe(moves);
+    expect(window.localStorage.getItem('taskflow.wiki.filterShown')).toBe('false');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(searchBox()).toHaveFocus());
+    expect(searchBox()).toHaveValue('');
+    await user.click(toggle);
+
+    // Another visit (a remount) starts with the filter folded.
+    view.unmount();
+    renderRoute(env.base);
+    await screen.findByRole('tree', { name: '위키 페이지' });
+    expect(filterToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+  });
+
+  it('[AC-409] 2,000 pages expanded at once render 2,000 rows without a menu, tooltip or popover each', async () => {
+    const roots = Array.from({ length: 20 }, (_, index) =>
+      wikiPage({ id: wikiPageId(5000 + index), title: `묶음 ${index}`, position: index }),
+    );
+    const children = roots.flatMap((root, rootIndex) =>
+      Array.from({ length: 99 }, (_, index) =>
+        wikiPage({ id: wikiPageId(10000 + rootIndex * 100 + index), title: `쪽 ${rootIndex}-${index}`, parentId: root.id, position: index }),
+      ),
+    );
+    const workspace = teamWorkspace({ myRole: 'MEMBER' });
+    const api = installFakeApi({ user: USER, workspaces: [PERSONAL_WORKSPACE, workspace] });
+    api.on('GET', '/workspaces/:workspaceId', json(workspace));
+    installWiki(api, workspace.id, [...roots, ...children]);
+    renderRoute(`/workspaces/${workspace.id}/wiki`);
+    await screen.findByRole('tree', { name: '위키 페이지' });
+    const popoversBefore = document.querySelectorAll('.mantine-Popover-dropdown').length;
+    fireEvent.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    await waitFor(() => expect(tree().querySelectorAll('[role="treeitem"]')).toHaveLength(2000));
+    // No row mounts a floating component: no menu, tooltip or popover — the app header's own select keeps its
+    // (closed) dropdown, so the popovers are counted outside the tree's panel and compared with before the expand.
+    expect(document.querySelectorAll('.mantine-Menu-dropdown')).toHaveLength(0);
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0);
+    expect(screen.getByRole('navigation', { name: '위키 탐색' }).querySelectorAll('.mantine-Popover-dropdown')).toHaveLength(0);
+    expect(document.querySelectorAll('.mantine-Popover-dropdown')).toHaveLength(popoversBefore);
+  }, 60_000);
 });
 
 describe('MainNavigation — the wiki item (AC-368)', () => {
