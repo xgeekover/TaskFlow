@@ -102,6 +102,11 @@ tasks.named('test') {
         excludeTags 'performance'
     }
     systemProperty 'taskflow.contract.observed-error-codes-report', layout.buildDirectory.file('reports/contract/observed-error-codes.txt').get().asFile.absolutePath // P-21 보고서 — 태스크마다 다른 파일 (P8-FIX-B4)
+    // D-137 백엔드(testing-strategy E-20): 이 태스크에서만 Testcontainers MariaDB 의 데이터 디렉터리를 크기 상한이 있는 tmpfs 로 둔다 —
+    // 커밋마다의 fsync 가 Docker 호스트의 디스크를 기다리지 않는다(서버 옵션은 그대로, 정본은 taskflow.cnf 하나 — D-035).
+    // perfTest(대표 규모 시드와 쌍둥이 DB — 상한을 넘을 수 있고, 기록은 디스크 기준이라 비교가 이어져야 한다)와 bootTestRun(개발 실행)은
+    // 디스크에 둔다. 라벨·메모리·CPU 상한은 모든 태스크에 같다(MariaDbTestContainer).
+    systemProperty 'taskflow.mariadb.tmpfs', 'true'
 }
 
 // 성능 점검 (테스트 전략 §12, P-14) — `./gradlew perfTest`. `build`·`check` 에 들어가지 않는다. 기록은 build/reports/performance.

@@ -26,7 +26,8 @@
     "e2e:api": "node e2e/support/start-api.ts",
     "e2e:preview": "node e2e/support/run-preview.ts",
     "e2e:render": "node e2e/render/run-render.ts",
-    "readme:gifs": "node e2e/readme/run-readme.ts"
+    "readme:gifs": "node e2e/readme/run-readme.ts",
+    "sandbox:e2e": "node e2e/support/sandbox.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "5.9.2",

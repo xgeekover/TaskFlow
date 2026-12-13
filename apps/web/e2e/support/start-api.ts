@@ -9,7 +9,14 @@
  *   server's database (DI-9: the run id prefix tells the runs' data apart).
  * - ⚠ The only database this file ever drops is the constant `E2E_DATABASE`, checked for an exact match right before
  *   the statement is built and again inside the container; nothing outside the `mariadb` service of the compose project
- *   `taskflow` is touched (other projects' containers run on the same machine).
+ *   `taskflow` (or, with `E2E_SERVICES=sandbox`, `sbx-taskflow`) is touched — the Docker daemon may be shared with other
+ *   work, and every `docker compose` here goes through the two-project guard of e2e-services.ts.
+ * - **Where MariaDB and Mailpit come from (D-137)**: by default the local compose project `taskflow`, exactly as before.
+ *   With `E2E_SERVICES=sandbox` the compose project `sbx-taskflow` on the docker CLI's current context
+ *   (`npm run sandbox:e2e -- up`), reached at `E2E_SANDBOX_HOST`; then the API's `TASKFLOW_DB_HOST`/`_PORT` and
+ *   `TASKFLOW_MAIL_HOST`/`_PORT` are forced to it and its MariaDB container must carry the label `sandbox=claude`. The
+ *   settings are checked before anything else runs (e2e-services.ts), and after the reset the server must report the
+ *   settings of taskflow.cnf (D-035, D-007) in either mode.
  * - The server runs from a **copy of the boot jar on a plain JDK 21**, not `./gradlew bootRun`: Gradle is busy only for
  *   the short `bootJar` step, so other `./gradlew` builds of the same project are not blocked for the whole E2E run,
  *   and a later `./gradlew build`/`clean` cannot pull the jar out from under the running server.
@@ -23,17 +30,21 @@
  * - **The due-date reminder job is off (D-074)**: on, it would add `TASK_DUE_SOON`/`TASK_OVERDUE` notifications in the
  *   middle of a run (a minute after start) to any assigned task due within three days, and the header badge would count
  *   them. Its own rules are proven by integration tests that call the service directly (testing-strategy E-14).
- * - The database and Mailpit are not started here: `docker compose up -d --wait` (repository root) comes first.
+ * - The database and Mailpit are not started here: `docker compose up -d --wait` (repository root) comes first — or
+ *   `npm run sandbox:e2e -- up` for the sandbox.
  *
  * Environment:
+ *   E2E_SERVICES   unset/`local` (default) or `sandbox`; with `sandbox` also E2E_SANDBOX_HOST and optionally
+ *                  E2E_SANDBOX_DB_PORT / E2E_SANDBOX_SMTP_PORT / E2E_SANDBOX_MAILPIT_PORT (e2e-services.ts)
  *   JAVA21_HOME    JDK 21 to run the jar (otherwise: JAVA_HOME or `java` on PATH if it is 21, macOS java_home, then the
  *                  JDK the Gradle toolchain provisioned under ~/.gradle/jdks — never a personal path written down here)
  *   E2E_API_JAR    an already built boot jar (CI builds it in its own step); otherwise `./gradlew bootJar` runs first
  *   E2E_API_LOG    log file of the server (default: <os tmp>/taskflow-e2e/api.log)
  *   E2E_BASE_URL   the web origin under test; password reset links point there (default http://localhost:5174)
  *
- * Runs with Node's built-in TypeScript type stripping (Node >= 22.18), so it only imports `node:` built-ins. The suite
- * imports the constants and database helpers below; `main()` runs only when this file is the entry point.
+ * Runs with Node's built-in TypeScript type stripping (Node >= 22.18), so it only imports `node:` built-ins and
+ * e2e-services.ts (which does the same). The suite imports the constants and database helpers below; `main()` runs only
+ * when this file is the entry point.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -55,6 +66,19 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  describeE2eServices,
+  type E2eServices,
+  hasLabel,
+  MARIADB_SERVICE,
+  parseServerSettings,
+  REPOSITORY_ROOT,
+  requireComposeTarget,
+  requireServerSettings,
+  resolveE2eServices,
+  SANDBOX_LABEL,
+} from './e2e-services.ts';
+
 // ── The E2E stack (D-058) ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** The E2E API port. The development API keeps 8090 (D-003); an E2E run never talks to it. */
@@ -72,10 +96,23 @@ const E2E_DATABASE_PATTERN = /^taskflow_e2e$/;
 /** The development database (D-036) — read only, to prove that a run left nothing in it. */
 export const DEVELOPMENT_DATABASE = 'taskflow';
 
-const COMPOSE_PROJECT = 'taskflow';
-const COMPOSE_SERVICE = 'mariadb';
-const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const COMPOSE_FILE = join(REPOSITORY_ROOT, 'docker-compose.yml');
+const COMPOSE_SERVICE = MARIADB_SERVICE;
+
+let resolvedServices: E2eServices | undefined;
+
+/**
+ * The MariaDB and Mailpit this process uses (local compose project `taskflow`, or the sandbox — e2e-services.ts),
+ * resolved from the environment once. Throws for a wrong setting, naming the variable.
+ */
+export function e2eServices(): E2eServices {
+  resolvedServices ??= resolveE2eServices(process.env);
+  return resolvedServices;
+}
+
+/** `local taskflow/mariadb` or `sandbox sbx-taskflow/mariadb`, for log lines. */
+export function e2eServicesLabel(): string {
+  return describeE2eServices(e2eServices());
+}
 
 const JAVA_MAJOR = 21;
 const API_DIR = join(REPOSITORY_ROOT, 'apps', 'api');
@@ -155,11 +192,16 @@ const QUERY_SCRIPT = [
 ].join('\n');
 
 function compose(args: readonly string[]): { status: number | null; stdout: string; stderr: string; error?: Error } {
-  // The project name and file are explicit: COMPOSE_PROJECT_NAME or another directory must not redirect the command.
-  const result = spawnSync('docker', ['compose', '--project-name', COMPOSE_PROJECT, '--file', COMPOSE_FILE, ...args], {
+  const services = e2eServices();
+  // The project name and file are explicit and one of the two constant pairs (`taskflow` + docker-compose.yml, or
+  // `sbx-taskflow` + the sandbox file): COMPOSE_PROJECT_NAME or another directory must not redirect the command.
+  const { project, file } = requireComposeTarget(services.composeProject, services.composeFile);
+  const result = spawnSync('docker', ['compose', '--project-name', project, '--file', file, ...args], {
     cwd: REPOSITORY_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    // The sandbox file interpolates the checked host and ports; local mode inherits the environment as before.
+    ...(services.mode === 'sandbox' ? { env: { ...process.env, ...services.composeEnv } } : {}),
   });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
 }
@@ -168,8 +210,13 @@ function lastLines(text: string, count = 5): string {
   return text.trimEnd().split('\n').slice(-count).join('\n');
 }
 
-/** Throws unless the compose project `taskflow` has a running, healthy `mariadb` service. */
+/**
+ * Throws unless the compose project (`taskflow`, or `sbx-taskflow` in sandbox mode) has a running, healthy `mariadb`
+ * service — in sandbox mode also labelled `sandbox=claude`.
+ */
 export function requireHealthyMariadb(): void {
+  const services = e2eServices();
+  const project = services.composeProject;
   const result = compose(['ps', '--format', 'json', COMPOSE_SERVICE]);
   if (result.error) {
     throw new Error(`could not run \`docker compose\` (${result.error.message}). Docker is needed for the database.`);
@@ -180,13 +227,22 @@ export function requireHealthyMariadb(): void {
   const containers = result.stdout
     .split('\n')
     .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as { Project?: string; Service?: string; State?: string; Health?: string });
-  const mariadb = containers.find((c) => c.Project === COMPOSE_PROJECT && c.Service === COMPOSE_SERVICE);
+    .map(
+      (line) =>
+        JSON.parse(line) as { Project?: string; Service?: string; State?: string; Health?: string; Labels?: string },
+    );
+  const mariadb = containers.find((c) => c.Project === project && c.Service === COMPOSE_SERVICE);
   if (!mariadb || mariadb.State !== 'running' || mariadb.Health !== 'healthy') {
     const state = mariadb ? `${mariadb.State ?? '?'}, ${mariadb.Health || 'no health status'}` : 'not running';
     throw new Error(
-      `the ${COMPOSE_SERVICE} service of the compose project "${COMPOSE_PROJECT}" is not healthy (${state}). ` +
-        'Start it with `docker compose up -d --wait` in the repository root.',
+      `the ${COMPOSE_SERVICE} service of the compose project "${project}" is not healthy (${state}). ` +
+        `Start it with ${services.startHint}.`,
+    );
+  }
+  if (services.mode === 'sandbox' && !hasLabel(mariadb.Labels, SANDBOX_LABEL)) {
+    throw new Error(
+      `the ${COMPOSE_SERVICE} container of the compose project "${project}" does not carry the label ${SANDBOX_LABEL}: ` +
+        `it was not started by ${services.startHint} — refusing to use it.`,
     );
   }
 }
@@ -220,6 +276,19 @@ export function queryDatabase(database: typeof E2E_DATABASE | typeof DEVELOPMENT
     );
   }
   return result.stdout.split('\n').filter((line) => line !== '');
+}
+
+/**
+ * Throws unless the server of the compose `mariadb` runs with taskflow.cnf (D-035 character set and collation, D-007
+ * time zone) — a server that did not get the file (a remote Docker host where the repository's bind mount arrives
+ * empty) would fail the run here, not in some later comparison. Returns `utf8mb4 / utf8mb4_uca1400_ai_ci / +00:00`.
+ */
+export function requireServerSettingsOfMariadb(): string {
+  const [row] = queryDatabase(
+    E2E_DATABASE,
+    'SELECT @@character_set_server, @@collation_server, @@global.time_zone',
+  );
+  return requireServerSettings(parseServerSettings(row ?? ''));
 }
 
 // ── The attachment store of a launch (D-076) ──────────────────────────────────────────────────────────────────────
@@ -545,6 +614,20 @@ async function announceWhenHealthy(child: { exitCode: number | null }): Promise<
 }
 
 async function main(): Promise<void> {
+  // First, before the port check and the jar build: a wrong E2E_SERVICES / E2E_SANDBOX_* fails within a second.
+  let services: E2eServices;
+  try {
+    services = e2eServices();
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  log(
+    `services: ${describeE2eServices(services)}` +
+      (services.sandbox
+        ? ` (E2E_SERVICES=sandbox — database ${services.sandbox.host}:${services.sandbox.ports.db}, ` +
+          `SMTP ${services.sandbox.host}:${services.sandbox.ports.smtp}, Mailpit ${services.mailpitUrl})`
+        : ''),
+  );
   // Recreating the database under a server that still uses it would break that server mid-run: refuse instead.
   if (!(await portIsFree(E2E_API_PORT))) {
     fail(
@@ -556,7 +639,12 @@ async function main(): Promise<void> {
   const jar = privateCopy(bootJar());
   try {
     const charset = resetE2eDatabase();
-    log(`database ${E2E_DATABASE} recreated empty (${charset}) in the compose service ${COMPOSE_PROJECT}/${COMPOSE_SERVICE}`);
+    log(
+      `database ${E2E_DATABASE} recreated empty (${charset}) in the compose service ` +
+        `${services.composeProject}/${COMPOSE_SERVICE}`,
+    );
+    const settings = requireServerSettingsOfMariadb();
+    log(`server settings checked (D-035, D-007): ${settings} in ${services.composeProject}/${COMPOSE_SERVICE}`);
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
@@ -583,6 +671,11 @@ async function main(): Promise<void> {
     ...E2E_RATE_LIMITS,
     TASKFLOW_APP_BASE_URL: webOrigin,
     ...process.env,
+    // Sandbox mode only (D-137): the database and SMTP of `sbx-taskflow` — these TASKFLOW_* values win over the same
+    // TASKFLOW_* variables in the environment, so the API writes where the launcher reset and the suite reads.
+    // SPRING_DATASOURCE_URL / SPRING_MAIL_* in the environment would still override them, the same as in local mode;
+    // the D-058 isolation probe of globalSetup catches a redirected database. Local mode adds nothing here.
+    ...services.apiEnv,
     // Never taken from the environment: a development value here would put E2E data into the development stack.
     SERVER_PORT: String(E2E_API_PORT),
     TASKFLOW_DB_NAME: E2E_DATABASE,
@@ -631,10 +724,7 @@ async function main(): Promise<void> {
     if (!stopping) {
       log(`the API exited unexpectedly (${signal ?? `exit ${code}`}). Last ${LOG_TAIL_LINES} log lines:`);
       process.stderr.write(`${logTail(logFile)}\n`);
-      log(
-        'It needs MariaDB and Mailpit from `docker compose up -d --wait` (repository root) and a free port ' +
-          `${E2E_API_PORT}.`,
-      );
+      log(`It needs MariaDB and Mailpit from ${services.startHint} and a free port ${E2E_API_PORT}.`);
       process.exit(code === 0 || code === null ? 1 : code);
     }
     process.exit(0);

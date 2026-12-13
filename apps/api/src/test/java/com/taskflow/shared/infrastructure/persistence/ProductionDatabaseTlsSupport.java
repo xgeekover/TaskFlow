@@ -2,7 +2,6 @@ package com.taskflow.shared.infrastructure.persistence;
 
 import com.taskflow.shared.infrastructure.logging.ProductionContextLogging;
 import com.taskflow.support.MariaDbTestContainer;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -21,8 +20,6 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.testcontainers.mariadb.MariaDBContainer;
-import org.testcontainers.utility.DockerImageName;
-import org.testcontainers.utility.MountableFile;
 
 /**
  * P8-T04 TLS 테스트 공용 — 공용 싱글턴({@link MariaDbTestContainer})과 별개인 MariaDB 컨테이너(테스트 클래스마다 하나)와, 운영 프로필
@@ -36,35 +33,33 @@ final class ProductionDatabaseTlsSupport {
     /** 테스트 전용 공개 값(임시 컨테이너). */
     static final String PASSWORD = "taskflow-tls-test-password";
 
-    private static final String CONFIG_PROPERTY = "taskflow.mariadb.config";
-    private static final String DEFAULT_CONFIG_PATH = "../../deploy/docker/mariadb/conf.d/taskflow.cnf";
-
     private ProductionDatabaseTlsSupport() {
     }
 
     /**
-     * 공용 싱글턴과 같은 이미지·같은 서버 설정 정본({@code taskflow.cnf}, D-035 — 바꾸지 않고 복사만)에 이 테스트의 명령행 옵션만 더한
-     * 컨테이너(시작은 호출한 쪽이).
+     * 공용 싱글턴과 같은 컨테이너 생성 자리({@link MariaDbTestContainer#newContainer} — 같은 이미지·같은 서버 설정 정본
+     * {@code taskflow.cnf}(D-035 — 바꾸지 않고 복사만)·라벨·상한, test 태스크에서는 tmpfs 데이터 디렉터리)에 클래스별 서버의 상한
+     * ({@link MariaDbTestContainer#PER_CLASS_LIMITS})과 이 테스트의 명령행 옵션만 더한 컨테이너(시작은 호출한 쪽이).
      */
     static MariaDBContainer newServer(String... serverOptions) {
-        Path config = Path.of(System.getProperty(CONFIG_PROPERTY, DEFAULT_CONFIG_PATH)).toAbsolutePath().normalize();
-        if (!Files.isRegularFile(config)) {
-            throw new IllegalStateException("MariaDB 서버 설정 정본이 없습니다 (D-035): " + config);
-        }
-        MariaDBContainer server = new MariaDBContainer(DockerImageName.parse(MariaDbTestContainer.IMAGE))
+        MariaDBContainer server = MariaDbTestContainer.newContainer(MariaDbTestContainer.PER_CLASS_LIMITS)
                 .withDatabaseName(DATABASE)
                 .withUsername(USERNAME)
-                .withPassword(PASSWORD)
-                .withCopyFileToContainer(MountableFile.forHostPath(config, 0644), "/etc/mysql/conf.d/taskflow.cnf");
+                .withPassword(PASSWORD);
         server.withCommand(serverOptions);
         return server;
     }
 
-    /** 운영 URL 의 자리표시자 값(DB 부분) — {@link ProductionDatabaseUrl#resolve} 와 운영 프로필 기동이 같은 값을 쓴다. */
+    /** 운영 URL 의 자리표시자 값(DB 부분) — {@link ProductionDatabaseUrl#resolve} 와 운영 프로필 기동이 같은 값을 쓴다. 포트는 서버의 매핑 포트. */
     static Map<String, String> databaseValues(MariaDBContainer server, String host, String sslMode, Path ca) {
+        return databaseValues(host, server.getMappedPort(MariaDbTestContainer.PORT), sslMode, ca);
+    }
+
+    /** {@link #databaseValues(MariaDBContainer, String, String, Path)} 의 포트를 직접 주는 판 — 루프백 릴레이({@link LoopbackTcpRelay})를 거칠 때. */
+    static Map<String, String> databaseValues(String host, int port, String sslMode, Path ca) {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("TASKFLOW_DB_HOST", host);
-        values.put("TASKFLOW_DB_PORT", String.valueOf(server.getMappedPort(MariaDbTestContainer.PORT)));
+        values.put("TASKFLOW_DB_PORT", String.valueOf(port));
         values.put("TASKFLOW_DB_NAME", DATABASE);
         values.put("TASKFLOW_DB_USERNAME", USERNAME);
         values.put("TASKFLOW_DB_PASSWORD", PASSWORD);
@@ -76,6 +71,11 @@ final class ProductionDatabaseTlsSupport {
     /** 운영 URL(application-prod.yml)에 값을 채운 것. */
     static String productionUrl(MariaDBContainer server, String host, String sslMode, Path ca) {
         return ProductionDatabaseUrl.resolve(databaseValues(server, host, sslMode, ca));
+    }
+
+    /** {@link #productionUrl(MariaDBContainer, String, String, Path)} 의 포트를 직접 주는 판. */
+    static String productionUrl(String host, int port, String sslMode, Path ca) {
+        return ProductionDatabaseUrl.resolve(databaseValues(host, port, sslMode, ca));
     }
 
     /**

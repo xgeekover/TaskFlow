@@ -3,16 +3,18 @@ package com.taskflow.shared.infrastructure.persistence;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -100,18 +102,25 @@ final class TestCertificateAuthority {
         return host.matches("[0-9.]+") || host.contains(":");
     }
 
-    /** 이름이 가리키는 IPv4 주소(리터럴) — 같은 서버에 "인증서에 없는 이름"으로 닿는 데 쓴다. */
-    static String ipv4LiteralOf(String host) {
-        try {
-            for (InetAddress address : InetAddress.getAllByName(host)) {
-                if (address instanceof java.net.Inet4Address) {
-                    return address.getHostAddress();
+    /**
+     * 인증서(PEM)의 SAN 값들 — DNS 이름과 IP 주소(문자열 그대로). 테스트가 "이 주소는 인증서에 없다"를 발급된 인증서에서 직접 확인한다.
+     */
+    static List<String> subjectAlternativeNames(Path certificatePem) {
+        try (InputStream in = Files.newInputStream(certificatePem)) {
+            X509Certificate certificate = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
+            Collection<List<?>> names = certificate.getSubjectAlternativeNames();
+            List<String> values = new ArrayList<>();
+            if (names != null) {
+                for (List<?> name : names) {
+                    values.add(String.valueOf(name.get(1)));
                 }
             }
+            return values;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("인증서를 읽지 못했다: " + certificatePem, e);
         }
-        throw new IllegalStateException("IPv4 주소가 없는 호스트: " + host);
     }
 
     private KeyStore load(Path store) {

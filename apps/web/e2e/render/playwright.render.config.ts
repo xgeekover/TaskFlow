@@ -8,12 +8,24 @@ import { defineConfig, devices } from '@playwright/test';
  * server of its own. Against the E2E dev server instead (a development build — slower, for comparison only):
  * `E2E_BASE_URL=http://localhost:5174 E2E_STACK=e2e npx playwright test -c e2e/render/playwright.render.config.ts`
  * with `npm run e2e:api` and the E2E dev server already running.
+ *
+ * Only on the E2E stack (D-137, D-135 follow-up 4 — the same rule as playwright.readme.config.ts): without
+ * `E2E_STACK=e2e` globalSetup would skip its D-058 checks (the web origin forwards to the E2E API on 8091, which writes
+ * into `taskflow_e2e`) and the bulk seed would write 2,000 tasks into whatever stack E2E_BASE_URL points at, so the
+ * config refuses to run.
  */
 const BASE_URL = process.env['E2E_BASE_URL'];
 if (!BASE_URL) {
   throw new Error(
     'The render record runs against a running E2E stack: use `npm run e2e:render` (build + E2E API + vite preview), ' +
       'or set E2E_BASE_URL (and E2E_STACK=e2e) to an E2E web server that is already running.',
+  );
+}
+if (process.env['E2E_STACK'] !== 'e2e') {
+  throw new Error(
+    'The render record runs on the E2E stack only (web origin → E2E API 8091 → taskflow_e2e): set ' +
+      'E2E_STACK=e2e next to E2E_BASE_URL, or use `npm run e2e:render`, so globalSetup checks the stack before the ' +
+      'bulk seed writes anything.',
   );
 }
 

@@ -14,7 +14,7 @@
 import { request } from '@playwright/test';
 
 import { register, TEST_PASSWORD, type TestAccount } from './api';
-import { E2E_API_URL, E2E_DATABASE, E2E_WEB_ORIGIN, queryDatabase } from './start-api';
+import { E2E_API_URL, E2E_DATABASE, E2E_WEB_ORIGIN, e2eServicesLabel, queryDatabase } from './start-api';
 
 /** `E2E_RUN_ID` (playwright.config.ts) — part of every account name, and of SQL below, so letters and digits only. */
 export function runId(): string {
@@ -73,7 +73,7 @@ export default async function globalSetup(): Promise<void> {
     const [migrations] = queryDatabase(E2E_DATABASE, 'SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1');
     console.log(
       `[e2e] isolation checked (D-058): web ${webOrigin} → API ${E2E_API_URL} → database ${E2E_DATABASE} ` +
-        `(${migrations ?? '?'} Flyway migrations applied), run ${run}`,
+        `(${migrations ?? '?'} Flyway migrations applied) in ${e2eServicesLabel()}, run ${run}`,
     );
   } finally {
     await api.dispose();

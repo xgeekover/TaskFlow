@@ -1,0 +1,105 @@
+# =============================================================================
+# TaskFlow — E2E 용 원격 Docker 샌드박스 (MariaDB · Mailpit) — D-137, testing-strategy §3.4.2
+#
+#   cd apps/web && E2E_SANDBOX_HOST=<Docker 호스트> npm run sandbox:e2e -- up       # 기동(이미 떠 있으면 그대로)
+#   cd apps/web && E2E_SANDBOX_HOST=<Docker 호스트> npm run sandbox:e2e -- status   # 상태
+#   cd apps/web && E2E_SANDBOX_HOST=<Docker 호스트> npm run sandbox:e2e -- down     # 컨테이너·볼륨·빌드한 이미지까지 삭제
+#   cd apps/web && E2E_SERVICES=sandbox E2E_SANDBOX_HOST=<Docker 호스트> npm run e2e  # 이 샌드박스로 E2E
+#
+# - docker CLI 의 현재 컨텍스트(DOCKER_CONTEXT 또는 기본 컨텍스트)가 가리키는 Docker 호스트에 뜬다. 이 파일과 저장소는
+#   호스트 주소·컨텍스트 이름을 적지 않는다(공개 저장소) — 주소는 환경 변수 E2E_SANDBOX_HOST 로만 들어온다.
+# - 직접 `docker compose` 를 부르지 말고 위 명령을 쓴다: 그 명령이 호스트·포트(18000-18999)를 검사하고 메모리 예산을 본 뒤
+#   이 파일을 프로젝트 이름 sbx-taskflow 로만 부른다(apps/web/e2e/support/sandbox.ts).
+# - 원격 호스트에는 이 저장소의 파일이 없다 → 바인드 마운트를 쓰지 않는다. MariaDB 서버 설정 정본 taskflow.cnf
+#   (D-035·D-007·D-042)은 작은 이미지에 COPY 한다(빌드 컨텍스트 ../mariadb 를 업로드). E2E 런처가 기동마다
+#   @@character_set_server·@@collation_server·@@global.time_zone 을 읽어 확인한다.
+# - 모든 컨테이너·빌드 이미지·볼륨·네트워크에 라벨 sandbox=claude, 컨테이너마다 메모리·CPU 상한, restart "no"
+#   (호스트가 재부팅되면 다시 뜨지 않는다 — `up` 을 다시 한다).
+# - 비밀번호는 docker-compose.yml 과 같은 TASKFLOW_DB_* 변수와 같은 공개 개발 기본값이다(버리는 시험 데이터만 담는다).
+#   포트는 호스트의 모든 인터페이스에 열린다(다른 기계에서 E2E 를 돌리므로) — 쓰지 않을 때는 `down` 한다.
+#   DB root 는 컨테이너 안에서만 붙는다(MARIADB_ROOT_HOST=localhost). 떠 있는 동안 LAN 에서 닿는 것은 앱 계정(공개 비밀번호)과
+#   인증 없는 Mailpit 뿐이고, 둘 다 버리는 시험 데이터만 본다.
+# =============================================================================
+
+name: sbx-taskflow
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mariadb:
+    container_name: sbx-taskflow-mariadb
+    # 이미지 이름을 정하지 않는다 → compose 가 sbx-taskflow-mariadb 로 짓고 `down --rmi local` 이 지운다.
+    build:
+      context: ../mariadb
+      dockerfile_inline: |
+        # D-002 의 mariadb:12.3. taskflow.cnf 는 docker-compose.yml 이 마운트하는 정본과 같은 파일이다.
+        FROM mariadb:12.3
+        COPY --chmod=0644 conf.d/taskflow.cnf /etc/mysql/conf.d/taskflow.cnf
+      labels:
+        sandbox: claude
+    labels:
+      sandbox: claude
+    restart: "no"
+    environment:
+      # 개발 DB 이름 taskflow 는 고정 — 마이그레이션되지 않는다(E2E 는 런처가 만드는 taskflow_e2e 에만 쓴다;
+      # globalTeardown 이 이번 실행의 계정이 taskflow 에 0 건인지 본다).
+      MARIADB_DATABASE: taskflow
+      MARIADB_USER: ${TASKFLOW_DB_USERNAME:-taskflow}
+      MARIADB_PASSWORD: ${TASKFLOW_DB_PASSWORD:-taskflow-dev-password}
+      MARIADB_ROOT_PASSWORD: ${TASKFLOW_DB_ROOT_PASSWORD:-taskflow-dev-root}
+      # root 은 컨테이너 안(소켓)에서만 — 이미지 기본값 '%' 이면 공개된 기본 비밀번호로 LAN 어디서나 root 로 붙는다.
+      # E2E 런처의 초기화(`docker compose exec … mariadb --user=root`)와 healthcheck.sh 는 컨테이너 안에서 돌므로 그대로 된다.
+      # 빈 데이터 볼륨에서 처음 초기화할 때만 적용된다 — 바꾼 뒤에는 `down` 과 `up` 을 한다.
+      MARIADB_ROOT_HOST: localhost
+      MARIADB_AUTO_UPGRADE: "1"
+    ports:
+      # 기본값은 e2e/support/e2e-services.ts 의 SANDBOX_DEFAULT_PORTS 와 같다(단위 테스트가 비교한다).
+      - "${E2E_SANDBOX_DB_PORT:-18316}:3306"
+    volumes:
+      - sbx-taskflow-mariadb-data:/var/lib/mysql
+    healthcheck:
+      # docker-compose.yml 의 mariadb 와 같다(초기화가 끝나기 전에는 healthy 가 되지 않는다).
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 60s
+      start_interval: 2s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    mem_limit: 1g
+    cpus: 1.0
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  mailpit:
+    container_name: sbx-taskflow-mailpit
+    # docker-compose.yml 과 같은 버전(latest 를 쓰지 않는다).
+    image: axllent/mailpit:v1.32.0
+    labels:
+      sandbox: claude
+    restart: "no"
+    environment:
+      # DNS 리바인딩 방어(docker-compose.yml 과 같은 설정): E2E 가 http://<E2E_SANDBOX_HOST>:<포트> 로 읽으므로 그 이름이 있어야 한다.
+      MP_ALLOWED_HOSTS: "${E2E_SANDBOX_HOST:?E2E_SANDBOX_HOST must name the Docker host of the sandbox (use npm run sandbox:e2e)},localhost,127.0.0.1"
+    ports:
+      # SMTP — E2E API 의 TASKFLOW_MAIL_HOST:TASKFLOW_MAIL_PORT
+      - "${E2E_SANDBOX_SMTP_PORT:-18125}:1025"
+      # 웹 UI·API — E2E 가 재설정 메일을 읽는다
+      - "${E2E_SANDBOX_MAILPIT_PORT:-18025}:8025"
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+
+volumes:
+  sbx-taskflow-mariadb-data:
+    name: sbx-taskflow-mariadb-data
+    labels:
+      sandbox: claude
+
+networks:
+  default:
+    labels:
+      sandbox: claude

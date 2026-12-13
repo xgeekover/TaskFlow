@@ -2,8 +2,13 @@
  * Mail the API sent to Mailpit (compose — SMTP 1025, API 8025; D-003), read with Node's own `fetch` rather than
  * Playwright's request API so that a message — a password reset mail holds a live token — never lands in a trace or
  * report. Callers must not log what these return; assert on redacted values instead.
+ *
+ * The Mailpit is the one the E2E API sends to (e2e-services.ts, D-137): locally `E2E_MAILPIT_URL` or
+ * http://localhost:8025, with `E2E_SERVICES=sandbox` the sandbox's own (`http://<E2E_SANDBOX_HOST>:<Mailpit port>`).
  */
-const MAILPIT_URL = process.env['E2E_MAILPIT_URL'] ?? 'http://localhost:8025';
+import { e2eServices } from './start-api';
+
+const MAILPIT_URL = e2eServices().mailpitUrl;
 
 export interface MailSummary {
   ID: string;
@@ -20,7 +25,7 @@ async function mailpit<T>(path: string): Promise<T> {
     response = await fetch(`${MAILPIT_URL}${path}`);
   } catch (error) {
     throw new Error(
-      `Mailpit is not reachable at ${MAILPIT_URL} (${String(error)}). Start it with \`docker compose up -d --wait\`.`,
+      `Mailpit is not reachable at ${MAILPIT_URL} (${String(error)}). Start it with ${e2eServices().startHint}.`,
     );
   }
   if (!response.ok) {

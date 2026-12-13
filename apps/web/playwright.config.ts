@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-import { E2E_API_URL, E2E_WEB_ORIGIN, E2E_WEB_PORT } from './e2e/support/start-api';
+import { E2E_API_URL, E2E_WEB_ORIGIN, E2E_WEB_PORT, e2eServices } from './e2e/support/start-api';
 import { COLOR_SCHEME_STORAGE_KEY } from './src/app/providers/color-scheme-config';
 import { LANGUAGE_STORAGE_KEY } from './src/i18n/config';
 
@@ -23,6 +23,14 @@ const isCI = Boolean(process.env['CI']);
  * the user's approval), so the default run and the factory gate never try to start them.
  */
 const CROSS_BROWSER = process.env['E2E_CROSS_BROWSER'] === '1';
+
+/**
+ * Where MariaDB and Mailpit come from (e2e/support/e2e-services.ts, D-137): by default the local compose project
+ * `taskflow` (`docker compose up -d --wait`, repository root — CI); with `E2E_SERVICES=sandbox` and `E2E_SANDBOX_HOST`
+ * the compose project `sbx-taskflow` on a Docker host (`npm run sandbox:e2e -- up`). Resolved here so that a wrong
+ * setting stops the run before any server starts; the launcher, globalSetup/globalTeardown and mail.ts use the same.
+ */
+e2eServices();
 
 // One id per run, shared by every worker (they inherit the environment), so the run's data is recognisable (DI-9).
 process.env['E2E_RUN_ID'] ??= Date.now().toString(36);
@@ -99,7 +107,8 @@ export default defineConfig({
         ]
       : []),
   ],
-  // The database and Mailpit come from `docker compose up -d --wait` (repository root) before the run. Locally a server
+  // The database and Mailpit come from `docker compose up -d --wait` (repository root) — or, with E2E_SERVICES=sandbox,
+  // from `npm run sandbox:e2e -- up` — before the run. Locally a server
   // that already answers on the E2E ports is reused (e.g. `npm run e2e:api` kept running in another terminal — only the
   // E2E launcher uses those ports); CI always starts both.
   webServer: EXTERNAL_BASE_URL

@@ -19,6 +19,7 @@ import {
   DEVELOPMENT_DATABASE,
   DUE_REMINDER_RUN_LOG,
   E2E_DATABASE,
+  e2eServicesLabel,
   queryDatabase,
   STORE_STAGING_DIRECTORY,
 } from './start-api';
@@ -44,7 +45,8 @@ export default function globalTeardown(): void {
   );
   const [inDevelopment] = hasUsers === '0' ? ['0'] : queryDatabase(DEVELOPMENT_DATABASE, accountsOfRun(run));
   console.log(
-    `[e2e] run ${run}: ${inE2e ?? '?'} accounts in ${E2E_DATABASE}, ${inDevelopment ?? '?'} in ${DEVELOPMENT_DATABASE}`,
+    `[e2e] run ${run}: ${inE2e ?? '?'} accounts in ${E2E_DATABASE}, ${inDevelopment ?? '?'} in ${DEVELOPMENT_DATABASE} ` +
+      `(${e2eServicesLabel()})`,
   );
   const launch = currentLaunch();
   // A deleted attachment keeps its row, but its file is removed once the deletion commits (D-078·D-079 — the comment
