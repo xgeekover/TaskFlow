@@ -7,7 +7,7 @@ import { changeLanguage } from '@/i18n/i18n';
 import koCommon from '@/i18n/ko/common.json';
 import koWiki from '@/i18n/ko/wiki.json';
 
-import { installFakeApi, json } from '../../support/fake-api';
+import { installFakeApi, json, problem } from '../../support/fake-api';
 import { PERSONAL_WORKSPACE, teamWorkspace, USER } from '../../support/fixtures';
 import { installWiki, OTHER, wikiPage, wikiPageId } from '../../support/fake-wiki';
 import { renderRoute } from '../../test-utils';
@@ -50,6 +50,15 @@ function focus(element: HTMLElement) {
 }
 
 const searchBox = () => screen.getByRole('searchbox', { name: '제목으로 좁히기' });
+
+/** A promise the test resolves itself, to hold a response back. */
+function deferred() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
 
 /** Opens the item's actions menu by keyboard and waits for its first item to take the focus. */
 async function openMenuOf(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -863,6 +872,39 @@ describe('WikiTree — Confluence-like usability (2026-12-13, FR-366 amendment, 
     expect(item('트리 보기')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: "'트리 보기'의 새 제목" })).not.toBeInTheDocument();
     expect(api.callsTo('POST', '/workspaces/:workspaceId/wiki/pages')).toHaveLength(0);
+  });
+
+  it('a rename whose save answers 409 after its branch was folded says so in a notification and does not reopen on the hidden row (FU-02 — F-UX01-3)', async () => {
+    const { user, api, wiki } = await openWiki();
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    await openMenuOf(user, 'API');
+    await user.keyboard('{ArrowDown}{Enter}');
+    const input = await screen.findByRole('textbox', { name: "'API'의 새 제목" });
+    await waitFor(() => expect(input).toHaveFocus());
+
+    // Someone else changed it meanwhile; the save's answer is held back until the branch is folded.
+    wiki.bump('API');
+    const gate = deferred();
+    api.on('PATCH', '/wiki/pages/:pageId', async () => {
+      await gate.promise;
+      return problem(409, 'VERSION_CONFLICT', { currentVersion: 1 });
+    });
+    await user.clear(input);
+    await user.keyboard('API 명세{Enter}');
+    await waitFor(() => expect(api.callsTo('PATCH', '/wiki/pages/:pageId')).toHaveLength(1));
+    fireEvent.click(chevronOf('설계'));
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    expect(screen.queryByRole('textbox', { name: "'API'의 새 제목" })).not.toBeInTheDocument();
+    gate.release();
+
+    // The input is gone, so the conflict is told in a notification (role=alert) …
+    const message = await screen.findByText(koWiki.form.conflict);
+    expect(message.closest('[role="alert"]')).not.toBeNull();
+    // … and the rename does not come back with its branch.
+    fireEvent.click(chevronOf('설계'));
+    expect(item('API')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: "'API'의 새 제목" })).not.toBeInTheDocument();
+    expect(api.callsTo('PATCH', '/wiki/pages/:pageId').map((call) => call.body)).toEqual([{ version: 0, title: 'API 명세' }]);
   });
 
   it('[AC-399] the keys are the tree\'s description only: a visually hidden element, no visible hint', async () => {

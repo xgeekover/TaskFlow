@@ -20,9 +20,11 @@
   padding: var(--mantine-spacing-sm);
 }
 
-/* The focused skip link is drawn above the app header (AppShell — `--mantine-z-index-app`) in every panel state. */
+/* The focused skip link is drawn above the app header (AppShell — `--mantine-z-index-app`) in every panel state: the
+   panel takes the header's z-index and comes after it in the DOM. No higher: below 80em the opened navigation drawer
+   (the AppShell navbar, `--mantine-z-index-app` + 1) stays above the panel (FU-02 — F-UX01-2, D-138). */
 .tf-wiki-nav:has(.skip-link:focus) {
-  z-index: calc(var(--mantine-z-index-app) + 1);
+  z-index: var(--mantine-z-index-app);
 }
 
 .tf-wiki-nav-header {

@@ -1,6 +1,7 @@
 package com.taskflow.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.dockerjava.api.command.InspectContainerResponse;
@@ -91,7 +92,10 @@ class MariaDbTestContainerConventionsTest {
 
     /**
      * Docker 없이 — CPU 상한은 데몬 CPU 수로 줄고(넘으면 Docker 가 컨테이너를 만들지 않는다), 스왑은 늘 막히며, 두 상한 모두 tmpfs 크기가
-     * 메모리 상한보다 작다(넘치면 OOM 종료가 아니라 "No space left on device").
+     * 메모리 상한보다 {@link MariaDbTestContainer#MIN_SERVER_MEMORY_BYTES}(256 MiB) 이상 작다. tmpfs 가 넘칠 때 OOM 종료가 아니라
+     * "No space left on device"(ENOSPC)가 되는 것은 tmpfs 쓰임 + mysqld 작업 집합이 메모리 상한 아래에 있는 동안뿐이다 — INF-01: 싱글턴
+     * 최대 709 MiB·데이터 디렉터리 412 MiB → tmpfs 밖 약 297 MiB, tmpfs 640 MiB 가 다 차면 약 937 / 1024 MiB(추정). 256 MiB 는 측정한 몫
+     * 아래의 바닥값이다(설정 실수를 막는다 — OOM 종료를 막는 증명은 아니다).
      */
     @Test
     void theCpuLimitNeverExceedsTheDaemonAndTheTmpfsCapStaysBelowTheMemoryLimit() {
@@ -117,5 +121,21 @@ class MariaDbTestContainerConventionsTest {
                 .as("tmpfs 가 메모리 상한만큼이면 거부 — mysqld 의 몫이 없다").isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new MariaDbTestContainer.Limits(512 * MIB, 0, 256 * MIB))
                 .as("CPU 0 은 거부").isInstanceOf(IllegalArgumentException.class);
+
+        // FU-02 (F-INF01-7) — mysqld 의 몫(메모리 − tmpfs)의 바닥값 256 MiB.
+        assertThat(MariaDbTestContainer.MIN_SERVER_MEMORY_BYTES).isEqualTo(256 * MIB);
+        assertThatThrownBy(() -> new MariaDbTestContainer.Limits(1024 * MIB, 2, 800 * MIB))
+                .as("메모리 − tmpfs = 224 MiB < 256 MiB — mysqld 의 몫이 바닥값 아래면 거부")
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("256 MiB");
+        assertThatThrownBy(() -> new MariaDbTestContainer.Limits(1024 * MIB, 2, 769 * MIB))
+                .as("255 MiB — 경계 바로 아래").isInstanceOf(IllegalArgumentException.class);
+        assertThatCode(() -> new MariaDbTestContainer.Limits(1024 * MIB, 2, 768 * MIB))
+                .as("256 MiB — 경계는 받는다").doesNotThrowAnyException();
+        assertThatCode(() -> new MariaDbTestContainer.Limits(512 * MIB, 1, 256 * MIB))
+                .as("클래스별 서버의 512 MiB·tmpfs 256 MiB 는 정확히 경계 — 받는다").doesNotThrowAnyException();
+        assertThat(singleton).as("싱글턴 상한 그대로 — 1 GiB·2 CPU·tmpfs 640 MiB")
+                .isEqualTo(new MariaDbTestContainer.Limits(1024 * MIB, 2, 640 * MIB));
+        assertThat(perClass).as("클래스별 서버 상한 그대로 — 512 MiB·1 CPU·tmpfs 256 MiB")
+                .isEqualTo(new MariaDbTestContainer.Limits(512 * MIB, 1, 256 * MIB));
     }
 }

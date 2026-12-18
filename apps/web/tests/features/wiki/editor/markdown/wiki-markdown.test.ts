@@ -216,6 +216,64 @@ function within(budgetMs: number, run: () => void): void {
   expect(performance.now() - started).toBeLessThan(budgetMs);
 }
 
+/** Rounds per size; the fastest run of each counts — load only ever adds time, so the minimum is the least disturbed. */
+const SCALING_ROUNDS = 5;
+/** 4x the input: linear work takes about 4x the time, quadratic about 16x. */
+const SCALING_RATIO_LIMIT = 8;
+/** Below this the small run is timer and GC noise, not work: it counts as this much. */
+const SCALING_NOISE_FLOOR_MS = 5;
+/** A hang, not load — far above any loaded run. */
+const SCALING_CEILING_MS = 10_000;
+
+/**
+ * "Refused (or read) at once" as a complexity check, not a wall-clock budget (F-UX01-1, FU-02 — a 1000 ms budget failed
+ * at 1247 ms and 1015 ms while other suites loaded the machine). The same input shape at two sizes about 4x apart, run
+ * interleaved {@link SCALING_ROUNDS} times: the fastest large run may take less than {@link SCALING_RATIO_LIMIT} times
+ * the fastest small one (at least {@link SCALING_NOISE_FLOOR_MS}) — a linear check passes, a quadratic one does not —
+ * and less than {@link SCALING_CEILING_MS}. `check` holds the outcome assertion and runs on every round.
+ */
+function scalesLinearly(small: string, large: string, check: (markdown: string) => void): void {
+  const grows = large.length / small.length;
+  expect(grows, 'the large input is about 4x the small one').toBeGreaterThan(3.5);
+  expect(grows, 'the large input is about 4x the small one').toBeLessThan(4.5);
+  const timed = (markdown: string) => timedRun(markdown, check);
+  let fastestSmall = Number.POSITIVE_INFINITY;
+  let fastestLarge = Number.POSITIVE_INFINITY;
+  for (let round = 0; round < SCALING_ROUNDS; round += 1) {
+    fastestSmall = Math.min(fastestSmall, timed(small));
+    fastestLarge = Math.min(fastestLarge, timed(large));
+  }
+  const measured = `${large.length} chars in ${fastestLarge.toFixed(1)} ms, ${small.length} chars in ${fastestSmall.toFixed(1)} ms`;
+  expect(fastestLarge, `a hang — ${measured}`).toBeLessThan(SCALING_CEILING_MS);
+  expect(fastestLarge / Math.max(fastestSmall, SCALING_NOISE_FLOOR_MS), `grows faster than linear — ${measured}`).toBeLessThan(SCALING_RATIO_LIMIT);
+}
+
+function timedRun(markdown: string, check: (markdown: string) => void): number {
+  const started = performance.now();
+  check(markdown);
+  return performance.now() - started;
+}
+
+/** The HTML-tag shapes' budget for their fastest run (see {@link fastestRunWithin}). */
+const TAGS_FASTEST_RUN_BUDGET_MS = 1000;
+
+/**
+ * The HTML-tag shapes (`x <b>` × n) are not linear, so {@link scalesLinearly} cannot hold for them yet — a known
+ * superlinear path, tracked as a follow-up in D-139: marked calls every inline extension's `start` on the rest of the
+ * text before each text token, and the underline extension's `start` lowercases and searches that rest — lexing grows
+ * with the square of the tags (measured in jsdom: 4x the tags, about 15x the time; 4096 tags about 160 ms).
+ * `tooManyTags` is counted from those tokens, so the refusal grows the same way. Until the follow-up fixes it they keep
+ * the absolute budget, made load-tolerant: the fastest of {@link SCALING_ROUNDS} runs counts (load only ever adds time).
+ * `check` holds the outcome assertion and runs every round.
+ */
+function fastestRunWithin(budgetMs: number, markdown: string, check: (markdown: string) => void): void {
+  let fastest = Number.POSITIVE_INFINITY;
+  for (let round = 0; round < SCALING_ROUNDS; round += 1) {
+    fastest = Math.min(fastest, timedRun(markdown, check));
+  }
+  expect(fastest, `the fastest of ${SCALING_ROUNDS} runs, ${markdown.length} chars`).toBeLessThan(budgetMs);
+}
+
 describe('wiki Markdown converter — content that reads back as other content (W13 review R1, R2)', () => {
   it('R1: a code block holding ``` or ```` lines keeps them — its fence is longer than any backtick run in it', () => {
     const doc = editorDoc(
@@ -303,7 +361,7 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     }
   });
 
-  it('list or quote nesting deeper than 32 is refused at once — never a RangeError — and 32 levels convert', () => {
+  it('list or quote nesting deeper than 32 is refused at once — never a RangeError — and 32 levels convert', { timeout: 60_000 }, () => {
     const list = (depth: number, indent: string) => Array.from({ length: depth }, (_, i) => `${indent.repeat(i)}- x`).join('\n');
     // 32 levels pass the check before parsing; the document they make is deeper than FR-355's 32 node levels (each list
     // level is a list and an item), so it is refused once converted (W13 review F5). 14 levels make 31 node levels.
@@ -320,14 +378,22 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
       Array.from({ length: 200 }, (_, i) => `> ${'  '.repeat(i)}- x`).join('\n'),
     ];
     for (const markdown of deep) {
-      within(1000, () => expect(failure(() => markdownToDoc(markdown))).toBe('tooDeep'));
+      expect(failure(() => markdownToDoc(markdown))).toBe('tooDeep');
     }
+    // At once: each deep shape at about a quarter of the size above and at that size scales linearly (F-UX01-1).
+    const tooDeep = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooDeep');
+    const quoteList = (lines: number) => Array.from({ length: lines }, (_, i) => `> ${'  '.repeat(i)}- x`).join('\n');
+    scalesLinearly(list(300, '  '), list(600, '  '), tooDeep); // the text grows with the square of the depth
+    scalesLinearly(`${'- '.repeat(1250)}x`, `${'- '.repeat(5000)}x`, tooDeep);
+    scalesLinearly(`${'>'.repeat(75_000)} x`, `${'>'.repeat(300_000)} x`, tooDeep);
+    scalesLinearly(quoteList(100), quoteList(200), tooDeep);
     // A rule written with spaces is not nesting.
     expect(markdownToDoc('- '.repeat(100)).doc.content?.[0]?.type).toBe('horizontalRule');
   });
 
-  it('more than 500 HTML tags outside code fences are refused at once; 500 unclosed tags in one paragraph convert', { timeout: 30_000 }, () => {
-    within(1000, () => expect(failure(() => markdownToDoc('x <b>'.repeat(4096)))).toBe('tooManyTags'));
+  it('more than 500 HTML tags outside code fences are refused at once; 500 unclosed tags in one paragraph convert', { timeout: 60_000 }, () => {
+    const tooManyTags = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags');
+    fastestRunWithin(TAGS_FASTEST_RUN_BUDGET_MS, 'x <b>'.repeat(4096), tooManyTags); // not linear — see fastestRunWithin
     expect(failure(() => markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS + 1)))).toBe('tooManyTags');
     // The worst case at the bound (every tag unclosed, one paragraph — @tiptap/markdown scans the rest for each) stays
     // bounded; the budget leaves room for a loaded machine (about 0.7 s measured in jsdom — W13 review F3: 15 s → 5 s).
@@ -338,15 +404,16 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     expect(markdownToDoc(fenced).doc.content?.map((node) => node.type)).toEqual(['codeBlock', 'codeBlock', 'paragraph']);
   });
 
-  it('F1: a fence line inside an HTML block does not hide the tags after it — they are counted from marked\'s tokens', () => {
+  it('F1: a fence line inside an HTML block does not hide the tags after it — they are counted from marked\'s tokens', { timeout: 60_000 }, () => {
     const tail = 'x <b>'.repeat(4096);
     const probes = [
       `<!--\n\`\`\`\n-->\n${tail}`, // an HTML comment holding a fence line (review probe)
       `<div>\n\`\`\`\n</div>\n\n${tail}`, // an HTML block holding one
       `> <div>\n> \`\`\`\n\n${tail}`, // inside a quote
     ];
+    const tooManyTags = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags');
     for (const markdown of probes) {
-      within(1000, () => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags'));
+      fastestRunWithin(TAGS_FASTEST_RUN_BUDGET_MS, markdown, tooManyTags); // not linear — see fastestRunWithin
     }
     // Code holds no tags however it is written: a code span, an indented block, a fence in a list item.
     const code = [`\`${'<b>'.repeat(600)}\``, `    ${'<i>'.repeat(600)}`, `- item\n\n  \`\`\`\n  ${'<u>'.repeat(600)}\n  \`\`\``];
@@ -359,7 +426,7 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     expect(failure(() => markdownToDoc(`<div>\n${'<span>a</span>'.repeat(249)}\n</div>`))).toBe('converted');
   });
 
-  it('F2: lines inside a fence the check follows exactly are not measured; any other fence still is — the bound stays sound', () => {
+  it('F2: lines inside a fence the check follows exactly are not measured; any other fence still is — the bound stays sound', { timeout: 60_000 }, () => {
     const yaml = Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- k${i}:`).join('\n');
     const quoted = '> '.repeat(40) + 'quoted';
     // Realistic code — YAML 40 levels deep, a `>` run — in a fence at the line start converts.
@@ -367,19 +434,28 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     expect(failure(() => markdownToDoc(`~~~\n${quoted}\n~~~`))).toBe('converted');
     // A fence line at the line start ends a list item and opens a fence of its own — to marked too: 300,000 `>` there are
     // code, read at once.
-    within(1000, () => expect(failure(() => markdownToDoc(`- \`\`\`\n\`\`\`\n${'>'.repeat(300_000)} x\n\`\`\``))).toBe('converted'));
+    const codeAfterItem = (length: number) => `- \`\`\`\n\`\`\`\n${'>'.repeat(length)} x\n\`\`\``;
+    expect(failure(() => markdownToDoc(codeAfterItem(300_000)))).toBe('converted');
+    scalesLinearly(codeAfterItem(75_000), codeAfterItem(300_000), (markdown) => expect(failure(() => markdownToDoc(markdown))).toBe('converted'));
     // marked's own closing rule: "```~" closes, so what follows is measured again.
     expect(failure(() => markdownToDoc(`\`\`\`\na\n\`\`\`~\n${quoted}`))).toBe('tooDeep');
     // Fences the check cannot follow exactly keep the line check (a fence line may be text to marked there):
-    const unfollowed = [
-      `   \`\`\`\n${quoted}\n\`\`\``, // indented: it may sit in a list item that ends before the closing line
-      `<!--\n\`\`\`\n-->\n\`\`\`\n${quoted}\n\`\`\``, // after a line that may open an HTML block
-      `\`\`\`\u2028\n\`\`\`\n${quoted}\n\`\`\``, // U+2028 in an info string is a fence to marked
+    const unfollowedAround = (inner: string) => [
+      `   \`\`\`\n${inner}\n\`\`\``, // indented: it may sit in a list item that ends before the closing line
+      `<!--\n\`\`\`\n-->\n\`\`\`\n${inner}\n\`\`\``, // after a line that may open an HTML block
+      `\`\`\`\u2028\n\`\`\`\n${inner}\n\`\`\``, // U+2028 in an info string is a fence to marked
     ];
-    within(1000, () => expect(unfollowed.map((markdown) => failure(() => markdownToDoc(markdown)))).toEqual(unfollowed.map(() => 'tooDeep')));
+    const unfollowed = unfollowedAround(quoted);
+    expect(unfollowed.map((markdown) => failure(() => markdownToDoc(markdown)))).toEqual(unfollowed.map(() => 'tooDeep'));
     // marked reads a lone CR as a line break: a deep quote after one is measured too.
-    within(1000, () => expect(failure(() => markdownToDoc(`x\r${'>'.repeat(300_000)} x`))).toBe('tooDeep'));
-    within(1000, () => expect(failure(() => markdownToDoc(`x\r\n${'> '.repeat(MAX_MARKDOWN_NESTING + 1)}x`))).toBe('tooDeep'));
+    expect(failure(() => markdownToDoc(`x\r${'>'.repeat(300_000)} x`))).toBe('tooDeep');
+    expect(failure(() => markdownToDoc(`x\r\n${'> '.repeat(MAX_MARKDOWN_NESTING + 1)}x`))).toBe('tooDeep');
+    // At once (F-UX01-1): the same shapes with a deep quote at about a quarter of the size and at that size.
+    const tooDeep = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooDeep');
+    unfollowedAround(`${'> '.repeat(10_000)}quoted`).forEach((small, i) =>
+      scalesLinearly(small, unfollowedAround(`${'> '.repeat(40_000)}quoted`)[i]!, tooDeep));
+    scalesLinearly(`x\r${'>'.repeat(75_000)} x`, `x\r${'>'.repeat(300_000)} x`, tooDeep);
+    scalesLinearly(`x\r\n${'> '.repeat(10_000)}x`, `x\r\n${'> '.repeat(40_000)}x`, tooDeep);
   });
 
   it('F5: nesting written in HTML deeper than FR-355\'s 32 node levels is refused as tooDeep; 32 levels convert', () => {

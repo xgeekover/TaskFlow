@@ -156,6 +156,65 @@ async function topAt(target: Locator, where: 'middle' | 'start' = 'middle'): Pro
 }
 
 /**
+ * The middle of the area where two elements' boxes overlap (viewport coordinates, like `elementFromPoint`), or null when
+ * they do not overlap.
+ */
+async function overlapMiddle(first: Locator, second: Locator): Promise<{ x: number; y: number } | null> {
+  const [a, b] = [await first.boundingBox(), await second.boundingBox()];
+  if (a === null || b === null) {
+    return null;
+  }
+  const left = Math.max(a.x, b.x);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const top = Math.max(a.y, b.y);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return right - left >= 1 && bottom - top >= 1 ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null;
+}
+
+/**
+ * Waits until `target` has come to rest: none of its own transitions or animations running (`getAnimations()` also
+ * lists one about to start) and the same box at two polls in a row. The AppShell navbar slides in when the menu button
+ * opens it (a `transform` transition, Mantine's `transitionDuration` 200 ms) and `toBeVisible()` already holds in its
+ * first frame: measured right after it, the drawer was still on its way and did not yet lie over the wiki panel (FU-02
+ * gate, cycle 2).
+ */
+async function untilAtRest(target: Locator, what: string): Promise<void> {
+  let before: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        const moving = await target.evaluate((element) =>
+          (element as unknown as { getAnimations(): { playState: string }[] })
+            .getAnimations()
+            .some((animation) => animation.playState === 'running'),
+        );
+        const box = JSON.stringify(await target.boundingBox());
+        const still = !moving && box === before;
+        before = box;
+        return still;
+      },
+      { message: `${what} has come to rest: no transition running and the same box at two polls in a row` },
+    )
+    .toBe(true);
+}
+
+/** What `document.elementFromPoint` meets at a point: 'inside' when that is `container` or in it, else its tag and classes. */
+async function topAtPoint(container: Locator, point: { x: number; y: number }): Promise<string> {
+  return container.evaluate((element, at) => {
+    interface Found {
+      tagName: string;
+      getAttribute(name: string): string | null;
+    }
+    const doc = (globalThis as unknown as { document: { elementFromPoint(x: number, y: number): Found | null } }).document;
+    const found = doc.elementFromPoint(at.x, at.y);
+    if (found !== null && (element as unknown as { contains(other: unknown): boolean }).contains(found)) {
+      return 'inside';
+    }
+    return found === null ? 'nothing' : `${found.tagName.toLowerCase()}.${found.getAttribute('class') ?? ''}`;
+  }, point);
+}
+
+/**
  * Focuses the wiki panel's "skip to page content" link (its first stop) and checks it is shown on top of everything at
  * its place — the app header is fixed above the page (W8 review N6: visible while focused, WCAG 2.4.7 and 2.4.11).
  */
@@ -885,7 +944,9 @@ test.describe('E2E-15 wiki', () => {
 
   test(
     'E2E-15 the focused "skip to page content" link is drawn on top in every panel state: open and folded, wide and narrow',
-    { tag: ['@E2E-15', '@AC-401'] },
+    // Also in the opt-in Firefox / WebKit smoke (`@cross-browser-smoke` — playwright.config.ts): the panel is raised
+    // through `:has()` (NFR-141, F-UX01-4).
+    { tag: ['@E2E-15', '@AC-401', '@cross-browser-smoke'] },
     async ({ page, t, lang }, testInfo) => {
       // UX-01 review R1: the sticky panel and the toggle overlaid on the tree header must not hide the focused link
       // under the app header (W8 review N6 — WCAG 2.4.7, 2.4.11).
@@ -919,6 +980,48 @@ test.describe('E2E-15 wiki', () => {
       await panelToggle.click();
       await expect(tree).toBeVisible();
       await expectSkipLinkOnTop(page, t, '800 × 800, panel open');
+    },
+  );
+
+  test(
+    'E2E-15 below 80em the open navigation drawer stays above the wiki panel while its skip link has the focus',
+    { tag: ['@E2E-15', '@AC-401'] },
+    async ({ page, t, lang }, testInfo) => {
+      // F-UX01-2 (FU-02, D-138): the focused skip link raises the wiki panel to the app z-index (100 — above the header,
+      // which has the same z-index, by DOM order) and no higher: the opened navigation drawer (the AppShell navbar, app
+      // z-index + 1) stays above it. At + 1 the panel tied with the drawer and, later in the DOM, was drawn over it while
+      // the link had the focus — the content is not inert while the drawer is open, so Tab from the drawer reaches it.
+      await page.setViewportSize({ width: 800, height: 800 });
+      const timeZone = testInfo.project.use.timezoneId ?? 'Asia/Seoul';
+      const owner = newAccount('15', testInfo, lang === 'ko' ? '소유자' : 'Owner');
+      await register(page.request, owner, { locale: lang, timeZone });
+      const workspace = await createTeamWorkspace(page.request, `Wiki drawer ${owner.suffix}`);
+      const parent = await createWikiPage(page.request, workspace.id, { title: 'Parent' });
+      await createWikiPage(page.request, workspace.id, { title: 'Child', parentId: parent.id });
+
+      await page.goto(`/workspaces/${workspace.id}/wiki`);
+      await expect(page.getByRole('heading', { level: 1, name: t('wiki:title'), exact: true })).toBeVisible();
+      await expect(treeOf(page, t)).toBeVisible();
+
+      const banner = page.getByRole('banner');
+      await banner.getByRole('button', { name: t('nav:open'), exact: true }).click();
+      await expect(banner.getByRole('button', { name: t('nav:close'), exact: true })).toHaveAttribute('aria-expanded', 'true');
+      const drawer = page.getByRole('navigation', { name: t('nav:label'), exact: true });
+      await expect(drawer).toBeVisible();
+
+      const panel = page.getByRole('navigation', { name: t('wiki:tree.navLabel'), exact: true });
+      const link = panel.getByRole('link', { name: t('wiki:tree.skipToPage'), exact: true });
+      await link.focus();
+      await expect(link).toBeFocused();
+      await expect(drawer, 'the focus in the content does not fold the drawer').toBeVisible();
+      // Measured once the drawer has finished sliding in, not in its first frames (see untilAtRest).
+      await untilAtRest(drawer, 'the opened drawer');
+
+      const covered = await overlapMiddle(drawer, panel);
+      expect(covered, 'at 800 × 800 the open drawer lies over the wiki panel').not.toBeNull();
+      expect(await topAtPoint(drawer, covered!), 'what is drawn where the drawer lies over the wiki panel').toBe('inside');
+      // The link itself is fixed at the top of the window, over the header and clear of the drawer: still on top.
+      expect(await topAt(link), "what is drawn at the focused skip link's middle").toBe('itself');
     },
   );
 

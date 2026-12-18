@@ -35,9 +35,13 @@ import org.testcontainers.utility.MountableFile;
  *       (내구성 플래그 등)은 더하지 않는다: 정본 설정은 여전히 taskflow.cnf 하나다(D-035). {@code perfTest}(대표 규모 시드 —
  *       기록이 디스크 기준)와 {@code bootTestRun}(개발 실행)은 디스크에 두고 라벨·상한만 받는다.</li>
  * </ul>
- * cgroup v2 에서는 tmpfs 페이지가 그 컨테이너의 메모리 상한에 함께 잡힌다. 그래서 tmpfs 크기 상한을 메모리 상한보다 작게 두어 데이터가
- * 넘치면 OOM 종료가 아니라 "No space left on device" 로 크게 실패하게 하고, 스왑을 막아 tmpfs 페이지가 호스트 디스크로 밀려나지 않게
- * 한다. {@code ./gradlew test} 의 최대 상한 합은 싱글턴 + 클래스별 서버 하나(테스트 클래스는 포크 하나에서 차례로 돈다)다 — 함께 쓰는
+ * cgroup v2 에서는 tmpfs 페이지가 그 컨테이너의 메모리 상한에 함께 잡힌다. 그래서 tmpfs 크기 상한을 메모리 상한보다 작게 두고 스왑을
+ * 막아(tmpfs 페이지가 호스트 디스크로 밀려나지 않게) 데이터가 넘치면 "No space left on device"(ENOSPC)로 크게 실패하게 한다. 단, OOM
+ * 종료가 아니라 ENOSPC 가 되는 것은 <b>tmpfs 쓰임 + mysqld 작업 집합이 메모리 상한 아래에 있는 동안뿐</b>이다 — INF-01 전체 실행의 표본은
+ * 싱글턴 최대 709 MiB·데이터 디렉터리 412 MiB 로 tmpfs 밖 몫이 약 297 MiB 였고, 그 몫 그대로 tmpfs 640 MiB 가 다 차면 약 937 / 1024 MiB 로
+ * 추정된다(보장이 아니다). {@link Limits} 는 메모리 − tmpfs 가 {@link #MIN_SERVER_MEMORY_BYTES}(256 MiB) 아래인 상한을 거부한다 — 측정한
+ * 몫 아래의 바닥값으로, tmpfs 를 늘리다 mysqld 의 몫을 조용히 없애는 설정 실수를 막을 뿐 OOM 종료를 막는 증명은 아니다.
+ * {@code ./gradlew test} 의 최대 상한 합은 싱글턴 + 클래스별 서버 하나(테스트 클래스는 포크 하나에서 차례로 돈다)다 — 함께 쓰는
  * 호스트의 메모리 예산 안에서 숫자를 고른다. Testcontainers 의 Ryuk 정리 컨테이너는 API 로 라벨·상한을 줄 수 없다(작다).
  */
 public final class MariaDbTestContainer {
@@ -63,6 +67,12 @@ public final class MariaDbTestContainer {
 
     private static final long MIB = 1024L * 1024L;
     private static final long NANO_CPUS_PER_CPU = 1_000_000_000L;
+
+    /**
+     * 메모리 상한 − tmpfs 크기의 최솟값(mysqld 의 몫) — 256 MiB. INF-01 에서 잰 싱글턴의 tmpfs 밖 몫(약 297 MiB) 아래의 바닥값이다:
+     * {@link Limits} 가 이보다 작은 몫을 거부해 설정 실수를 막는다(OOM 종료를 막는 증명은 아니다 — 클래스 설명).
+     */
+    public static final long MIN_SERVER_MEMORY_BYTES = 256 * MIB;
 
     /**
      * 공용 싱글턴 — 1 GiB·2 CPU·tmpfs 640 MiB. 시작값(추정: InnoDB 고정 파일 약 150~200 MiB, mysqld 약 300 MiB — 버퍼 풀 128 MiB, 캐시된
@@ -167,8 +177,10 @@ public final class MariaDbTestContainer {
     }
 
     /**
-     * 컨테이너 하나의 상한. tmpfs 크기는 메모리 상한보다 작아야 한다(cgroup v2 는 tmpfs 페이지를 메모리 상한에 잡는다 — 남는 몫이 mysqld 의
-     * 몫이다).
+     * 컨테이너 하나의 상한. tmpfs 크기는 메모리 상한보다 {@link #MIN_SERVER_MEMORY_BYTES}(256 MiB) 이상 작아야 한다(cgroup v2 는 tmpfs
+     * 페이지를 메모리 상한에 잡는다 — 남는 몫이 mysqld 의 몫이다). tmpfs 가 넘칠 때 OOM 종료가 아니라 ENOSPC 가 되는 것은 tmpfs 쓰임 +
+     * mysqld 작업 집합이 메모리 상한 아래에 있는 동안뿐이다(INF-01: 709 MiB 중 데이터 디렉터리 412 MiB → tmpfs 밖 약 297 MiB, tmpfs 640 MiB
+     * 가 다 차면 약 937 / 1024 MiB — 클래스 설명).
      *
      * @param memoryBytes 메모리 상한(바이트, 스왑 없음)
      * @param cpus        CPU 상한(데몬 CPU 수로 줄인다)
@@ -177,8 +189,10 @@ public final class MariaDbTestContainer {
     public record Limits(long memoryBytes, int cpus, long tmpfsBytes) {
 
         public Limits {
-            if (memoryBytes <= 0 || cpus < 1 || tmpfsBytes <= 0 || tmpfsBytes % MIB != 0 || tmpfsBytes >= memoryBytes) {
-                throw new IllegalArgumentException("상한이 맞지 않는다 — 메모리 > tmpfs > 0, tmpfs 는 MiB 단위, CPU ≥ 1: memory="
+            if (memoryBytes <= 0 || cpus < 1 || tmpfsBytes <= 0 || tmpfsBytes % MIB != 0
+                    || memoryBytes - tmpfsBytes < MIN_SERVER_MEMORY_BYTES) {
+                throw new IllegalArgumentException("상한이 맞지 않는다 — 메모리 > tmpfs > 0, 메모리 − tmpfs ≥ "
+                        + MIN_SERVER_MEMORY_BYTES / MIB + " MiB(mysqld 의 몫), tmpfs 는 MiB 단위, CPU ≥ 1: memory="
                         + memoryBytes + " cpus=" + cpus + " tmpfs=" + tmpfsBytes);
             }
         }

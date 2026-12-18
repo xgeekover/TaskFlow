@@ -234,7 +234,7 @@ how to record them again, see [Regenerating the README GIFs](#regenerating-the-r
 | Architecture | Modular monolith with clean architecture layers, with the rules enforced by ArchUnit tests. Contract-first REST API under `/api/v1` ([OpenAPI 3.1](contracts/openapi.yaml)) |
 | Backend | Java 21, Spring Boot 4.1.2, Spring JDBC (`JdbcClient`), Spring Session JDBC, Flyway 12.4.0, Gradle wrapper 9.7.1 |
 | Database | MariaDB 12.3 (utf8mb4, `utf8mb4_uca1400_ai_ci`, UTC) |
-| Frontend | React 19.3.1, TypeScript 6.0.3, Vite 8.3.5, React Router 8.5.3, TanStack Query 5.104.5, Mantine 9.7.3, i18next 26.5.10 |
+| Frontend | React 19.3.1, TypeScript 6.0.3, Vite 8.4.4, React Router 8.5.3, TanStack Query 5.104.5, Mantine 9.7.3, i18next 26.5.10 |
 | Wiki editor | TipTap 3.35.1 with `@tiptap/markdown` 3.35.1 and `marked` 17.0.6 |
 | Gantt and board | Built in house, with no chart or drag-and-drop library |
 | Tests | JUnit 6, Testcontainers 2, ArchUnit, Vitest 5.0.5, Testing Library, Playwright 1.64.1 with axe |
@@ -974,7 +974,7 @@ TaskFlow는 개인 할 일과 팀 프로젝트를 한곳에서 관리하는 자�
 | 아키텍처 | 클린 아키텍처 계층을 둔 모듈형 모놀리스(규칙은 ArchUnit 테스트가 강제). `/api/v1` 아래의 계약 우선 REST API([OpenAPI 3.1](contracts/openapi.yaml)) |
 | 백엔드 | Java 21, Spring Boot 4.1.2, Spring JDBC (`JdbcClient`), Spring Session JDBC, Flyway 12.4.0, Gradle wrapper 9.7.1 |
 | 데이터베이스 | MariaDB 12.3 (utf8mb4, `utf8mb4_uca1400_ai_ci`, UTC) |
-| 프런트엔드 | React 19.3.1, TypeScript 6.0.3, Vite 8.3.5, React Router 8.5.3, TanStack Query 5.104.5, Mantine 9.7.3, i18next 26.5.10 |
+| 프런트엔드 | React 19.3.1, TypeScript 6.0.3, Vite 8.4.4, React Router 8.5.3, TanStack Query 5.104.5, Mantine 9.7.3, i18next 26.5.10 |
 | 위키 편집기 | TipTap 3.35.1, `@tiptap/markdown` 3.35.1, `marked` 17.0.6 |
 | 간트와 보드 | 직접 구현(차트·끌어 놓기 라이브러리 없음) |
 | 테스트 | JUnit 6, Testcontainers 2, ArchUnit, Vitest 5.0.5, Testing Library, Playwright 1.64.1 + axe |

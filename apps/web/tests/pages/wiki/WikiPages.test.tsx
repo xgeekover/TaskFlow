@@ -404,8 +404,11 @@ describe('the wiki side panel folds (2026-12-13, D-138, FR-366 amendment)', () =
     expect(css).toMatch(
       /\.tf-wiki-nav \.tf-wiki-tree-header\s*\{\s*padding-inline-start: calc\(max\(28px, var\(--tf-touch-target, 0px\)\) \+ 4px\);/,
     );
-    // While its skip link has the focus the panel is above the app header (W8 review N6 — R1).
-    expect(css).toMatch(/\.tf-wiki-nav:has\(\.skip-link:focus\)\s*\{\s*z-index: calc\(var\(--mantine-z-index-app\) \+ 1\);/);
+    // While its skip link has the focus the panel is above the app header (W8 review N6 — R1): the header's z-index,
+    // later in the DOM. No higher — the opened navigation drawer (`--mantine-z-index-app` + 1) stays above it (FU-02 —
+    // F-UX01-2; the drawer itself is checked in E2E-15).
+    expect(css).toMatch(/\.tf-wiki-nav:has\(\.skip-link:focus\)\s*\{\s*z-index: var\(--mantine-z-index-app\);/);
+    expect(css).not.toMatch(/\.tf-wiki-nav:has\(\.skip-link:focus\)\s*\{[^}]*calc\(/);
     expect(css).not.toMatch(/transform:\s*(translate|scale\(|matrix)/);
     expect(TREE_CSS_FOR_LAYOUT).toMatch(/\.tf-wiki-tree-scroll\s*\{[^}]*overflow-y: auto;/);
   });

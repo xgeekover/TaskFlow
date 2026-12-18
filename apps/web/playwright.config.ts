@@ -91,17 +91,18 @@ export default defineConfig({
         },
       },
     },
-    // The smoke flow (E2E-00) in the other engines, Korean like a first visit — opt-in, see CROSS_BROWSER.
+    // The smoke flow (E2E-00) and the checks tagged `@cross-browser-smoke` (the wiki skip link raised through `:has()` —
+    // F-UX01-4) in the other engines, Korean like a first visit — opt-in, see CROSS_BROWSER.
     ...(CROSS_BROWSER
       ? [
           {
             name: 'firefox-smoke',
-            grep: /@E2E-00\b/,
+            grep: /@E2E-00\b|@cross-browser-smoke\b/,
             use: { ...devices['Desktop Firefox'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
           },
           {
             name: 'webkit-smoke',
-            grep: /@E2E-00\b/,
+            grep: /@E2E-00\b|@cross-browser-smoke\b/,
             use: { ...devices['Desktop Safari'], locale: 'ko-KR', timezoneId: 'Asia/Seoul' },
           },
         ]

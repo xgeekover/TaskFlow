@@ -17,9 +17,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import type { ErrorMessageOverrides } from '@/api/error-messages';
 import { isApiError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ChevronDownIcon, CollapseAllIcon, ExpandAllIcon, MoreIcon, PlusIcon, SearchIcon } from '@/components/icons';
+import { useErrorText } from '@/components/use-error-text';
 import { notifyError, notifySuccess } from '@/lib/notify';
 
 import {
@@ -75,6 +77,9 @@ interface WikiTreeProps {
 }
 
 type Draft = { kind: 'create'; parentId: string | null } | { kind: 'rename'; pageId: string; version: number };
+
+/** A rename's 409 says the tree was reloaded and asks for another save — in its form, or in a notification. */
+const RENAME_ERRORS: ErrorMessageOverrides = { VERSION_CONFLICT: 'wiki:form.conflict' };
 
 interface TrashTarget {
   page: WikiPageSummary;
@@ -152,6 +157,7 @@ export function WikiTree({
   onTrashed,
 }: WikiTreeProps) {
   const { t } = useTranslation('wiki');
+  const errorText = useErrorText();
   const prefix = useId();
   const roots = useMemo(() => buildWikiTree(pages), [pages]);
   const queryClient = useQueryClient();
@@ -160,6 +166,8 @@ export function WikiTree({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** The open inline input as last rendered — for a save that settles after the user ended or replaced it. */
+  const draftRef = useRef<Draft | null>(null);
   const [trashTarget, setTrashTarget] = useState<TrashTarget | null>(null);
   const [moving, setMoving] = useState<WikiPageSummary | null>(null);
   /** What the moves' live region says last: where a page went, or why it did not. */
@@ -240,6 +248,10 @@ export function WikiTree({
       moved.focus();
     }
   });
+
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useLayoutEffect(() => {
     if (focusSearch.current && searchInput.current) {
@@ -767,7 +779,7 @@ export function WikiTree({
                 <WikiTitleForm
                   label={t('form.rename', { title: page.title })}
                   initialTitle={page.title}
-                  errorOverrides={{ VERSION_CONFLICT: 'wiki:form.conflict' }}
+                  errorOverrides={RENAME_ERRORS}
                   onCancel={() => endDraft(page.id)}
                   onSubmit={async (title) => {
                     if (title === page.title) {
@@ -783,6 +795,13 @@ export function WikiTree({
                         // The page went to the trash meanwhile; the reloaded tree no longer has its row and this input.
                         notifyError(t('form.pageGone'));
                         endDraft(firstLive(rowsAround(visible, page.id)));
+                        return;
+                      }
+                      if (draftRef.current !== renameDraft) {
+                        // The input was ended while the save was out (its branch folded, Esc, another input): no form
+                        // shows the error, so a notification does; the input stays closed — it is not reopened on a
+                        // row the user folded away (FU-02 — F-UX01-3).
+                        notifyError(errorText(error, RENAME_ERRORS).message);
                         return;
                       }
                       // After a 409 the tree was reloaded (the mutation settles after the refetch): the next save is a
