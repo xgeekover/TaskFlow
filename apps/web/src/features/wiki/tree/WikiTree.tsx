@@ -451,6 +451,41 @@ export function WikiTree({
     return findItem(prefix, next) ?? newPageButton.current;
   };
 
+  /**
+   * Whether the focus is lost: on the page itself, or in the node (`data-tree-node-id` — its row and the group below
+   * it) of a page the tree as last loaded no longer has. A mutation settles once its reload is in the cache but before
+   * that is rendered (the query's observers hear of it on a later task), so such a row can still hold the focus it takes
+   * away next (F-FU02-2). The page itself counts as lost whatever put the focus there — as for `pendingFocus` and a
+   * refused move.
+   */
+  const focusLost = (): boolean => {
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) {
+      return true;
+    }
+    const live = livePageIds();
+    for (
+      let node = focused.closest('[data-tree-node-id]');
+      node !== null;
+      node = node.parentElement?.closest('[data-tree-node-id]') ?? null
+    ) {
+      const pageId = node.getAttribute('data-tree-node-id');
+      if (pageId !== null && !live.has(pageId)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Whether an inline input stands in a page the tree as last loaded no longer has: the renamed page, or a new page's
+   * parent. A live page's ancestors are live too (the trash takes the subtree), so that one page tells (F-FU02-2).
+   */
+  const inGonePage = (input: Draft): boolean => {
+    const pageId = input.kind === 'rename' ? input.pageId : input.parentId;
+    return pageId !== null && !livePageIds().has(pageId);
+  };
+
   const startTrash = (item: VisibleTreeItem) => {
     focusItem(item.node.page.id);
     setTrashTarget({
@@ -682,7 +717,8 @@ export function WikiTree({
         // APG navigation tree view): a treeitem named by its title must not hold its children's titles as visible
         // text (axe label-content-name-mismatch, serious — found by the W14 E2E). The hierarchy is in `aria-level`,
         // `aria-setsize` and `aria-posinset`; the group belongs to the tree or the group around it.
-        <li key={page.id} role="none" className="tf-wiki-tree-node">
+        // `data-tree-node-id` marks the page's whole node — its row and its group (`focusLost`).
+        <li key={page.id} role="none" className="tf-wiki-tree-node" data-tree-node-id={page.id}>
           <div
             id={treeItemId(prefix, page.id)}
             role="treeitem"
@@ -786,21 +822,46 @@ export function WikiTree({
                       endDraft(page.id);
                       return;
                     }
+                    // Whether this input is still the open one when the answer comes. The user may have ended it (its
+                    // branch folded, Esc) or replaced it (another input) while the save was out: then the answer is
+                    // told in a notification and no input is ended or reopened — not on a row the user folded away, and
+                    // a newer input keeps its text and the focus (FU-02 — F-UX01-3 for the errors; F-FU02-2 — D-140
+                    // for the success and the 404).
+                    const stillOpen = () => draftRef.current === renameDraft;
                     try {
                       const renamed = await rename.mutateAsync({ pageId: page.id, version: renameDraft.version, title });
                       notifySuccess(t('form.renamed', { title: renamed.title }));
-                      endDraft(page.id);
+                      if (stillOpen()) {
+                        endDraft(page.id);
+                      }
                     } catch (error) {
                       if (isApiError(error, 'RESOURCE_NOT_FOUND')) {
                         // The page went to the trash meanwhile; the reloaded tree no longer has its row and this input.
                         notifyError(t('form.pageGone'));
-                        endDraft(firstLive(rowsAround(visible, page.id)));
+                        // The rows that may take the focus, nearest first: those still shown — not one in a branch
+                        // folded while the save was out (F-FU02-2 review R4).
+                        const around = rowsAround(visible, page.id).filter((id) => findItem(prefix, id) !== null);
+                        if (stillOpen()) {
+                          endDraft(firstLive(around));
+                          return;
+                        }
+                        const current = draftRef.current;
+                        if (current !== null && inGonePage(current)) {
+                          // A newer input inside the gone pages (the same page's rename opened again, a descendant's, a
+                          // new page under one) goes with its row: it is ended — left open without a row, it would keep
+                          // the drag off (F-FU02-2 review R1).
+                          setDraft(null);
+                        }
+                        if (focusLost()) {
+                          // The focus was left on a gone row (Esc) or input, or on the page: the nearest row still
+                          // there takes it, else "New page". A newer input in a live place, or wherever else the user
+                          // went, keeps it.
+                          fallbackFocus(around)?.focus();
+                        }
                         return;
                       }
-                      if (draftRef.current !== renameDraft) {
-                        // The input was ended while the save was out (its branch folded, Esc, another input): no form
-                        // shows the error, so a notification does; the input stays closed — it is not reopened on a
-                        // row the user folded away (FU-02 — F-UX01-3).
+                      if (!stillOpen()) {
+                        // No form shows the error, so a notification does; the input stays closed.
                         notifyError(errorText(error, RENAME_ERRORS).message);
                         return;
                       }

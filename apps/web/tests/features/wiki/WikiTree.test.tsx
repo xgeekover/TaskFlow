@@ -907,6 +907,215 @@ describe('WikiTree — Confluence-like usability (2026-12-13, FR-366 amendment, 
     expect(api.callsTo('PATCH', '/wiki/pages/:pageId').map((call) => call.body)).toEqual([{ version: 0, title: 'API 명세' }]);
   });
 
+  /**
+   * Holds every rename's answer back until the test releases it; then it answers as the server would — the page
+   * renamed, or 404 when it is no longer live (moved to the trash meanwhile). No fixed waits (F-FU02-2).
+   */
+  const holdRenames = ({ api, wiki }: Pick<ReturnType<typeof setup>, 'api' | 'wiki'>) => {
+    const gate = deferred();
+    api.on('PATCH', '/wiki/pages/:pageId', async (call, { pageId }) => {
+      await gate.promise;
+      const page = wiki.pages.find((candidate) => candidate.id === pageId);
+      if (!page) {
+        return problem(404, 'RESOURCE_NOT_FOUND');
+      }
+      page.title = (call.body as { title: string }).title;
+      page.version += 1;
+      return json(page);
+    });
+    return gate;
+  };
+
+  /** Opens the rename of a row from its menu (Shift+F10) and saves `title`; the save's answer is held back. */
+  async function saveHeldRename(env: Awaited<ReturnType<typeof openWiki>>, name: string, title: string) {
+    await openMenuOf(env.user, name);
+    await env.user.keyboard('{ArrowDown}{Enter}');
+    const input = await screen.findByRole('textbox', { name: `'${name}'의 새 제목` });
+    await waitFor(() => expect(input).toHaveFocus());
+    const gate = holdRenames(env);
+    await env.user.clear(input);
+    await env.user.keyboard(`${title}{Enter}`);
+    await waitFor(() => expect(env.api.callsTo('PATCH', '/wiki/pages/:pageId')).toHaveLength(1));
+    return gate;
+  }
+
+  it('a rename whose save succeeds after a new page\'s input was opened ("New page") says so and leaves that input open, with its text and the focus (F-FU02-2)', async () => {
+    const env = await openWiki();
+    const { user, api } = env;
+    const gate = await saveHeldRename(env, '회의록', '주간 회의록');
+
+    // While the save is out (its input is read-only), the header's "New page" opens another inline input.
+    await user.click(screen.getByRole('button', { name: '새 페이지' }));
+    const newTitle = await screen.findByRole('textbox', { name: '새 페이지 제목' });
+    await waitFor(() => expect(newTitle).toHaveFocus());
+    expect(screen.queryByRole('textbox', { name: "'회의록'의 새 제목" })).not.toBeInTheDocument();
+    await user.keyboard('새 안내서');
+    gate.release();
+
+    expect(await screen.findByText("이름을 '주간 회의록'(으)로 바꿨습니다.")).toBeInTheDocument();
+    await waitFor(() => expect(item('주간 회의록')).toBeInTheDocument());
+    // The newer input is still the open one, with what was typed and the focus.
+    expect(screen.getByRole('textbox', { name: '새 페이지 제목' })).toBe(newTitle);
+    expect(newTitle).toHaveValue('새 안내서');
+    expect(newTitle).toHaveFocus();
+    expect(api.callsTo('POST', '/workspaces/:workspaceId/wiki/pages')).toHaveLength(0);
+  });
+
+  it('a rename whose save answers 404 after another page\'s rename was opened (its menu) says so and leaves that input open, with its text and the focus (F-FU02-2)', async () => {
+    const env = await openWiki();
+    const { user, api, wiki } = env;
+    const gate = await saveHeldRename(env, '회의록', '주간 회의록');
+
+    // While the save is out, the rename of another page is opened from that row's menu (Shift+F10) …
+    await openMenuOf(user, '온보딩');
+    await user.keyboard('{ArrowDown}{Enter}');
+    const other = await screen.findByRole('textbox', { name: "'온보딩'의 새 제목" });
+    await waitFor(() => expect(other).toHaveFocus());
+    await user.clear(other);
+    await user.keyboard('신입 안내');
+    // … and someone else moves 회의록 to the trash: the save answers 404.
+    wiki.pages = wiki.pages.filter((page) => page.id !== MINUTES.id);
+    gate.release();
+
+    expect(await screen.findByText(koWiki.form.pageGone)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '회의록' })).not.toBeInTheDocument());
+    expect(screen.getByRole('textbox', { name: "'온보딩'의 새 제목" })).toBe(other);
+    expect(other).toHaveValue('신입 안내');
+    expect(other).toHaveFocus();
+    expect(api.callsTo('PATCH', '/wiki/pages/:pageId')).toHaveLength(1);
+  });
+
+  it('a rename ended with Esc whose save then answers 404 (trashed meanwhile) says so, does not reopen and focuses the nearest row still there, not <body> (F-FU02-2)', async () => {
+    const env = await openWiki();
+    const { user, wiki } = env;
+    const gate = await saveHeldRename(env, '회의록', '주간 회의록');
+
+    // Esc ends the input while the save is out (read-only, but Esc still cancels): the focus goes to its row.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+    expect(screen.queryByRole('textbox', { name: "'회의록'의 새 제목" })).not.toBeInTheDocument();
+    // Someone else moves 회의록 to the trash: the save answers 404 and the reloaded tree has no row for it.
+    wiki.pages = wiki.pages.filter((page) => page.id !== MINUTES.id);
+    gate.release();
+
+    expect(await screen.findByText(koWiki.form.pageGone)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '회의록' })).not.toBeInTheDocument());
+    await waitFor(() => expect(item('온보딩')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(within(tree()).queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('a rename whose save succeeds after its branch was folded leaves the focus on the folded row, also when Right opens it again (F-FU02-2)', async () => {
+    const env = await openWiki();
+    const { user } = env;
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    const gate = await saveHeldRename(env, 'API', 'API 명세');
+
+    // Folding the branch ends the input (UX-01 review R4); the focus is on the folded row.
+    fireEvent.click(chevronOf('설계'));
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    gate.release();
+
+    expect(await screen.findByText("이름을 'API 명세'(으)로 바꿨습니다.")).toBeInTheDocument();
+    expect(item('설계')).toHaveFocus();
+    // Right opens the branch and the focus stays on its row (APG) — no focus left waiting for the renamed row.
+    await user.keyboard('{ArrowRight}');
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    expect(item('API 명세')).toBeInTheDocument();
+    expect(item('설계')).toHaveFocus();
+    expect(within(tree()).queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  /** A mouse press (`use-tree-drag` drags with the mouse only). */
+  const MOUSE = { pointerId: 1, pointerType: 'mouse', button: 0 } as const;
+
+  /**
+   * Whether no inline input is left open, seen from the mouse: a press and a move on the row start a drag (any open
+   * input — also one whose row went away — keeps the drag off, `canStart`). The drag ends without a drop (jsdom has
+   * no `elementsFromPoint`, so there is no target).
+   */
+  function expectDragStarts(name: string) {
+    const row = item(name).querySelector<HTMLElement>(':scope > [data-drop-page-id]');
+    if (!row) {
+      throw new Error(`no row for ${name}`);
+    }
+    fireEvent.pointerDown(within(row).getByText(name), { ...MOUSE, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(row, { ...MOUSE, clientX: 40, clientY: 40 });
+    expect(row).toHaveAttribute('data-drag-source');
+    fireEvent.pointerUp(row, { ...MOUSE, clientX: 40, clientY: 40 });
+    expect(row).not.toHaveAttribute('data-drag-source');
+  }
+
+  it('a rename ended with Esc and opened again on the same page, whose first save then answers 404 (trashed meanwhile), ends that newer input too: no input is left without its row, the drag works again (F-FU02-2 review R1)', async () => {
+    const env = await openWiki();
+    const { user, wiki } = env;
+    const gate = await saveHeldRename(env, '회의록', '주간 회의록');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+    // The same page's rename again (its menu): a newer input inside the page whose first save is still out.
+    await openMenuOf(user, '회의록');
+    await user.keyboard('{ArrowDown}{Enter}');
+    const again = await screen.findByRole('textbox', { name: "'회의록'의 새 제목" });
+    await waitFor(() => expect(again).toHaveFocus());
+    // Someone else moves 회의록 to the trash: the first save answers 404.
+    wiki.pages = wiki.pages.filter((page) => page.id !== MINUTES.id);
+    gate.release();
+
+    expect(await screen.findByText(koWiki.form.pageGone)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '회의록' })).not.toBeInTheDocument());
+    await waitFor(() => expect(item('온보딩')).toHaveFocus());
+    expect(within(tree()).queryByRole('textbox')).not.toBeInTheDocument();
+    expectDragStarts('온보딩');
+  });
+
+  it('a rename ended with Esc whose save answers 404 after "+" opened a new page below it (its subtree trashed meanwhile) ends that new page\'s input too: the drag works again (F-FU02-2 review R1)', async () => {
+    const env = await openWiki();
+    const { user, wiki } = env;
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    const gate = await saveHeldRename(env, '설계', '설계 문서');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    // "+" on a page below it: a new page's input inside the subtree of the page whose save is still out.
+    await user.click(plusOf('화면'));
+    const newTitle = await screen.findByRole('textbox', { name: '새 페이지 제목' });
+    await waitFor(() => expect(newTitle).toHaveFocus());
+    await user.keyboard('버릴 제목');
+    // Someone else moves 설계 to the trash, its subtree with it: the save answers 404.
+    const gone = new Set([DESIGN.id, API_DOC.id, SCREENS.id, TREE_VIEW.id]);
+    wiki.pages = wiki.pages.filter((page) => !gone.has(page.id));
+    gate.release();
+
+    expect(await screen.findByText(koWiki.form.pageGone)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '설계' })).not.toBeInTheDocument());
+    await waitFor(() => expect(item('회의록')).toHaveFocus());
+    expect(within(tree()).queryByRole('textbox')).not.toBeInTheDocument();
+    expectDragStarts('회의록');
+  });
+
+  it('a rename whose save answers 404 after another branch was folded focuses the nearest row still shown, not one hidden in that branch (F-FU02-2 review R4)', async () => {
+    const env = await openWiki();
+    const { user, wiki } = env;
+    await user.click(screen.getByRole('button', { name: '모두 펼치기' }));
+    const gate = await saveHeldRename(env, '회의록', '주간 회의록');
+    // Folding 설계 hides the rows just above 회의록 and leaves its input open (not its branch); the focus goes to 설계.
+    fireEvent.click(chevronOf('설계'));
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    expect(screen.getByRole('textbox', { name: "'회의록'의 새 제목" })).toBeInTheDocument();
+    // Someone else moves 회의록 and the row below it to the trash: the save answers 404.
+    wiki.pages = wiki.pages.filter((page) => page.id !== MINUTES.id && page.id !== ONBOARDING.id);
+    gate.release();
+
+    expect(await screen.findByText(koWiki.form.pageGone)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('treeitem', { name: '회의록' })).not.toBeInTheDocument());
+    expect(within(tree()).queryByRole('textbox')).not.toBeInTheDocument();
+    await waitFor(() => expect(item('설계')).toHaveFocus());
+    // Right opens the branch and the focus stays on its row — none was left waiting for a hidden row.
+    await user.keyboard('{ArrowRight}');
+    expect(item('설계')).toHaveAttribute('aria-expanded', 'true');
+    expect(item('트리 보기')).toBeInTheDocument();
+    expect(item('설계')).toHaveFocus();
+  });
+
   it('[AC-399] the keys are the tree\'s description only: a visually hidden element, no visible hint', async () => {
     await openWiki();
     expect(tree()).toHaveAccessibleDescription(koWiki.tree.hint);
