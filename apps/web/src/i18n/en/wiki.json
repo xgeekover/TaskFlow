@@ -237,7 +237,8 @@
         "invalid": "This Markdown cannot become the document. Fix the Markdown and try again.",
         "tooLarge": "The Markdown is larger than the save limit (1 MiB), so it was not turned into the document. Shorten it and try again.",
         "tooDeep": "Lists, quotes or HTML are nested too deeply, so this cannot become the document (lists and quotes go at most {{max}} levels deep, the whole document {{max}} levels — `>` and list-like lines in code count too unless the code is in a ``` fence at the start of a line). Reduce the nesting or put the code in a ``` fence at the start of a line. “Discard Markdown edits” goes back to the document as it was before.",
-        "tooManyTags": "There are more than {{max}} HTML tags, so this was not turned into the document. Use less HTML, or put it in a code block (```), and try again."
+        "tooManyTags": "There are more than {{max}} HTML tags, so this was not turned into the document. Use less HTML, or put it in a code block (```), and try again.",
+        "tooDenseParagraph": "A paragraph is too long and holds too many \\ ` < [ characters, so this cannot become the document. Split the long paragraph with blank lines or use fewer of these characters, and try again. “Discard Markdown edits” goes back to the document as it was before."
       },
       "toggleHint": "Switches between the rich-text editor and the Markdown source of this page.",
       "openFailed": "This page could not be turned into Markdown. You can keep editing in rich text."

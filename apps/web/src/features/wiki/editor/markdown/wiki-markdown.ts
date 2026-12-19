@@ -1,6 +1,18 @@
-import { type AnyExtension, type Extensions, flattenExtensions, getSchema, type JSONContent, Mark, Node } from '@tiptap/core';
+import {
+  type AnyExtension,
+  type Extensions,
+  flattenExtensions,
+  getExtensionField,
+  getSchema,
+  type JSONContent,
+  Mark,
+  type MarkdownTokenizer,
+  Node,
+} from '@tiptap/core';
+import { preprocessTablePipes } from '@tiptap/extension-table';
 import { MarkdownManager } from '@tiptap/markdown';
 import { type Node as PmNode, type ParseRule, type Schema, Slice, type TagParseRule } from '@tiptap/pm/model';
+import { Lexer, type marked, Marked, type Token, type TokensList } from 'marked';
 
 import { isAllowedHref, isAllowedImageSrc } from '../../url-policy';
 import { MAX_REQUEST_BYTES } from '../document-size';
@@ -36,11 +48,21 @@ import { hasNestedTable, wikiExtensions } from '../wiki-schema';
  *   back whole. A hard line break inside a heading cannot be written at all: it is a loss ({@link markdownLosses}) and is
  *   flattened to a space.
  * - **Bounds** (R3, {@link checkMarkdownBounds}): before the document is built, a text larger than the 1 MiB save
- *   limit, a list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} (both before `marked` reads the text) and
- *   more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags (counted in `marked`'s own tokens — W14, W13 review F1) are
- *   refused with a {@link MarkdownConversionError} — `marked` recurses per nesting level and `@tiptap/markdown` scans
- *   the rest of a paragraph for every unclosed inline HTML tag (ADR-013 §3.10a known limitations). A converted document
- *   deeper than FR-355's 32 node levels (nesting written in HTML) is refused too (F5).
+ *   limit, a list or quote nesting deeper than {@link MAX_MARKDOWN_NESTING} (both before `marked` reads the text), a
+ *   paragraph whose `\` `` ` `` `<` `[` characters × length exceed {@link MAX_MARKDOWN_MASKING_COST} (after `marked`'s
+ *   block pass, before it reads any text inline — F-FU02-1) and more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags
+ *   (counted in `marked`'s own tokens — W14, W13 review F1) are refused with a {@link MarkdownConversionError} —
+ *   `marked` recurses per nesting level and copies a paragraph once per such character before reading it, and
+ *   `@tiptap/markdown` scans the rest of a paragraph for every unclosed inline HTML tag (ADR-013 §3.10a known
+ *   limitations). A converted document deeper than FR-355's 32 node levels (nesting written in HTML) is refused too
+ *   (F5). The converter adds no more than linear work of its own to `marked`'s reading (F-FU02-1, D-141), apart from the
+ *   table extension's escaping of a line's code spans: both converters have a `marked` instance of their own, the
+ *   underline and table tokenizers no longer scan the rest of the text at every step, and the table tokenizer decides on
+ *   a header line and a delimiter row alone, read once more by the reader's other block tokenizers
+ *   ({@link parserExtensions}). The reading as a whole is bounded, not linear: `marked`'s own block pass is not linear on
+ *   every text — a line with a `|` before a delimiter row of another number of columns, written again and again without a
+ *   blank line, costs plain `marked` the square of the text — and its inline pass is bounded by
+ *   {@link MAX_MARKDOWN_MASKING_COST} (D-141 known limitations).
  */
 
 /** What GitHub-flavoured Markdown cannot hold, counted per kind (each count is a number of nodes or marks). */
@@ -79,17 +101,31 @@ export const MAX_MARKDOWN_NESTING = 32;
 /**
  * The most HTML tags a Markdown text may hold, as `marked` reads it: every inline HTML token (a tag, a comment) counts
  * one, an HTML block counts its tags (`<name`, `</name`); code — fenced, indented or a code span — holds none.
- * `@tiptap/markdown` 3.35.1 scans the rest of the paragraph for the closing tag of every inline opening tag and parses
- * every inline tag in a detached document of its own, so the cost grows with tags × paragraph length. 500 lets a page
- * with an HTML table of a few hundred cells convert and keeps the worst case — 500 unclosed tags in one long paragraph
- * — to about a second in jsdom (measured in the tests; the bound is a count, not a time).
+ * Counting them is one walk over `marked`'s tokens (F-FU02-1); reading the text into those tokens is bounded by
+ * {@link MAX_MARKDOWN_MASKING_COST} (a paragraph's markers × its length, 2³¹ at most), not linear (review R3). Converting
+ * them costs more: `@tiptap/markdown` 3.35.1 scans the rest of the paragraph for the closing tag of every inline opening
+ * tag and parses every inline tag in a detached document of its own, so that cost grows with tags × paragraph length.
+ * 500 lets a page with an HTML table of a few hundred cells convert; 500 unclosed tags take about 0.9 s in jsdom in a short paragraph and about 1.8 s in one of almost 1 MiB
+ * (measured — D-141; the bound is a count, not a time).
  */
 export const MAX_MARKDOWN_HTML_TAGS = 500;
+
+/**
+ * The most masking work one paragraph may cost, its markers × its length (F-FU02-1, D-141 — the user's decision of
+ * 2026-12-19). Before `marked` 17.0.6 reads a paragraph inline (`Lexer.inlineTokens`) it masks it: every escape
+ * (`anyPunctuation`), code span, HTML tag or link (`blockSkip`) and reference link (`reflinkSearch`) is rewritten in a
+ * new copy of the whole paragraph, and every such match starts at a `\`, `` ` ``, `<` or `[` — so one 1 MiB paragraph
+ * of `x \*` took about 21 s in plain `marked` in Node (measured — D-141). A text `marked` reads inline (as its block
+ * pass splits the Markdown) with more of these characters × its length than this is refused before it is read: at the
+ * bound the masking takes about 0.05 to 0.3 s in Node (measured — D-141), and a paragraph of up to 46,340 characters
+ * (√2³¹) is never refused.
+ */
+export const MAX_MARKDOWN_MASKING_COST = 2 ** 31;
 
 /** FR-355's ProseMirror node depth limit (`doc` = 1 down to `text`): a deeper document can never be saved. */
 export const MAX_DOCUMENT_DEPTH = 32;
 
-export type MarkdownConversionFailure = 'nestedTable' | 'invalid' | 'tooLarge' | 'tooDeep' | 'tooManyTags';
+export type MarkdownConversionFailure = 'nestedTable' | 'invalid' | 'tooLarge' | 'tooDeep' | 'tooManyTags' | 'tooDenseParagraph';
 
 /** Why a Markdown text could not become a document — the editor stays in the Markdown view and says so. */
 export class MarkdownConversionError extends Error {
@@ -164,26 +200,168 @@ function unescapeMarkdown(text: string): string {
   return text.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
-function parserExtensions(): Extensions {
-  return wikiExtensions().map((extension) => {
-    if (extension.name === 'link') {
-      return countingHtmlRefusals(extension);
-    }
-    if (extension.name === 'image' && extension instanceof Node) {
-      return countingHtmlRefusals(
-        extension.extend({
-          parseMarkdown(token, helpers) {
-            return helpers.createNode('image', {
-              src: token['href'] as unknown,
-              title: token['title'] as unknown,
-              alt: typeof token['text'] === 'string' ? unescapeMarkdown(token['text']) : null,
-            });
-          },
-        }),
-      );
-    }
-    return extension;
+/**
+ * The underline extension's Markdown tokenizer without its cost (F-FU02-1): its `start` lowercased and searched the
+ * rest of the paragraph before every text run `marked` reads — the square of the paragraph's length. `marked` 17.0.6's
+ * inline text rule never reads past a `<` anyway, so `<u>` is still tried at its own position and the tokens are the
+ * same (checked against an unpatched reader over every test fixture and thousands of generated texts).
+ */
+function linearUnderline(extension: Mark): Mark {
+  const tokenizer = getExtensionField<MarkdownTokenizer>(extension, 'markdownTokenizer');
+  return extension.extend({ markdownTokenizer: { ...tokenizer, start: () => -1 } });
+}
+
+/** A GFM delimiter row as the table extension tests it (`@tiptap/extension-table` 3.35.1). */
+const TABLE_DELIMITER_ROW = /^[ \t|:]*-[ \t|:-]*$/;
+
+/**
+ * `marked` 17.0.6's GFM table as its own table tokenizer matches it: a header line, a delimiter row, and the rows up to a
+ * blank line or a line that starts another block — the table extension reads a table only through it.
+ */
+const GFM_TABLE = Lexer.rules.block.gfm.table;
+
+/** While {@link formsTable} reads: the table tokenizer then reads nothing — it is the one tokenizer left out. */
+let readingWithoutTable = false;
+
+/**
+ * Whether a header line and a delimiter row form a table on their own, as the table extension's `tokenize` decides it
+ * (F-FU02-1 review 2 R1, review 3 R1, D-141): it escapes the `|` in the code spans of its lines (`preprocessTablePipes`)
+ * and takes a table only when the reader's own lexer — every block tokenizer of the reader, the extension's own reading
+ * nothing new on escaped lines — reads one first. The two lines are read the same way: by a lexer on the reading
+ * converter's own `marked` options, so with each of its block tokenizers in the order the reader tries them (the
+ * wiki's ordered-list tokenizer, which claims header lines plain `marked` does not read as a list — `a.`, `iv.`, ten
+ * digits, indentation — review 3 R1), with the table tokenizer left out (it would read itself again) and nothing read
+ * inline (only the first token's type counts, and no text is read inline before {@link checkMarkdownBounds} has
+ * measured it). Every tokenizer that can take these lines decides on them alone: `marked` 17.0.6 takes a table when its
+ * rule matches a header line and a delimiter row and the header has as many cells as the row has columns — the rows
+ * after them never decide it; a block rule tried before it (indented code, fence, heading, rule, quote, list, HTML, link
+ * definition) is decided on these two lines as well, and the ordered-list tokenizer on the first. A block start where
+ * they form no table costs these two lines (and the extension's escaping of the first), not the rows a table rule would
+ * scan after them.
+ */
+function formsTable(header: string, delimiter: string): boolean {
+  const { Lexer: ReaderLexer, defaults } = markdownParser().instance;
+  // A tokenizer of its own: `marked`'s Lexer keeps itself on its options' tokenizer, and the reader's lexer that called
+  // this would then queue its own inline texts on this one.
+  const lexer = new ReaderLexer({ ...defaults, tokenizer: null });
+  lexer.inlineTokens = (_src: string, tokens: Token[] = []): Token[] => tokens;
+  const reading = readingWithoutTable;
+  readingWithoutTable = true;
+  try {
+    return lexer.blockTokens(preprocessTablePipes(`${header}\n${delimiter}`))[0]?.type === 'table';
+  } finally {
+    readingWithoutTable = reading;
+  }
+}
+
+/** The second line of a text, or null when it has one line only. */
+function secondLine(text: string): string | null {
+  const first = text.indexOf('\n');
+  if (first < 0) {
+    return null;
+  }
+  const end = text.indexOf('\n', first + 1);
+  return text.slice(first + 1, end < 0 ? text.length : end);
+}
+
+/**
+ * How far the table extension has to read for a table at the start of `src` ({@link GFM_TABLE} matched `table`): its
+ * lines, the line that ends them (a blank line, or one that starts another block) with its line break, and one character
+ * more — a blank line there ends the extension's text before that line break, as in the whole text, so a fence-like
+ * last line reads the same (`marked` takes `` ``` `` before a line break for a fence, at the end of a text for a row).
+ * The whole text when the table reaches its end.
+ */
+function tableReach(src: string, table: string): number {
+  let end = table.length;
+  while (end > 0 && src.charCodeAt(end - 1) === 0x0a) {
+    end--;
+  }
+  const lineEnd = end >= src.length ? -1 : src.indexOf('\n', end + 1);
+  return lineEnd < 0 ? src.length : Math.min(src.length, lineEnd + 2);
+}
+
+/**
+ * The table extension's Markdown tokenizer without its costs (F-FU02-1, D-141). Its `start` split the whole rest of the
+ * text into lines before every paragraph, and when the rest's first two lines looked like a table it cut the paragraph
+ * after one character, again and again — a long line before a delimiter row it does not match cost the square of the
+ * line and read as broken-up text. It now never cuts (Q2, decided 2026-12-19: such a line reads as written, as plain
+ * `marked` reads it); `marked` tries the block tokenizers at every block start anyway. Its `tokenize` reads a table
+ * itself only when a line holds a code span with a `|` (it escapes that `|`, then lets `marked` read the lines); to find
+ * one it took every line up to the next blank line and — when one had such a code span — read all of them with `marked`
+ * again, on the reader's own lexer, wherever its first test passed: the square of the text, or its cube, for a heading
+ * line before a delimiter row written again and again (review R1). It now reads only where the header line and the
+ * delimiter row form a table on their own ({@link formsTable} — review 2 R1: `marked`'s table rule alone also matches a
+ * header of another number of cells, and its rows ran to the end of the text at every such pair; review 3 R1: plain
+ * `marked` alone also takes a header line the wiki's ordered-list tokenizer reads first), on that table and the
+ * line after it ({@link tableReach}), and only when they hold a `` ` ``: the same table, from as many lines as `marked`
+ * reads for it. A block start where no table forms costs its two lines; a table, its own lines and the one after them —
+ * linear in the text, apart from the extension's escaping of each line's code spans (D-141 known limitations). No reader
+ * without that second reading can give every token the unpatched one gave, as it left traces in the reading (D-141,
+ * review R1): a table it read
+ * took the line that ended it (a heading, quote, list, fence, rule or HTML line) into its source when only a later line
+ * held such a code span — the line was lost; its queued inline texts made `marked` cut a text it merged from two lines —
+ * the rest was lost; and link definitions it registered first were kept out of the tokens. These are now read as plain
+ * `marked` reads them.
+ */
+function linearTable(extension: Node): Node {
+  const tokenizer = getExtensionField<MarkdownTokenizer>(extension, 'markdownTokenizer');
+  return extension.extend({
+    markdownTokenizer: {
+      ...tokenizer,
+      start: () => -1,
+      tokenize: (src, tokens, lexer) => {
+        if (readingWithoutTable) {
+          return undefined; // {@link formsTable} reads with the reader's other tokenizers only
+        }
+        const delimiter = secondLine(src);
+        if (delimiter === null || !delimiter.includes('|') || !TABLE_DELIMITER_ROW.test(delimiter)) {
+          return undefined; // the extension's own first test
+        }
+        if (!formsTable(src.slice(0, src.indexOf('\n')), delimiter)) {
+          return undefined; // the extension would read no table here — and `marked` reads these lines as it would anyway
+        }
+        const table = GFM_TABLE.exec(src);
+        const lines = table === null ? '' : src.slice(0, tableReach(src, table[0]));
+        return lines.includes('`') ? tokenizer.tokenize(lines, tokens, lexer) : undefined;
+      },
+    },
   });
+}
+
+/**
+ * The reading converter's extensions: the wiki's (flattened — the underline is StarterKit's), with the image's alt
+ * unescaped, the refused links and images counted, and the underline and table tokenizers rid of their costs
+ * (F-FU02-1). The kits are left out like StarterKit — their extensions are in the list already, and `MarkdownManager`
+ * would flatten a kit again (TableKit's TableRow was registered twice — review R6).
+ */
+function parserExtensions(): Extensions {
+  return flattenExtensions(wikiExtensions())
+    .filter((extension) => extension.name !== 'starterKit' && extension.name !== 'tableKit')
+    .map((extension): AnyExtension => {
+      if (extension.name === 'link') {
+        return countingHtmlRefusals(extension);
+      }
+      if (extension.name === 'image' && extension instanceof Node) {
+        return countingHtmlRefusals(
+          extension.extend({
+            parseMarkdown(token, helpers) {
+              return helpers.createNode('image', {
+                src: token['href'] as unknown,
+                title: token['title'] as unknown,
+                alt: typeof token['text'] === 'string' ? unescapeMarkdown(token['text']) : null,
+              });
+            },
+          }),
+        );
+      }
+      if (extension.name === 'underline' && extension instanceof Mark) {
+        return linearUnderline(extension);
+      }
+      if (extension.name === 'table' && extension instanceof Node) {
+        return linearTable(extension);
+      }
+      return extension;
+    });
 }
 
 const BLOCK_START: readonly [RegExp, string][] = [
@@ -242,7 +420,7 @@ export function linkDestination(address: string): string {
 
 function serialiserExtensions(): Extensions {
   return flattenExtensions(wikiExtensions())
-    .filter((extension) => extension.name !== 'starterKit')
+    .filter((extension) => extension.name !== 'starterKit' && extension.name !== 'tableKit')
     .map((extension): AnyExtension => {
       if (extension.name === 'codeBlock' && extension instanceof Node) {
         return extension.extend({
@@ -307,18 +485,34 @@ let serialiser: MarkdownManager | null = null;
 let schema: Schema | null = null;
 
 /**
+ * A `marked` instance of a converter's own (F-FU02-1): `@tiptap/markdown` registers every Markdown tokenizer on the
+ * instance it is given — `marked`'s global one by default, where the reading and the writing converter both registered
+ * theirs, so every tokenizer ran twice. The option is typed as the global (callable) `marked`; `MarkdownManager` uses
+ * only what a `Marked` has (`Lexer`, `defaults`, `use`, `lexer`, `setOptions`).
+ */
+function ownMarked(): typeof marked {
+  return new Marked() as unknown as typeof marked;
+}
+
+/**
  * The converters of the page: the wiki's extensions are the same for every editor (`wiki-schema.ts`). Reading uses
- * them as they are (the HTML in a Markdown text is parsed with the schema's own rules), plus the image's alt unescape
- * and the refusal count; writing uses them with the converter's own Markdown rules (escapes — no schema involved).
+ * them as they are (the HTML in a Markdown text is parsed with the schema's own rules), plus the image's alt unescape,
+ * the refusal count and the patched tokenizers; writing uses them with the converter's own Markdown rules (escapes — no
+ * schema involved). Each has a `marked` instance of its own.
  */
 function markdownParser(): MarkdownManager {
-  parser ??= new MarkdownManager({ extensions: parserExtensions(), indentation: { style: 'space', size: 2 } });
+  parser ??= new MarkdownManager({ marked: ownMarked(), extensions: parserExtensions(), indentation: { style: 'space', size: 2 } });
   return parser;
 }
 
 function markdownSerialiser(): MarkdownManager {
-  serialiser ??= new MarkdownManager({ extensions: serialiserExtensions(), indentation: { style: 'space', size: 2 } });
+  serialiser ??= new MarkdownManager({ marked: ownMarked(), extensions: serialiserExtensions(), indentation: { style: 'space', size: 2 } });
   return serialiser;
+}
+
+/** `marked`'s tokens of a Markdown text as the converter reads it (the tag count; F-FU02-1's differential test). */
+export function markdownTokens(markdown: string): TokensList {
+  return markdownParser().instance.lexer(markdown);
 }
 
 function wikiSchema(): Schema {
@@ -708,15 +902,51 @@ function htmlTagCount(tokens: readonly unknown[]): number {
 }
 
 /**
- * The bounds of a Markdown text before it becomes a document — throws {@link MarkdownConversionError}: the line checks
- * first (`tooLarge`, `tooDeep` — before `marked` reads anything), then `tooManyTags` when `marked`'s tokens of the text
- * hold more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags. Counting `marked`'s tokens — linear, and the tokenizer
- * `@tiptap/markdown` itself uses — leaves no way past the count: an earlier line-based count skipped what it took for a
- * fence, and a fence line inside an HTML block is not one (W13 review F1).
+ * The texts `marked` reads inline, as its block pass splits a Markdown text: what it queues — paragraphs, headings,
+ * table cells — and the text of every ordered-list item, which `@tiptap/extension-list` reads inline during the block
+ * pass itself (taken here as it is, not read). Nothing is read inline; this walk is linear in the tokens (F-FU02-1) —
+ * the block pass that made them is bounded, not linear (D-141 known limitations).
+ */
+function inlineSources(markdown: string): string[] {
+  const { Lexer, defaults } = markdownParser().instance;
+  const lexer = new Lexer(defaults);
+  const sources: string[] = [];
+  lexer.inlineTokens = (src: string, tokens: Token[] = []): Token[] => {
+    sources.push(src);
+    return tokens;
+  };
+  // As `Lexer.lex` reads it: a CRLF or a lone CR is a line break.
+  lexer.blockTokens(markdown.replace(/\r\n|\r/g, '\n'), lexer.tokens);
+  return [...sources, ...lexer.inlineQueue.map((item) => item.src)];
+}
+
+/** The characters at which `marked`'s inline masking rewrites a paragraph ({@link MAX_MARKDOWN_MASKING_COST}): `\` `` ` `` `<` `[`. */
+function maskingMarkers(text: string): number {
+  let markers = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit === 0x5c || unit === 0x60 || unit === 0x3c || unit === 0x5b) {
+      markers++;
+    }
+  }
+  return markers;
+}
+
+/**
+ * The bounds of a Markdown text before it becomes a document — throws {@link MarkdownConversionError}, each check bounded
+ * (F-FU02-1, D-141): the line checks first, linear in the text (`tooLarge`, `tooDeep` — before `marked` reads anything);
+ * then `tooDenseParagraph` when a text `marked` would read inline holds more masking work than
+ * {@link MAX_MARKDOWN_MASKING_COST} — after the block pass, before anything is read inline; then `tooManyTags` when
+ * `marked`'s tokens of the text hold more than {@link MAX_MARKDOWN_HTML_TAGS} HTML tags. The tags are counted in the
+ * tokens of the reader `@tiptap/markdown` itself uses, which leaves no way past the count: an earlier line-based count
+ * skipped what it took for a fence, and a fence line inside an HTML block is not one (W13 review F1).
  */
 export function checkMarkdownBounds(markdown: string): void {
   checkMarkdownLines(markdown);
-  if (htmlTagCount(markdownParser().instance.lexer(markdown)) > MAX_MARKDOWN_HTML_TAGS) {
+  if (inlineSources(markdown).some((source) => maskingMarkers(source) * source.length > MAX_MARKDOWN_MASKING_COST)) {
+    throw new MarkdownConversionError('tooDenseParagraph');
+  }
+  if (htmlTagCount(markdownTokens(markdown)) > MAX_MARKDOWN_HTML_TAGS) {
     throw new MarkdownConversionError('tooManyTags');
   }
 }
@@ -740,8 +970,9 @@ function documentDepth(doc: PmNode): number {
  * possible through HTML), or anything else fails on the way (`invalid` — W13 review R6).
  */
 export function markdownToDoc(markdown: string, target: Schema = wikiSchema()): MarkdownDocument {
-  checkMarkdownBounds(markdown);
   try {
+    // Inside the try: the bounds read the text with `marked` too (F-FU02-1), and whatever fails there is `invalid`.
+    checkMarkdownBounds(markdown);
     htmlRefused = 0;
     const parsed = liftImages(markdownParser().parse(markdown));
     const refused = refusedAddresses(parsed) + htmlRefused;

@@ -1,5 +1,6 @@
-import { Editor, type JSONContent } from '@tiptap/core';
+import { Editor, type Extensions, getExtensionField, type JSONContent, type MarkdownTokenizer, Node as TiptapNode } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
+import { Lexer, Marked, marked, type TokensList } from 'marked';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { MAX_REQUEST_BYTES } from '@/features/wiki/editor/document-size';
@@ -12,10 +13,12 @@ import {
   hasMarkdownLosses,
   linkDestination,
   MAX_MARKDOWN_HTML_TAGS,
+  MAX_MARKDOWN_MASKING_COST,
   MAX_MARKDOWN_NESTING,
   MarkdownConversionError,
   markdownLosses,
   markdownToDoc,
+  markdownTokens,
   utf8Length,
 } from '@/features/wiki/editor/markdown/wiki-markdown';
 import { wikiExtensions } from '@/features/wiki/editor/wiki-schema';
@@ -73,6 +76,26 @@ const ROUND_TRIP_HTML =
   '<tr><td><p>c</p></td><td><p></p></td></tr></tbody></table>' +
   '<p>끝</p>';
 
+/** A document with every flattening at once (merged cells, underline, a Roman-numbered list starting at 0). */
+const FLATTEN_HTML =
+  '<p><strong><u>굵은 밑줄</u></strong> <u>밑줄</u></p><ol type="i" start="0"><li><p>로마</p></li></ol>' +
+  '<table><tbody><tr><th colspan="2"><p>머리 2칸</p></th></tr>' +
+  '<tr><td rowspan="2"><p>2행</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td></tr></tbody></table>';
+
+/** Links and images url-policy refuses, written in Markdown and in HTML. */
+const REFUSED_ADDRESSES_MARKDOWN =
+  '[나쁜 링크](javascript:alert(1)) <JAVASCRIPT:alert(2)> [좋은 링크](https://example.com)\n\n' +
+  '![밖 그림](https://example.com/a.png)\n\n' +
+  `![내려받기 그림](/api/v1/wiki/files/${FILE_B}/download)\n\n<a href="javascript:alert(3)">html 링크</a>`;
+
+/** Fences, a link and images whose attributes are brought into the §3.5 ranges. */
+const NORMALISED_MARKDOWN =
+  '```JSON\n{"a": 1}\n```\n\n```c_cpp\nint a;\n```\n\n```ts\nconst a = 1;\n```\n\n' +
+  `[링크](https://example.com/x "제목") 사이 ![${'😀'.repeat(501)}](${PREVIEW_B} "그림 제목") 뒤\n\n` +
+  `- ![목록 그림](${PREVIEW_B})`;
+
+const NESTED_TABLE_MARKDOWN = '<table><tr><td><blockquote><table><tr><td>안</td></tr></table></blockquote></td></tr></table>';
+
 beforeAll(() => {
   installProseMirrorDomStubs();
 });
@@ -122,11 +145,7 @@ describe('wiki Markdown converter (W13, AC-374)', () => {
   });
 
   it('flattens: merged cells split (content in the first cell), underline removed, numbering style dropped', () => {
-    const doc = docFrom(
-      '<p><strong><u>굵은 밑줄</u></strong> <u>밑줄</u></p><ol type="i" start="0"><li><p>로마</p></li></ol>' +
-        '<table><tbody><tr><th colspan="2"><p>머리 2칸</p></th></tr>' +
-        '<tr><td rowspan="2"><p>2행</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td></tr></tbody></table>',
-    );
+    const doc = docFrom(FLATTEN_HTML);
     const flat = flattenForMarkdown(doc);
     expect(markdownLosses(flat)).toMatchObject({ mergedCells: 0, underline: 0, listStyle: 0 });
     expect(findAll(flat, 'underline')).toEqual([]);
@@ -148,11 +167,7 @@ describe('wiki Markdown converter (W13, AC-374)', () => {
   });
 
   it('drops a javascript: link typed in Markdown (its text stays) and an image that is not a wiki preview', () => {
-    const { doc, refused } = markdownToDoc(
-      '[나쁜 링크](javascript:alert(1)) <JAVASCRIPT:alert(2)> [좋은 링크](https://example.com)\n\n' +
-        '![밖 그림](https://example.com/a.png)\n\n' +
-        `![내려받기 그림](/api/v1/wiki/files/${FILE_B}/download)\n\n<a href="javascript:alert(3)">html 링크</a>`,
-    );
+    const { doc, refused } = markdownToDoc(REFUSED_ADDRESSES_MARKDOWN);
     // Five: the HTML link is counted too since W13 review R4 (the schema's parse rule drops it before the walk).
     expect(refused).toBe(5);
     expect(findAll(doc, 'link').map((mark) => mark.attrs)).toEqual([{ href: 'https://example.com', ...LINK_ATTRS }]);
@@ -165,11 +180,7 @@ describe('wiki Markdown converter (W13, AC-374)', () => {
   });
 
   it('normalises fences, links and images born in Markdown into the §3.5 ranges (json, null, ts; fixed link attrs; 500 alt)', () => {
-    const { doc, refused } = markdownToDoc(
-      '```JSON\n{"a": 1}\n```\n\n```c_cpp\nint a;\n```\n\n```ts\nconst a = 1;\n```\n\n' +
-        `[링크](https://example.com/x "제목") 사이 ![${'😀'.repeat(501)}](${PREVIEW_B} "그림 제목") 뒤\n\n` +
-        `- ![목록 그림](${PREVIEW_B})`,
-    );
+    const { doc, refused } = markdownToDoc(NORMALISED_MARKDOWN);
     expect(refused).toBe(0);
     expect(findAll(doc, 'codeBlock').map((node) => node.attrs?.['language'] as unknown)).toEqual(['json', null, 'ts']);
     expect(findAll(doc, 'link').map((mark) => mark.attrs)).toEqual([{ href: 'https://example.com/x', ...LINK_ATTRS }]);
@@ -184,9 +195,7 @@ describe('wiki Markdown converter (W13, AC-374)', () => {
 
   it('an empty Markdown text is the canonical empty document; a table inside a table (HTML) is refused', () => {
     expect(markdownToDoc('').doc).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
-    expect(() =>
-      markdownToDoc('<table><tr><td><blockquote><table><tr><td>안</td></tr></table></blockquote></td></tr></table>'),
-    ).toThrow(MarkdownConversionError);
+    expect(() => markdownToDoc(NESTED_TABLE_MARKDOWN)).toThrow(MarkdownConversionError);
   });
 });
 
@@ -218,6 +227,13 @@ function within(budgetMs: number, run: () => void): void {
 
 /** Rounds per size; the fastest run of each counts — load only ever adds time, so the minimum is the least disturbed. */
 const SCALING_ROUNDS = 5;
+/**
+ * While the ratio is not yet below the limit, more rounds — up to this many (F-FU02-1, D-141). In full parallel
+ * `npm run test` runs a large run came out 3-4x slower than on a quiet machine even as the fastest of 10 (24,576 chars in
+ * 53.0 ms against 6,144 in 3.5 ms; 11,998 in 52.0 ms against 2,998 in 5.9 ms), while its small run did not. Review R3:
+ * raise rounds, never budgets — more rounds only lower the fastest runs, so a quadratic shape still fails after them.
+ */
+const SCALING_MAX_ROUNDS = 40;
 /** 4x the input: linear work takes about 4x the time, quadratic about 16x. */
 const SCALING_RATIO_LIMIT = 8;
 /** Below this the small run is timer and GC noise, not work: it counts as this much. */
@@ -228,59 +244,124 @@ const SCALING_CEILING_MS = 10_000;
 /**
  * "Refused (or read) at once" as a complexity check, not a wall-clock budget (F-UX01-1, FU-02 — a 1000 ms budget failed
  * at 1247 ms and 1015 ms while other suites loaded the machine). The same input shape at two sizes about 4x apart, run
- * interleaved {@link SCALING_ROUNDS} times: the fastest large run may take less than {@link SCALING_RATIO_LIMIT} times
- * the fastest small one (at least {@link SCALING_NOISE_FLOOR_MS}) — a linear check passes, a quadratic one does not —
- * and less than {@link SCALING_CEILING_MS}. `check` holds the outcome assertion and runs on every round.
+ * interleaved {@link SCALING_ROUNDS} times (more, up to {@link SCALING_MAX_ROUNDS}, while the ratio is not yet met): the
+ * fastest large run may take less than {@link SCALING_RATIO_LIMIT} times the fastest small one (at least {@link SCALING_NOISE_FLOOR_MS}) — a linear check passes, a quadratic one does not —
+ * and less than {@link SCALING_CEILING_MS}. `check` holds the outcome assertion and runs on every round. Every shape of
+ * this file is checked this way, the HTML-tag shapes too since F-FU02-1 (D-141): counting the tags is one walk over
+ * `marked`'s tokens; reading the text into them is bounded (the masking cost), not linear.
  */
 function scalesLinearly(small: string, large: string, check: (markdown: string) => void): void {
-  const grows = large.length / small.length;
-  expect(grows, 'the large input is about 4x the small one').toBeGreaterThan(3.5);
-  expect(grows, 'the large input is about 4x the small one').toBeLessThan(4.5);
-  const timed = (markdown: string) => timedRun(markdown, check);
-  let fastestSmall = Number.POSITIVE_INFINITY;
-  let fastestLarge = Number.POSITIVE_INFINITY;
-  for (let round = 0; round < SCALING_ROUNDS; round += 1) {
-    fastestSmall = Math.min(fastestSmall, timed(small));
-    fastestLarge = Math.min(fastestLarge, timed(large));
-  }
-  const measured = `${large.length} chars in ${fastestLarge.toFixed(1)} ms, ${small.length} chars in ${fastestSmall.toFixed(1)} ms`;
-  expect(fastestLarge, `a hang — ${measured}`).toBeLessThan(SCALING_CEILING_MS);
-  expect(fastestLarge / Math.max(fastestSmall, SCALING_NOISE_FLOOR_MS), `grows faster than linear — ${measured}`).toBeLessThan(SCALING_RATIO_LIMIT);
+  runsScaleLinearly(small.length, large.length, () => check(small), () => check(large));
 }
 
-function timedRun(markdown: string, check: (markdown: string) => void): number {
+/** {@link scalesLinearly} for an input that is not the Markdown text itself (a document): sizes in characters. */
+function runsScaleLinearly(smallSize: number, largeSize: number, small: () => void, large: () => void): void {
+  const grows = largeSize / smallSize;
+  expect(grows, 'the large input is about 4x the small one').toBeGreaterThan(3.5);
+  expect(grows, 'the large input is about 4x the small one').toBeLessThan(4.5);
+  let fastestSmall = Number.POSITIVE_INFINITY;
+  let fastestLarge = Number.POSITIVE_INFINITY;
+  const ratio = () => fastestLarge / Math.max(fastestSmall, SCALING_NOISE_FLOOR_MS);
+  const moreRounds = (round: number) =>
+    round < SCALING_ROUNDS || (round < SCALING_MAX_ROUNDS && fastestLarge < SCALING_CEILING_MS && ratio() >= SCALING_RATIO_LIMIT);
+  for (let round = 0; moreRounds(round); round += 1) {
+    fastestSmall = Math.min(fastestSmall, timedRun(small));
+    fastestLarge = Math.min(fastestLarge, timedRun(large));
+  }
+  const measured = `${largeSize} chars in ${fastestLarge.toFixed(1)} ms, ${smallSize} chars in ${fastestSmall.toFixed(1)} ms`;
+  expect(fastestLarge, `a hang — ${measured}`).toBeLessThan(SCALING_CEILING_MS);
+  expect(ratio(), `grows faster than linear — ${measured}`).toBeLessThan(SCALING_RATIO_LIMIT);
+}
+
+/**
+ * The characters `marked`'s GFM table rule matched while `read` ran — the table guard's reads and `marked`'s own table
+ * tokenizer's (review 3 R1): a guard that never scans rows it does not read keeps this within the text's length.
+ */
+function tableRuleMatched(read: () => void): number {
+  const rule = Lexer.rules.block.gfm.table;
+  const same = new RegExp(rule.source, rule.flags); // no g or y flag: no state, the same matches
+  let matched = 0;
+  const spy = vi.spyOn(rule, 'exec').mockImplementation((src: string) => {
+    const match = same.exec(src);
+    matched += match?.[0].length ?? 0;
+    return match;
+  });
+  try {
+    read();
+  } finally {
+    spy.mockRestore();
+  }
+  return matched;
+}
+
+function timedRun(run: () => void): number {
   const started = performance.now();
-  check(markdown);
+  run();
   return performance.now() - started;
 }
 
-/** The HTML-tag shapes' budget for their fastest run (see {@link fastestRunWithin}). */
-const TAGS_FASTEST_RUN_BUDGET_MS = 1000;
+/** The F1 review probes: tags hidden behind a fence line that `marked` reads as text — `tail` follows them. */
+const f1Probes = (tail: string): string[] => [
+  `<!--\n\`\`\`\n-->\n${tail}`, // an HTML comment holding a fence line (review probe)
+  `<div>\n\`\`\`\n</div>\n\n${tail}`, // an HTML block holding one
+  `> <div>\n> \`\`\`\n\n${tail}`, // inside a quote
+];
 
-/**
- * The HTML-tag shapes (`x <b>` × n) are not linear, so {@link scalesLinearly} cannot hold for them yet — a known
- * superlinear path, tracked as a follow-up in D-139: marked calls every inline extension's `start` on the rest of the
- * text before each text token, and the underline extension's `start` lowercases and searches that rest — lexing grows
- * with the square of the tags (measured in jsdom: 4x the tags, about 15x the time; 4096 tags about 160 ms).
- * `tooManyTags` is counted from those tokens, so the refusal grows the same way. Until the follow-up fixes it they keep
- * the absolute budget, made load-tolerant: the fastest of {@link SCALING_ROUNDS} runs counts (load only ever adds time).
- * `check` holds the outcome assertion and runs every round.
- */
-function fastestRunWithin(budgetMs: number, markdown: string, check: (markdown: string) => void): void {
-  let fastest = Number.POSITIVE_INFINITY;
-  for (let round = 0; round < SCALING_ROUNDS; round += 1) {
-    fastest = Math.min(fastest, timedRun(markdown, check));
-  }
-  expect(fastest, `the fastest of ${SCALING_ROUNDS} runs, ${markdown.length} chars`).toBeLessThan(budgetMs);
-}
+/** HTML in fenced code blocks: code, not tags. */
+const FENCED_HTML_MARKDOWN = `\`\`\`html\n${'<div><b>x</b></div>\n'.repeat(500)}\`\`\`\n\n~~~\n${'<i>y</i>\n'.repeat(300)}~~~\n\n끝`;
+
+/** A list `depth` levels deep, each level indented by `indent` more than the one above it. */
+const nestedList = (depth: number, indent: string): string => Array.from({ length: depth }, (_, i) => `${indent.repeat(i)}- x`).join('\n');
+
+/** R1: code blocks holding fence-like lines and backtick runs. */
+const codeBlocksDoc = (): JSONContent =>
+  editorDoc(
+    { type: 'codeBlock', attrs: { language: 'md' }, content: [text('위\n```\n아래')] },
+    { type: 'codeBlock', attrs: { language: null }, content: [text('````\n안\n``` 끝')] },
+    { type: 'codeBlock', attrs: { language: null }, content: [text('인라인 `a` 와 ``b``')] },
+  );
+
+/** R2a: paragraphs whose lines start like a block. */
+const BLOCK_START_LINES = ['# 제목 아님', '###### 여섯', '- 목록 아님', '+ 더하기', '1. 하나', '2) 둘', '---', '- - -', '> 인용 아님', '* 별', '    네 칸', '\t탭'];
+const blockStartsDoc = (): JSONContent =>
+  editorDoc(
+    ...BLOCK_START_LINES.map((line) => para(text(line))),
+    para(text('위'), HARD_BREAK, text('===')),
+    para(text('위'), HARD_BREAK, text('# 줄 안의 제목')),
+    para(text('a | b'), HARD_BREAK, text('--|--')),
+    { type: 'bulletList', content: [{ type: 'listItem', content: [para(text('- 항목 안'))] }] },
+    { type: 'blockquote', content: [para(text('1. 인용 안'))] },
+  );
+
+/** R2b: a hard break inside a heading (a loss), and headings that are kept. */
+const headingBreakDoc = (): JSONContent => editorDoc(heading(2, text('위'), HARD_BREAK, text('아래')));
+const keptHeadingsDoc = (): JSONContent => editorDoc(heading(1, text('C #')), heading(3, text('#')), heading(2, text('  들여쓴 제목')), heading(4));
+
+/** R2c: an image alt and title that need escapes, and an alt typed with escapes. */
+const imageAltDoc = (): JSONContent =>
+  editorDoc({ type: 'image', attrs: { src: PREVIEW_B, alt: 'a]b [c] \\ `d` *e*', title: 'say "hi" \\ ok', width: null, height: null } });
+const ESCAPED_ALT_MARKDOWN = `![a\\*b \\\\ c\\d](${PREVIEW_B})`;
+
+/** R2d: link addresses with parentheses, and one with a blank. */
+const linkAddressesDoc = (): JSONContent =>
+  editorDoc(
+    para(text('위키', link('https://en.wikipedia.org/wiki/Foo_(bar)')), text(' 와 '), text('짝 없는 괄호', link('https://example.com/a)b(c'))),
+  );
+const SPACED_LINK_DOC: JSONContent = { type: 'doc', content: [para(text('공백', link('https://example.com/a b)')), text(' 뒤'))] };
+
+/** R7: script, iframe, handlers and styles written in Markdown. */
+const HOSTILE_MARKDOWN = [
+  '<script>alert(1)</script>',
+  '<iframe src="https://evil.example/frame"></iframe>',
+  `<img src="${PREVIEW_B}" alt="그림" onerror="alert(2)" style="width:9999px">`,
+  '<p onclick="alert(3)" style="color:red" class="x">글 <a href="https://example.com" onclick="alert(4)" target="_self" rel="opener" class="evil">링크</a> <img src=x onerror=alert(5)></p>',
+  '인라인 <script>alert(6)</script> <iframe src="https://evil.example"></iframe> <img src="https://evil.example/c.png" onerror="alert(7)"> 끝',
+  '<object data="x"></object><embed src="x"><form action="https://evil.example"><input value="x"></form>',
+].join('\n\n');
 
 describe('wiki Markdown converter — content that reads back as other content (W13 review R1, R2)', () => {
   it('R1: a code block holding ``` or ```` lines keeps them — its fence is longer than any backtick run in it', () => {
-    const doc = editorDoc(
-      { type: 'codeBlock', attrs: { language: 'md' }, content: [text('위\n```\n아래')] },
-      { type: 'codeBlock', attrs: { language: null }, content: [text('````\n안\n``` 끝')] },
-      { type: 'codeBlock', attrs: { language: null }, content: [text('인라인 `a` 와 ``b``')] },
-    );
+    const doc = codeBlocksDoc();
     const markdown = docToMarkdown(doc);
     expect(markdown.startsWith('````md\n위\n```\n아래\n````\n\n`````\n````\n안\n``` 끝\n`````\n\n```\n')).toBe(true);
     expect(markdownToDoc(markdown).doc).toEqual(doc);
@@ -288,15 +369,7 @@ describe('wiki Markdown converter — content that reads back as other content (
   });
 
   it('R2a: paragraphs that start like a block — heading, list, rule, quote, indented code — come back as paragraphs', () => {
-    const lines = ['# 제목 아님', '###### 여섯', '- 목록 아님', '+ 더하기', '1. 하나', '2) 둘', '---', '- - -', '> 인용 아님', '* 별', '    네 칸', '\t탭'];
-    const doc = editorDoc(
-      ...lines.map((line) => para(text(line))),
-      para(text('위'), HARD_BREAK, text('===')),
-      para(text('위'), HARD_BREAK, text('# 줄 안의 제목')),
-      para(text('a | b'), HARD_BREAK, text('--|--')),
-      { type: 'bulletList', content: [{ type: 'listItem', content: [para(text('- 항목 안'))] }] },
-      { type: 'blockquote', content: [para(text('1. 인용 안'))] },
-    );
+    const doc = blockStartsDoc();
     const markdown = docToMarkdown(doc);
     for (const escaped of ['\\# 제목 아님', '\\- 목록 아님', '\\+ 더하기', '1\\. 하나', '2\\) 둘', '\\---', '\\- - -', '&#32;&#32;&#32;&#32;네 칸', '위  \n\\===', '- \\- 항목 안', '> 1\\. 인용 안']) {
       expect(markdown).toContain(escaped);
@@ -307,39 +380,36 @@ describe('wiki Markdown converter — content that reads back as other content (
   });
 
   it('R2b: a hard break inside a heading is a loss — counted, flattened to a space; other headings are kept', () => {
-    const doc = editorDoc(heading(2, text('위'), HARD_BREAK, text('아래')));
+    const doc = headingBreakDoc();
     expect(markdownLosses(doc).headingBreak).toBe(1);
     const flat = flattenForMarkdown(doc);
     expect(flat.content?.[0]).toEqual(heading(2, text('위 아래')));
     expect(markdownToDoc(docToMarkdown(doc)).doc).toEqual(flat);
     // A trailing `#` run, the text `#` alone, leading blanks and an empty heading are not losses: they come back.
-    const kept = editorDoc(heading(1, text('C #')), heading(3, text('#')), heading(2, text('  들여쓴 제목')), heading(4));
+    const kept = keptHeadingsDoc();
     expect(hasMarkdownLosses(markdownLosses(kept))).toBe(false);
     expect(markdownToDoc(docToMarkdown(kept)).doc).toEqual(kept);
   });
 
   it('R2c: an image alt with ], [, \\ or ` and a title with " keep the image', () => {
-    const image = { type: 'image', attrs: { src: PREVIEW_B, alt: 'a]b [c] \\ `d` *e*', title: 'say "hi" \\ ok', width: null, height: null } };
-    const doc = editorDoc(image);
+    const doc = imageAltDoc();
     const markdown = docToMarkdown(doc);
     expect(markdown).toContain('![a\\]b \\[c\\] \\\\ \\`d\\` *e*](');
     expect(markdown).toContain(' "say \\"hi\\" \\\\ ok")');
     expect(markdownToDoc(markdown).doc).toEqual(doc);
     // Typed in Markdown, a backslash before punctuation is an escape (CommonMark).
-    expect(findAll(markdownToDoc(`![a\\*b \\\\ c\\d](${PREVIEW_B})`).doc, 'image')[0]?.attrs?.['alt']).toBe('a*b \\ c\\d');
+    expect(findAll(markdownToDoc(ESCAPED_ALT_MARKDOWN).doc, 'image')[0]?.attrs?.['alt']).toBe('a*b \\ c\\d');
   });
 
   it('R2d: link addresses with parentheses round-trip; one with a blank reads back whole (and url-policy refuses it)', () => {
-    const doc = editorDoc(
-      para(text('위키', link('https://en.wikipedia.org/wiki/Foo_(bar)')), text(' 와 '), text('짝 없는 괄호', link('https://example.com/a)b(c'))),
-    );
+    const doc = linkAddressesDoc();
     const markdown = docToMarkdown(doc);
     expect(markdown).toContain('[위키](https://en.wikipedia.org/wiki/Foo_\\(bar\\))');
     expect(markdown).toContain('[짝 없는 괄호](https://example.com/a\\)b\\(c)');
     expect(markdownToDoc(markdown).doc).toEqual(doc);
     // A blank is never in a saved address (url-policy, the server's WikiLinkPolicy) — written in angle brackets, the
     // link reads back whole: one refused link whose text stays, nothing of the address left as text.
-    const spaced = docToMarkdown({ type: 'doc', content: [para(text('공백', link('https://example.com/a b)')), text(' 뒤'))] });
+    const spaced = docToMarkdown(SPACED_LINK_DOC);
     expect(spaced).toBe('[공백](<https://example.com/a b)>) 뒤');
     const back = markdownToDoc(spaced);
     expect(back.refused).toBe(1);
@@ -362,7 +432,7 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
   });
 
   it('list or quote nesting deeper than 32 is refused at once — never a RangeError — and 32 levels convert', { timeout: 60_000 }, () => {
-    const list = (depth: number, indent: string) => Array.from({ length: depth }, (_, i) => `${indent.repeat(i)}- x`).join('\n');
+    const list = nestedList;
     // 32 levels pass the check before parsing; the document they make is deeper than FR-355's 32 node levels (each list
     // level is a list and an item), so it is refused once converted (W13 review F5). 14 levels make 31 node levels.
     expect(() => checkMarkdownBounds(list(MAX_MARKDOWN_NESTING, '  '))).not.toThrow();
@@ -393,28 +463,25 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
 
   it('more than 500 HTML tags outside code fences are refused at once; 500 unclosed tags in one paragraph convert', { timeout: 60_000 }, () => {
     const tooManyTags = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags');
-    fastestRunWithin(TAGS_FASTEST_RUN_BUDGET_MS, 'x <b>'.repeat(4096), tooManyTags); // not linear — see fastestRunWithin
+    // At once: 4x the tags take well under 8x the time — the count is one walk over marked's tokens (F-FU02-1; it was
+    // quadratic before), and reading the paragraph is bounded by the masking cap (its < characters × its length ≤ 2³¹ —
+    // D-141), not linear (review R3).
+    scalesLinearly('x <b>'.repeat(1024), 'x <b>'.repeat(4096), tooManyTags);
     expect(failure(() => markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS + 1)))).toBe('tooManyTags');
     // The worst case at the bound (every tag unclosed, one paragraph — @tiptap/markdown scans the rest for each) stays
     // bounded; the budget leaves room for a loaded machine (about 0.7 s measured in jsdom — W13 review F3: 15 s → 5 s).
     within(5_000, () => expect(markdownToDoc('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS)).doc.content).toHaveLength(1));
     // HTML in a fenced code block is code, not tags: realistic Markdown keeps working.
-    const fenced = `\`\`\`html\n${'<div><b>x</b></div>\n'.repeat(500)}\`\`\`\n\n~~~\n${'<i>y</i>\n'.repeat(300)}~~~\n\n끝`;
+    const fenced = FENCED_HTML_MARKDOWN;
     expect(() => checkMarkdownBounds(fenced)).not.toThrow();
     expect(markdownToDoc(fenced).doc.content?.map((node) => node.type)).toEqual(['codeBlock', 'codeBlock', 'paragraph']);
   });
 
   it('F1: a fence line inside an HTML block does not hide the tags after it — they are counted from marked\'s tokens', { timeout: 60_000 }, () => {
-    const tail = 'x <b>'.repeat(4096);
-    const probes = [
-      `<!--\n\`\`\`\n-->\n${tail}`, // an HTML comment holding a fence line (review probe)
-      `<div>\n\`\`\`\n</div>\n\n${tail}`, // an HTML block holding one
-      `> <div>\n> \`\`\`\n\n${tail}`, // inside a quote
-    ];
     const tooManyTags = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooManyTags');
-    for (const markdown of probes) {
-      fastestRunWithin(TAGS_FASTEST_RUN_BUDGET_MS, markdown, tooManyTags); // not linear — see fastestRunWithin
-    }
+    // At once: each probe with a quarter of the tags and with all of them scales linearly (F-FU02-1 — D-141).
+    const small = f1Probes('x <b>'.repeat(1024));
+    f1Probes('x <b>'.repeat(4096)).forEach((large, i) => scalesLinearly(small[i]!, large, tooManyTags));
     // Code holds no tags however it is written: a code span, an indented block, a fence in a list item.
     const code = [`\`${'<b>'.repeat(600)}\``, `    ${'<i>'.repeat(600)}`, `- item\n\n  \`\`\`\n  ${'<u>'.repeat(600)}\n  \`\`\``];
     for (const markdown of code) {
@@ -479,6 +546,12 @@ describe('wiki Markdown converter — bounds before parsing (W13 review R3, R6)'
     });
     expect(failure(() => markdownToDoc('<b>x</b>'))).toBe('invalid');
     parse.mockRestore();
+    // The bounds read the text with marked as well (F-FU02-1): a failure there is `invalid` too.
+    const blockPass = vi.spyOn(Lexer.prototype, 'blockTokens').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded');
+    });
+    expect(failure(() => markdownToDoc('보통 글'))).toBe('invalid');
+    blockPass.mockRestore();
     // The next conversions are unaffected (the count of refused HTML starts again at 0).
     expect(markdownToDoc('<a href="javascript:alert(1)">h</a>').refused).toBe(1);
     expect(markdownToDoc('보통 글').refused).toBe(0);
@@ -501,16 +574,7 @@ describe('wiki Markdown converter — refused addresses and hostile HTML (W13 re
       table: [], tableRow: [], tableCell: ['colspan', 'rowspan', 'colwidth'], tableHeader: ['colspan', 'rowspan', 'colwidth'],
     };
     const MARK_ATTRS: Record<string, string[]> = { bold: [], italic: [], strike: [], code: [], underline: [], link: ['href', 'target', 'rel', 'class'] };
-    const { doc } = markdownToDoc(
-      [
-        '<script>alert(1)</script>',
-        '<iframe src="https://evil.example/frame"></iframe>',
-        `<img src="${PREVIEW_B}" alt="그림" onerror="alert(2)" style="width:9999px">`,
-        '<p onclick="alert(3)" style="color:red" class="x">글 <a href="https://example.com" onclick="alert(4)" target="_self" rel="opener" class="evil">링크</a> <img src=x onerror=alert(5)></p>',
-        '인라인 <script>alert(6)</script> <iframe src="https://evil.example"></iframe> <img src="https://evil.example/c.png" onerror="alert(7)"> 끝',
-        '<object data="x"></object><embed src="x"><form action="https://evil.example"><input value="x"></form>',
-      ].join('\n\n'),
-    );
+    const { doc } = markdownToDoc(HOSTILE_MARKDOWN);
     const walkAll = (node: JSONContent) => {
       expect(Object.keys(NODE_ATTRS)).toContain(node.type);
       expect(NODE_ATTRS[node.type ?? '']).toEqual(expect.arrayContaining(Object.keys(node.attrs ?? {})));
@@ -527,5 +591,633 @@ describe('wiki Markdown converter — refused addresses and hostile HTML (W13 re
     const values: unknown[] = [];
     walk(doc, (node) => values.push(...Object.values<unknown>(node.attrs ?? {})));
     expect(JSON.stringify(values)).not.toMatch(/alert|evil|color|width:|_self|\bopener\b/);
+  });
+});
+
+/** marked's tokens as text, the link reference definitions included: two readings are the same when these are. */
+const reading = (tokens: TokensList): string => JSON.stringify([tokens, tokens.links]);
+
+/** Every token of a reading, nested ones too: list items, table cells, inline tokens. */
+function allTokens(tokens: readonly unknown[]): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
+  const stack: unknown[] = [...tokens];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (Array.isArray(item)) {
+      stack.push(...(item as unknown[]));
+    } else if (typeof item === 'object' && item !== null) {
+      const token = item as Record<string, unknown>;
+      found.push(token);
+      stack.push(...[token['tokens'], token['items'], token['header'], token['rows']].filter(Array.isArray));
+    }
+  }
+  return found;
+}
+
+/**
+ * What the unpatched table tokenize did to a reading besides its tokens (review R1, D-141). Where a line had a code span
+ * with a `|`, it read every line up to the next blank line with `marked` again — on the reader's own lexer — wherever its
+ * first test passed, and when that gave no table at the start it gave nothing. That second reading left its traces:
+ * - `swallowed` — a table it did read took the line after it into its source (header, delimiter row, rows, one line more);
+ * - `truncated` — a paragraph, heading or list text whose inline tokens are not its whole text: the second reading queued
+ *   its own inline texts, and `marked` merging two lines of text then updated the wrong queued text;
+ * - `definitions` — link definitions it registered first, which `marked` then keeps out of the tokens.
+ */
+function secondReadingTraces(tokens: TokensList): { swallowed: number; truncated: number; definitions: number } {
+  const all = allTokens(tokens);
+  const raws = (children: unknown): string => (children as { raw?: unknown }[]).map((child) => (typeof child.raw === 'string' ? child.raw : '')).join('');
+  return {
+    swallowed: all.filter((token) => token['type'] === 'table' && String(token['raw']).replace(/\n+$/, '').split('\n').length > 2 + (token['rows'] as unknown[]).length).length,
+    truncated: all.filter(
+      (token) => ['paragraph', 'heading', 'text'].includes(String(token['type'])) && Array.isArray(token['tokens']) && token['tokens'].length > 0 && raws(token['tokens']) !== token['text'],
+    ).length,
+    definitions: all.filter((token) => token['type'] === 'def').length,
+  };
+}
+
+/**
+ * The one change to the reading F-FU02-1 makes besides Q2 (review R1, D-141): the table tokenizer reads a table and the
+ * line after it only, and only where `marked`'s table rule matches a table — no second reading of the rest — so a trace
+ * of that second reading is gone: a swallowed line, a truncated text or a missing definition is kept. (What a kept line
+ * reads as is new content, so only the drop is checked.)
+ */
+function dropsSecondReadingTrace(tokens: TokensList, unpatched: TokensList): boolean {
+  const now = secondReadingTraces(tokens);
+  const before = secondReadingTraces(unpatched);
+  return now.swallowed < before.swallowed || now.truncated < before.truncated || now.definitions > before.definitions;
+}
+
+/** The top-level blocks of a reading: type and source. */
+const blocks = (tokens: TokensList): [string, string][] => tokens.map((token): [string, string] => [token.type, token.raw]);
+
+const INDENTATION = { style: 'space', size: 2 } as const;
+
+/** A converter on a marked instance of its own, as the wiki's are (the option is typed as marked's callable global). */
+function ownManager(extensions: Extensions): MarkdownManager {
+  return new MarkdownManager({ marked: new Marked() as unknown as typeof marked, extensions, indentation: INDENTATION });
+}
+
+/** The wiki's extensions exactly as `wiki-schema.ts` makes them, with only the table's Markdown `start` replaced. */
+function withTableStart(start: (upstream: (src: string) => number, src: string) => number): Extensions {
+  return wikiExtensions().map((extension) => {
+    if (extension.name !== 'table' || !(extension instanceof TiptapNode)) {
+      return extension;
+    }
+    const tokenizer = getExtensionField<MarkdownTokenizer>(extension, 'markdownTokenizer');
+    const upstream = tokenizer.start;
+    if (typeof upstream !== 'function') {
+      throw new Error('the table tokenizer has no start function');
+    }
+    return extension.extend({ markdownTokenizer: { ...tokenizer, start: (src: string) => start(upstream, src) } });
+  });
+}
+
+/** A seeded generator (mulberry32): the same texts on every run, so a difference found reproduces. */
+function seededRandom(seed: number): (below: number) => number {
+  let state = seed >>> 0;
+  return (below) => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
+  };
+}
+
+/** Markdown-significant atoms — underline tags, code, emphasis, links, escapes, tables, line breaks, addresses — and plain ones. */
+const ATOMS = [
+  '<u>', '</u>', '<U>', '</U>', '`', '``', '*', '**', '_', '__', '[', ']', '(', ')', '\\', '|', '-', '--', ':', '~~', '!',
+  '\n', '\n', '\n\n', '  \n', ' ', ' ', 'a', 'b', 'x y', '가나', 'https://example.com/a_(b)', 'www.example.com',
+  'someone@example.com', '<someone@example.com>', '<https://example.com>', '# ', '> ', '- ', '1. ', '2) ', '```', '<b>',
+  '</b>', '<!-- c -->', '&lt;', '\t', '[r]: https://example.com/r',
+];
+
+/** `count` texts of 1 to 40 atoms each. */
+function generatedTexts(count: number, seed: number): string[] {
+  const random = seededRandom(seed);
+  return Array.from({ length: count }, () => Array.from({ length: 1 + random(40) }, () => ATOMS[random(ATOMS.length)]).join(''));
+}
+
+/**
+ * `count` texts shaped like tables: a header row (a quarter of them one cell without a `|`), a delimiter row (a fifth
+ * of them with another number of columns), up to three rows — a third of their cells a code span holding a `|` —
+ * sometimes a line before and text after, every other cell made of up to three atoms of one line.
+ */
+function generatedTables(count: number, seed: number): string[] {
+  const random = seededRandom(seed);
+  const inline = ATOMS.filter((atom) => !atom.includes('\n'));
+  const atoms = () => Array.from({ length: random(4) }, () => inline[random(inline.length)]).join('');
+  const cell = () => (random(3) === 0 ? `\`${atoms()}|${atoms()}\`` : atoms());
+  const edge = () => (random(2) === 0 ? '|' : '');
+  const row = (columns: number) => `${edge()}${Array.from({ length: columns }, cell).join('|')}${edge()}`;
+  const delimiter = (columns: number) => `${edge()}${Array.from({ length: columns }, () => [':-', '-', '--:', ':-:', ' - '][random(5)]).join('|')}${edge()}`;
+  return Array.from({ length: count }, () => {
+    const columns = 1 + random(4);
+    const delimiterColumns = random(5) === 0 ? Math.max(1, columns + random(3) - 1) : columns;
+    const lines = [
+      ...(random(3) === 0 ? [`${atoms()}x`] : []),
+      random(4) === 0 ? `${atoms().replaceAll('|', '')}h` : row(columns),
+      delimiter(delimiterColumns),
+      ...Array.from({ length: random(4) }, () => row(1 + random(4))),
+    ];
+    return lines.join('\n') + (random(3) === 0 ? `\n${atoms()}\n\n${atoms()}` : '');
+  });
+}
+
+/**
+ * Tables the table extension reads itself (a line with a `|` and a code span — it escapes the code's `|` first): with a
+ * header line without a `|` too, which only the extension's own first test (the delimiter row) lets through.
+ */
+const EXTENSION_TABLES = [
+  'a\n-|\n`b|c`',
+  'Name\n-|\n`a|b`\n\n끝',
+  'h\n|-\n| `x|y` |',
+  '| a | `b|c` |\n|-|-|\n| `d|e` | f |',
+  '| 왼 | 가운데 | 오른 |\n|:-|:-:|-:|\n| `1|2` | 2 | 3 |\n# 뒤',
+  // Review 2 R3: the table ended by a fence-like line — the extension reads one character past that line's break
+  // (`tableReach`), so a blank line after it ends the extension's text there as in the whole text: ``` before a line
+  // break is a fence to marked, at the end of a text a row.
+  '| `a|b` |\n|-|\n```\n\nx',
+  '| `a|b` |\n|-|\n```',
+  '| `a|b` |\n|-|\n```\nx',
+  '| `a|b` |\n|-|\n~~~\n\nx',
+];
+
+/** A line holding `|` before a delimiter row it does not match: plain marked reads both as one paragraph. */
+const longTableLine = (length: number): string => `${'a'.repeat(length)}|b\n-|-|-`;
+
+/**
+ * Q2 (decided 2026-12-19, D-141): the inputs whose tokens change — the table extension's `start` cut the paragraph
+ * after one character before a line like these (and cost the square of the line); now they read as written.
+ */
+const Q2_TABLE_LINES = ['ab|c\n-|-|-', 'ab|c\n-|-|-\nmore', longTableLine(40), '문단 | 하나\n|-|-|-|'];
+
+/**
+ * Review R1: line pairs shaped like a table that is none, written again and again without a blank line — the unpatched
+ * tokenize scanned to the next blank line at each (a heading line), and read the rest again where a line held a code
+ * span with a `|` (the square, the cube of the text) — and tables the extension reads itself, each ended by a heading.
+ */
+const R1_HEADING_PAIRS = '# h\n-|-\n';
+const R1_CODE_HEADING_PAIRS = '# `a|b`\n-|-\n';
+const R1_CODE_TABLES = '| `a|b` |\n|-|\n# h\n';
+
+/**
+ * Review R1 (D-141): the inputs whose tokens change now that the table tokenizer reads only a table and the line after
+ * it — a table whose own lines hold no code span with a `|`, ended by a heading or a quote, with such a code span on a
+ * later line before the next blank line. The unpatched tokenize read that table itself and its source swallowed the
+ * line that ended it (the heading was lost); now marked reads the table and the line stays, as plain marked reads it.
+ */
+const R1_TABLE_READINGS = ['a|b\n-|-\n# h\n`x|y`', 'a|b\n-|-\n> q\n`x|y` z', '| a | b |\n|-|-|\n| 1 | 2 |\n## 뒤\n끝 `|`'];
+
+/**
+ * Review 3 R3: a link definition whose label holds a `|`, its destination on the next line (a delimiter row), and a code
+ * span with a `|` after them — the unpatched tokenize registered the definition in its second reading first, and `marked`
+ * then kept it out of the tokens; now the definition is kept, as plain `marked` reads it.
+ */
+const R1_DEFINITION_READING = '[a|b]:\n|-|-|\n`x|y`';
+
+/**
+ * Review 2 R1: table-shaped line pairs whose header has another number of cells than the delimiter row has columns,
+ * written again and again without a blank line. `marked`'s table rule matches their rows to the end of the text at each
+ * pair (its cell count rejects the table only after that), and where those rows hold a `` ` `` the cycle-2 table
+ * tokenizer let the extension read all of them again from every pair — the cube of the text. Plain `marked`'s own block
+ * pass costs the square of this shape (D-141 known limitations), so it is timed where that part is still noise.
+ */
+/**
+ * Review 2 R2: the seeded tables ({@link generatedTables}`(1200, 1219)`, by index) that read without a trace of the
+ * unpatched second reading, and their top-level blocks: null where they are the blocks plain `marked` reads. #788's list
+ * is the wiki's ordered-list tokenizer's, which keeps the blank after `:` in the list (plain `marked` puts it in a space
+ * token). Cycle 2 read 8 of them so; #163, #387, #724 and #1122 joined in cycle 3 (review 2 R1): their pairs form no table,
+ * so the extension no longer reads them a second time — the text its second reading truncated is whole, every top-level
+ * block as before.
+ */
+const R1_SEEDED_READINGS: Record<number, [string, string][] | null> = {
+  163: null,
+  204: null,
+  372: null,
+  387: null,
+  418: null,
+  483: null,
+  724: null,
+  788: [
+    ['paragraph', '&lt;x\n'],
+    ['table', '|[r]: https://example.com/r||\n|:-:|:-:\n'],
+    ['list', '1. [r]: https://example.com/r|\n| b<b>|(</b>|&lt;|\n|`(x y|[b`|<!-- c -->\n: \n\n'],
+    ['heading', '# 2) &lt;'],
+  ],
+  809: null,
+  891: null,
+  1122: null,
+  1140: null,
+};
+
+const R2_CODE_MISMATCH_PAIRS ='`a|b`\n-|-|-\n';
+const R2_MISMATCH_PAIRS = 'a|b\n-|-|-\n';
+const R2_CODE_LINE = '`|`\n';
+
+/**
+ * Review 3 R1: a header line the wiki's ordered-list tokenizer takes for a list item — a letter or Roman marker, ten or
+ * more digits, indentation; plain `marked` reads none of them as a list — before a delimiter row and a `$$` line, which
+ * ends that list item (the tokenizer's interrupter) but is a table row to `marked`, written again and again. The cycle-3
+ * table guard read the two lines with plain `marked`, took them for a table, and `marked`'s table rule then matched the
+ * rows to the end of the text at every pair (the square of the text) — and where a line held a code span with a `|`, the
+ * extension read them all again (the cube). The ordered-list tokenizer reads its item first; no table forms.
+ */
+const R3_LIST_MATH = 'a. b|c\n|-|-|\n$$\n';
+const R3_LIST_CODE_MATH = 'a. b|`c|d`\n|-|-|\n$$\n';
+/** The same with the other markers only the wiki's ordered-list tokenizer reads: Roman, ten digits, indentation. */
+const R3_LIST_MATH_VARIANTS = ['iv. b|c\n|-|-|\n$$\n', '1234567890. b|c\n|-|-|\n$$\n', '  a. b|c\n|-|-|\n$$\n', 'B) b|c\n|-|-|\n$$\n'];
+
+const STORED_SHAPES: Record<string, (units: number) => JSONContent> = {
+  paragraphs: (units) => ({ type: 'doc', content: Array.from({ length: units }, () => para(text('x'))) }),
+  escapes: (units) => ({ type: 'doc', content: [para(text('x*'.repeat(units)))] }),
+  codeMarks: (units) => ({
+    type: 'doc',
+    content: [para(...Array.from({ length: units }, (_, i) => (i % 2 === 0 ? text('b', [{ type: 'code' }]) : text(' x'))))],
+  }),
+};
+
+/** FR-355's largest table: 500 rows of 20 cells (a header row first), each cell holding a code mark and a link. */
+function largestTableDoc(): JSONContent {
+  const cell = (type: string, row: number, column: number): JSONContent => ({
+    type,
+    attrs: { colspan: 1, rowspan: 1, colwidth: null },
+    content: [para(text(`k${row}_${column}`, [{ type: 'code' }]), text(' '), text(`링크 ${row}`, link(`https://example.com/${row}/${column}`)))],
+  });
+  const rows = Array.from({ length: 500 }, (_, row) => ({
+    type: 'tableRow',
+    content: Array.from({ length: 20 }, (_, column) => cell(row === 0 ? 'tableHeader' : 'tableCell', row, column)),
+  }));
+  return { type: 'doc', content: [{ type: 'table', content: rows }, para(text('끝'))] };
+}
+
+/** A paragraph of `unit` repeated to about `bytes` (ASCII units). */
+const filled = (unit: string, bytes: number): string => unit.repeat(Math.floor(bytes / unit.length));
+
+/**
+ * Every Markdown text the tests of this file convert or check, in their order (a scaling shape at its small size), and
+ * the Markdown of every fixture document — the differential corpus of F-FU02-1. Keep it in step with new fixtures.
+ * {@link R1_TABLE_READINGS} read differently by design and have a test of their own.
+ */
+function markdownFixtures(): string[] {
+  const quoted = '> '.repeat(40) + 'quoted';
+  const yaml = Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- k${i}:`).join('\n');
+  const unfollowedAround = (inner: string) => [`   \`\`\`\n${inner}\n\`\`\``, `<!--\n\`\`\`\n-->\n\`\`\`\n${inner}\n\`\`\``, `\`\`\`\u2028\n\`\`\`\n${inner}\n\`\`\``]; // U+2028 in an info string is a fence to marked
+  const quotes = (n: number) => `${'<blockquote>'.repeat(n)}x${'</blockquote>'.repeat(n)}`;
+  return [
+    // W13, AC-374 — and R1, R2: the Markdown of the fixture documents
+    ...[docFrom(ROUND_TRIP_HTML), docFrom(FLATTEN_HTML), codeBlocksDoc(), blockStartsDoc(), headingBreakDoc(), keptHeadingsDoc()].map(docToMarkdown),
+    ...[imageAltDoc(), linkAddressesDoc(), SPACED_LINK_DOC].map(docToMarkdown),
+    REFUSED_ADDRESSES_MARKDOWN,
+    NORMALISED_MARKDOWN,
+    '',
+    NESTED_TABLE_MARKDOWN,
+    ESCAPED_ALT_MARKDOWN,
+    // R3: sizes and nesting
+    'a'.repeat(MAX_REQUEST_BYTES + 1),
+    '가'.repeat(Math.floor(MAX_REQUEST_BYTES / 3) + 1),
+    'a'.repeat(1000),
+    ...[MAX_MARKDOWN_NESTING, 14, 15, MAX_MARKDOWN_NESTING + 1, 300].map((depth) => nestedList(depth, '  ')),
+    nestedList(14, '    '),
+    `${'- '.repeat(1250)}x`,
+    `${'>'.repeat(75_000)} x`,
+    Array.from({ length: 100 }, (_, i) => `> ${'  '.repeat(i)}- x`).join('\n'),
+    '- '.repeat(100),
+    // W14, F1, F2, F5: tags, fences, HTML nesting
+    'x <b>'.repeat(1024),
+    'x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS + 1),
+    'x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS),
+    FENCED_HTML_MARKDOWN,
+    ...f1Probes('x <b>'.repeat(1024)),
+    `\`${'<b>'.repeat(600)}\``,
+    `    ${'<i>'.repeat(600)}`,
+    `- item\n\n  \`\`\`\n  ${'<u>'.repeat(600)}\n  \`\`\``,
+    `<div>\n${'<span>a</span>'.repeat(251)}\n</div>`,
+    `a ${'<!-- c -->'.repeat(MAX_MARKDOWN_HTML_TAGS + 1)}`,
+    `<div>\n${'<span>a</span>'.repeat(249)}\n</div>`,
+    `\`\`\`yaml\n${yaml}\n\`\`\`\n\n끝`,
+    `~~~\n${quoted}\n~~~`,
+    `- \`\`\`\n\`\`\`\n${'>'.repeat(75_000)} x\n\`\`\``,
+    `\`\`\`\na\n\`\`\`~\n${quoted}`,
+    ...unfollowedAround(quoted),
+    `x\r${'>'.repeat(75_000)} x`,
+    `x\r\n${'> '.repeat(MAX_MARKDOWN_NESTING + 1)}x`,
+    quotes(40),
+    quotes(29),
+    quotes(30),
+    `${'> '.repeat(40)}x`,
+    // R6, R4, R7
+    '# 제목',
+    '<b>x</b>',
+    '<a href="javascript:alert(1)">h</a>',
+    '보통 글',
+    '[**굵은** 보통 _기울임_](javascript:alert(1))',
+    '[a](javascript:x) [b](javascript:x)',
+    '<a href="javascript:alert(1)">html 링크</a> 와 <img src="https://evil.example/a.png">',
+    '<img src="https://evil.example/b.png">',
+    `<p><a href="https://example.com">좋은 링크</a></p>\n\n<img src="${PREVIEW_B}">`,
+    HOSTILE_MARKDOWN,
+    // F-FU02-1 (below)
+    ...Q2_TABLE_LINES,
+    ...EXTENSION_TABLES,
+    'a <u>b</u>\n\n1. x\n\n| a | `b|c` |\n|-|-|',
+    'x\n\n'.repeat(1000),
+    '# h\n'.repeat(1000),
+    'x *b* '.repeat(1024),
+    ...['x `b` ', 'x \\* '].map((unit) => unit.repeat(512)),
+    R1_HEADING_PAIRS.repeat(500),
+    R1_CODE_HEADING_PAIRS.repeat(100),
+    R1_CODE_TABLES.repeat(100),
+    R2_CODE_MISMATCH_PAIRS.repeat(50),
+    R2_MISMATCH_PAIRS.repeat(50) + R2_CODE_LINE,
+    R3_LIST_MATH.repeat(1200),
+    R3_LIST_CODE_MATH.repeat(50),
+    R3_LIST_MATH.repeat(100) + R2_CODE_LINE,
+    ...R3_LIST_MATH_VARIANTS.flatMap((unit) => [unit.repeat(50), unit.repeat(3) + R2_CODE_LINE]),
+    ...Object.values(STORED_SHAPES).map((build) => docToMarkdown(build(1000))),
+    `1. x\n${`${'x \\* '.repeat(100)}\n`.repeat(5)}`,
+    docToMarkdown(largestTableDoc()),
+    `${filled('x \\* ', 4096)}\n\n`.repeat(16),
+  ];
+}
+
+/** What {@link checkMarkdownBounds} may give a text: nothing (`converted`) or a bound — never a plain error (review R4). */
+const BOUNDS_OUTCOMES = ['converted', 'tooLarge', 'tooDeep', 'tooDenseParagraph'];
+
+/** Read inline by the converter — not refused before marked reads it (`tooLarge`, `tooDeep`) or before its inline pass. */
+const lexedInline = (markdown: string): boolean => !['tooLarge', 'tooDeep', 'tooDenseParagraph'].includes(failure(() => checkMarkdownBounds(markdown)));
+
+describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1, D-141)', () => {
+  it('F-FU02-1: every fixture of this file and 2,400 seeded texts give the tokens an unpatched reference reads — Q2 table lines read as written', { timeout: 120_000 }, () => {
+    const reference = ownManager(wikiExtensions());
+    const fixtures = markdownFixtures().filter(lexedInline);
+    const generated = generatedTexts(2400, 20_261_219);
+    expect(new Set(generated).size).toBeGreaterThan(2000);
+    // Review R4: the bounds read every generated text with the converter's own reader — refused for a bound or not at all,
+    // never a plain error (which markdownToDoc would turn into a silent 'invalid').
+    for (const markdown of generated) {
+      expect(BOUNDS_OUTCOMES, JSON.stringify(markdown)).toContain(failure(() => checkMarkdownBounds(markdown)));
+    }
+    const r2Pairs = [R2_CODE_MISMATCH_PAIRS.repeat(50), R2_MISMATCH_PAIRS.repeat(50) + R2_CODE_LINE];
+    const differences = [...fixtures, ...generated].filter(
+      (markdown) =>
+        !Q2_TABLE_LINES.includes(markdown) && !r2Pairs.includes(markdown) && reading(markdownTokens(markdown)) !== reading(reference.instance.lexer(markdown)),
+    );
+    expect(differences).toEqual([]);
+    // Review 2 R1: the unpatched start cut these pairs too — Q2: they read as the unpatched reader without that cut
+    // reads them, which is how plain marked reads them.
+    const q2Reference = ownManager(withTableStart(() => -1));
+    for (const markdown of r2Pairs) {
+      expect(fixtures).toContain(markdown);
+      expect(reading(markdownTokens(markdown)), 'the unpatched start cuts these pairs').not.toBe(reading(reference.instance.lexer(markdown)));
+      expect(reading(markdownTokens(markdown))).toBe(reading(q2Reference.instance.lexer(markdown)));
+      expect(blocks(markdownTokens(markdown))).toEqual(blocks(new Marked().lexer(markdown)));
+    }
+    expect(EXTENSION_TABLES.map((markdown) => markdownTokens(markdown)[0]?.type)).toEqual(EXTENSION_TABLES.map(() => 'table'));
+    const plain = new Marked();
+    for (const markdown of Q2_TABLE_LINES) {
+      expect(fixtures).toContain(markdown);
+      expect(reading(markdownTokens(markdown)), 'the unpatched start cuts this paragraph').not.toBe(reading(reference.instance.lexer(markdown)));
+      expect(blocks(markdownTokens(markdown))).toEqual([['paragraph', markdown]]);
+      expect(blocks(plain.lexer(markdown))).toEqual([['paragraph', markdown]]);
+    }
+  });
+
+  it('F-FU02-1: 1,200 seeded tables give the tokens the unpatched reference reads — or what Q2 reads, or the reading without a trace of its second reading (review R1)', { timeout: 120_000 }, () => {
+    const cuts = { count: 0 };
+    const reference = ownManager(
+      withTableStart((upstream, src) => {
+        const at = upstream(src);
+        cuts.count += at === 0 ? 1 : 0;
+        return at;
+      }),
+    );
+    const q2Reference = ownManager(withTableStart(() => -1));
+    let cutTexts = 0;
+    let codeTables = 0;
+    const r1Readings: number[] = [];
+    const tables = generatedTables(1200, 1219);
+    for (const [index, markdown] of tables.entries()) {
+      const before = cuts.count;
+      const unpatchedTokens = reference.instance.lexer(markdown);
+      const cut = cuts.count > before;
+      const expected = cut ? q2Reference.instance.lexer(markdown) : unpatchedTokens;
+      const tokens = markdownTokens(markdown);
+      const r1 = reading(tokens) !== reading(expected) && dropsSecondReadingTrace(tokens, expected);
+      expect(reading(tokens), JSON.stringify(markdown)).toBe(r1 ? reading(tokens) : reading(expected));
+      if (r1) {
+        r1Readings.push(index);
+      }
+      expect(BOUNDS_OUTCOMES, JSON.stringify(markdown)).toContain(failure(() => checkMarkdownBounds(markdown))); // review R4
+      cutTexts += cut ? 1 : 0;
+      codeTables += tokens.some((token) => token.type === 'table' && token.raw.includes('`')) ? 1 : 0;
+    }
+    // Both kinds are many: Q2 lines, and tables with code spans (the ones the table extension reads itself).
+    expect(cutTexts).toBeGreaterThan(100);
+    expect(codeTables).toBeGreaterThan(100);
+    // Review R1 (D-141), pinned by identity (review 2 R2): these read without a trace of the unpatched second reading —
+    // the seeded tables are the same on every run, so another list means the reading changed — and each reads the
+    // top-level blocks plain marked reads, or the ones recorded for it.
+    expect(r1Readings).toEqual(Object.keys(R1_SEEDED_READINGS).map(Number));
+    const plain = new Marked();
+    for (const [index, recorded] of Object.entries(R1_SEEDED_READINGS)) {
+      const markdown = tables[Number(index)]!;
+      expect(blocks(markdownTokens(markdown)), JSON.stringify(markdown)).toEqual(recorded ?? blocks(plain.lexer(markdown)));
+    }
+  });
+
+  it("F-FU02-1: neither converter registers a tokenizer on marked's global instance", () => {
+    const doc = docFrom(ROUND_TRIP_HTML);
+    expect(markdownToDoc(docToMarkdown(doc)).doc).toEqual(doc);
+    expect(failure(() => markdownToDoc('a <u>b</u>\n\n1. x\n\n| a | `b|c` |\n|-|-|'))).toBe('converted');
+    const extensions = marked.defaults.extensions;
+    expect(extensions?.startInline?.length ?? 0).toBe(0);
+    expect(extensions?.startBlock?.length ?? 0).toBe(0);
+    expect(extensions?.inline?.length ?? 0).toBe(0);
+    expect(extensions?.block?.length ?? 0).toBe(0);
+  });
+
+  it('F-FU02-1: block shapes convert in linear time — paragraphs, headings without blank lines, a long line before a delimiter row it does not match (Q2)', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    scalesLinearly('x\n\n'.repeat(1000), 'x\n\n'.repeat(4000), converted);
+    scalesLinearly('# h\n'.repeat(1000), '# h\n'.repeat(4000), converted);
+    scalesLinearly(longTableLine(4000), longTableLine(16_000), converted);
+    // Q2: the two lines are one paragraph, as written.
+    const { doc } = markdownToDoc(longTableLine(3));
+    expect(doc.content?.map((node) => node.type)).toEqual(['paragraph']);
+    expect(findAll(doc, 'text').map((node) => node.text).join('')).toMatch(/^aaa\|b\s*-\|-\|-$/);
+  });
+
+  it('F-FU02-1 review R1: a heading line before a delimiter row, written again and again without a blank line, converts in linear time', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Unpatched tokenize: 4,000 / 16,000 / 64,000 chars took 21 / 320 / 4,833 ms to lex in Node (review R1).
+    scalesLinearly(R1_HEADING_PAIRS.repeat(500), R1_HEADING_PAIRS.repeat(2000), converted);
+    expect(markdownToDoc(R1_HEADING_PAIRS.repeat(2)).doc.content?.map((node) => node.type)).toEqual(['heading', 'paragraph', 'heading', 'paragraph']);
+  });
+
+  it('F-FU02-1 review R1: the same with a code span holding a | in the heading converts in linear time', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Unpatched tokenize: 1,200 / 2,400 / 4,800 chars took 66 / 463 / 3,601 ms to lex in Node — it read the rest of the
+    // text again at each line (review R1).
+    scalesLinearly(R1_CODE_HEADING_PAIRS.repeat(100), R1_CODE_HEADING_PAIRS.repeat(400), converted);
+    const { doc } = markdownToDoc(R1_CODE_HEADING_PAIRS.repeat(2));
+    expect(doc.content?.map((node) => node.type)).toEqual(['heading', 'paragraph', 'heading', 'paragraph']);
+    expect(findAll(doc, 'text')[0]?.text).toBe('a|b');
+  });
+
+  it('F-FU02-1 review R1: tables the extension reads itself (a code span with a |), each ended by a heading, convert in linear time', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    scalesLinearly(R1_CODE_TABLES.repeat(100), R1_CODE_TABLES.repeat(400), converted);
+    // Each table's source takes the heading after it, as the unpatched tokenize reads it (D-141).
+    expect(markdownTokens(R1_CODE_TABLES.repeat(3)).map((token) => token.type).filter((type) => type !== 'space')).toEqual(['table', 'table', 'table']);
+  });
+
+  it('F-FU02-1 review 2 R1: a header with a code span holding a | before a delimiter row of more columns, written again and again, costs no more than plain marked', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Cycle-2 table tokenizer (the shipped module in jsdom, review 2): 600 / 1,200 / 2,400 / 4,800 chars took 13 / 79 /
+    // 567 / 4,166 ms to lex — plain marked 0.2 / 0.6 / 2.0 / 7.2 ms (D-141).
+    scalesLinearly(R2_CODE_MISMATCH_PAIRS.repeat(50), R2_CODE_MISMATCH_PAIRS.repeat(200), converted);
+    // No table — the extension escapes the code span's | and still counts one cell against three columns: paragraphs,
+    // as plain marked reads them, the code span whole.
+    const markdown = R2_CODE_MISMATCH_PAIRS.repeat(3);
+    expect(blocks(markdownTokens(markdown))).toEqual(blocks(new Marked().lexer(markdown)));
+    const { doc } = markdownToDoc(markdown);
+    expect(new Set(doc.content?.map((node) => node.type))).toEqual(new Set(['paragraph']));
+    expect(findAll(doc, 'text').filter((node) => node.marks?.some((mark) => mark.type === 'code')).map((node) => node.text)).toEqual(['a|b', 'a|b', 'a|b']);
+  });
+
+  it('F-FU02-1 review 2 R1: a header line before a delimiter row of more columns, written again and again, then one code span holding a |, costs no more than plain marked', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Cycle-2 table tokenizer (the shipped module in jsdom, review 2): 504 / 1,004 / 2,004 / 4,004 chars took 8 / 53 /
+    // 376 / 2,817 ms to lex — plain marked 0.2 / 0.5 / 1.9 / 7.0 ms (D-141).
+    scalesLinearly(R2_MISMATCH_PAIRS.repeat(50) + R2_CODE_LINE, R2_MISMATCH_PAIRS.repeat(200) + R2_CODE_LINE, converted);
+    const markdown = R2_MISMATCH_PAIRS.repeat(3) + R2_CODE_LINE;
+    expect(blocks(markdownTokens(markdown))).toEqual(blocks(new Marked().lexer(markdown)));
+    expect(markdownTokens(markdown).some((token) => token.type === 'table')).toBe(false);
+    expect(findAll(markdownToDoc(markdown).doc, 'text').map((node) => node.text).join('')).toContain('|');
+  });
+
+  it('F-FU02-1 review 3 R1: a header line the wiki\'s ordered-list tokenizer claims, before a delimiter row and a $$ line, written again and again, never lets the table guard scan the rows', () => {
+    const reference = ownManager(wikiExtensions());
+    // Cycle-3 table guard (the shipped module in jsdom, review 3 and evidence c4-timings-before.txt): 12,800 / 51,200 /
+    // 204,800 chars took 18 / 227 / 3,557 ms to lex — plain marked 2.2 / 8.3 / 39.5 ms: marked's table rule matched the
+    // rows to the end of the text at every pair. Now it matches none of them. The reading stays the square of this text
+    // all the same — marked's own paragraph rule scans those rows from every $$ line (D-141 known limitations ⑦), so
+    // the guard is checked by what the table rule matched, not by a scaling run.
+    for (const unit of [R3_LIST_MATH, ...R3_LIST_MATH_VARIANTS]) {
+      const markdown = unit.repeat(1200);
+      expect(tableRuleMatched(() => markdownTokens(markdown)), JSON.stringify(unit)).toBeLessThan(markdown.length);
+      expect(failure(() => markdownToDoc(unit.repeat(100)))).toBe('converted');
+    }
+    // The reading is the unpatched reader's: the ordered-list tokenizer's lists and the $$ paragraphs — no table.
+    for (const unit of [R3_LIST_MATH, ...R3_LIST_MATH_VARIANTS]) {
+      const markdown = unit.repeat(3);
+      expect(blocks(markdownTokens(markdown)), JSON.stringify(unit)).toEqual(blocks(reference.instance.lexer(markdown)));
+      expect(markdownTokens(markdown).map((token) => token.type)).toEqual(['list', 'paragraph', 'list', 'paragraph', 'list', 'paragraph']);
+    }
+  });
+
+  it('F-FU02-1 review 3 R1: the same with a code span holding a | in the list item costs no more than plain marked', { timeout: 120_000 }, () => {
+    const reference = ownManager(wikiExtensions());
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Cycle-3 table guard: 1,000 / 4,000 / 8,000 chars took 18 / 717 / 5,108 ms to lex — plain marked 0.3 / 2.8 / 10.1
+    // ms, its own block pass the square of this shape (D-141 known limitations), so it is timed where that is noise.
+    scalesLinearly(R3_LIST_CODE_MATH.repeat(50), R3_LIST_CODE_MATH.repeat(200), converted);
+    const markdown = R3_LIST_CODE_MATH.repeat(3);
+    expect(blocks(markdownTokens(markdown))).toEqual(blocks(reference.instance.lexer(markdown)));
+    expect(markdownTokens(markdown).some((token) => token.type === 'table')).toBe(false);
+    const { doc } = markdownToDoc(markdown);
+    expect(findAll(doc, 'text').filter((node) => node.marks?.some((mark) => mark.type === 'code')).map((node) => node.text)).toEqual(['c|d', 'c|d', 'c|d']);
+  });
+
+  it('F-FU02-1 review 3 R1: the $$ shape written again and again, then one code span holding a |, costs no more than plain marked', { timeout: 120_000 }, () => {
+    const reference = ownManager(wikiExtensions());
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Cycle-3 table guard: 1,604 / 6,404 chars took 72 / 3,261 ms to lex — plain marked 0.3 / 1.0 ms.
+    scalesLinearly(R3_LIST_MATH.repeat(100) + R2_CODE_LINE, R3_LIST_MATH.repeat(400) + R2_CODE_LINE, converted);
+    const markdown = R3_LIST_MATH.repeat(3) + R2_CODE_LINE;
+    expect(blocks(markdownTokens(markdown))).toEqual(blocks(reference.instance.lexer(markdown)));
+    expect(markdownTokens(markdown).some((token) => token.type === 'table')).toBe(false);
+  });
+
+  it('F-FU02-1 review R1: a table without a code span keeps the line that ends it when a later line holds one — as plain marked reads it', () => {
+    const reference = ownManager(wikiExtensions());
+    const plain = new Marked();
+    for (const markdown of R1_TABLE_READINGS) {
+      expect(reading(markdownTokens(markdown)), 'the unpatched tokenize swallowed the line').not.toBe(reading(reference.instance.lexer(markdown)));
+      expect(blocks(markdownTokens(markdown))).toEqual(blocks(plain.lexer(markdown)));
+    }
+    const { doc } = markdownToDoc(R1_TABLE_READINGS[0]!);
+    expect(doc.content?.map((node) => node.type)).toEqual(['table', 'heading', 'paragraph']);
+    // Review 3 R3: a definition the unpatched second reading kept out of the tokens is kept, as plain marked reads it.
+    expect(reading(markdownTokens(R1_DEFINITION_READING)), 'the unpatched tokenize kept the definition out').not.toBe(
+      reading(reference.instance.lexer(R1_DEFINITION_READING)),
+    );
+    expect(blocks(markdownTokens(R1_DEFINITION_READING))).toEqual(blocks(plain.lexer(R1_DEFINITION_READING)));
+    expect(markdownTokens(R1_DEFINITION_READING)[0]?.type).toBe('def');
+  });
+
+  it('F-FU02-1: inline shapes in one paragraph convert without a cost of the converter\'s own — emphasis, code spans, escapes', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    scalesLinearly('x *b* '.repeat(1024), 'x *b* '.repeat(4096), converted);
+    // Code spans and escapes are not linear in plain marked either: it copies the paragraph once per such character
+    // (bounded by MAX_MARKDOWN_MASKING_COST — D-141). Measured in jsdom on the development machine (review R2), fastest of
+    // 7: 1,024 → 4,096 units ×7.0 ('x `b` ', 2.4 → 17.0 ms) and ×8.2 ('x \\* ', 1.6 → 12.8 ms) — under the limit only
+    // through the noise floor; 512 → 2,048 units ×5.0 and ×5.5, which stays under it on slower or loaded hardware too,
+    // where the small run is over the floor. The masking's share grows with the paragraph, so do not raise these sizes.
+    for (const unit of ['x `b` ', 'x \\* ']) {
+      scalesLinearly(unit.repeat(512), unit.repeat(2048), converted);
+    }
+  });
+
+  it('F-FU02-1: Markdown made from stored documents converts in linear time — 4,000 paragraphs, an escape-dense paragraph, code marks', { timeout: 120_000 }, () => {
+    for (const build of Object.values(STORED_SHAPES)) {
+      const small = build(1000);
+      const large = build(4000);
+      // A stored page reads back as it was.
+      expect(markdownToDoc(docToMarkdown(large)).doc).toEqual(large);
+      const converts = (doc: JSONContent) => () => expect(failure(() => markdownToDoc(docToMarkdown(doc)))).toBe('converted');
+      runsScaleLinearly(docToMarkdown(small).length, docToMarkdown(large).length, converts(small), converts(large));
+    }
+  });
+
+  it('F-FU02-1 tooDenseParagraph: a paragraph too long for the \\ ` < [ characters it holds is refused at once, near 1 MiB too; realistic pages still convert', { timeout: 120_000 }, () => {
+    expect(MAX_MARKDOWN_MASKING_COST).toBe(2 ** 31);
+    const refused = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('tooDenseParagraph');
+    const nearMiB = filled('x \\* ', MAX_REQUEST_BYTES);
+    expect(utf8Length(nearMiB)).toBeGreaterThan(MAX_REQUEST_BYTES - 5);
+    const parse = vi.spyOn(MarkdownManager.prototype, 'parse');
+    scalesLinearly(filled('x \\* ', MAX_REQUEST_BYTES / 4), nearMiB, refused);
+    // Every marker of marked's masking pass counts — code spans, tags, links — wherever the paragraph sits; an ordered
+    // list item's text, which the list extension lexes during the block pass, counts whole however many lines it has.
+    const half = filled('x \\* ', MAX_REQUEST_BYTES / 2);
+    for (const markdown of [
+      filled('x `b` ', MAX_REQUEST_BYTES),
+      filled('x <b>', MAX_REQUEST_BYTES),
+      filled('x [a](b) ', MAX_REQUEST_BYTES),
+      `1. ${half}`,
+      `1. x\n${`${'x \\* '.repeat(100)}\n`.repeat(500)}`,
+      `- ${half}`,
+      `> ${half}`,
+      `# ${half}`,
+      `| a |\n| - |\n| ${half} |`,
+    ]) {
+      refused(markdown);
+    }
+    // A stored page reaches it too: the serialiser escapes `*` — "x*" × 200,000 is written "x\*" × 200,000 (c2-R4).
+    refused(docToMarkdown({ type: 'doc', content: [para(text('x*'.repeat(200_000)))] }));
+    // The bound itself: 32,768 escapes in 65,536 characters are 2³¹ and convert; one character more is refused.
+    refused(`${'\\*'.repeat(32_768)}x`);
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+    expect(markdownToDoc('\\*'.repeat(32_768)).doc.content).toEqual([para(text('*'.repeat(32_768)))]);
+    // Realistic pages convert: the round trip, 500 unclosed tags in one paragraph, fenced HTML, FR-355's largest table
+    // with code and a link in every cell, and the near-1 MiB text's characters in paragraphs of 4 KiB.
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    converted(docToMarkdown(docFrom(ROUND_TRIP_HTML)));
+    converted('x <b>'.repeat(MAX_MARKDOWN_HTML_TAGS));
+    converted(FENCED_HTML_MARKDOWN);
+    const table = largestTableDoc();
+    expect(markdownToDoc(docToMarkdown(table)).doc).toEqual(table);
+    converted(`${filled('x \\* ', 4096)}\n\n`.repeat(16));
   });
 });
