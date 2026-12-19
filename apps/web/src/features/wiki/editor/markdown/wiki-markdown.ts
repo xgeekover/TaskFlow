@@ -12,7 +12,7 @@ import {
 import { preprocessTablePipes } from '@tiptap/extension-table';
 import { MarkdownManager } from '@tiptap/markdown';
 import { type Node as PmNode, type ParseRule, type Schema, Slice, type TagParseRule } from '@tiptap/pm/model';
-import { Lexer, type marked, Marked, type Token, type TokensList } from 'marked';
+import { Lexer, type marked, Marked, type Token, type Tokenizer, type Tokens, type TokensList } from 'marked';
 
 import { isAllowedHref, isAllowedImageSrc } from '../../url-policy';
 import { MAX_REQUEST_BYTES } from '../document-size';
@@ -59,9 +59,13 @@ import { hasNestedTable, wikiExtensions } from '../wiki-schema';
  *   table extension's escaping of a line's code spans: both converters have a `marked` instance of their own, the
  *   underline and table tokenizers no longer scan the rest of the text at every step, and the table tokenizer decides on
  *   a header line and a delimiter row alone, read once more by the reader's other block tokenizers
- *   ({@link parserExtensions}). The reading as a whole is bounded, not linear: `marked`'s own block pass is not linear on
- *   every text — a line with a `|` before a delimiter row of another number of columns, written again and again without a
- *   blank line, costs plain `marked` the square of the text — and its inline pass is bounded by
+ *   ({@link parserExtensions}). The reader's paragraph rule is `marked`'s own with the rows of its table interrupter left
+ *   out ({@link READER_PARAGRAPH_RULE}, D-143): the same paragraphs, without scanning the rows after a header line and a
+ *   delimiter row at every line — a header line the wiki's ordered-list tokenizer claims, a delimiter row and a `$$` line,
+ *   written again and again, cost the square of the text before (D-141 known limitations ⑦) and are read in linear time
+ *   now. The reading as a whole is bounded, not linear: `marked`'s own block pass is not linear on every text — a line
+ *   with a `|` before a delimiter row of another number of columns, written again and again without a blank line, costs
+ *   plain `marked` (its table rule) and the reader the square of the text (D-141 ①) — and its inline pass is bounded by
  *   {@link MAX_MARKDOWN_MASKING_COST} (D-141 known limitations).
  */
 
@@ -494,14 +498,83 @@ function ownMarked(): typeof marked {
   return new Marked() as unknown as typeof marked;
 }
 
+/** `marked` 17.0.6's GFM paragraph rule: a line, then every line that no other block interrupts. */
+const GFM_PARAGRAPH = Lexer.rules.block.gfm.paragraph;
+
+/** Where the rows group of {@link GFM_TABLE} starts — after the header line and the delimiter row; it ends the rule. */
+const TABLE_ROWS_START = '(?:\\n((?:(?! *\\n|';
+const TABLE_ROWS_END = '\\n*|$)';
+
+/**
+ * {@link GFM_PARAGRAPH} with the rows group of the table rule it embeds replaced by `(?:\n|$)` — or null when `marked`'s
+ * rules are not shaped so (another `marked` version): the reader then keeps `marked`'s own rule (D-143's tests fail).
+ * The table rule sits in the paragraph rule's negative lookahead (a header line and a delimiter row interrupt a paragraph,
+ * `marked`'s `edit()` embeds it with its `^` removed), rows included: at every line of a paragraph that a table-shaped
+ * pair follows, the rows matched up to a blank line or another block — to the end of the text for a header line the
+ * wiki's ordered-list tokenizer claims, a delimiter row and a `$$` line written again and again (the square — D-141 ⑦).
+ * The rows and the blank lines after them may match nothing, and a lookahead keeps no capture, so the group holds
+ * exactly where a line break or the end of the text follows the delimiter row: the derived rule matches the same text at
+ * the same place, with the same captures — only the scan is gone.
+ */
+function linearParagraphRule(): RegExp | null {
+  // As `marked`'s `edit()` embeds one rule in another: every `^` that does not follow a `[` removed.
+  const table = GFM_TABLE.source.replace(/(^|[^[])\^/g, '$1');
+  const rows = table.indexOf(TABLE_ROWS_START);
+  const at = GFM_PARAGRAPH.source.indexOf(table);
+  if (rows <= 0 || !table.endsWith(TABLE_ROWS_END) || at < 0 || GFM_PARAGRAPH.source.includes(table, at + 1)) {
+    return null;
+  }
+  const source = GFM_PARAGRAPH.source.slice(0, at) + table.slice(0, rows) + '(?:\\n|$)' + GFM_PARAGRAPH.source.slice(at + table.length);
+  return new RegExp(source, GFM_PARAGRAPH.flags);
+}
+
+/**
+ * The reading converter's paragraph rule (D-143): `marked`'s GFM paragraph rule without the rows scan of its table
+ * interrupter ({@link linearParagraphRule}), or null when it could not be derived. Exported for the tests only (like
+ * {@link markdownTokens}): they compare every decision with `marked`'s own rule. Upgrade-sensitive — `marked`'s rule
+ * sources, `Tokenizer.paragraph`'s token and the tokenizer override of `use()`: re-run the D-143 and F-FU02-1 tests on
+ * any `marked` or `@tiptap/markdown` upgrade.
+ */
+export const READER_PARAGRAPH_RULE: RegExp | null = linearParagraphRule();
+
+/**
+ * `marked` 17.0.6's `Tokenizer.paragraph` on {@link READER_PARAGRAPH_RULE} — the same token (D-143). `false` hands the
+ * text to `marked`'s own tokenizer (pedantic or non-GFM options, whose rules are others); no match is `undefined`, not
+ * `false`, which would run `marked`'s own rule — and its scan — again. A function, not an arrow: `this` is the tokenizer.
+ */
+function linearParagraph(this: Tokenizer, src: string): Tokens.Paragraph | undefined | false {
+  if (READER_PARAGRAPH_RULE === null || this.options.pedantic || !this.options.gfm) {
+    return false;
+  }
+  const cap = READER_PARAGRAPH_RULE.exec(src);
+  if (cap === null) {
+    return undefined;
+  }
+  const paragraph = cap[1] ?? '';
+  const text = paragraph.endsWith('\n') ? paragraph.slice(0, -1) : paragraph;
+  return { type: 'paragraph', raw: cap[0], text, tokens: this.lexer.inline(text) };
+}
+
+/**
+ * The reading converter's `marked` instance: one of its own ({@link ownMarked}) whose paragraph tokenizer reads with
+ * {@link READER_PARAGRAPH_RULE} (D-143) — through `marked`'s tokenizer override, which `@tiptap/markdown`'s later `use()`
+ * calls keep. `marked`'s global instance, its rules and the writing converter keep `marked`'s own paragraph rule.
+ */
+function readerMarked(): typeof marked {
+  if (READER_PARAGRAPH_RULE === null) {
+    return ownMarked();
+  }
+  return new Marked({ tokenizer: { paragraph: linearParagraph } }) as unknown as typeof marked;
+}
+
 /**
  * The converters of the page: the wiki's extensions are the same for every editor (`wiki-schema.ts`). Reading uses
  * them as they are (the HTML in a Markdown text is parsed with the schema's own rules), plus the image's alt unescape,
  * the refusal count and the patched tokenizers; writing uses them with the converter's own Markdown rules (escapes — no
- * schema involved). Each has a `marked` instance of its own.
+ * schema involved). Each has a `marked` instance of its own; the reader's has its own paragraph rule (D-143).
  */
 function markdownParser(): MarkdownManager {
-  parser ??= new MarkdownManager({ marked: ownMarked(), extensions: parserExtensions(), indentation: { style: 'space', size: 2 } });
+  parser ??= new MarkdownManager({ marked: readerMarked(), extensions: parserExtensions(), indentation: { style: 'space', size: 2 } });
   return parser;
 }
 

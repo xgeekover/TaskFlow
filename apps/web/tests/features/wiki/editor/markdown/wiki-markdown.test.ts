@@ -19,6 +19,7 @@ import {
   markdownLosses,
   markdownToDoc,
   markdownTokens,
+  READER_PARAGRAPH_RULE,
   utf8Length,
 } from '@/features/wiki/editor/markdown/wiki-markdown';
 import { wikiExtensions } from '@/features/wiki/editor/wiki-schema';
@@ -1100,9 +1101,10 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
     const reference = ownManager(wikiExtensions());
     // Cycle-3 table guard (the shipped module in jsdom, review 3 and evidence c4-timings-before.txt): 12,800 / 51,200 /
     // 204,800 chars took 18 / 227 / 3,557 ms to lex — plain marked 2.2 / 8.3 / 39.5 ms: marked's table rule matched the
-    // rows to the end of the text at every pair. Now it matches none of them. The reading stays the square of this text
-    // all the same — marked's own paragraph rule scans those rows from every $$ line (D-141 known limitations ⑦), so
-    // the guard is checked by what the table rule matched, not by a scaling run.
+    // rows to the end of the text at every pair. Now it matches none of them. The guard is checked here by what the table
+    // rule matched; the reading as a whole stayed the square of this text — marked's own paragraph rule scanned those
+    // rows from every $$ line (D-141 known limitations ⑦) — until the reader got a paragraph rule of its own (D-143):
+    // its scaling runs are the D-143 tests below.
     for (const unit of [R3_LIST_MATH, ...R3_LIST_MATH_VARIANTS]) {
       const markdown = unit.repeat(1200);
       expect(tableRuleMatched(() => markdownTokens(markdown)), JSON.stringify(unit)).toBeLessThan(markdown.length);
@@ -1219,5 +1221,189 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
     const table = largestTableDoc();
     expect(markdownToDoc(docToMarkdown(table)).doc).toEqual(table);
     converted(`${filled('x \\* ', 4096)}\n\n`.repeat(16));
+  });
+});
+
+/**
+ * D-143: atoms that start a block or interrupt a paragraph — table cells and delimiter rows, the list markers `marked`
+ * and the wiki's ordered-list tokenizer read, `$$`, headings, quotes, fences, rules, HTML blocks, code spans, link
+ * definitions, indentation — and line breaks, often (a paragraph rule decides at every line break).
+ */
+const PARAGRAPH_ATOMS = [
+  '|', '-', ':', ' ', '  ', '    ', '\t', '\n', '\n', '\n', '\n', '\n', '\n\n', ' \n', 'a. ', 'iv. ', 'B) ', '1. ', '2) ',
+  '1234567890. ', '- ', '* ', '+ ', '$$', '# ', '## ', '> ', '```', '~~~', '<div>', '</div>', '<!--', '<pre>', '|-|-|',
+  '-|-', '-|-|-', ':-:', '---', '***', '===', '`', 'b|c', '`c|d`', 'x', '가', '[a]: b',
+];
+
+/** `count` texts of 1 to 40 {@link PARAGRAPH_ATOMS} each — seeded, the same on every run. */
+function paragraphInterrupts(count: number, seed: number): string[] {
+  const random = seededRandom(seed);
+  return Array.from({ length: count }, () => Array.from({ length: 1 + random(40) }, () => PARAGRAPH_ATOMS[random(PARAGRAPH_ATOMS.length)]).join(''));
+}
+
+/**
+ * D-143's corpus: every fixture of this file that `marked` reads (`lexedInline` — the paragraph rule is used in its
+ * block pass), the F-FU02-1 seeded texts and tables, every Q2_/R1_/R2_/R3_ shape (alone and written 20 times), the ⑦
+ * family at 200 units (larger sizes run marked's own quadratic rule in the reference) and 3,000 seeded paragraph
+ * interrupts.
+ */
+function paragraphCorpus(fixtures: readonly string[]): string[] {
+  const shapes = [
+    ...Q2_TABLE_LINES,
+    R1_HEADING_PAIRS,
+    R1_CODE_HEADING_PAIRS,
+    R1_CODE_TABLES,
+    ...R1_TABLE_READINGS,
+    R1_DEFINITION_READING,
+    R2_CODE_MISMATCH_PAIRS,
+    R2_MISMATCH_PAIRS,
+    R2_CODE_LINE,
+    R3_LIST_MATH,
+    R3_LIST_CODE_MATH,
+    ...R3_LIST_MATH_VARIANTS,
+  ];
+  return [
+    ...fixtures.filter(lexedInline),
+    ...generatedTexts(2400, 20_261_219),
+    ...generatedTables(1200, 1219),
+    ...shapes.flatMap((shape) => [shape, shape.repeat(20)]),
+    ...[R3_LIST_MATH, R3_LIST_CODE_MATH, ...R3_LIST_MATH_VARIANTS].map((unit) => unit.repeat(200)),
+    ...paragraphInterrupts(3000, 143),
+  ];
+}
+
+/**
+ * {@link reading} of the converter's own reader, or the error it threw. Some seeded paragraph interrupts throw, with
+ * `marked`'s own paragraph rule as well (the same 11 texts, the same error — evidence d143-reader-throws.txt): `marked`
+ * 17.0.6's quote tokenizer reads a quote's last list again with its own list rule, which a wiki ordered list (`a.`, ten
+ * digits) does not match. `markdownToDoc` gives `invalid` for them (R6); D-143 leaves this as it was.
+ */
+function readingOrError(markdown: string): string {
+  try {
+    return reading(markdownTokens(markdown));
+  } catch (error) {
+    return `threw ${String(error)}`;
+  }
+}
+
+/** What a conversion gave: `converted` and the document, or the reason it was refused. */
+function conversion(markdown: string): string {
+  let doc = '';
+  const outcome = failure(() => {
+    doc = JSON.stringify(markdownToDoc(markdown));
+  });
+  return `${outcome} ${doc}`;
+}
+
+describe("wiki Markdown converter — the reader's own paragraph rule (D-143)", () => {
+  it('D-143: the ⑦ family — a header line the ordered-list tokenizer claims, a delimiter row and a $$ line, written again and again — is read in linear time (51,200 vs 204,800 chars)', { timeout: 120_000 }, () => {
+    // d3d0ec3 (marked's own GFM paragraph rule, evidence d143-timings-before.txt — jsdom): R3_LIST_MATH × 3,200 / × 12,800
+    // took 116.0 / 1,573.6 ms in markdownTokens — plain marked 7.7 / 37.4 ms. Its table interrupter matched the rows after
+    // every $$ line to the end of the text.
+    for (const unit of [R3_LIST_MATH, ...R3_LIST_MATH_VARIANTS]) {
+      scalesLinearly(unit.repeat(3200), unit.repeat(12800), (markdown) => expect(markdownTokens(markdown)[0]?.type, JSON.stringify(unit)).toBe('list'));
+    }
+  });
+
+  it('D-143: the ⑦ family converts in linear time — markdownToDoc', { timeout: 120_000 }, () => {
+    // d3d0ec3: R3_LIST_MATH × 800 / × 3,200 took 35.1 / 354.5 ms in markdownToDoc (×10.1) — it reads the text three times
+    // (the bounds' block pass, the tag count, the parse), each with the paragraph rule (evidence d143-timings-before.txt).
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    for (const unit of [R3_LIST_MATH, ...R3_LIST_MATH_VARIANTS]) {
+      scalesLinearly(unit.repeat(800), unit.repeat(3200), converted);
+    }
+  });
+
+  it("D-143: the reader's paragraph rule is marked's GFM paragraph rule with the embedded table rule's rows group — and only it — replaced by (?:\\n|$)", () => {
+    const paragraph = Lexer.rules.block.gfm.paragraph;
+    // As marked's edit() embeds one rule in another: every ^ that does not follow a [ removed.
+    const table = Lexer.rules.block.gfm.table.source.replace(/(^|[^[])\^/g, '$1');
+    expect(paragraph.source.split(table).length - 1, 'the table rule embedded in the paragraph rule').toBe(1);
+    const rows = table.indexOf('(?:\\n((?:(?! *\\n|');
+    expect(rows, 'the rows group of the table rule').toBeGreaterThan(0);
+    const tail = table.slice(rows);
+    expect(tail.endsWith('\\n*|$)')).toBe(true);
+    // The rows and the blank lines after them may match nothing: inside a lookahead the group holds exactly where a line
+    // break or the end of the text follows the delimiter row — which is what replaces it.
+    for (const after of ['', '\n', '\nx', '\n\n', '\n| a |', '\n# h', 'x', ' ', '|', '-', ' \n']) {
+      expect(new RegExp(`^${tail}`).test(after), JSON.stringify(after)).toBe(/^(?:\n|$)/.test(after));
+    }
+    expect(READER_PARAGRAPH_RULE).not.toBeNull();
+    expect(READER_PARAGRAPH_RULE).not.toBe(paragraph);
+    expect(READER_PARAGRAPH_RULE?.flags).toBe(paragraph.flags);
+    const at = paragraph.source.indexOf(table);
+    expect(READER_PARAGRAPH_RULE?.source).toBe(`${paragraph.source.slice(0, at)}${table.slice(0, rows)}(?:\\n|$)${paragraph.source.slice(at + table.length)}`);
+  });
+
+  it("D-143: every text of the corpus reads the same tokens — and every fixture the same document — as with marked's own paragraph rule (the reading of d3d0ec3)", { timeout: 120_000 }, () => {
+    const rule = READER_PARAGRAPH_RULE;
+    if (rule === null) {
+      throw new Error('the reader has no paragraph rule of its own');
+    }
+    const fixtures = markdownFixtures();
+    const corpus = paragraphCorpus(fixtures);
+    expect(corpus.length).toBeGreaterThan(6600);
+    const read = () => ({ tokens: corpus.map(readingOrError), docs: fixtures.map(conversion) });
+    const now = read();
+    // d3d0ec3's reader: the same converter, its paragraph decisions made by marked's own GFM rule.
+    const gfmParagraph = Lexer.rules.block.gfm.paragraph;
+    let delegated = 0;
+    const spy = vi.spyOn(rule, 'exec').mockImplementation((src: string) => {
+      delegated += 1;
+      return gfmParagraph.exec(src);
+    });
+    let before: ReturnType<typeof read>;
+    try {
+      before = read();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(delegated, "the reader's paragraph rule is on the reading path").toBeGreaterThan(0);
+    expect(corpus.filter((_, i) => now.tokens[i] !== before.tokens[i])).toEqual([]);
+    expect(fixtures.filter((_, i) => now.docs[i] !== before.docs[i])).toEqual([]);
+  });
+
+  it("D-143: shadow — every decision of the reader's paragraph rule over the corpus is the one marked's own GFM paragraph rule makes on the same source", { timeout: 120_000 }, () => {
+    const rule = READER_PARAGRAPH_RULE;
+    if (rule === null) {
+      throw new Error('the reader has no paragraph rule of its own');
+    }
+    const own = new RegExp(rule.source, rule.flags); // no g or y flag: no state, the same matches
+    const gfmParagraph = Lexer.rules.block.gfm.paragraph;
+    const decision = (match: RegExpExecArray | null) => JSON.stringify(match === null ? null : [match[0], match[1]]);
+    const differences: string[] = [];
+    let decisions = 0;
+    const spy = vi.spyOn(rule, 'exec').mockImplementation((src: string) => {
+      const mine = own.exec(src);
+      decisions += 1;
+      if (decision(mine) !== decision(gfmParagraph.exec(src))) {
+        differences.push(src.slice(0, 200));
+      }
+      return mine;
+    });
+    try {
+      paragraphCorpus(markdownFixtures()).forEach(readingOrError); // a throw ends that text's decisions, both rules alike
+    } finally {
+      spy.mockRestore();
+    }
+    expect(differences).toEqual([]);
+    expect(decisions).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("D-143: the paragraph rule is the reader's alone — marked's global instance and its GFM rules keep marked's own", () => {
+    const gfmParagraph = Lexer.rules.block.gfm.paragraph;
+    const source = gfmParagraph.source;
+    const doc = docFrom(ROUND_TRIP_HTML);
+    expect(markdownToDoc(docToMarkdown(doc)).doc).toEqual(doc);
+    expect(failure(() => markdownToDoc(R3_LIST_MATH.repeat(3)))).toBe('converted');
+    const tokenizer = marked.defaults.tokenizer ?? null;
+    expect(tokenizer === null || !Object.hasOwn(tokenizer, 'paragraph'), "marked's global instance has no paragraph override").toBe(true);
+    expect(Lexer.rules.block.gfm.paragraph).toBe(gfmParagraph);
+    expect(Lexer.rules.block.gfm.paragraph.source).toBe(source);
+    expect(READER_PARAGRAPH_RULE).not.toBe(gfmParagraph);
+    // marked's global instance reads the ⑦ shape as plain marked does: one table, no $$ paragraphs.
+    const markdown = R3_LIST_MATH.repeat(3);
+    expect(blocks(marked.lexer(markdown))).toEqual(blocks(new Marked().lexer(markdown)));
+    expect(marked.lexer(markdown)[0]?.type).toBe('table');
   });
 });
