@@ -136,7 +136,7 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - 위치: `TASKFLOW_STORAGE_DIR`(풀스택 볼륨 `taskflow-fullstack-attachments` → `/var/lib/taskflow/attachments`). 이미지가 그 경로를 10001:10001 · 0750 으로 만들어 두고, 새 볼륨은
   처음 마운트될 때 그 소유·권한을 물려받는다. 그 아래 디렉터리 0700 · 파일 0600(기록 — backup-recovery §2.2 의 `tar -tvf`·`find -printf`). `.staging/` = 업로드 임시 영역(같은 파일 시스템 — 원자적 이동).
 - api 컨테이너는 `read_only` 루트 + tmpfs `/tmp`(256m — multipart 임시) + 첨부 볼륨만 쓴다.
-- 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 경로(`/api/v1/{tasks|comments}/<id>/attachments`) `client_max_body_size 21m`,
+- 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 세 경로(Task·댓글 첨부 `/api/v1/{tasks|comments}/<id>/attachments`, 위키 페이지 파일 `/api/v1/wiki/pages/<id>/files` — API 의 `MultipartGateFilter.UPLOAD_PATH` 와 같은 정규식, D-145) `client_max_body_size 21m`,
   인증 경로(`/api/v1/auth/`) 64k(계약의 가장 큰 인증 요청 ≈ 5 KB — P8-T27), 그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 넘으면 nginx 의 413 problem(§11). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
 - 워크스페이스 첨부 용량: 워크스페이스마다 삭제되지 않은 첨부 바이트 합 ≤ `TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA`(기본 2GB = 2 GiB — P8-T02, D-112), 넘으면 422. 보관된 프로젝트의 첨부도 센다, 사용자별 용량은 없다(한 구성원이 공유 워크스페이스 용량을 다 쓸 수 있다 — 설계대로). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
 - 백업 대상이다(backup-recovery §1).

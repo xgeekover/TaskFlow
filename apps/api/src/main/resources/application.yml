@@ -61,8 +61,9 @@ spring:
       max-request-size: 21MB
       # 파트는 바로 디스크 임시 파일로 — 업로드 내용을 힙에 올리지 않는다(NFR-125, U-16).
       file-size-threshold: 0B
-      # false(기본) = DispatcherServlet 이 핸들러를 고르기 전에 본문을 해석한다 → 업로드 두 경로(POST /api/v1/tasks|comments/{id}/attachments)
-      # 에서 크기 초과(413)·깨진 multipart(400 MALFORMED_REQUEST)가 경로 ID 형식 오류(404)보다 먼저다(계약 README §2.2 의 예외 — D-052,
+      # false(기본) = DispatcherServlet 이 핸들러를 고르기 전에 본문을 해석한다 → 업로드 세 경로(MultipartGateFilter.UPLOAD_PATH —
+      # POST /api/v1/tasks|comments/{id}/attachments, POST /api/v1/wiki/pages/{id}/files)에서 크기 초과(413)·깨진 multipart
+      # (400 MALFORMED_REQUEST)가 경로 ID 형식 오류(404)보다 먼저다(계약 README §2.2 의 예외 — D-052,
       # AttachmentUploadLimitHttpIntegrationTest 가 고정). 그 밖의 경로·메서드의 multipart 는 MultipartGateFilter 가 해석 전에 415
       # UNSUPPORTED_MEDIA_TYPE 으로 막고 ERROR·FORWARD·INCLUDE·ASYNC 디스패치에서는 숨긴다(P8-FIX-B12 — P8-S-07, 업로드 경로 밖 D-052 변경 승인).
       resolve-lazily: false

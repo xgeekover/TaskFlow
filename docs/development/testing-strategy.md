@@ -578,9 +578,9 @@ Phase 분포 — 시작: P1 1개 (TS-15) · P2 2개 (TS-01·09) · P3 5개 (TS-0
 | E2E-01 | 회원가입 및 로그인 | 2 | — | ko·en | AC-301, AC-304, AC-306 | `e2e-01-register-login.spec.ts` |
 | E2E-02 | 개인 워크스페이스에서 Todo 생성 | 3 | 5: 완료 필터 (`listTasks` 필터) · 7: "내 업무" 표시 (둘 다 구현됨 — P5-T05·P7-T04) | ko·en | AC-041 (AC-264) | `e2e-02-personal-todo.spec.ts` |
 | E2E-03 | 팀 워크스페이스 생성 · 새 브라우저에서 연 팀 프로젝트 주소의 현재 워크스페이스 (D-136) | 2 | — | ko·en (P8-T13 부터 모든 흐름 둘 다) | AC-003 (FR-011) | `e2e-03-team-workspace.spec.ts` |
-| E2E-04 | 프로젝트 생성 및 구성원 관리 | 3 | — | ko | AC-021, AC-024 | `e2e-04-project-members.spec.ts` |
+| E2E-04 | 프로젝트 생성 및 구성원 관리 | 3 | — | ko (P8-T13 부터 ko·en — F-FU02-3 부터 테스트 넷, ko 4 · en 4, D-142) | AC-021, AC-024 | `e2e-04-project-members.spec.ts` |
 | E2E-05 | 사용자 정의 필드 생성 | 4 | — | ko | AC-161 | `e2e-05-custom-fields.spec.ts` |
-| E2E-06 | Task 생성 및 담당자 지정 | 3 | 4: 필수 필드 비우고 저장 → 오류 단계 | ko·en | AC-043, AC-181 | `e2e-06-task-assignee.spec.ts` |
+| E2E-06 | Task 생성 및 담당자 지정 | 3 | 4: 필수 필드 비우고 저장 → 오류 단계 | ko·en (F-FU02-3 부터 테스트 넷, ko 4 · en 4, D-142) | AC-043, AC-181 | `e2e-06-task-assignee.spec.ts` |
 | E2E-07 | 칸반에서 상태 변경 | 5 | — | ko·en | AC-064 | `e2e-07-kanban-status-change.spec.ts` |
 | E2E-08 | 간트에서 일정 변경 | 5 | — | ko | AC-102 | `e2e-08-gantt-schedule.spec.ts` |
 | E2E-09 | 마일스톤 및 의존성 관리 | 5 | — | ko | AC-105, AC-121, AC-124 (AC-106) | `e2e-09-milestones-dependencies.spec.ts` |
@@ -602,6 +602,8 @@ FU-01 (2026-12-12 — D-136): E2E-03 에 새 테스트 하나 (ko·en 각 1 — 
 UX-01 (2026-12-13 — D-138): E2E-15 에 새 테스트 하나 (ko·en 각 1 — 트리를 마우스로 쓰는 것과 그 모양, 아래 §5.5 "위키 UX") 로 전체 E2E 는 153 → **155** (ko 77 + en 78 — `npx playwright test --list`: 155 tests in 23 files). 이 카드는 원격 샌드박스(§3.4.2)에서 `e2e-15-wiki.spec.ts` 만 다시 6/6(ko+en). 주기 2(리뷰 R1·R2·R5): E2E-15 에 새 테스트 둘(ko·en 각 1 — 포커스 받은 건너뛰기 링크가 맨 위, 폰·터치의 토글 자리와 44 px 행의 연결선) 로 155 → **159** (ko 79 + en 80 — `npx playwright test --list`: 159 tests in 23 files), `e2e-15-wiki.spec.ts` 10/10(ko+en). 전체 실행은 카드의 팩토리 게이트가 한 번 한다(스위트 한도).
 
 FU-02 (2026-12-18 — D-139·D-138 FU-02 메모): E2E-15 에 새 테스트 하나 (ko·en 각 1 — 80em 아래에서 연 내비게이션 서랍이, 위키 건너뛰기 링크가 포커스를 가진 동안에도 위키 패널 위에 그려진다, F-UX01-2) 로 전체 E2E 는 159 → **161** (ko 80 + en 81 — `npx playwright test --list`: 161 tests in 23 files). 기존 건너뛰기 링크 테스트에 태그 `@cross-browser-smoke` 를 달아 opt-in Firefox·WebKit 스모크에도 넣었다 (§13.9 — 기본 실행 수는 그대로). 이 카드는 원격 샌드박스(§3.4.2)에서 `e2e-15-wiki.spec.ts` 만 다시 12/12(ko+en) — 새 테스트는 옛 CSS 에서 ko·en 빨강. 전체 실행은 카드의 팩토리 게이트가 한 번 한다(스위트 한도).
+
+F-FU02-3 (2026-12-19 — D-142): E2E-04·E2E-06 을 테스트 넷씩으로 나눠 (두 spec 각 ko·en 1 → 4 — 뒤 테스트의 출발 상태는 API 헬퍼로, 계정은 동시 등록, 60 s 예산 그대로·`test.slow` 없음) 전체 E2E 는 161 → **173** (ko 86 + en 87 — `npx playwright test --list`: 173 tests in 23 files). 이 카드는 원격 샌드박스(§3.4.2)에서 두 spec 만 16/16 세 번 (가장 긴 테스트 16.1 s). 전체 실행은 카드의 팩토리 게이트가 한 번 한다(스위트 한도). 문서 정리 카드 (`T-20261219-215333-4449`, 2026-12-20) 의 `--list` 도 173 (ko 86 + en 87, `e2e-04`·`e2e-06` 각 ko 4 · en 4).
 
 ### 5.4 E2E 상세
 
@@ -2288,9 +2290,9 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | E2E-01 | `e2e-01-register-login.spec.ts` · ko 3 · en 3 | AC-301 J1+E2 · AC-304 J3+E2 · AC-306 J1+E2 | ③ 통과 |
 | E2E-02 | `e2e-02-personal-todo.spec.ts` · ko 1 · en 1 | AC-041 J1+E2 · AC-264 E1 | ③ 통과 |
 | E2E-03 | `e2e-03-team-workspace.spec.ts` · ko 2 | AC-003 J1+E1 | ③ 통과 |
-| E2E-04 | `e2e-04-project-members.spec.ts` · ko 1 | AC-021 J1+E1 · AC-024 J1+E1 | ③ 통과 |
+| E2E-04 | `e2e-04-project-members.spec.ts` · ko 1 (2026-12-20 `--list`: **ko 4 · en 4** — F-FU02-3, D-142) | AC-021 J1+E1 · AC-024 J1+E1 (2026-12-20 `--list`: 각 E8) | ③ 통과 |
 | E2E-05 | `e2e-05-custom-fields.spec.ts` · ko 1 | AC-161 J1+E1 | ③ 통과 |
-| E2E-06 | `e2e-06-task-assignee.spec.ts` · ko 1 · en 1 | AC-043 J1+E2 · AC-181 J1+E2 | ③ 통과 |
+| E2E-06 | `e2e-06-task-assignee.spec.ts` · ko 1 · en 1 (2026-12-20 `--list`: **ko 4 · en 4** — F-FU02-3, D-142) | AC-043 J1+E2 · AC-181 J1+E2 (2026-12-20 `--list`: 각 E8) | ③ 통과 |
 | E2E-07 | `e2e-07-kanban-status-change.spec.ts` · ko 1 · en 1 | AC-064 J1+E2 | ③ 통과 |
 | E2E-08 | `e2e-08-gantt-schedule.spec.ts` · ko 2 | AC-102 J1+E2 | ③ 통과 |
 | E2E-09 | `e2e-09-milestones-dependencies.spec.ts` · ko 1 | AC-105 J1+E1 · AC-121 J2+E1 · AC-124 J2+E1 · AC-106 J3+E1 | ③ 통과 |
@@ -2504,3 +2506,4 @@ cd apps/api && ./gradlew perfTest                                      # [미검
 | 2026-12-13 | **UX-01 (D-138 — 카드 `T-20261213-111850-8acf`, 위키 사용성)**: §5.3 E2E-15 행과 UX-01 문단 (E2E 153 → **155**, ko 77 + en 78), §5.5 E2E-15 의 새 테스트와 "위키 UX" AC-394~416 → 테스트 표, §3.4·§13.8.2 의 기본 E2E 수. INF-01 후속: §3.4.2 포트 예시를 중립 문구로 (F-INF01-2), E-20 에 Docker 데몬 요건 (메모리·스왑·CPU 상한 — F-INF01-8) 과 전체 실행 측정 (F-INF01-5) |
 | 2026-12-18 | **FU-02 (D-139 — 카드 `T-20261218-191255-b74a`)**: E-20 의 ENOSPC 문장에 조건 (tmpfs 쓰임 + mysqld 작업 집합 < 메모리 상한 — INF-01 709 / 412 / ~297 / ~937 of 1024 MiB) 과 mysqld 몫 바닥값 256 MiB (F-INF01-7), §12 머리의 FU-02 메모 (컨테이너 상한·디스크·원격일 수 있는 Docker 호스트·load average 는 JVM 기계) 와 "FU-02 비교 실행" 기록 (1h 43m 33s, 36 중 34 통과·2 실패 — AC-389 깊이 4 잎 p95 339.96·NFR-122 `listProjects` p95 551.59, WBS-13 대 FU-02 의 AC-389 표 8 행, 호스트 변경 + 상한이 섞여 앱 퇴행 신호 아님, 기준값 그대로, 시드는 상한 안 — F-INF01-6), §5.3 E2E-15 행과 FU-02 문단 (E2E 159 → **161**, ko 80 + en 81), §5.5 E2E-15 의 열린 서랍 테스트와 AC-401 행, §3.4·§13.8.2 의 기본 E2E 수, §13.9 Firefox·WebKit 스모크 (`@cross-browser-smoke` — 첫 실행 6 통과, F-UX01-4). **수 (이 카드의 개발 실행 — 팩토리 게이트가 다시 잰다)**: 웹 `npm run test` **1930** (114 파일 — 1929 + `WikiTree.test.tsx` 의 이름 바꾸기 409 테스트 1; `wiki-markdown.test.ts` 는 `within(1000)` 대신 n 대 4n 복잡도 검사, 20 그대로 — F-UX01-1) · E2E **161** (`--list`) · 백엔드 대상 실행 `PerformanceEnvironmentTest` 4·`MariaDbTestContainerConventionsTest` 4 — 전체는 측정 **2797** (304 클래스, 실패 0 — 게이트 c1 의 전체 실행, JUnit XML 2026-12-18 23:34:47; 2793 + 4 — 카드 때의 계산을 측정으로 고쳐 적음, 리뷰 c2-R3·D-142) | developer · Queen |
 | 2026-12-19 | **F-FU02-3 (D-142 — 카드 `T-20261219-080735-629e`)**: §5.4 E2E-04·E2E-06 의 선행 데이터·흐름을 테스트 넷씩으로 (뒤 테스트의 출발 상태는 API 헬퍼, 계정은 저마다의 요청 컨텍스트에서 동시 등록 — 60 s 예산·재시도 0 그대로, `test.slow` 없음, D-105 의 30 s 선) 과 구현 메모 "F-FU02-3 갱신". **수 (이 카드의 개발 실행 — 팩토리 게이트가 다시 잰다)**: E2E 목록 161 → **173** (ko 86 + en 87 — 두 spec 4 → 16) · 먼저 잰 vite 8.3.5 (`e05909d`) 대 8.4.4 (`bd2f003`) A/B — 순서 A B B A A B, 같은 jar, 조용한 조건 — 판정 `no-vite-effect` (중앙값 차 −0.3 ~ −1.0 s, `/api` 중앙값 115 → 126 ms) · 나눈 뒤 조용한 표적 실행 셋 16/16, 테스트마다 최대 16.1 s (나누기 전 28–37 s) · 웹 lint·typecheck 0. 같은 카드에서 FU-02 리뷰 c2-R3: 위 FU-02 행의 백엔드 수를 "측정" 으로. 리뷰 c1 뒤: E2E-06 ① 끝에 채우면 필수 필드 오류가 사라지는 단언 (R1 — §5.4 구현 메모), §3.4·§13.8.2 의 기본 E2E 누적 수에 173 (R2), 출발 상태 주석 (R3) — 조용한 표적 실행 한 번 16/16, 가장 긴 테스트 16.1 s, 목록 16·173 그대로 | developer |
+| 2026-12-20 | **문서 정리 (카드 `T-20261219-215333-4449` — F-FU02-3 리뷰 c2-R1)**: §5.3 에 F-FU02-3 누적 수 문단 (161 → **173**, ko 86 + en 87), §5.3 표의 E2E-04·E2E-06 언어 열과 §16.3 의 E2E-04·E2E-06 행에 지금 수 (`npx playwright test --list` — 173 tests in 23 files, 두 spec 각 ko 4 · en 4, AC 태그 케이스 각 E8). §16.3 의 다른 행은 2026-11-08 기록이라 그대로 둔다. 테스트 코드 변경 없음 | developer |

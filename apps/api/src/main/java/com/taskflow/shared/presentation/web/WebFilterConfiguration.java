@@ -63,9 +63,10 @@ public class WebFilterConfiguration {
     }
 
     /**
-     * 업로드 두 경로 밖의 multipart 를 해석하지 않는다(P8-FIX-B12 — P8-S-07). <b>모든 디스패치 종류</b>에 건다 — REQUEST 디스패치는 415, ERROR·
-     * FORWARD·INCLUDE·ASYNC 디스패치는 multipart 를 숨긴 요청을 넘긴다({@link MultipartGateFilter}). 응답 작성기·보안 헤더는
-     * {@link #queryDecodingFilter} 와 같은 빈이다.
+     * 업로드 세 경로(POST {@code /api/v1/tasks|comments/{id}/attachments}·{@code /api/v1/wiki/pages/{id}/files} —
+     * {@code MultipartGateFilter.UPLOAD_PATH}) 밖의 multipart 를 해석하지 않는다(P8-FIX-B12 — P8-S-07). <b>모든 디스패치 종류</b>에
+     * 건다 — REQUEST 디스패치는 415, ERROR·FORWARD·INCLUDE·ASYNC 디스패치는 multipart 를 숨긴 요청을 넘긴다
+     * ({@link MultipartGateFilter}). 응답 작성기·보안 헤더는 {@link #queryDecodingFilter} 와 같은 빈이다.
      */
     @Bean
     public FilterRegistrationBean<MultipartGateFilter> multipartGateFilter(

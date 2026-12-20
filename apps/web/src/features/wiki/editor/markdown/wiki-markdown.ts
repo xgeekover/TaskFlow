@@ -244,7 +244,10 @@ let readingWithoutTable = false;
  * after them never decide it; a block rule tried before it (indented code, fence, heading, rule, quote, list, HTML, link
  * definition) is decided on these two lines as well, and the ordered-list tokenizer on the first. A block start where
  * they form no table costs these two lines (and the extension's escaping of the first), not the rows a table rule would
- * scan after them.
+ * scan after them. Upgrade-sensitive — it relies on `marked` 17.0.6 internals (F-FU02-1 review c4-R5): the Lexer
+ * constructor writes onto `options.tokenizer` and `tokenizer.lexer` (hence `tokenizer: null`), the instance's
+ * `inlineTokens` is overridden, and {@link GFM_TABLE} is `Lexer.rules.block.gfm.table`; re-run the differential tests in
+ * `wiki-markdown.test.ts` (F-FU02-1, D-143, D-144) on any `marked` or `@tiptap/markdown` upgrade.
  */
 function formsTable(header: string, delimiter: string): boolean {
   const { Lexer: ReaderLexer, defaults } = markdownParser().instance;
@@ -299,8 +302,9 @@ function tableReach(src: string, table: string): number {
  * lost (D-141 known limitations ⑤). The table here ends without that one line break — every other field and every other
  * token as they are — so the extension counts the table's own lines; `marked` then reads the line break (a lone `\n`
  * joins the table's source, as in its own reading) and the line as a block of its own, as plain `marked` reads it after a
- * table. The extension's text never holds a blank line (it ends its text before the first one), so one line break at most
- * ends the table; where it also ends the text, `marked` joins it to the table's source again — the same tokens. A table
+ * table. The extension's text never holds two line breaks in a row (it ends its text before the first `\n\n`; a
+ * spaces-only line can stay in it), so one line break at most ends the table; where it also ends the text, `marked` joins
+ * it to the table's source again — the same tokens. A table
  * that ends without a line break is passed as it is: if a later extension counts its lines right, nothing changes; if it
  * reads otherwise, the D-144 tests turn red (upgrade-sensitive — re-run them on any `@tiptap/*` or `marked` upgrade).
  */
