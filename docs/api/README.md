@@ -111,8 +111,9 @@
 - **앞단 nginx 자신의 오류**(web 이미지 — `deploy/docker/web/nginx.conf`, P8-T27 · P8-S-06): 요청이 API 에 닿기 전에 nginx 가 `/api/` 에서 직접 답하는
   오류도 `application/problem+json` 이고 같은 아홉 필드를 갖는다 — 400 `MALFORMED_REQUEST`(요청 줄·머리를 해석할 수 없음: 경로의 `%ZZ`·`%00`, 너무 큰 머리·쿠키,
   깨진 chunked 본문 — 그래서 nginx 를 거치면 §2.2 끝의 `%ZZ` 는 API 에 닿지 않고 이 problem 이다. 리터럴 `\`·`{` 는 nginx 가 그대로 넘긴다. 8 KB 를 넘는 요청 줄은
-  nginx 의 414 고정 HTML 이다 — 맞는 계약 코드가 없다), 413 `PAYLOAD_TOO_LARGE`(본문 상한: `/api/v1/auth/` 64k · 업로드 두 경로
-  21m · 그 밖의 `/api/` 2m), 429 `RATE_LIMITED`(IP 당 처리 중 요청 수 초과 — `Retry-After: 1`; API 의 레이트 리밋과 별개), 502·503·504 `INTERNAL_ERROR`(api 에 닿지
+  nginx 의 414 고정 HTML 이다 — 맞는 계약 코드가 없다), 413 `PAYLOAD_TOO_LARGE`(본문 상한: `/api/v1/auth/` 64k · 업로드 세 경로
+  `POST /api/v1/tasks/{taskId}/attachments`·`/api/v1/comments/{commentId}/attachments`·`/api/v1/wiki/pages/{pageId}/files` 21m(`MultipartGateFilter.UPLOAD_PATH`
+  와 같은 경로 — D-145) · 그 밖의 `/api/` 2m), 429 `RATE_LIMITED`(IP 당 처리 중 요청 수 초과 — `Retry-After: 1`; API 의 레이트 리밋과 별개), 502·503·504 `INTERNAL_ERROR`(api 에 닿지
   못함·시간 초과 — **상태는 502·503·504 그대로**이고 코드 표의 500 과 다르다, 사용자 결정 2026-11-22 · 계약 변경 없음). 본문에는 요청에서 온 값이 없다:
   `instance` 는 고정 `"/api/"`(요청 경로가 아니다), `traceId` 는 **nginx 자신의 요청 ID**(`$request_id` — 16진 32자, 응답마다 다름; API 의 `traceId` 가 아니라 API 로그에는
   없고, **web 컨테이너의 nginx access log 줄 끝**에 같은 값이 남는다 — operations §11), `detail` 은 `null`, `fieldErrors` 는 `[]`. 헤더는 정적 응답의 보안 헤더 세 개다. API 가 돌려준

@@ -5,7 +5,7 @@
 > Phase 8 부터 Queen 은 **JARVIS Dev Factory**(`/Volumes/myDisk/workspace/ai/claude/JARVIS-Dev-Factory`, 등록 id `taskflow`)의 Queen 세션이다 — 작업자 worktree 는 `JARVIS-Dev-Factory/runtime/worktrees/taskflow/<T>`, 진행 메모는 `JARVIS-Dev-Factory/runtime/reports/<T>/progress.md`(D-091).
 
 ## 재개 지침 (먼저 읽기)
-1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-144) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
+1. `CLAUDE.md` → `docs/development/decision-log.md`(D-001~D-145) → `docs/development/implementation-plan.md` → 이 문서 순서로 읽는다.
 2. 원본 요구사항: vault `99_Projects/TaskFlow/TaskFlow - project-prompt.md` (읽기 전용, 저장소로 복사하지 않음).
 3. 다음 단계 계획은 `.claude/skills/taskflow-plan/SKILL.md`, 구현은 `taskflow-implement`, 검증은 `taskflow-test`, 보안은 `taskflow-security-review`.
 4. 개발 환경: `docker compose up -d --wait`(MariaDB·Mailpit) → `cd apps/api && ./gradlew bootRun`(8090) → `cd apps/web && npm run dev`(5173). ⚠ main 에는 V11(WBS — 되돌릴 수 없음)이 있다: `bootRun` 은 개발 DB `taskflow` 에 V11 을 적용한다 — WBS-14 게이트 전에는 하지 않고(D-128 배포 창, 구현 계획 §5I.1) 손으로 보는 확인은 `./gradlew bootTestRun`(Testcontainers). 서버(:8083)는 사용자의 진행 결정과 DB 덤프가 먼저다.
@@ -145,6 +145,12 @@
 | E2E | `npm run e2e` **10 통과**(재시도 0, ko + `@en`), axe serious/critical 0 |
 | 프런트 | lint 0 · typecheck 0 · **test 203** · build 성공 |
 | CI | actionlint 0(e2e 잡 포함) — GitHub 미실행 |
+
+### nginx 위키 파일 업로드 상한 — 업로드 location 을 API 의 세 경로와 같게 (2026-12-20, `T-20261220-074417-d08c`, base `a7fed72` = D-144, 미커밋 — D-145)
+- **버그**: web 이미지의 nginx 가 본문 21m 을 Task·댓글 첨부 경로에만 주어, 위키 파일 업로드(POST `/api/v1/wiki/pages/{id}/files` — W7)는 `/api/` 의 2m 에 걸렸다 — nginx 를 거치면 2 MiB 를 넘는 위키 파일이 API(20 MB 까지 받음)에 닿기 전에 413. W7 이 `MultipartGateFilter.UPLOAD_PATH` 만 넓히고 nginx 를 빠뜨렸다.
+- **고친 것**(`deploy/docker/web/nginx.conf`): location 한 줄 `location ~ ^/api/v1/(?:(?:tasks|comments)/[^/]+/attachments|wiki/pages/[^/]+/files)$ {` — `UPLOAD_PATH` 그대로, 블록 안·다른 상한 그대로, 주석에 세 경로와 "함께 고친다". 문서: API README 의 nginx 413 상한(세 경로), ADR-013 §3.8(셋째 공유 지점), D-145.
+- **증거(원격 Docker 호스트의 샌드박스 — 전·후 이미지, api 없음)**: 후 이미지 `nginx -t` 0; 위키 3 MiB·20 MiB + 1 KiB 413 → 502(본문이 상한을 지남), 22 MiB 413 그대로, Task·댓글 3 MiB 502 그대로, `…/files/extra`·`PUT …/content`·인증 100 KiB 413 그대로. 컨테이너·이미지는 지웠다. 앱 코드·상한 값 그대로라 백엔드·웹 스위트는 팩토리 게이트가 돌린다.
+- **배포**: 이미 배포된 web 이미지는 다시 빌드·배포할 때까지 이 버그를 가진다 — 재배포는 사용자 결정. `docs/operations/operations.md` §7 의 "nginx 업로드 경로" 괄호(두 경로)는 이 카드 범위 밖 — 후속 문서 정리.
 
 ### D-141 ⑤ 후속 — 확장이 직접 읽는 표 뒤 줄을 되살림 (2026-12-20, `T-20261219-215333-69ef`, base `d2f458d` = D-143, 미커밋 — D-144)
 - **사용자 선택**(2026-12-19): D-141 남은 한계 ⑤ — 확장이 직접 읽는 표(코드 스팬 `|`)를 빈 줄 없이 끝낸 줄이 표 원문에 삼켜져 사라지던 것을 고치는 카드; 다른 읽기는 바뀌면 안 된다. ⑦ 리뷰 R1–R3(떼어 낼 수 있는 묶음)도 같은 모듈이라 함께.

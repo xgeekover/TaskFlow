@@ -293,6 +293,33 @@
 - 추가 예정: 운영 SMTP 인증(`TASKFLOW_MAIL_USERNAME`, `TASKFLOW_MAIL_PASSWORD`, `TASKFLOW_MAIL_STARTTLS`) — Phase 6(메일 사용 기능) 전에 확정.
 - ⚠ `.env.example` 은 사용자 전역 Claude Code 설정의 `Read(.env.*)` 거부 규칙에 걸려 에이전트가 쓸 수 없다. 완성본은 Queen 스크래치에 있고 사용자가 복사한다(우회하지 않는다).
 
+## D-145 · web 이미지 nginx 의 업로드 location 을 API 의 업로드 세 경로와 같게: 위키 파일 업로드(POST `/api/v1/wiki/pages/{id}/files`)도 본문 21m · 정규식은 `MultipartGateFilter.UPLOAD_PATH` 그대로 · 상한 값은 그대로 · Accepted · 2026-12-20
+- **배경(카드 `T-20261220-074417-d08c`, 기준 `a7fed72` = D-144)**: 위키 파일 업로드(카드 W7, D-125)는 API 에서 파일 20 MB·multipart 요청 21MB 까지 받는다. 그런데 web 이미지의 nginx(`deploy/docker/web/nginx.conf`)는 본문 21m 을 `location ~ ^/api/v1/(tasks|comments)/[^/]+/attachments$` 에만 주었고, 위키 업로드 경로는 `/api/` 의 2m 에 걸렸다 — nginx 를 거치는 배포(web 이미지 — compose 풀스택·배포 서버)에서 2 MiB 를 넘는 위키 파일은 API 에 닿기 전에 nginx 의 413 `PAYLOAD_TOO_LARGE` problem 이었다. API 가 받는 크기를 앞단이 먼저 끊는 것은 P8-FIX-B3·P8-T27 의 원칙("둘 다 넘으면 거부 — API 가 받는 요청을 nginx 가 먼저 끊지 않는다")에 어긋난다.
+- **원인**: W7 은 ADR-013 §3.8 의 "공유 지점 둘"대로 `MultipartGateFilter.UPLOAD_PATH`(①)와 `ActiveStorageKeys`(②)를 넓혔고 계약 README §2.2 의 multipart 예외에도 위키 경로를 더했지만, nginx 의 업로드 location 은 그 목록에 없었다. API 통합 시험(`WikiFileUploadHttpIntegrationTest` — 20 MB 경계)은 nginx 를 거치지 않는다. E2E 가 올리는 위키 파일은 작은 PDF 하나와 작은 PNG 하나(`e2e-15-wiki.spec.ts`)이고, 기본 E2E 는 nginx 가 아니라 Vite 개발 프록시를 거친다 — nginx 를 거치는 것은 풀스택 E2E(`E2E_BASE_URL`)뿐이다. 그래서 어느 게이트에서도 드러나지 않았다.
+- **결정**:
+  1. **location 한 줄만 바꾼다**: `location ~ ^/api/v1/(?:(?:tasks|comments)/[^/]+/attachments|wiki/pages/[^/]+/files)$ {` — `UPLOAD_PATH`(`/api/v1/(?:(?:tasks|comments)/[^/]+/attachments|wiki/pages/[^/]+/files)`, 전체 일치)를 양끝 고정으로 그대로 옮긴 것. `{id}` 는 비어 있지 않은 경로 조각 하나, 끝 `/`·조각 둘·다른 위키 경로(`/api/v1/wiki/files/…`, `PUT …/content`)는 맞지 않아 2m 그대로다. 블록 안(`set $taskflow_api_upstream`·`proxy_pass`·`client_max_body_size 21m`, `proxy_set_header` 없음 — 위에서 물려받음)과 다른 location·상한(`/api/` 2m, `/api/v1/auth/` 64k, 업로드 21m, API 의 20 MB·21MB)은 바꾸지 않는다.
+  2. **매칭 순서 그대로**: 이 정규식은 여전히 `/api/` 안의 유일한 정규식 location 이고 `/api/v1/auth/` 는 접두사 location 이라 경로가 겹치지 않는다(샌드박스에서 인증 100 KiB → 413 확인).
+  3. **위 주석이 세 경로를 적고 `UPLOAD_PATH` 와 같게 둔다고 말한다** — 업로드 경로를 더하거나 빼면 둘을 함께 고친다(ADR-013 §3.8 에 셋째 공유 지점으로 적음).
+  4. **버린 대안**: 위키 경로만의 location 을 따로 두기(블록과 그 상속 주의를 둘로 늘린다 — 정규식 하나를 `UPLOAD_PATH` 와 같게 두는 편이 맞추기 쉽다), `/api/` 를 21m 으로 올리기(모든 JSON 엔드포인트의 2m 방어 — P8-S-01·P8-T27 — 를 없앤다), 배포된 서버에서 시험하기(운영을 건드리지 않는다).
+- **샌드박스 증거(측정 — 원격 Docker 호스트의 샌드박스: 이름 `sbx-taskflow-web`, 라벨 `sandbox=claude`, 메모리 512m·CPU 1, 18000–18999 의 호스트 포트 하나, api 컨테이너 없음)**: web 이미지를 두 번 빌드했다 — 전 = `git archive a7fed72` 한 깨끗한 트리, 후 = 같은 트리에 이 카드의 `nginx.conf` 만 바꿔 넣은 것(`diff -rq` 로 다른 파일 0 — 이미지가 쓰는 이 카드의 파일은 그것 하나다). 후 이미지 안의 `nginx -t` 종료 0. 본문은 0 바이트로 채운 `Content-Type: multipart/form-data` POST/PUT(curl, `Content-Length` 그대로). 413 은 nginx 가 길이로 거부한 것(problem `PAYLOAD_TOO_LARGE`, `application/problem+json`), 502 는 본문이 상한을 지나 nginx 가 없는 업스트림 `api` 를 찾다 실패한 것(nginx 로그 "api could not be resolved" — problem `INTERNAL_ERROR`):
+
+  | 요청 | 전(`a7fed72`) | 후 |
+  |---|---|---|
+  | POST 3 MiB `/api/v1/wiki/pages/x/files` | 413 | **502** |
+  | POST 20 MiB + 1 KiB(20 MiB 파일 + 봉투) 같은 경로 | 413 | **502** |
+  | POST 22 MiB 같은 경로 | 413 | 413 |
+  | POST 1 MiB 같은 경로 | 502 | 502 |
+  | POST 3 MiB `/api/v1/tasks/x/attachments`·`/api/v1/comments/x/attachments` | 502·502 | 502·502 |
+  | POST 22 MiB `/api/v1/tasks/x/attachments` | 413 | 413 |
+  | POST 3 MiB `…/wiki/pages/x/files/extra` · PUT 3 MiB `…/wiki/pages/x/content` | 413·413 | 413·413 |
+  | POST 3 MiB `…/wiki/pages/x/files/` · `…/wiki/pages/x/y/files` · `/api/v1/wiki/files/x/download`(후만) | — | 413·413·413 |
+  | POST 100 KiB `/api/v1/auth/login` | 413 | 413 |
+
+  끝난 뒤 컨테이너와 두 이미지를 지웠다(라벨 `sandbox=claude` 의 `sbx-taskflow-web` 컨테이너·이미지 0 — 네트워크·볼륨은 만들지 않았다; 빌드 캐시는 남김). 증거는 팩토리 카드 보고 폴더 `evidence/nginx-sandbox.txt`·`greps.txt`(저장소 밖).
+- **배포**: 이미 배포된 web 이미지는 이 커밋으로 이미지를 다시 빌드해 배포할 때까지 이 버그를 그대로 가진다(그동안 2 MiB 를 넘는 위키 파일은 413) — 재배포는 사용자 결정이고 이 카드는 배포 서버를 건드리지 않았다.
+- **남은 것**: nginx 정규식과 `UPLOAD_PATH` 가 같은지는 주석과 이 결정으로만 지킨다(자동 nginx 시험 장치는 카드 밖). `docs/operations/operations.md` §7(첨부 저장소)의 크기 한도 줄("nginx 업로드 경로" 괄호)은 아직 Task·댓글 두 경로만 적는다 — 이 카드의 파일 범위 밖이라 후속 문서 정리 몫. 팩토리 게이트 c1 의 E2E 는 172 통과·1 실패였다: `[ko] p8-keyboard.spec.ts` K-1. 이 카드와 무관한 타이밍 경합으로 판단한다 — react-hook-form 7.91.0 이 잘못된 제출 뒤 거는 지연 초점(`setTimeout(_focusError)`)이 테스트가 이메일을 치는 도중에 돌아 비밀번호로 초점을 옮겼다. 테스트 쪽 수정은 후속 후보다.
+- **영향**: `deploy/docker/web/nginx.conf`(location 한 줄·그 위 주석), 문서(`docs/api/README.md` 의 nginx 413 상한 — 세 경로, ADR-013 §3.8 공유 지점, 이 항목, current-status). 코드(`apps/`)·계약·의존성·상한 값 그대로.
+
 ## D-144 · D-141 남은 한계 ⑤ 의 후속 — 확장이 직접 읽는 표의 원문을 표 자신의 줄 수로: 그 표를 빈 줄 없이 끝낸 줄이 제 블록으로 읽힌다(의도한 읽기 변화 C1·C2, 그 밖의 읽기 그대로) · D-143 리뷰 R1–R3 함께 · Accepted(사용자 선택 2026-12-19) · 2026-12-20
 - **배경(카드 `T-20261219-215333-69ef`, 기준 `d2f458d` = D-143)**: D-141 남은 한계 ⑤(리뷰 사이클 2 R5) — 확장이 직접 읽는 표(줄에 `|` 를 품은 코드 스팬)를 빈 줄 없이 끝낸 줄(제목·인용·목록·펜스·구분선·들여쓴 코드·HTML)이 표의 원문에 삼켜져 문서에서 사라졌다. 붙여 넣거나 친 Markdown 에서만 닿는다(저장된 페이지는 직렬화가 표 뒤에 빈 줄을 쓴다). 사용자가 2026-12-19 고른 카드(내용이 사라지는 것을 고침).
 - **원인(설치된 소스)**: `@tiptap/extension-table` 3.35.1 의 `markdownTokenizer.tokenize`(`src/table/table.ts:376-418`, 빌드 `dist/index.js:655-666`)는 첫 빈 줄 앞까지(후보)를 `preprocessTablePipes` 로 이스케이프해 `helper.blockTokens` 로 한 번 읽고(`table.ts:406` · `dist:663`) 첫 토큰이 표면 받는다(`table.ts:408`). 그다음 `lineCount = tableToken.raw.split('\n').length`, `raw = src.split('\n').slice(0, lineCount).join('\n')`(`table.ts:414-415` · `dist:665-666`). `marked` 17.0.6 의 GFM 표 규칙(`Lexer.rules.block.gfm.table`)은 행마다 `.*(?:\n|$)`, 끝에 `\n*` 를 맞추므로, 표를 끝낸 줄이 행 전방 탐색이 빼는 줄(공백만 있는 줄·구분선·ATX 제목·`>`·들여쓴 코드·줄바꿈이 뒤따르는 펜스 여는 줄·`[*+-]`/`1[.)]` + 공백·HTML 블록 시작)이면 표 토큰의 `raw` 가 줄바꿈으로 끝나고, `split` 의 빈 마지막 원소가 한 줄을 더 센다 — 그 줄이 `raw` 에 들어간다. `marked` 의 `Lexer.blockTokens` 는 `raw.length` 만큼 나아가고 `@tiptap/markdown` 3.35.1 은 `raw` 를 그대로 넘긴다(`MarkdownManager.ts:291-303`). 읽기 변환기의 `linearTable` 은 확장에 표와 그 다음 줄(+ 한 글자 — `tableReach`, D-141)만 주므로 정확히 그 줄이 사라졌다(계획자 프로브와 같은 결과).
