@@ -68,7 +68,7 @@ export function MyTasksPage() {
   ];
 
   return (
-    <Stack gap="lg" maw={1100}>
+    <Stack gap="lg">
       <Stack gap={4}>
         <Title order={1}>{tPages('myTasks.title')}</Title>
         <Text>{t('myTasks.intro')}</Text>

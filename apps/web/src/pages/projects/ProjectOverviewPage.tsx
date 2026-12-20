@@ -68,7 +68,7 @@ function ProjectDetail({ project }: { project: Project }) {
   }, [project.workspaceId]);
 
   return (
-    <Stack gap="lg" maw={1100}>
+    <Stack gap="lg">
       <PageBreadcrumbs
         label={t('detail.breadcrumbs')}
         items={[

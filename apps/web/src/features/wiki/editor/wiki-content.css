@@ -1,13 +1,15 @@
 /*
  * The wiki document, read and edited (ADR-013 §3.10). Colours are Mantine variables only, so the dark default (D-121)
  * and the light scheme both keep their contrast; TipTap's own injected style is off (`injectCSS: false`), so the few
- * ProseMirror rules it needs are here.
+ * ProseMirror rules it needs are here. Spacing (D-146): line-height 1.5, 0.25em between paragraphs, a moderate gap around
+ * lists, quotes, code blocks, tables, rules and images, and a clearly larger one before headings — the same rules in the
+ * reader and the editor.
  */
 
 .tf-wiki-content {
   position: relative;
   color: var(--mantine-color-text);
-  line-height: 1.6;
+  line-height: 1.5;
   word-wrap: break-word;
   white-space: pre-wrap;
   white-space: break-spaces;
@@ -32,8 +34,40 @@
   outline-offset: 2px;
 }
 
+/*
+ * D-146: Mantine's baseline resets only the body's margin, so the browser's 1em block margins (p, ul, ol, blockquote,
+ * pre …) set the gaps until they are reset here. Every reset and spacing selector below has the class's specificity
+ * (0,1,0) — the element names sit in `:where`, which counts nothing — so source order decides: the reset, then
+ * paragraphs, then blocks, then headings. A plain `.tf-wiki-content p` (0,1,1) would beat the sibling rules and zero
+ * every gap. The block list names what the page really draws as a child of the document: TipTap draws a table inside
+ * `div.tableWrapper` (its TableView) and the wiki's image node view draws an image inside `div.tf-wiki-image`
+ * (wiki-schema.ts), in the read view and the editor alike — a bare `table` or `img` is never a child here.
+ */
+.tf-wiki-content :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, hr, table) {
+  margin-block: 0;
+}
+
 .tf-wiki-content > * + * {
+  margin-top: 0.25em;
+}
+
+.tf-wiki-content > :where(ul, ol, blockquote, pre, .tableWrapper, hr, .tf-wiki-image) + *,
+.tf-wiki-content > * + :where(ul, ol, blockquote, pre, .tableWrapper, hr, .tf-wiki-image) {
   margin-top: 0.75em;
+}
+
+/* At least 20 px (five paragraph gaps at 16 px) even for the small h5/h6; wins over the block rule above by order. */
+.tf-wiki-content > * + :where(h1, h2, h3, h4, h5, h6) {
+  margin-top: max(1.25em, 1.25rem);
+}
+
+/* Inside list items, quotes and table cells: the paragraph gap between blocks and between items. */
+.tf-wiki-content :where(li, blockquote, td, th) > * + * {
+  margin-top: 0.25em;
+}
+
+.tf-wiki-content :where(li) + :where(li) {
+  margin-top: 0.25em;
 }
 
 .tf-wiki-content h1,

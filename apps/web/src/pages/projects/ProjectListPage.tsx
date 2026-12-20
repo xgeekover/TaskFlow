@@ -72,7 +72,7 @@ function ProjectList({ workspace }: { workspace: Workspace }) {
   }
 
   return (
-    <Stack gap="lg" maw={1100}>
+    <Stack gap="lg">
       <Group justify="space-between" align="flex-start" gap="md">
         <Stack gap={4} maw={640}>
           <Title order={1}>{tPages('projects.title')}</Title>

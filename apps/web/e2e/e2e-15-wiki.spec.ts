@@ -530,6 +530,9 @@ test.describe('E2E-15 wiki', () => {
       await caretToEnd(editor);
 
       // ── Markdown input rules ──
+      // An opening paragraph first, so the heading has a block before it and its D-146 gap applies (checked below).
+      await page.keyboard.type('Release summary');
+      await page.keyboard.press('Enter');
       await page.keyboard.type('## Highlights');
       await page.keyboard.press('Enter');
       await page.keyboard.type('- first item');
@@ -655,6 +658,50 @@ test.describe('E2E-15 wiki', () => {
       const shown = page.getByRole('document', { name: t('wiki:page.contentLabel', { title: 'Release notes' }), exact: true });
       await expect(shown.locator('td[rowspan="2"]')).toHaveText('상반기');
       await expect(shown.getByRole('link', { name: pdf.name, exact: true })).toHaveAttribute('href', href ?? '');
+
+      // ── D-146: the browser's 1em paragraph margins are reset, 0.25em between paragraphs, line-height 1.5 ──
+      const firstParagraph = shown.locator(':scope > p', { hasText: 'Site www.example.com/docs' });
+      const secondParagraph = firstParagraph.locator('xpath=following-sibling::*[1]');
+      await expect(secondParagraph).toHaveText('old words');
+      expect(await secondParagraph.evaluate((element) => (element as unknown as { tagName: string }).tagName)).toBe('P');
+      expect(await computedStyle(firstParagraph, 'margin-bottom')).toBe('0px');
+      const fontSize = Number.parseFloat(await computedStyle(secondParagraph, 'font-size'));
+      expect(Number.parseFloat(await computedStyle(secondParagraph, 'margin-top'))).toBeCloseTo(0.25 * fontSize, 0);
+      expect(Number.parseFloat(await computedStyle(secondParagraph, 'line-height'))).toBeCloseTo(1.5 * fontSize, 0);
+
+      // ── D-146: 0.75em before the table and the image (drawn as div.tableWrapper and div.tf-wiki-image by their node
+      // views), at least 20 px before a heading — each a child of the document with a block before it ──
+      const tableBlock = shown.locator(':scope > div.tableWrapper');
+      const imageBlock = shown.locator(':scope > div.tf-wiki-image');
+      const highlights = shown.locator(':scope > h2', { hasText: 'Highlights' });
+      for (const block of [tableBlock, imageBlock, highlights]) {
+        await expect(block).toHaveCount(1);
+        const hasBlockBefore = await block.evaluate(
+          (element) => (element as unknown as { previousElementSibling: unknown }).previousElementSibling !== null,
+        );
+        expect(hasBlockBefore).toBe(true);
+      }
+      await expect(imageBlock.getByRole('img', { name: png.name, exact: true })).toBeVisible();
+      for (const block of [tableBlock, imageBlock]) {
+        const blockFontSize = Number.parseFloat(await computedStyle(block, 'font-size'));
+        expect(Number.parseFloat(await computedStyle(block, 'margin-top'))).toBeCloseTo(0.75 * blockFontSize, 0);
+      }
+      expect(Number.parseFloat(await computedStyle(highlights, 'margin-top'))).toBeGreaterThanOrEqual(20);
+
+      // ── D-146: on a wide window the wiki fills main's content box (no 1200 px cap; 1280 × 720 never reached it) ──
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      const layout = page.locator('.tf-wiki-layout');
+      const main = page.getByRole('main');
+      await expect.poll(async () => (await layout.boundingBox())?.width ?? 0).toBeGreaterThan(1200);
+      const mainContentWidth =
+        (await main.evaluate((element) => (element as unknown as { clientWidth: number }).clientWidth)) -
+        Number.parseFloat(await computedStyle(main, 'padding-left')) -
+        Number.parseFloat(await computedStyle(main, 'padding-right'));
+      expect(Math.abs(((await layout.boundingBox())?.width ?? 0) - mainContentWidth)).toBeLessThanOrEqual(1);
+      if (viewport) {
+        await page.setViewportSize(viewport);
+      }
     },
   );
 

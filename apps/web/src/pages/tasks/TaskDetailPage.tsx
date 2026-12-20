@@ -102,7 +102,7 @@ function TaskDetail({ task, project }: { task: Task; project: Project }) {
   const transitions = useQuery({ ...workflowTransitionsQuery(project.id), enabled: editable });
 
   return (
-    <Stack gap="lg" maw={1000}>
+    <Stack gap="lg">
       <PageBreadcrumbs
         label={t('detail.breadcrumbs')}
         items={[

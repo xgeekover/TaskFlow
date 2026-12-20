@@ -44,7 +44,7 @@ function WorkspaceDetail({ workspace }: { workspace: Workspace }) {
   usePageTitle(name);
 
   return (
-    <Stack gap="xl" maw={960}>
+    <Stack gap="xl">
       <Stack gap="xs">
         <Title order={1}>{name}</Title>
         <Group gap="sm" wrap="wrap">

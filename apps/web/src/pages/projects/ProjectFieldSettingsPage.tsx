@@ -55,7 +55,7 @@ function FieldSettingsOf({ project }: { project: Project }) {
   }, [project.workspaceId]);
 
   return (
-    <Stack gap="lg" maw={1100}>
+    <Stack gap="lg">
       <PageBreadcrumbs
         label={tProject('detail.breadcrumbs')}
         items={[

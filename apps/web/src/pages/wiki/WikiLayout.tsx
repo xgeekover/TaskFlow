@@ -134,7 +134,6 @@ function WikiFrame({ workspace, currentPageId }: { workspace: Workspace; current
       gap="lg"
       direction={{ base: 'column', md: 'row' }}
       align={{ base: 'stretch', md: 'flex-start' }}
-      maw={1200}
       className="tf-wiki-layout"
     >
       {/* `nav`, not `aside`: a complementary landmark inside `main` is not top level (axe best practice). */}

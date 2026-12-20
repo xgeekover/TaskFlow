@@ -65,7 +65,7 @@ export function DashboardPage() {
   };
 
   return (
-    <Stack gap="lg" maw={1100}>
+    <Stack gap="lg">
       <Stack gap={4}>
         <Title order={1}>{tPages('dashboard.title')}</Title>
         <Text>{t('intro')}</Text>
