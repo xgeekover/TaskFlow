@@ -1,6 +1,16 @@
-import { Editor, type Extensions, getExtensionField, type JSONContent, type MarkdownTokenizer, Node as TiptapNode } from '@tiptap/core';
+import {
+  Editor,
+  type Extensions,
+  getExtensionField,
+  type JSONContent,
+  type MarkdownLexerConfiguration,
+  type MarkdownToken,
+  type MarkdownTokenizer,
+  Node as TiptapNode,
+} from '@tiptap/core';
+import { preprocessTablePipes } from '@tiptap/extension-table';
 import { MarkdownManager } from '@tiptap/markdown';
-import { Lexer, Marked, marked, type TokensList } from 'marked';
+import { Lexer, Marked, marked, type Tokenizer, type Tokens, type TokensList } from 'marked';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { MAX_REQUEST_BYTES } from '@/features/wiki/editor/document-size';
@@ -11,6 +21,8 @@ import {
   escapeLineStart,
   flattenForMarkdown,
   hasMarkdownLosses,
+  linearParagraph,
+  linearParagraphRule,
   linkDestination,
   MAX_MARKDOWN_HTML_TAGS,
   MAX_MARKDOWN_MASKING_COST,
@@ -620,6 +632,8 @@ function allTokens(tokens: readonly unknown[]): Record<string, unknown>[] {
  * with a `|`, it read every line up to the next blank line with `marked` again — on the reader's own lexer — wherever its
  * first test passed, and when that gave no table at the start it gave nothing. That second reading left its traces:
  * - `swallowed` — a table it did read took the line after it into its source (header, delimiter row, rows, one line more);
+ *   its count of the table's lines did that for any table it read whose next line starts another block — with or
+ *   without a second reading — until D-144, after which no table of the reader holds such a line (a D-144 test);
  * - `truncated` — a paragraph, heading or list text whose inline tokens are not its whole text: the second reading queued
  *   its own inline texts, and `marked` merging two lines of text then updated the wrong queued text;
  * - `definitions` — link definitions it registered first, which `marked` then keeps out of the tokens.
@@ -640,7 +654,8 @@ function secondReadingTraces(tokens: TokensList): { swallowed: number; truncated
  * The one change to the reading F-FU02-1 makes besides Q2 (review R1, D-141): the table tokenizer reads a table and the
  * line after it only, and only where `marked`'s table rule matches a table — no second reading of the rest — so a trace
  * of that second reading is gone: a swallowed line, a truncated text or a missing definition is kept. (What a kept line
- * reads as is new content, so only the drop is checked.)
+ * reads as is new content, so only the drop is checked.) D-144 drops the swallowed line of a table the extension reads
+ * itself too; the differential tests tell those apart first, by D-144's reference ({@link withCountedTableLines}).
  */
 function dropsSecondReadingTrace(tokens: TokensList, unpatched: TokensList): boolean {
   const now = secondReadingTraces(tokens);
@@ -650,6 +665,12 @@ function dropsSecondReadingTrace(tokens: TokensList, unpatched: TokensList): boo
 
 /** The top-level blocks of a reading: type and source. */
 const blocks = (tokens: TokensList): [string, string][] => tokens.map((token): [string, string] => [token.type, token.raw]);
+
+/**
+ * The top-level block types of a reading, space tokens left out: the wiki's ordered-list tokenizer keeps a blank line
+ * after its list in the list, where plain `marked` gives a space token (as #788 of {@link R1_SEEDED_READINGS}).
+ */
+const blockTypes = (tokens: TokensList): string[] => tokens.map((token) => token.type).filter((type) => type !== 'space');
 
 const INDENTATION = { style: 'space', size: 2 } as const;
 
@@ -672,6 +693,42 @@ function withTableStart(start: (upstream: (src: string) => number, src: string) 
     return extension.extend({ markdownTokenizer: { ...tokenizer, start: (src: string) => start(upstream, src) } });
   });
 }
+
+/** `extensions` with only the table's Markdown tokenizer changed (D-144's references). */
+function withTableTokenizer(extensions: Extensions, change: (tokenizer: MarkdownTokenizer) => MarkdownTokenizer): Extensions {
+  return extensions.map((extension) => {
+    if (extension.name !== 'table' || !(extension instanceof TiptapNode)) {
+      return extension;
+    }
+    return extension.extend({ markdownTokenizer: change(getExtensionField<MarkdownTokenizer>(extension, 'markdownTokenizer')) });
+  });
+}
+
+/**
+ * D-144's reference — written here, not taken from the module: `extensions` (the wiki's as `wiki-schema.ts` makes them,
+ * or {@link withTableStart}'s Q2 variant) with only the table's `tokenize` handed a helper whose `blockTokens` gives a
+ * table token that ends with a line break without that line break. `@tiptap/extension-table` 3.35.1 counts the table's
+ * source lines as `raw.split('\n').length` and takes that many lines of the text — the empty piece after a trailing line
+ * break counted one line more, the line that ended the table. The rest of the unpatched tokenize, its second reading of
+ * every line up to the next blank line included, is kept.
+ */
+function withCountedTableLines(extensions: Extensions): Extensions {
+  return withTableTokenizer(extensions, (tokenizer) => ({
+    ...tokenizer,
+    tokenize: (src: string, tokens: MarkdownToken[], helper: MarkdownLexerConfiguration) =>
+      tokenizer.tokenize(src, tokens, {
+        ...helper,
+        blockTokens: (text: string) => {
+          const block = helper.blockTokens(text);
+          const table = block[0];
+          return table?.type === 'table' && table.raw?.endsWith('\n') ? [{ ...table, raw: table.raw.slice(0, -1) }, ...block.slice(1)] : block;
+        },
+      }),
+  }));
+}
+
+/** The wiki's extensions with the table extension reading no Markdown at all: `marked` reads every table itself. */
+const markedTablesOnly = (): Extensions => withTableTokenizer(wikiExtensions(), (tokenizer) => ({ ...tokenizer, start: () => -1, tokenize: () => undefined }));
 
 /** A seeded generator (mulberry32): the same texts on every run, so a difference found reproduces. */
 function seededRandom(seed: number): (below: number) => number {
@@ -726,7 +783,9 @@ function generatedTables(count: number, seed: number): string[] {
 
 /**
  * Tables the table extension reads itself (a line with a `|` and a code span — it escapes the code's `|` first): with a
- * header line without a `|` too, which only the extension's own first test (the delimiter row) lets through.
+ * header line without a `|` too, which only the extension's own first test (the delimiter row) lets through. [4] and [7]
+ * end with a line that starts another block (a heading; a fence with a line after it): the extension took it into the
+ * table's source until D-144 ({@link d144Fixtures}).
  */
 const EXTENSION_TABLES = [
   'a\n-|\n`b|c`',
@@ -810,6 +869,24 @@ const R1_SEEDED_READINGS: Record<number, [string, string][] | null> = {
   1122: null,
   1140: null,
 };
+
+/**
+ * D-144: the fixtures ({@link markdownFixtures}) that read differently now, by identity — a table the extension reads
+ * itself, ended without a blank line by a line that starts another block (a heading; a fence with more lines after it):
+ * the unpatched tokenize took that line into the table's source, D-144 reads it as a block of its own, as its reference
+ * ({@link withCountedTableLines}) does.
+ */
+const d144Fixtures = (): string[] => [EXTENSION_TABLES[4]!, EXTENSION_TABLES[7]!, R1_CODE_TABLES.repeat(100)];
+/** D-144: how many of the 2,400 generated texts ({@link generatedTexts}`(2400, 20_261_219)`) read differently now — none. */
+const D144_GENERATED_TEXTS = 0;
+/**
+ * D-144: the seeded tables ({@link generatedTables}`(1200, 1219)`, by index) that read differently now — each as D-144's
+ * reference reads it, the line that ended the table (which the expected reading's table swallowed) a block of its own.
+ * Disjoint from {@link R1_SEEDED_READINGS}, which D-144 leaves as they were.
+ */
+const D144_SEEDED_READINGS: number[] = [
+  55, 107, 182, 240, 243, 277, 382, 454, 501, 504, 576, 599, 600, 608, 733, 787, 839, 849, 865, 913, 924, 946, 967, 1008, 1104, 1106, 1136, 1165, 1197,
+];
 
 const R2_CODE_MISMATCH_PAIRS ='`a|b`\n-|-|-\n';
 const R2_MISMATCH_PAIRS = 'a|b\n-|-|-\n';
@@ -963,7 +1040,21 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
       (markdown) =>
         !Q2_TABLE_LINES.includes(markdown) && !r2Pairs.includes(markdown) && reading(markdownTokens(markdown)) !== reading(reference.instance.lexer(markdown)),
     );
-    expect(differences).toEqual([]);
+    // D-144: a table the extension reads itself keeps the line that ends it. These texts read as D-144's reference reads
+    // them — the unpatched extensions, the table counted by its own lines — and they are the only other differences:
+    // the fixtures among them by identity, the generated ones by number (the same texts on every run).
+    const d144Reference = ownManager(withCountedTableLines(wikiExtensions()));
+    const d144 = differences.filter((markdown) => reading(markdownTokens(markdown)) === reading(d144Reference.instance.lexer(markdown)));
+    expect(differences.filter((markdown) => !d144.includes(markdown))).toEqual([]);
+    expect(d144.filter((markdown) => fixtures.includes(markdown))).toEqual(d144Fixtures());
+    expect(d144.filter((markdown) => !fixtures.includes(markdown)).length).toBe(D144_GENERATED_TEXTS);
+    // Each is the line D-144 restores: the unpatched reading's table swallowed it, and the top-level blocks are the ones
+    // plain marked reads on the escaped text (the table extension's own reading).
+    const plainMarked = new Marked();
+    for (const markdown of d144) {
+      expect(secondReadingTraces(reference.instance.lexer(markdown)).swallowed, JSON.stringify(markdown)).toBeGreaterThan(secondReadingTraces(markdownTokens(markdown)).swallowed);
+      expect(blockTypes(markdownTokens(markdown)), JSON.stringify(markdown)).toEqual(blockTypes(plainMarked.lexer(preprocessTablePipes(markdown))));
+    }
     // Review 2 R1: the unpatched start cut these pairs too — Q2: they read as the unpatched reader without that cut
     // reads them, which is how plain marked reads them.
     const q2Reference = ownManager(withTableStart(() => -1));
@@ -993,9 +1084,13 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
       }),
     );
     const q2Reference = ownManager(withTableStart(() => -1));
+    // D-144's references, the unpatched one and its Q2 variant, each with the table counted by its own lines.
+    const d144Reference = ownManager(withCountedTableLines(wikiExtensions()));
+    const q2D144Reference = ownManager(withCountedTableLines(withTableStart(() => -1)));
     let cutTexts = 0;
     let codeTables = 0;
     const r1Readings: number[] = [];
+    const d144Readings: number[] = [];
     const tables = generatedTables(1200, 1219);
     for (const [index, markdown] of tables.entries()) {
       const before = cuts.count;
@@ -1003,10 +1098,21 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
       const cut = cuts.count > before;
       const expected = cut ? q2Reference.instance.lexer(markdown) : unpatchedTokens;
       const tokens = markdownTokens(markdown);
-      const r1 = reading(tokens) !== reading(expected) && dropsSecondReadingTrace(tokens, expected);
-      expect(reading(tokens), JSON.stringify(markdown)).toBe(r1 ? reading(tokens) : reading(expected));
+      const changed = reading(tokens) !== reading(expected);
+      // D-144 first: a table the extension reads itself keeps the line that ends it — as D-144's reference reads it.
+      const d144 = changed && reading(tokens) === reading((cut ? q2D144Reference : d144Reference).instance.lexer(markdown));
+      const r1 = changed && !d144 && dropsSecondReadingTrace(tokens, expected);
+      expect(reading(tokens), JSON.stringify(markdown)).toBe(d144 || r1 ? reading(tokens) : reading(expected));
       if (r1) {
         r1Readings.push(index);
+      }
+      if (d144) {
+        d144Readings.push(index);
+        // A line D-144 restores: the expected reading's table swallowed it, this one's does not. (Plain marked is no
+        // oracle here: the wiki's ordered-list tokenizer reads a tab-indented `1.` line as a list wherever it stands,
+        // where plain marked reads indented code.)
+        expect(secondReadingTraces(tokens).swallowed, JSON.stringify(markdown)).toBe(0);
+        expect(secondReadingTraces(expected).swallowed, JSON.stringify(markdown)).toBeGreaterThan(0);
       }
       expect(BOUNDS_OUTCOMES, JSON.stringify(markdown)).toContain(failure(() => checkMarkdownBounds(markdown))); // review R4
       cutTexts += cut ? 1 : 0;
@@ -1019,6 +1125,9 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
     // the seeded tables are the same on every run, so another list means the reading changed — and each reads the
     // top-level blocks plain marked reads, or the ones recorded for it.
     expect(r1Readings).toEqual(Object.keys(R1_SEEDED_READINGS).map(Number));
+    // D-144, pinned by index: the tables whose reading is D-144's reference's and not the expected one.
+    expect(d144Readings).toEqual(D144_SEEDED_READINGS);
+    expect(d144Readings.length).toBe(D144_SEEDED_READINGS.length);
     const plain = new Marked();
     for (const [index, recorded] of Object.entries(R1_SEEDED_READINGS)) {
       const markdown = tables[Number(index)]!;
@@ -1068,8 +1177,16 @@ describe('wiki Markdown converter — linear or bounded on every path (F-FU02-1,
   it('F-FU02-1 review R1: tables the extension reads itself (a code span with a |), each ended by a heading, convert in linear time', { timeout: 120_000 }, () => {
     const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
     scalesLinearly(R1_CODE_TABLES.repeat(100), R1_CODE_TABLES.repeat(400), converted);
-    // Each table's source takes the heading after it, as the unpatched tokenize reads it (D-141).
-    expect(markdownTokens(R1_CODE_TABLES.repeat(3)).map((token) => token.type).filter((type) => type !== 'space')).toEqual(['table', 'table', 'table']);
+    // Each table ends at its own last line and the heading after it is a block of its own (D-144 — the unpatched
+    // tokenize counted one line more and took the heading into the table).
+    expect(markdownTokens(R1_CODE_TABLES.repeat(3)).map((token) => token.type).filter((type) => type !== 'space')).toEqual([
+      'table',
+      'heading',
+      'table',
+      'heading',
+      'table',
+      'heading',
+    ]);
   });
 
   it('F-FU02-1 review 2 R1: a header with a code span holding a | before a delimiter row of more columns, written again and again, costs no more than plain marked', { timeout: 120_000 }, () => {
@@ -1405,5 +1522,245 @@ describe("wiki Markdown converter — the reader's own paragraph rule (D-143)", 
     const markdown = R3_LIST_MATH.repeat(3);
     expect(blocks(marked.lexer(markdown))).toEqual(blocks(new Marked().lexer(markdown)));
     expect(marked.lexer(markdown)[0]?.type).toBe('table');
+  });
+});
+
+/** D-144: a table the table extension reads itself — its header holds a code span with a `|`, which it escapes first. */
+const D144_TABLE = '| `a|b` |\n|-|\n';
+/** The same with a row, which holds such a code span too. */
+const D144_TABLE_WITH_ROW = '| `a|b` |\n|-|\n| `c|d` |\n';
+
+/**
+ * D-144: lines that end such a table without a blank line — each starts a block `marked`'s table rule keeps out of the
+ * rows (ATX heading, quote, list item `-` `*` `+` `1.` `1)`, fence, thematic break, indented code, HTML block) — with the
+ * document node each becomes and its text (null: an HTML block whose document holds nothing of the line itself).
+ * `@tiptap/extension-table` 3.35.1 took each into the table's source, and the line was lost (D-141 known limitations ⑤).
+ */
+const D144_ENDING_LINES: readonly { line: string; node: string | null; text: string }[] = [
+  { line: '# h', node: 'heading', text: 'h' },
+  { line: '> q', node: 'blockquote', text: 'q' },
+  { line: '- l', node: 'bulletList', text: 'l' },
+  { line: '* l', node: 'bulletList', text: 'l' },
+  { line: '+ l', node: 'bulletList', text: 'l' },
+  { line: '1. l', node: 'orderedList', text: 'l' },
+  { line: '1) l', node: 'orderedList', text: 'l' },
+  { line: '```\nx', node: 'codeBlock', text: 'x' },
+  { line: '~~~\nx', node: 'codeBlock', text: 'x' },
+  { line: '---', node: 'horizontalRule', text: '' },
+  { line: '***', node: 'horizontalRule', text: '' },
+  { line: '___', node: 'horizontalRule', text: '' },
+  { line: '    code', node: 'codeBlock', text: 'code' },
+  { line: '\tcode', node: 'codeBlock', text: 'code' },
+  { line: '<div>d</div>', node: 'paragraph', text: 'd' },
+  { line: '<div>', node: null, text: '' },
+  { line: '<!-- c -->', node: null, text: '' },
+];
+
+/** The lines of a token's source, the line breaks at its end left out. */
+const sourceLines = (raw: string): number => raw.replace(/\n+$/, '').split('\n').length;
+
+/** The text of a document node, its descendants' texts joined. */
+const nodeText = (node: JSONContent | undefined): string => (node === undefined ? '' : findAll(node, 'text').map((child) => child.text).join(''));
+
+describe('wiki Markdown converter — a table the table extension reads itself keeps the line after it (D-144)', () => {
+  it('D-144: the line that ends a table the extension reads itself is a block of its own — every kind, at the end of the text or before more — as plain marked reads it after a table', () => {
+    const plain = new Marked();
+    const cases = D144_ENDING_LINES.flatMap((ending) =>
+      [D144_TABLE, D144_TABLE_WITH_ROW].flatMap((table) => [`${table}${ending.line}`, `${table}${ending.line}\nafter`].map((markdown) => ({ ...ending, table, markdown }))),
+    );
+    for (const { line, node, text: content, table, markdown } of cases) {
+      const tokens = markdownTokens(markdown);
+      const label = JSON.stringify(markdown);
+      // marked reads the escaped text — every code span's | escaped, the table extension's own reading — this way.
+      expect(tokens.map((token) => token.type), label).toEqual(plain.lexer(preprocessTablePipes(markdown)).map((token) => token.type));
+      const first = tokens[0] as Partial<Tokens.Table> | undefined;
+      expect(first?.type, label).toBe('table');
+      expect(sourceLines(first?.raw ?? ''), `${label}: the table's source is its own lines`).toBe(2 + (first?.rows?.length ?? 0));
+      expect(tokens[1]?.raw.startsWith(line.split('\n')[0]!), `${label}: the line is the next block's`).toBe(true);
+      // The document is the one of a blank line between the table and the line — what the serialiser writes.
+      const { doc } = markdownToDoc(markdown);
+      expect(doc, label).toEqual(markdownToDoc(markdown.replace(table, `${table}\n`)).doc);
+      expect(doc.content?.[0]?.type, label).toBe('table');
+      if (node !== null) {
+        expect(doc.content?.[1]?.type, label).toBe(node);
+        expect(nodeText(doc.content?.[1]), label).toContain(content);
+      }
+    }
+    // The example of the card: a heading right after the table.
+    const { doc } = markdownToDoc(`${D144_TABLE}# h`);
+    expect(doc.content?.map((child) => child.type).slice(0, 2)).toEqual(['table', 'heading']);
+    expect(nodeText(doc.content?.[1])).toBe('h');
+    expect(findAll(doc, 'text').find((child) => child.marks?.some((mark) => mark.type === 'code'))?.text).toBe('a|b');
+    // A table marked reads itself, ended by a line holding such a code span (the extension then reads the table too).
+    const endedByCode = '| a |\n|-|\n# `x|y`';
+    expect(markdownTokens(endedByCode).map((token) => token.type)).toEqual(['table', 'heading']);
+    expect(nodeText(markdownToDoc(endedByCode).doc.content?.[1])).toBe('x|y');
+  });
+
+  it('D-144: everything else reads token for token as before — a blank line or the end of the text after the table, fence-like last lines, rows, tables marked reads itself', () => {
+    const reference = ownManager(wikiExtensions());
+    const unchanged = [
+      D144_TABLE,
+      D144_TABLE.slice(0, -1),
+      `${D144_TABLE}\n# h`,
+      `${D144_TABLE}\n\n# h\n`,
+      `${D144_TABLE_WITH_ROW}\n> q`,
+      D144_TABLE_WITH_ROW,
+      EXTENSION_TABLES[5]!, // ``` before a blank line: a row, as in the whole text
+      EXTENSION_TABLES[6]!, // ``` at the end of the text: a row
+      EXTENSION_TABLES[8]!, // ~~~ before a blank line: a row
+      `${D144_TABLE}2. l\nx`, // not a list marked's table rule keeps out: rows
+      `${D144_TABLE}<b>x</b>\nx`, // inline HTML: rows
+      `${D144_TABLE}para\nx`,
+      `${D144_TABLE}#nohash\nx`,
+      // Tables marked reads itself: no code span with a | anywhere.
+      '| a |\n|-|\n# h',
+      'a|b\n-|-\n> q\nx',
+      '| a | b |\n|-|-|\n| 1 | 2 |\n- l',
+    ];
+    for (const markdown of unchanged) {
+      expect(reading(markdownTokens(markdown)), JSON.stringify(markdown)).toBe(reading(reference.instance.lexer(markdown)));
+    }
+    // R1_TABLE_READINGS: marked reads these tables itself (a later line holds the code span) — D-141 review R1 made them
+    // read as plain marked reads them, which the unpatched reference does not; they read as a reader whose table
+    // extension reads nothing.
+    const markedOnly = ownManager(markedTablesOnly());
+    const plain = new Marked();
+    for (const markdown of R1_TABLE_READINGS) {
+      expect(reading(markdownTokens(markdown)), JSON.stringify(markdown)).toBe(reading(markedOnly.instance.lexer(markdown)));
+      expect(blocks(markdownTokens(markdown))).toEqual(blocks(plain.lexer(markdown)));
+    }
+  });
+
+  it('D-144: a spaces-only line that ends such a table is a blank line — the document of an empty line there, and no table holds it', () => {
+    const spaced = `${D144_TABLE}   \nx`;
+    expect(JSON.stringify(markdownToDoc(spaced).doc)).toBe(JSON.stringify(markdownToDoc(`${D144_TABLE}\nx`).doc));
+    const tables = allTokens(markdownTokens(spaced)).filter((token) => token['type'] === 'table');
+    expect(tables).toHaveLength(1);
+    expect(tables.filter((token) => String(token['raw']).includes('   '))).toEqual([]);
+    expect(blocks(markdownTokens(spaced))).toEqual([
+      ['table', '| `a|b` |\n|-|'],
+      ['space', '\n   \n'],
+      ['paragraph', 'x'],
+    ]);
+  });
+
+  it('D-144: no table swallows a line — every fixture, 2,400 seeded texts and 1,200 seeded tables', { timeout: 120_000 }, () => {
+    const texts = [...markdownFixtures().filter(lexedInline), ...generatedTexts(2400, 20_261_219), ...generatedTables(1200, 1219)];
+    const swallowing = texts.filter((markdown) => secondReadingTraces(markdownTokens(markdown)).swallowed > 0);
+    expect(swallowing).toEqual([]);
+  });
+
+  it('D-144: a stored page — a table whose cell holds a code mark with a |, a heading right after it — is written with a blank line between them and reads back as it was', () => {
+    const cell = (type: string, ...content: JSONContent[]): JSONContent => ({ type, attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [para(...content)] });
+    const doc = editorDoc(
+      {
+        type: 'table',
+        content: [
+          { type: 'tableRow', content: [cell('tableHeader', text('a|b', [{ type: 'code' }])), cell('tableHeader', text('h2'))] },
+          { type: 'tableRow', content: [cell('tableCell', text('c|d', [{ type: 'code' }])), cell('tableCell', text('e'))] },
+        ],
+      },
+      heading(1, text('h')),
+    );
+    const markdown = docToMarkdown(doc);
+    expect(markdown).toMatch(/\|\n\n+# h\n/);
+    expect(markdownToDoc(markdown).doc).toEqual(doc);
+  });
+
+  it('D-144: tables the extension reads itself, each ended by a thematic break, indented code, an HTML comment or a closed fence, convert in linear time — each ending line a block of its own', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Measured (D-144, fastest runs): markdownToDoc × 100 → × 400 units (jsdom, fastest of 7) — rule 3.8 → 13.2 ms, indented
+    // code 2.8 → 11.7, comment 37.8 → 121.1, closed fence 2.7 → 10.5 (×3.2–×4.2); plain marked on the escaped text (Node,
+    // fastest of 15) × 100 / 400 / 1,600 units 0.11–0.16 / 0.44–0.54 / 1.89–2.05 ms.
+    for (const [ending, block] of [
+      ['---', 'hr'],
+      ['    code', 'code'],
+      ['<!-- c -->', 'html'],
+      ['```\nx\n```', 'code'],
+    ] as const) {
+      const unit = `${D144_TABLE}${ending}\n`;
+      scalesLinearly(unit.repeat(100), unit.repeat(400), converted);
+      expect(blockTypes(markdownTokens(unit.repeat(3))), JSON.stringify(unit)).toEqual(['table', block, 'table', block, 'table', block]);
+    }
+  });
+
+  it('D-144: the same ended by a quote or a list item — whose lazy lines take the tables after them, as plain marked reads the escaped text — converts in linear time', { timeout: 120_000 }, () => {
+    const converted = (markdown: string) => expect(failure(() => markdownToDoc(markdown))).toBe('converted');
+    // Plain marked on the escaped text is linear here too (Node, fastest of 15): × 100 / 400 / 1,600 units — quote 0.20 /
+    // 0.89 / 4.76 ms, `- ` list 0.34 / 1.43 / 5.62 ms, `1. ` list 0.34 / 1.36 / 5.69 ms — so these take scalesLinearly,
+    // not the "no more than plain marked" sizes. markdownToDoc × 100 → × 400 (jsdom, fastest of 7): quote 2.6 → 11.0 ms,
+    // `- ` 3.5 → 12.9, `1. ` 1.3 → 5.5 (×3.7–×4.2).
+    const plain = new Marked();
+    for (const [ending, block] of [
+      ['> q', 'blockquote'],
+      ['- l', 'list'],
+      ['1. l', 'list'],
+    ] as const) {
+      const unit = `${D144_TABLE}${ending}\n`;
+      scalesLinearly(unit.repeat(100), unit.repeat(400), converted);
+      const markdown = unit.repeat(3);
+      expect(blockTypes(markdownTokens(markdown)), JSON.stringify(unit)).toEqual(['table', block]);
+      expect(blockTypes(markdownTokens(markdown)), JSON.stringify(unit)).toEqual(blockTypes(plain.lexer(preprocessTablePipes(markdown))));
+    }
+  });
+
+  it("D-144 F-R1: the paragraph rule's derivation gives null, never a throw, for rules shaped otherwise — and marked's rules give READER_PARAGRAPH_RULE", () => {
+    // marked's rules: the same source and flags as the reader's rule.
+    const derived = linearParagraphRule(Lexer.rules.block.gfm.table, Lexer.rules.block.gfm.paragraph);
+    expect(derived).toBeInstanceOf(RegExp);
+    expect(derived?.source).toBe(READER_PARAGRAPH_RULE?.source);
+    expect(derived?.flags).toBe(READER_PARAGRAPH_RULE?.flags);
+    // A table rule shaped like marked's — its rows group at the top level, ending the rule — in a paragraph rule that
+    // refers to the rows' capture by number (`u`: a reference to a group that is gone is a SyntaxError).
+    const rows = '(?:\\n((?:(?! *\\n|b).*(?:\\n|$))*)\\n*|$)';
+    const rowsCapture = '\\1';
+    const table = new RegExp(`^a\\n-${rows}`);
+    const paragraph = new RegExp(`^x(?:a\\n-${rows})${rowsCapture}`, 'u');
+    expect(() => new RegExp(`^x(?:a\\n-(?:\\n|$))${rowsCapture}`, 'u'), 'the spliced source is no regular expression').toThrow(SyntaxError);
+    expect(linearParagraphRule(table, paragraph)).toBeNull();
+    // The rows group inside a group of the table rule — the source still ends with the rows group's end.
+    const grouped = new RegExp(`^(a(?:\\n((?:(?! *\\n|b).*(?:\\n|$))*))x\\n*|$)`);
+    expect(grouped.source.endsWith('\\n*|$)')).toBe(true);
+    expect(grouped.source.indexOf('(?:\\n((?:(?! *\\n|')).toBeGreaterThan(0);
+    expect(linearParagraphRule(grouped, new RegExp(`^p(?!${grouped.source.slice(1)})`))).toBeNull();
+    // A pair shaped right derives: the rows group replaced, the flags kept.
+    expect(linearParagraphRule(table, new RegExp(`^x(?!a\\n-${rows})`, 'i'))?.source).toBe('^x(?!a\\n-(?:\\n|$))');
+    expect(linearParagraphRule(table, new RegExp(`^x(?!a\\n-${rows})`, 'i'))?.flags).toBe('i');
+  });
+
+  it("D-144 F-R2: plain marked with the reader's paragraph tokenizer reads as plain marked — seeded paragraph interrupts and texts, four option sets", { timeout: 120_000 }, () => {
+    // The token is marked's Tokenizer.paragraph's, copied (D-143): pinned here against marked itself. Its trim of a
+    // trailing line break never applies under the GFM rule — the rule's [1] ends with [^\n]+ — so keeping that line break
+    // reads the same (an equivalent mutant, D-144); trimming the last character always, or reading pedantic and non-GFM
+    // text with the GFM rule, does not (evidence mutation-r2.txt).
+    const texts = [...paragraphInterrupts(3000, 143), ...generatedTexts(2400, 20_261_219)];
+    const readingOf = (instance: Marked, markdown: string): string => {
+      try {
+        return reading(instance.lexer(markdown));
+      } catch (error) {
+        return `threw ${String(error)}`;
+      }
+    };
+    let calls = 0;
+    const counted = function (this: Tokenizer, src: string): ReturnType<typeof linearParagraph> {
+      calls += 1;
+      return linearParagraph.call(this, src);
+    };
+    const differences: string[] = [];
+    for (const options of [{}, { gfm: false }, { pedantic: true }, { breaks: true }]) {
+      const before = calls;
+      const plain = new Marked({ ...options });
+      const reader = new Marked({ ...options, tokenizer: { paragraph: counted } });
+      for (const markdown of texts) {
+        if (readingOf(reader, markdown) !== readingOf(plain, markdown)) {
+          differences.push(`${JSON.stringify(options)} ${JSON.stringify(markdown)}`);
+        }
+      }
+      if (Object.keys(options).length === 0) {
+        expect(calls - before, 'the paragraph tokenizer ran').toBeGreaterThan(0);
+      }
+    }
+    expect(differences).toEqual([]);
   });
 });

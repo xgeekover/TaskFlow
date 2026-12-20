@@ -6,6 +6,7 @@ import {
   getSchema,
   type JSONContent,
   Mark,
+  type MarkdownLexerConfiguration,
   type MarkdownTokenizer,
   Node,
 } from '@tiptap/core';
@@ -38,7 +39,9 @@ import { hasNestedTable, wikiExtensions } from '../wiki-schema';
  *   (`JSON` → `json`, `c_cpp` → null), a link's `target`/`rel`/`class` are the fixed values, `alt`/`title` are cut at
  *   500 code points, and a link whose `href` or an image whose `src` `url-policy` refuses (`javascript:`, an outside
  *   image) is dropped — the link's text stays. HTML written in the Markdown is read by the schema's own parse rules in a
- *   detached document that `@tiptap/markdown` parses it into (never the page) and normalised the same way.
+ *   detached document that `@tiptap/markdown` parses it into (never the page) and normalised the same way. A table the
+ *   table extension reads itself (a code span holding a `|`) ends at its own last line: the line after it is a block of
+ *   its own, as plain `marked` reads it after a table (D-144, {@link countedTableLines}).
  * - **Escapes** (W13 review R1, R2): the serialiser of `@tiptap/markdown` writes some content that reads back as other
  *   content; the converter's own Markdown rules ({@link serialiserExtensions}) write it so that it comes back as it was:
  *   a code block's fence is longer than any backtick run in it; paragraph lines that start like a block (`# `, `- `,
@@ -285,6 +288,34 @@ function tableReach(src: string, table: string): number {
 }
 
 /**
+ * The helper the table extension reads with, a table it reads counted by its own lines (D-144). `@tiptap/extension-table`
+ * 3.35.1 reads its escaped text with `blockTokens` once and takes the first token when it is a table
+ * (`src/table/table.ts:406-409`, `dist/index.js:663-664`); it then counts that token's source lines as
+ * `raw.split('\n').length` and takes as many lines of the text for the table's source (`table.ts:414-415`,
+ * `dist/index.js:665-666`), by which `marked` moves on. `marked` 17.0.6's table rule ends a table with the line break of
+ * its last line (`.*(?:\n|$)`, then `\n*`): where a line that starts another block — a heading, quote, list item, fence,
+ * thematic break, indented code, HTML block — or a spaces-only line ends the table without a blank line, the empty piece
+ * after that line break counted one line more, and the line that ended the table went into the table's source: it was
+ * lost (D-141 known limitations ⑤). The table here ends without that one line break — every other field and every other
+ * token as they are — so the extension counts the table's own lines; `marked` then reads the line break (a lone `\n`
+ * joins the table's source, as in its own reading) and the line as a block of its own, as plain `marked` reads it after a
+ * table. The extension's text never holds a blank line (it ends its text before the first one), so one line break at most
+ * ends the table; where it also ends the text, `marked` joins it to the table's source again — the same tokens. A table
+ * that ends without a line break is passed as it is: if a later extension counts its lines right, nothing changes; if it
+ * reads otherwise, the D-144 tests turn red (upgrade-sensitive — re-run them on any `@tiptap/*` or `marked` upgrade).
+ */
+function countedTableLines(helper: MarkdownLexerConfiguration): MarkdownLexerConfiguration {
+  return {
+    ...helper,
+    blockTokens: (src: string) => {
+      const block = helper.blockTokens(src);
+      const table = block[0];
+      return table?.type === 'table' && table.raw?.endsWith('\n') ? [{ ...table, raw: table.raw.slice(0, -1) }, ...block.slice(1)] : block;
+    },
+  };
+}
+
+/**
  * The table extension's Markdown tokenizer without its costs (F-FU02-1, D-141). Its `start` split the whole rest of the
  * text into lines before every paragraph, and when the rest's first two lines looked like a table it cut the paragraph
  * after one character, again and again — a long line before a delimiter row it does not match cost the square of the
@@ -305,7 +336,8 @@ function tableReach(src: string, table: string): number {
  * took the line that ended it (a heading, quote, list, fence, rule or HTML line) into its source when only a later line
  * held such a code span — the line was lost; its queued inline texts made `marked` cut a text it merged from two lines —
  * the rest was lost; and link definitions it registered first were kept out of the tokens. These are now read as plain
- * `marked` reads them.
+ * `marked` reads them. A table the extension does read keeps the line after it too: the extension counts its source by
+ * the table's own lines ({@link countedTableLines}, D-144).
  */
 function linearTable(extension: Node): Node {
   const tokenizer = getExtensionField<MarkdownTokenizer>(extension, 'markdownTokenizer');
@@ -326,7 +358,7 @@ function linearTable(extension: Node): Node {
         }
         const table = GFM_TABLE.exec(src);
         const lines = table === null ? '' : src.slice(0, tableReach(src, table[0]));
-        return lines.includes('`') ? tokenizer.tokenize(lines, tokens, lexer) : undefined;
+        return lines.includes('`') ? tokenizer.tokenize(lines, tokens, countedTableLines(lexer)) : undefined;
       },
     },
   });
@@ -506,43 +538,74 @@ const TABLE_ROWS_START = '(?:\\n((?:(?! *\\n|';
 const TABLE_ROWS_END = '\\n*|$)';
 
 /**
- * {@link GFM_PARAGRAPH} with the rows group of the table rule it embeds replaced by `(?:\n|$)` — or null when `marked`'s
- * rules are not shaped so (another `marked` version): the reader then keeps `marked`'s own rule (D-143's tests fail).
- * The table rule sits in the paragraph rule's negative lookahead (a header line and a delimiter row interrupt a paragraph,
- * `marked`'s `edit()` embeds it with its `^` removed), rows included: at every line of a paragraph that a table-shaped
- * pair follows, the rows matched up to a blank line or another block — to the end of the text for a header line the
- * wiki's ordered-list tokenizer claims, a delimiter row and a `$$` line written again and again (the square — D-141 ⑦).
- * The rows and the blank lines after them may match nothing, and a lookahead keeps no capture, so the group holds
- * exactly where a line break or the end of the text follows the delimiter row: the derived rule matches the same text at
- * the same place, with the same captures — only the scan is gone.
+ * How many groups of a regular expression's source are open at `end` — escapes and character classes skipped.
  */
-function linearParagraphRule(): RegExp | null {
+function groupDepth(source: string, end: number): number {
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < end; i++) {
+    const character = source[i];
+    if (character === '\\') {
+      i++; // the escaped character, whatever it is
+    } else if (inClass) {
+      inClass = character !== ']';
+    } else if (character === '[') {
+      inClass = true;
+    } else if (character === '(') {
+      depth++;
+    } else if (character === ')') {
+      depth--;
+    }
+  }
+  return depth;
+}
+
+/**
+ * `paragraph` with the rows group of the table rule `table` it embeds replaced by `(?:\n|$)` — or null when the rules
+ * are not shaped so (another `marked` version): the reader then keeps `marked`'s own rule (D-143's tests fail). Null too,
+ * never a throw at import (D-143 decision 3, review R1 of D-143 — D-144 F-R1), where the rows group does not start at the
+ * table rule's top level (bracket depth 0) or the derived source is no valid regular expression. The table rule sits in
+ * the paragraph rule's negative lookahead (a header line and a delimiter row interrupt a paragraph, `marked`'s `edit()`
+ * embeds it with its `^` removed), rows included: at every line of a paragraph that a table-shaped pair follows, the rows
+ * matched up to a blank line or another block — to the end of the text for a header line the wiki's ordered-list
+ * tokenizer claims, a delimiter row and a `$$` line written again and again (the square — D-141 ⑦). The rows and the
+ * blank lines after them may match nothing, and a negative lookahead keeps no capture, so the group holds exactly where a
+ * line break or the end of the text follows the delimiter row: the derived rule matches the same text at the same place,
+ * the same [0] and [1] — only the scan is gone. Exported for the tests only (D-144 F-R1), with
+ * `marked`'s rules ({@link READER_PARAGRAPH_RULE}) and with rules shaped otherwise.
+ */
+export function linearParagraphRule(table: RegExp, paragraph: RegExp): RegExp | null {
   // As `marked`'s `edit()` embeds one rule in another: every `^` that does not follow a `[` removed.
-  const table = GFM_TABLE.source.replace(/(^|[^[])\^/g, '$1');
-  const rows = table.indexOf(TABLE_ROWS_START);
-  const at = GFM_PARAGRAPH.source.indexOf(table);
-  if (rows <= 0 || !table.endsWith(TABLE_ROWS_END) || at < 0 || GFM_PARAGRAPH.source.includes(table, at + 1)) {
+  const embedded = table.source.replace(/(^|[^[])\^/g, '$1');
+  const rows = embedded.indexOf(TABLE_ROWS_START);
+  const at = paragraph.source.indexOf(embedded);
+  if (rows <= 0 || !embedded.endsWith(TABLE_ROWS_END) || at < 0 || paragraph.source.includes(embedded, at + 1) || groupDepth(embedded, rows) !== 0) {
     return null;
   }
-  const source = GFM_PARAGRAPH.source.slice(0, at) + table.slice(0, rows) + '(?:\\n|$)' + GFM_PARAGRAPH.source.slice(at + table.length);
-  return new RegExp(source, GFM_PARAGRAPH.flags);
+  const source = paragraph.source.slice(0, at) + embedded.slice(0, rows) + '(?:\\n|$)' + paragraph.source.slice(at + embedded.length);
+  try {
+    return new RegExp(source, paragraph.flags);
+  } catch {
+    return null;
+  }
 }
 
 /**
  * The reading converter's paragraph rule (D-143): `marked`'s GFM paragraph rule without the rows scan of its table
- * interrupter ({@link linearParagraphRule}), or null when it could not be derived. Exported for the tests only (like
- * {@link markdownTokens}): they compare every decision with `marked`'s own rule. Upgrade-sensitive — `marked`'s rule
- * sources, `Tokenizer.paragraph`'s token and the tokenizer override of `use()`: re-run the D-143 and F-FU02-1 tests on
- * any `marked` or `@tiptap/markdown` upgrade.
+ * interrupter ({@link linearParagraphRule} on {@link GFM_TABLE} and {@link GFM_PARAGRAPH}), or null when it could not be
+ * derived. Exported for the tests only (like {@link markdownTokens}): they compare every decision with `marked`'s own
+ * rule. Upgrade-sensitive — `marked`'s rule sources, `Tokenizer.paragraph`'s token and the tokenizer override of `use()`:
+ * re-run the D-143 and F-FU02-1 tests on any `marked` or `@tiptap/markdown` upgrade.
  */
-export const READER_PARAGRAPH_RULE: RegExp | null = linearParagraphRule();
+export const READER_PARAGRAPH_RULE: RegExp | null = linearParagraphRule(GFM_TABLE, GFM_PARAGRAPH);
 
 /**
  * `marked` 17.0.6's `Tokenizer.paragraph` on {@link READER_PARAGRAPH_RULE} — the same token (D-143). `false` hands the
  * text to `marked`'s own tokenizer (pedantic or non-GFM options, whose rules are others); no match is `undefined`, not
  * `false`, which would run `marked`'s own rule — and its scan — again. A function, not an arrow: `this` is the tokenizer.
+ * Exported for the tests only (D-144 F-R2): a plain `marked` with it as its paragraph tokenizer reads as plain `marked`.
  */
-function linearParagraph(this: Tokenizer, src: string): Tokens.Paragraph | undefined | false {
+export function linearParagraph(this: Tokenizer, src: string): Tokens.Paragraph | undefined | false {
   if (READER_PARAGRAPH_RULE === null || this.options.pedantic || !this.options.gfm) {
     return false;
   }
