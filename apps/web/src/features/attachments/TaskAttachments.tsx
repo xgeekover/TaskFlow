@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { useFormatters } from '@/features/account/use-formatters';
 import type { Project } from '@/features/projects/api';
 import type { Task } from '@/features/tasks/api';
 import { LIMITS } from '@/lib/limits';
@@ -10,6 +11,7 @@ import { LIMITS } from '@/lib/limits';
 import { attachmentsQuery } from './api';
 import { AttachmentListing } from './AttachmentListing';
 import { AttachmentUploader } from './AttachmentUploader';
+import { projectAttachmentLimitsQuery, remainingQuotaBytes } from './limits';
 import { canUploadTaskAttachment } from './permissions';
 
 export const TASK_ATTACHMENTS_ID = 'task-attachments';
@@ -20,19 +22,31 @@ interface TaskAttachmentsProps {
 }
 
 /**
- * The task's attachment section (SCR-15): what may be uploaded, "Attach files" for members and managers (a viewer sees
- * none — they attach to their own comments instead), and every file of the task and its comments, newest first.
+ * The task's attachment section (SCR-15): what may be uploaded — with the effective per-file limit and the workspace
+ * storage left, read from the server (D-149; nothing is said about them while they cannot be read) — "Attach files" for
+ * members and managers (a viewer sees none — they attach to their own comments instead), and every file of the task
+ * and its comments, newest first.
  */
 export function TaskAttachments({ task, project }: TaskAttachmentsProps) {
   const { t } = useTranslation('attachment');
   const { t: tCommon } = useTranslation();
+  const { fileSize } = useFormatters();
   const attachments = useQuery(attachmentsQuery(task.id));
+  const limits = useQuery(projectAttachmentLimitsQuery(project.id));
   const items = attachments.data ?? [];
   const full = items.length >= LIMITS.taskAttachmentsMax;
 
   return (
     <Stack gap="md">
       <Text size="sm">{t('rules', LIMITS)}</Text>
+      {limits.data ? (
+        <Text size="sm">
+          {t('limitsHint', {
+            maxFile: fileSize(limits.data.maxFileSizeBytes),
+            remaining: fileSize(remainingQuotaBytes(limits.data)),
+          })}
+        </Text>
+      ) : null}
       {canUploadTaskAttachment(project, task) ? (
         full ? (
           <Text size="sm">{t('upload.taskLimitReached', LIMITS)}</Text>

@@ -1,6 +1,7 @@
 {
   "title": "첨부 파일",
-  "rules": "파일 하나는 최대 {{attachmentFileMaxMb}}MB, 업무 하나에는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개까지 올릴 수 있습니다. 이미지(PNG·JPEG·GIF·WebP)·PDF·텍스트(TXT·CSV)·Office 문서(DOCX·XLSX·PPTX)·ZIP 파일을 올릴 수 있습니다.",
+  "rules": "업무 하나에는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개까지 올릴 수 있습니다. 이미지(PNG·JPEG·GIF·WebP)·PDF·텍스트(TXT·CSV)·Office 문서(DOCX·XLSX·PPTX)·ZIP 파일을 올릴 수 있습니다.",
+  "limitsHint": "파일 하나는 최대 {{maxFile}}까지 올릴 수 있고, 이 워크스페이스에 남은 첨부 저장 용량은 {{remaining}}입니다.",
   "count_other": "첨부 파일 {{count}}개",
   "empty": "첨부 파일이 없습니다.",
   "table": {
@@ -60,7 +61,9 @@
     "taskLimitReached": "업무 하나의 첨부는 댓글 첨부를 포함해 최대 {{taskAttachmentsMax}}개입니다. 다른 첨부를 삭제한 뒤 올리세요.",
     "commentLimitReached": "댓글 하나의 첨부는 최대 {{commentAttachmentsMax}}개입니다.",
     "errors": {
-      "tooLarge": "파일 하나는 최대 {{attachmentFileMaxMb}}MB까지 올릴 수 있습니다.",
+      "tooLarge": "파일 하나는 최대 {{size}}까지 올릴 수 있습니다.",
+      "tooLargeUnknown": "파일이 올릴 수 있는 크기보다 큽니다.",
+      "overQuota": "워크스페이스의 첨부 저장 용량이 모자랍니다. 남은 용량은 {{remaining}}입니다.",
       "typeNotAllowed": "허용되지 않는 파일 형식입니다. 이미지(PNG·JPEG·GIF·WebP)·PDF·텍스트(TXT·CSV)·Office 문서(DOCX·XLSX·PPTX)·ZIP 파일만 올릴 수 있고, 파일 이름의 확장자가 실제 형식과 맞아야 합니다.",
       "empty": "빈 파일(0바이트)은 올릴 수 없습니다.",
       "badName": "파일 이름에 쓸 수 있는 글자가 없습니다. 이름을 바꾼 뒤 다시 올리세요.",

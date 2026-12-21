@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import { CSRF_HEADER_NAME, HOST_CSRF_COOKIE_NAME, PLAIN_CSRF_COOKIE_NAME } from '@/api/csrf';
 import type { components } from '@/api/generated/schema';
 
-import { PERSONAL_WORKSPACE, USER } from './fixtures';
+import { attachmentLimits, PERSONAL_WORKSPACE, USER } from './fixtures';
 import { unmockedRequests } from './unmocked';
 
 type Problem = components['schemas']['Problem'];
@@ -173,7 +173,9 @@ export interface FakeApiOptions {
  * Replaces `fetch` for the current test (restored automatically — `unstubGlobals`). Defaults: a CSRF endpoint that
  * plants a new token cookie on every call, `/auth/me` for the given user, `/workspaces` with the given list, and the
  * header's unread notification count (none — the signed-in shell asks for it on every screen, SCR-16;
- * `./fake-notifications.ts` answers it from real notifications).
+ * `./fake-notifications.ts` answers it from real notifications), and the effective attachment limits of any project
+ * or workspace (the server defaults, nothing used — D-148: the uploaders, the wiki editor and the workspace settings
+ * read them; a test overrides them with its own handler).
  */
 export function installFakeApi({ user = USER, workspaces = [PERSONAL_WORKSPACE] }: FakeApiOptions = {}): FakeApi {
   const api = new FakeApi();
@@ -181,6 +183,8 @@ export function installFakeApi({ user = USER, workspaces = [PERSONAL_WORKSPACE] 
   api.on('GET', '/auth/me', () => (user ? json(user) : problem(401, 'AUTHENTICATION_REQUIRED')));
   api.on('GET', '/workspaces', () => json({ items: workspaces }));
   api.on('GET', '/notifications/unread-count', () => json({ count: 0 }));
+  api.on('GET', '/projects/:projectId/attachment-limits', () => json(attachmentLimits()));
+  api.on('GET', '/workspaces/:workspaceId/attachment-limits', () => json(attachmentLimits()));
   vi.stubGlobal('fetch', api.fetch);
   return api;
 }

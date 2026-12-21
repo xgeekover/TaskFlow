@@ -49,8 +49,8 @@ info:
 
     ## 확장 필드
     - `x-taskflow-status`: `planned`(아직 구현되지 않음) | `implemented`(백엔드에 실제 매핑됨). 백엔드 계약 테스트가
-      "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 Phase 2~7 의 89개와 위키 9개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4)가 `implemented`, 위키 6개가 `planned` 이다
-      (`docs/api/README.md` §12).
+      "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 110개 모두 `implemented` 이다 — Phase 2~7 의 89개와 Phase 9 의 21개(위키 15·WBS 2·시스템 관리 1·첨부 한도 3), `planned` 0
+      (`docs/api/README.md` 머리 표·§12).
     - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 개발 단계(1~8, `docs/development/implementation-plan.md`).
       **9 는 v1.0(D-120) 뒤 기능**이다 — 위키(tag `wiki`, D-127), WBS(`moveTask`·`getTaskTree` — D-131), 시스템 관리(`listAdminProjects` — tag `project`, D-147)이고 구현 카드(구현 계획 §5H)가 오퍼레이션마다 `implemented` 로 바꾼다.
       일부 파라미터·필드가 더 늦은 단계에 완성되면 오퍼레이션 설명에 적는다.

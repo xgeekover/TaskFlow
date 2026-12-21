@@ -4,6 +4,7 @@ import { api, API_BASE_URL, unwrap } from '@/api/client';
 import { isApiError } from '@/api/errors';
 import type { components, paths } from '@/api/generated/schema';
 import { type UploadProgress, uploadFile } from '@/api/upload';
+import { refreshAttachmentLimits } from '@/features/attachments/limits';
 
 import { wikiKeys } from '../api';
 
@@ -51,8 +52,10 @@ export function wikiFileDownloadUrl(fileId: string): string {
 
 /**
  * One file to the page (`uploadWikiPageFile` — XHR with progress and cancellation, the CSRF token in the header only:
- * `src/api/upload.ts`). The page's file list is reloaded whatever the outcome (a cancelled upload may still have been
- * stored). A 404 means the page went to the trash meanwhile: the tree is reloaded too.
+ * `src/api/upload.ts`). The page's file list and the attachment limits (the workspace's usage — the "storage left"
+ * hint, D-149) are reloaded whatever the outcome (a cancelled upload may still have been stored), before `mutateAsync`
+ * settles (the mutation awaits `onSettled`), so a 413 or a 422 is explained with the limits read after it. A 404 means
+ * the page went to the trash meanwhile: the tree is reloaded too.
  */
 export function useUploadWikiFile(workspaceId: string, pageId: string) {
   const queryClient = useQueryClient();
@@ -63,7 +66,11 @@ export function useUploadWikiFile(workspaceId: string, pageId: string) {
       isApiError(error, 'RESOURCE_NOT_FOUND')
         ? queryClient.invalidateQueries({ queryKey: wikiKeys.pages(workspaceId) })
         : undefined,
-    onSettled: () => queryClient.invalidateQueries({ queryKey: wikiKeys.files(workspaceId, pageId) }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: wikiKeys.files(workspaceId, pageId) }),
+        refreshAttachmentLimits(queryClient),
+      ]),
   });
 }
 
@@ -77,6 +84,11 @@ export function useDeleteWikiFile(workspaceId: string, pageId: string) {
     mutationFn: async (fileId: string) => {
       await api.DELETE('/wiki/files/{fileId}', { params: { path: { fileId } } });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: wikiKeys.files(workspaceId, pageId) }),
+    // A deleted file frees workspace storage: the "storage left" hint is read again (D-149).
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: wikiKeys.files(workspaceId, pageId) }),
+        refreshAttachmentLimits(queryClient),
+      ]),
   });
 }

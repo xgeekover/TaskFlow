@@ -1,6 +1,6 @@
 import { Alert, Box, Button, Group, List, Modal, Progress, Stack, Text, Textarea, VisuallyHidden } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { JSONContent } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { type ChangeEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -11,6 +11,8 @@ import { useBlocker } from 'react-router';
 import { ApiError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { useFormatters } from '@/features/account/use-formatters';
+import { remainingQuotaBytes, workspaceAttachmentLimitsQuery } from '@/features/attachments/limits';
 import type { WorkspaceRole } from '@/features/workspaces/api';
 import { getCurrentLanguage, i18n } from '@/i18n/i18n';
 import { formatNumber } from '@/lib/format';
@@ -260,6 +262,9 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
 
   const uploads = useWikiFileUploads(editor, page);
   const uploadFailureText = useWikiUploadFailureText();
+  // The hint near the upload control (D-149): the wiki's effective per-file limit and the storage left, when known.
+  const uploadLimits = useQuery(workspaceAttachmentLimitsQuery(page.workspaceId));
+  const { fileSize } = useFormatters();
   useEffect(() => {
     startUploads.current = uploads.start;
   }, [uploads.start]);
@@ -620,6 +625,14 @@ export function WikiEditor({ page, role, onClose }: WikiEditorProps) {
           aria-label={t('files.upload.inputLabel')}
           onChange={pickFiles}
         />
+        {mode === 'rich' && uploadLimits.data ? (
+          <Text size="sm">
+            {t('files.upload.limitsHint', {
+              maxFile: fileSize(uploadLimits.data.maxFileSizeBytes),
+              remaining: fileSize(remainingQuotaBytes(uploadLimits.data)),
+            })}
+          </Text>
+        ) : null}
         <Text size="sm" c="dimmed" aria-live="polite">
           {uploads.current ? t('files.upload.status', { ...uploads.current }) : uploads.announcement}
         </Text>

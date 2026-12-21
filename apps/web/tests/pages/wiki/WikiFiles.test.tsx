@@ -8,7 +8,7 @@ import { changeLanguage } from '@/i18n/i18n';
 
 import { installFakeApi, json, problem } from '../../support/fake-api';
 import { installFakeUploads } from '../../support/fake-upload';
-import { PERSONAL_WORKSPACE, TEAM_WORKSPACE_ID, teamWorkspace } from '../../support/fixtures';
+import { attachmentLimits, MIB, PERSONAL_WORKSPACE, TEAM_WORKSPACE_ID, teamWorkspace } from '../../support/fixtures';
 import {
   installWiki,
   ME,
@@ -41,10 +41,24 @@ const LINK_ATTRS = { target: '_blank', rel: 'noopener noreferrer nofollow', clas
 /** One paragraph "앞뒤": position 2 is between the two characters. */
 const BETWEEN: JSONContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '앞뒤' }] }] };
 
-function setup({ role = 'MEMBER', files = [] }: { role?: WorkspaceRole; files?: Parameters<typeof wikiFile>[0][] } = {}) {
+interface Setup {
+  role?: WorkspaceRole;
+  files?: Parameters<typeof wikiFile>[0][];
+  /** The workspace's effective attachment limits (D-148); the server defaults when left out, `'unreadable'` for a 500. */
+  limits?: Parameters<typeof attachmentLimits>[0] | 'unreadable';
+}
+
+function setup({ role = 'MEMBER', files = [], limits }: Setup = {}) {
   const workspace = teamWorkspace({ myRole: role });
   const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, workspace] });
   api.on('GET', '/workspaces/:workspaceId', json(workspace));
+  if (limits) {
+    api.on(
+      'GET',
+      '/workspaces/:workspaceId/attachment-limits',
+      limits === 'unreadable' ? problem(500, 'INTERNAL_ERROR') : json(attachmentLimits(limits)),
+    );
+  }
   const wiki = installWiki(api, workspace.id, [DESIGN], { role, files: files.map((file) => wikiFile(file)) });
   wiki.docs.set(DESIGN.id, BETWEEN);
   const uploads = installFakeUploads(api);
@@ -235,7 +249,8 @@ describe('wiki editor uploads (W12, AC-373)', () => {
     [
       '413 size',
       new Response(null, { status: 413 }),
-      "'문서.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+      // The workspace's effective limit, read again after the answer (the fake's default — the server's 20 MiB).
+      "'문서.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20 MB까지 올릴 수 있습니다.",
     ],
     [
       '422 per-page limit or workspace storage',
@@ -278,14 +293,84 @@ describe('wiki editor uploads (W12, AC-373)', () => {
     expect(texts).toEqual(['앞뒤 ', '첫째.pdf', ' ', '셋째.pdf']);
   });
 
-  it('a file over 20 MB is refused before anything is sent', async () => {
-    const { uploads } = setup();
-    const editor = await openEditor();
-    const big = pdf('큰.pdf');
-    Object.defineProperty(big, 'size', { value: 20 * 1024 * 1024 + 1 });
-    drop(editor, { files: [big] }, 2);
-    await screen.findByText("'큰.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.");
-    expect(uploads.requests).toHaveLength(0);
+  describe('the workspace\'s effective limits are checked before sending (D-149, AC5)', () => {
+    function sizedPdf(name: string, size: number): File {
+      const file = pdf(name);
+      Object.defineProperty(file, 'size', { value: size });
+      return file;
+    }
+
+    it('a file over the effective per-file limit is refused before any POST, one of exactly that size is sent', async () => {
+      const { api, uploads } = setup({ limits: { maxFileSizeBytes: 2 * MIB } });
+      const editor = await openEditor();
+
+      drop(editor, { files: [sizedPdf('큰.pdf', 2 * MIB + 1)] }, 2);
+      const alert = await screen.findByText("'큰.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 2 MB까지 올릴 수 있습니다.");
+      expect(alert.closest('[role="alert"]')).not.toBeNull();
+      await waitFor(() => expect(placeholder(editor)).toBeNull());
+      expect(uploads.requests).toHaveLength(0);
+      expect(uploadPosts(api)).toHaveLength(0);
+
+      drop(editor, { files: [sizedPdf('딱.pdf', 2 * MIB)] }, 2);
+      await uploadsDone(editor, uploads, 1);
+      expect(uploadPosts(api)).toHaveLength(1);
+      expect(uploads.requests.map((request) => request.file?.name)).toEqual(['딱.pdf']);
+    });
+
+    it('reads the workspace limits (never a project\'s) once per action and refuses what the quota has no room for', async () => {
+      const { api, uploads } = setup({ limits: { quotaBytes: 10 * MIB, usedBytes: 7 * MIB } });
+      const editor = await openEditor();
+      const reads = api.callsTo('GET', `/workspaces/${TEAM_WORKSPACE_ID}/attachment-limits`).length;
+
+      drop(editor, { files: [sizedPdf('첫째.pdf', 2 * MIB), sizedPdf('둘째.pdf', 2 * MIB)] }, 2);
+
+      await screen.findByText(
+        "'둘째.pdf' 파일을 올리지 못했습니다. 워크스페이스의 첨부 저장 용량이 모자랍니다. 남은 용량은 1 MB입니다.",
+      );
+      await uploadsDone(editor, uploads, 1);
+      expect(uploads.requests.map((request) => request.file?.name)).toEqual(['첫째.pdf']);
+      // One read for the action's check (not one per file), and one after the upload settled for the hint (A-R3).
+      expect(api.callsTo('GET', `/workspaces/${TEAM_WORKSPACE_ID}/attachment-limits`)).toHaveLength(reads + 2);
+      expect(api.callsTo('GET', '/projects/:projectId/attachment-limits')).toHaveLength(0);
+    });
+
+    it('sends the files when the limits cannot be read: the server decides', async () => {
+      const { api, uploads } = setup({ limits: 'unreadable' });
+      const editor = await openEditor();
+
+      drop(editor, { files: [sizedPdf('큰.pdf', 50 * MIB)] }, 2);
+
+      await uploadsDone(editor, uploads, 1);
+      expect(uploadPosts(api)).toHaveLength(1);
+    });
+
+    it('shows the effective per-file limit and the storage left as a hint near the upload control', async () => {
+      setup({ limits: { maxFileSizeBytes: 2 * MIB, quotaBytes: 100 * MIB, usedBytes: 40 * MIB } });
+      await openEditor();
+
+      expect(
+        await screen.findByText(
+          '파일 하나는 최대 2 MB까지 올릴 수 있고, 이 워크스페이스에 남은 첨부 저장 용량(업무 첨부와 함께 셉니다)은 60 MB입니다.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('reads the storage left again once an upload is done, so the hint shows what is left now', async () => {
+      const { api, uploads } = setup({ limits: { quotaBytes: 100 * MIB, usedBytes: 40 * MIB } });
+      const editor = await openEditor();
+      await screen.findByText(/남은 첨부 저장 용량\(업무 첨부와 함께 셉니다\)은 60 MB입니다/);
+      uploads.hold();
+
+      drop(editor, { files: [sizedPdf('둘.pdf', 2 * MIB)] }, 2);
+      await waitFor(() => expect(uploads.requests).toHaveLength(1));
+      // The server stores it: 2 MB more used. The action's own read came before, so the hint still says 60 MB.
+      api.on('GET', '/workspaces/:workspaceId/attachment-limits', json(attachmentLimits({ quotaBytes: 100 * MIB, usedBytes: 42 * MIB })));
+      expect(screen.getByText(/남은 첨부 저장 용량\(업무 첨부와 함께 셉니다\)은 60 MB입니다/)).toBeInTheDocument();
+      await uploads.release();
+      await uploadsDone(editor, uploads, 1);
+
+      expect(await screen.findByText(/남은 첨부 저장 용량\(업무 첨부와 함께 셉니다\)은 58 MB입니다/)).toBeInTheDocument();
+    });
   });
 
   it('uploads at most 10 files per action and says the rest were not uploaded', async () => {

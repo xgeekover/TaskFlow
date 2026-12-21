@@ -38,6 +38,18 @@
     "readOnlyHint": "Only owners and admins can change the name and description.",
     "personalHint": "Your personal workspace is just for you. To work with others, create a team workspace."
   },
+  "limits": {
+    "title": "Attachment limits",
+    "intro": "These apply to task and comment attachments and to wiki files of this workspace. Leave a field empty to follow the server limit. 1 GB is 1024 MB.",
+    "usage": "{{used}} used of {{quota}} attachment storage.",
+    "fileLabel": "Limit per file (MB)",
+    "fileHint": "Server limit {{server}}; applies now: {{effective}}",
+    "quotaLabel": "Attachment storage",
+    "quotaHint": "Server limit {{server}}; applies now: {{effective}}",
+    "unitLabel": "Storage unit",
+    "unitHint": "Choose whether the storage is entered in MB or GB.",
+    "saved": "Attachment limits saved."
+  },
   "members": {
     "title": "Members",
     "search": "Search members",

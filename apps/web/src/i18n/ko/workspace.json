@@ -37,6 +37,18 @@
     "readOnlyHint": "이름과 설명은 소유자와 관리자만 바꿀 수 있습니다.",
     "personalHint": "개인 워크스페이스는 나만 쓰는 공간입니다. 함께 일하려면 팀 워크스페이스를 만드세요."
   },
+  "limits": {
+    "title": "첨부 한도",
+    "intro": "이 워크스페이스의 업무·댓글 첨부와 위키 파일에 적용됩니다. 칸을 비우면 서버 상한을 따릅니다. 1 GB는 1024 MB입니다.",
+    "usage": "첨부 저장 용량 {{quota}} 중 {{used}}를 쓰고 있습니다.",
+    "fileLabel": "파일 하나의 상한(MB)",
+    "fileHint": "서버 상한 {{server}}, 지금 적용되는 값 {{effective}}",
+    "quotaLabel": "첨부 저장 용량",
+    "quotaHint": "서버 상한 {{server}}, 지금 적용되는 값 {{effective}}",
+    "unitLabel": "용량 단위",
+    "unitHint": "저장 용량을 MB와 GB 중 어느 단위로 적을지 고릅니다.",
+    "saved": "첨부 한도를 저장했습니다."
+  },
   "members": {
     "title": "구성원",
     "search": "구성원 검색",

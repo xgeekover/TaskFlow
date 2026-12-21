@@ -33,6 +33,14 @@ export function canEditDetails(workspace: Pick<Workspace, 'type' | 'myRole'>): b
 }
 
 /**
+ * The attachment limits (D-148/D-149): owners and admins of any workspace, TEAM and PERSONAL alike (contract
+ * `updateWorkspace`). Members do not see the limits section at all (user decision OQ4, 2026-12-21).
+ */
+export function canEditAttachmentLimits(workspace: Pick<Workspace, 'myRole'>): boolean {
+  return MANAGER_ROLES.includes(workspace.myRole);
+}
+
+/**
  * Roles I may set on a member: owners may set any role on anyone; admins switch MEMBER ↔ ADMIN and cannot touch an
  * owner. An empty list means the role is shown as plain text.
  */

@@ -1,19 +1,36 @@
 {
   "title": "System administration",
-  "description": "Only system administrators named in the server settings see this screen. It shows the projects of every workspace, read-only.",
+  "description": "Only system administrators named in the server settings see this screen. It shows the projects of every workspace and lets you set a file limit for the task and comment attachments of each project.",
   "projects": {
     "heading": "All projects",
-    "tableCaption": "Projects of every workspace (read-only)",
+    "tableCaption": "Projects of every workspace",
     "columnProject": "Project",
     "columnWorkspace": "Workspace",
     "columnWorkspaceType": "Workspace type",
     "columnOwner": "Owner",
     "columnState": "State",
+    "columnFileLimit": "File limit (project)",
+    "columnEffective": "Applies now",
+    "columnActions": "Actions",
     "active": "Active",
     "archived": "Archived",
+    "followsWorkspace": "Follows the workspace",
+    "changeLimit": "Change",
+    "changeLimitFor": "Change the file limit of {{name}}",
     "empty": "There are no projects.",
+    "pageEmpty": "There are no projects on this page.",
+    "firstPage": "First page",
     "pagination": "Project list pages",
     "total_one": "{{count}} project in total",
     "total_other": "{{count}} projects in total"
+  },
+  "limit": {
+    "title": "Project file limit — {{name}}",
+    "intro": "The limit for one file attached to a task or comment of this project. Wiki files are not affected. Archived projects can be changed too.",
+    "current": "Set now: {{value}} · Applies now: {{effective}}",
+    "fileLabel": "File limit (MB)",
+    "fileHint": "Enter a whole number up to the workspace file limit of {{bound}}. Leave it empty to follow the workspace.",
+    "conflict": "Not saved: someone changed it first. The latest values were loaded; check them and save again.",
+    "saved": "Project file limit saved."
   }
 }

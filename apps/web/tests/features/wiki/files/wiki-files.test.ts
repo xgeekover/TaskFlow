@@ -102,14 +102,23 @@ describe('countFileReferences (W12 — the delete confirmation)', () => {
 
 describe('wikiUploadReason (W12 — the attachments mapping, the wiki words for the limit and a trashed page)', () => {
   it.each([
-    // A 413 without a problem body (a proxy answered before the application) is still "too large".
-    [new ApiError({ status: 413 }), { ns: 'attachment', key: 'upload.errors.tooLarge' }],
+    // A 413 — with or without a problem body (a proxy may answer before the application) — has no key of its own:
+    // its text names the per-file limit, so useSizeFailureReason handles it before this mapping is asked (D-149).
+    [new ApiError({ status: 413 }), null],
+    [apiError(413, 'PAYLOAD_TOO_LARGE'), null],
     [apiError(415, 'FILE_TYPE_NOT_ALLOWED'), { ns: 'attachment', key: 'upload.errors.typeNotAllowed' }],
     [apiError(400, 'VALIDATION_FAILED', [{ field: 'file', code: 'REQUIRED', message: '' }]), { ns: 'attachment', key: 'upload.errors.empty' }],
     [apiError(422, 'LIMIT_EXCEEDED'), { ns: 'wiki', key: 'files.errors.limit' }],
     [apiError(404, 'RESOURCE_NOT_FOUND'), { ns: 'wiki', key: 'files.errors.pageGone' }],
   ])('%o → %o', (error, reason) => {
     expect(wikiUploadReason(error)).toEqual(reason);
+  });
+
+  it('gives a 413 no attachments key for either target: the size text needs the limit (D-149)', () => {
+    for (const error of [new ApiError({ status: 413 }), apiError(413, 'PAYLOAD_TOO_LARGE')]) {
+      expect(uploadReasonKey(error, 'task')).toBeNull();
+      expect(uploadReasonKey(error, 'comment')).toBeNull();
+    }
   });
 
   it('intercepts exactly LIMIT_EXCEEDED and RESOURCE_NOT_FOUND, and every code it leaves to the attachments mapping reads the same for any target (W12 review R10)', () => {

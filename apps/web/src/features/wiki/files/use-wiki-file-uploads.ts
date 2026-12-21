@@ -1,11 +1,17 @@
+import { useQueryClient } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isUploadCancelled } from '@/api/upload';
 import { useFormatters } from '@/features/account/use-formatters';
-import type { UploadFailure } from '@/features/attachments/upload-errors';
-import { ATTACHMENT_FILE_MAX_BYTES } from '@/lib/limits';
+import {
+  type AttachmentLimits,
+  preCheckUploads,
+  type UploadPreCheck,
+  workspaceAttachmentLimitsQuery,
+} from '@/features/attachments/limits';
+import { type UploadFailure } from '@/features/attachments/upload-errors';
 import { notifyInfo } from '@/lib/notify';
 
 import { type WikiFile, useUploadWikiFile } from './api';
@@ -35,8 +41,11 @@ let nextId = 0;
  * does not hide it — W12 review R5) — and shows a placeholder at `pos` at once. The files go up one after another
  * (`uploadWikiPageFile`), and actions after one another too. Each file that arrives is inserted at its action's
  * position (an image node or a download link — `fileContent`); a refused file inserts nothing and its reason stays on
- * screen until dismissed (the attachments' words — `useWikiUploadFailureText`). A file over 20 MB is refused before it
- * is sent, as for task attachments. A stored file that cannot be inserted (its position was replaced with the whole
+ * screen until dismissed (the attachments' words — `useWikiUploadFailureText`). Each action reads the workspace's
+ * effective limits once (D-149 — the wiki value, which no project override changes): a file above the per-file limit,
+ * or one the workspace quota has no room left for (counted over the action), is refused before it is sent, as for task
+ * attachments; a failed read sends the files and the server decides; a 413 or 422 makes the next action read the limits
+ * again. A stored file that cannot be inserted (its position was replaced with the whole
  * document, or the insert failed) is reported as stored but not inserted — never as "could not be uploaded" (R6).
  * When an action ends, `announcement` says how many files went in (for the polite live region — R7). `busy` is true
  * while an action is queued or running: leaving the editor then asks first (R2), and leaving cancels what is running.
@@ -44,6 +53,7 @@ let nextId = 0;
 export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: string; id: string }) {
   const { t } = useTranslation('wiki');
   const { percent } = useFormatters();
+  const queryClient = useQueryClient();
   const upload = useUploadWikiFile(page.workspaceId, page.id);
   const [current, setCurrent] = useState<CurrentWikiUpload | null>(null);
   const [failures, setFailures] = useState<FailedWikiUpload[]>([]);
@@ -94,12 +104,18 @@ export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: s
 
   /** Uploads one file and inserts it; true when it went into the page. */
   const uploadOne = useCallback(
-    async (file: File, placeholder: string, element: HTMLElement): Promise<boolean> => {
+    async (
+      file: File,
+      verdict: UploadPreCheck,
+      maxBytes: number | null,
+      placeholder: string,
+      element: HTMLElement,
+    ): Promise<boolean> => {
       if (!editor || editor.isDestroyed || !live.current) {
         return false;
       }
-      if (file.size > ATTACHMENT_FILE_MAX_BYTES) {
-        fail(file.name, { kind: 'tooLarge' });
+      if (verdict !== null) {
+        fail(file.name, verdict);
         return false;
       }
       const controller = new AbortController();
@@ -116,8 +132,13 @@ export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: s
           },
         });
       } catch (error) {
+        // The upload read the limits again before it settled (useUploadWikiFile): after a 413 or a 422 the refusal
+        // names the value that applies now, and the next action uses it.
+        const known =
+          queryClient.getQueryData(workspaceAttachmentLimitsQuery(page.workspaceId).queryKey)?.maxFileSizeBytes ??
+          maxBytes;
         if (!isUploadCancelled(error) && live.current) {
-          fail(file.name, { kind: 'error', error });
+          fail(file.name, { kind: 'error', error, maxBytes: known });
         }
         return false;
       } finally {
@@ -133,8 +154,17 @@ export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: s
       notifyInfo(t('files.upload.notInserted', { name: saved.fileName }));
       return false;
     },
-    [editor, upload, t, percent, fail, place],
+    [editor, upload, t, percent, fail, place, queryClient, page.workspaceId],
   );
+
+  /** The workspace's limits that apply now, read fresh; `null` when they cannot be read (the server then decides). */
+  const readLimits = useCallback(async (): Promise<AttachmentLimits | null> => {
+    try {
+      return await queryClient.fetchQuery(workspaceAttachmentLimitsQuery(page.workspaceId));
+    } catch {
+      return null;
+    }
+  }, [queryClient, page.workspaceId]);
 
   /** Uploads the files of one action and inserts them at `pos` (a drop position or the cursor). */
   const start = useCallback(
@@ -161,12 +191,19 @@ export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: s
           if (live.current) {
             setAnnouncement('');
           }
+          const limits = await readLimits();
+          const verdicts = preCheckUploads(accepted.map((file) => file.size), limits);
+          // What a server 413 is explained with: this read, or the last one that succeeded.
+          const maxBytes =
+            limits?.maxFileSizeBytes ??
+            queryClient.getQueryData(workspaceAttachmentLimitsQuery(page.workspaceId).queryKey)?.maxFileSizeBytes ??
+            null;
           for (const [index, file] of accepted.entries()) {
             if (!live.current) {
               return;
             }
             setCurrent({ fileName: file.name, index: index + 1, total: accepted.length });
-            if (await uploadOne(file, placeholder, element)) {
+            if (await uploadOne(file, verdicts[index] ?? null, maxBytes, placeholder, element)) {
               added += 1;
             }
           }
@@ -186,7 +223,7 @@ export function useWikiFileUploads(editor: Editor | null, page: { workspaceId: s
       // Whatever goes wrong in one action ends that action only: the queue never stays rejected (W12 review R6).
       queue.current = queue.current.then(run).catch(() => undefined);
     },
-    [editor, t, uploadOne],
+    [editor, t, uploadOne, readLimits, queryClient, page.workspaceId],
   );
 
   const dismiss = useCallback((id: number) => setFailures((list) => list.filter((item) => item.id !== id)), []);

@@ -4,6 +4,7 @@ type CurrentUser = components['schemas']['CurrentUser'];
 type Workspace = components['schemas']['Workspace'];
 type WorkspaceMember = components['schemas']['WorkspaceMember'];
 type WorkspaceMemberPage = components['schemas']['WorkspaceMemberPage'];
+type AttachmentLimits = components['schemas']['AttachmentLimits'];
 
 /** Test-only data in the contract's shapes (never used by the app itself — requirements §10). */
 export const USER: CurrentUser = {
@@ -32,6 +33,24 @@ export const PERSONAL_WORKSPACE: Workspace = {
   createdAt: '2026-10-25T03:00:00Z',
   updatedAt: '2026-10-25T03:00:00Z',
 };
+
+/** 1 MiB — the "MB" of the attachment limits (the server's `DataSize` megabyte). */
+export const MIB = 1024 * 1024;
+
+/**
+ * Effective attachment limits (D-148) as `getProjectAttachmentLimits` / `getWorkspaceAttachmentLimits` return them:
+ * the server defaults (20 MiB per file, 2 GiB per workspace) and nothing used yet.
+ */
+export function attachmentLimits(overrides: Partial<AttachmentLimits> = {}): AttachmentLimits {
+  return {
+    maxFileSizeBytes: 20 * MIB,
+    quotaBytes: 2048 * MIB,
+    usedBytes: 0,
+    serverMaxFileSizeBytes: 20 * MIB,
+    serverQuotaBytes: 2048 * MIB,
+    ...overrides,
+  };
+}
 
 export const TEAM_WORKSPACE_ID = '0192f5d0-0000-7000-8000-0000000000c1';
 

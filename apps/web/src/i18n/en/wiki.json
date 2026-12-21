@@ -256,6 +256,7 @@
     "imageMissingNamed": "Image not available: {{name}}",
     "upload": {
       "inputLabel": "Choose files to upload to the page",
+      "limitsHint": "Each file can be up to {{maxFile}}, and this workspace has {{remaining}} of attachment storage left (shared with task attachments).",
       "placeholder": "Uploading {{name}} ({{percent}})",
       "waiting": "Waiting to upload {{name}}",
       "status": "Uploading file {{index}} of {{total}}: {{fileName}}",

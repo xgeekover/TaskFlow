@@ -139,6 +139,12 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - 크기 한도: 파일 하나 `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`(기본 20MB) · multipart 요청 21MB · nginx 업로드 세 경로(Task·댓글 첨부 `/api/v1/{tasks|comments}/<id>/attachments`, 위키 페이지 파일 `/api/v1/wiki/pages/<id>/files` — API 의 `MultipartGateFilter.UPLOAD_PATH` 와 같은 정규식, D-145) `client_max_body_size 21m`,
   인증 경로(`/api/v1/auth/`) 64k(계약의 가장 큰 인증 요청 ≈ 5 KB — P8-T27), 그 밖의 `/api/` 2m(JSON 문서 상한 2 MiB 와 같은 값 — D-098). 넘으면 nginx 의 413 problem(§11). 형식은 바이트로 판별하고 실행·스크립트·HTML·SVG 등 거부 확장자 목록(`application.yml`)이 있다. 미리보기는 래스터 이미지만.
 - 워크스페이스 첨부 용량: 워크스페이스마다 삭제되지 않은 첨부 바이트 합 ≤ `TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA`(기본 2GB = 2 GiB — P8-T02, D-112), 넘으면 422. 보관된 프로젝트의 첨부도 센다, 사용자별 용량은 없다(한 구성원이 공유 워크스페이스 용량을 다 쓸 수 있다 — 설계대로). 디스크 사용량 감시는 **미검증**(볼륨 크기를 재는 운영 감시가 없다).
+- 설정으로 낮추는 한도(D-148·D-149 — ADR-008 §3.9a): 위 두 서버 값은 상한이자 기본값이고, 그 아래로 워크스페이스 OWNER·ADMIN 이 워크스페이스 설정 화면의
+  "첨부 한도" 구역에서 파일 하나의 상한(정수 MB)과 첨부 저장 용량(MB/GB)을, 시스템 관리자(`TASKFLOW_SYSTEM_ADMIN_EMAILS`)가 시스템 관리 화면 `/admin`
+  의 행마다 "변경" 대화상자에서 프로젝트 파일 상한(Task·댓글 첨부만, 정수 MB)을 둔다. 비우면 위쪽 값을 따른다. 업로드는 늘 서버 값으로 다시 깎는다.
+- 운영자 메모(B-B2): 운영자가 서버 값을 프로젝트 파일 상한보다 낮추면, 워크스페이스 OWNER/ADMIN 은 시스템 관리자가 그 프로젝트 파일 상한을 낮추거나
+  지울 때까지 워크스페이스 파일 상한(W_f)을 지우는 것만 할 수 있다(서버 값 아래는 그 프로젝트 값보다 낮아, 위는 서버 값을 넘어 422). 그래서
+  `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` 를 내리기 전에 `/admin` 에서 새 값보다 큰 프로젝트 파일 상한을 먼저 낮추거나 지운다.
 - 백업 대상이다(backup-recovery §1).
 
 ### 7.1 고아 파일 정리 (P8-T22 — D-105)

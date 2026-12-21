@@ -6,6 +6,8 @@ import { type UploadProgress, uploadFile } from '@/api/upload';
 import { taskKeys } from '@/features/tasks/keys';
 import { refreshAfterRefusal } from '@/features/tasks/refusals';
 
+import { refreshAttachmentLimits } from './limits';
+
 export type Attachment = components['schemas']['Attachment'];
 
 /** Where an upload goes: the task itself (MEMBER or above) or one of my comments on it (its author — D-044). */
@@ -52,21 +54,26 @@ export function attachmentDownloadUrl(attachmentId: string): string {
 }
 
 /**
- * What an attachment change touches: the task's attachment list, the comments (each comment lists its own files) and
- * the activity history (`ATTACHMENT_ADDED` / `ATTACHMENT_DELETED`). Attachments change no task `version` and no view.
+ * What an attachment change touches: the task's attachment list, the comments (each comment lists its own files), the
+ * activity history (`ATTACHMENT_ADDED` / `ATTACHMENT_DELETED`) and the attachment limits — the workspace's usage, so
+ * the "storage left" hint shows what is left now, and after a 413 or a 422 the values that apply now (D-149).
+ * Attachments change no task `version` and no view.
  */
 export function refreshTaskFiles(queryClient: QueryClient, taskId: string) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: taskKeys.attachments(taskId) }),
     queryClient.invalidateQueries({ queryKey: taskKeys.comments(taskId) }),
     queryClient.invalidateQueries({ queryKey: taskKeys.activities(taskId) }),
+    refreshAttachmentLimits(queryClient),
   ]);
 }
 
 /**
  * One file to the task or to a comment, with progress and cancellation (`src/api/upload.ts` — XHR, CSRF in the header
- * only). Several uploads can run at once with one hook: each `mutateAsync` call is its own mutation. The lists are
- * reloaded whatever the outcome — a cancelled upload may still have been stored if the server had it all already.
+ * only). Several uploads can run at once with one hook: each `mutateAsync` call is its own mutation. The lists and the
+ * limits are reloaded whatever the outcome — a cancelled upload may still have been stored if the server had it all
+ * already — and before `mutateAsync` settles (the mutation awaits `onSettled`), so a refusal is explained with the
+ * limits read after it.
  */
 export function useUploadAttachment(target: UploadTarget, projectId: string) {
   const queryClient = useQueryClient();

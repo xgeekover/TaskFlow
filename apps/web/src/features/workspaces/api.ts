@@ -2,6 +2,7 @@ import { keepPreviousData, queryOptions, useMutation, useQueryClient } from '@ta
 
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/generated/schema';
+import { refreshAttachmentLimits } from '@/features/attachments/limits';
 import { projectKeys } from '@/features/projects/keys';
 import { taskKeys } from '@/features/tasks/keys';
 import { teamKeys } from '@/features/teams/keys';
@@ -77,14 +78,22 @@ export function useCreateWorkspace() {
   });
 }
 
+/**
+ * `updateWorkspace`: name, description and the attachment limits. A request that changed a limit also refreshes every
+ * effective limit on screen (the workspace's, and each project's that follows it — D-149).
+ */
 export function useUpdateWorkspace(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: UpdateWorkspaceRequest) =>
       unwrap(await api.PATCH('/workspaces/{workspaceId}', { params: { path: { workspaceId } }, body })),
-    onSuccess: (workspace) => {
+    onSuccess: (workspace, body) => {
       queryClient.setQueryData(workspaceKeys.detail(workspaceId), workspace);
-      return queryClient.invalidateQueries({ queryKey: workspaceKeys.list() });
+      const limitsChanged = 'attachmentMaxFileSizeBytes' in body || 'attachmentQuotaBytes' in body;
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.list() }),
+        limitsChanged ? refreshAttachmentLimits(queryClient) : undefined,
+      ]);
     },
   });
 }

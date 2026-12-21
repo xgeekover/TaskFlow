@@ -1,6 +1,7 @@
 {
   "title": "Attachments",
-  "rules": "Each file can be up to {{attachmentFileMaxMb}} MB, and a task can have up to {{taskAttachmentsMax}} files, comment attachments included. Images (PNG, JPEG, GIF, WebP), PDF, text (TXT, CSV), Office documents (DOCX, XLSX, PPTX) and ZIP files can be uploaded.",
+  "rules": "A task can have up to {{taskAttachmentsMax}} files, comment attachments included. Images (PNG, JPEG, GIF, WebP), PDF, text (TXT, CSV), Office documents (DOCX, XLSX, PPTX) and ZIP files can be uploaded.",
+  "limitsHint": "Each file can be up to {{maxFile}}, and this workspace has {{remaining}} of attachment storage left.",
   "count_one": "{{count}} attachment",
   "count_other": "{{count}} attachments",
   "empty": "No attachments.",
@@ -61,7 +62,9 @@
     "taskLimitReached": "A task can have at most {{taskAttachmentsMax}} attachments, comment attachments included. Delete one before uploading another.",
     "commentLimitReached": "A comment can have at most {{commentAttachmentsMax}} attachments.",
     "errors": {
-      "tooLarge": "Each file can be up to {{attachmentFileMaxMb}} MB.",
+      "tooLarge": "Each file can be up to {{size}}.",
+      "tooLargeUnknown": "The file is larger than the size that can be uploaded.",
+      "overQuota": "The workspace is out of attachment storage: {{remaining}} left.",
       "typeNotAllowed": "This file type is not allowed. Only images (PNG, JPEG, GIF, WebP), PDF, text (TXT, CSV), Office documents (DOCX, XLSX, PPTX) and ZIP files can be uploaded, and the file name's extension must match the actual type.",
       "empty": "An empty file (0 bytes) can't be uploaded.",
       "badName": "The file name has no usable characters. Rename the file and try again.",

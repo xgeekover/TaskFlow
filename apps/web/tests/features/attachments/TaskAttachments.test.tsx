@@ -14,6 +14,7 @@ import { attachment, comment, installCollaboration, KIM, ME } from '../../suppor
 import { installNoDependencies } from '../../support/fake-dependencies';
 import { installFakeUploads } from '../../support/fake-upload';
 import {
+  attachmentLimits,
   meAsProjectMember,
   PERSONAL_WORKSPACE,
   project,
@@ -35,10 +36,19 @@ interface Setup {
   archived?: boolean;
   attachments?: Attachment[];
   comments?: Comment[];
+  /** The project's effective attachment limits (D-148); the server defaults when left out, `'unreadable'` for a 500. */
+  limits?: Parameters<typeof attachmentLimits>[0] | 'unreadable';
 }
 
-async function openTask({ role = 'MANAGER', archived = false, attachments = [], comments = [] }: Setup = {}) {
+async function openTask({ role = 'MANAGER', archived = false, attachments = [], comments = [], limits }: Setup = {}) {
   const api = installFakeApi({ workspaces: [PERSONAL_WORKSPACE, teamWorkspace()] });
+  if (limits) {
+    api.on(
+      'GET',
+      '/projects/:projectId/attachment-limits',
+      limits === 'unreadable' ? problem(500, 'INTERNAL_ERROR') : json(attachmentLimits(limits)),
+    );
+  }
   api.on('GET', '/tasks/:taskId', json(task({ archived, archivedAt: archived ? '2026-10-31T00:00:00Z' : null })));
   installNoDependencies(api);
   api.on('GET', '/projects/:projectId', json(project({ myRole: role })));
@@ -236,13 +246,14 @@ describe('task attachments (SCR-15, FR-221~229)', () => {
       '413 PAYLOAD_TOO_LARGE',
       'big.pdf',
       () => problem(413, 'PAYLOAD_TOO_LARGE'),
-      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+      // The last effective limit the screen read (the fake's default — the server's 20 MiB).
+      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20 MB까지 올릴 수 있습니다.",
     ],
     [
       '413 from a proxy (no problem body)',
       'big.pdf',
       () => new Response('<html>413</html>', { status: 413, headers: { 'Content-Type': 'text/html' } }),
-      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
+      "'big.pdf' 파일을 올리지 못했습니다. 파일 하나는 최대 20 MB까지 올릴 수 있습니다.",
     ],
     [
       '415 FILE_TYPE_NOT_ALLOWED',
@@ -289,17 +300,168 @@ describe('task attachments (SCR-15, FR-221~229)', () => {
     expect(within(section()).getByRole('button', { name: '파일 첨부' })).toHaveFocus();
   });
 
-  it('refuses a file over 20 MB before sending anything, and sends one of exactly 20 MB', async () => {
-    const { uploads, user } = await openTask();
+  describe('checks the effective limits before sending (D-149, AC4)', () => {
+    type Api = Awaited<ReturnType<typeof openTask>>['api'];
 
-    await user.upload(fileInput(), sized('huge.zip', 20 * MB + 1));
-    expect(await within(section()).findByRole('alert')).toHaveTextContent(
-      "'huge.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 20MB까지 올릴 수 있습니다.",
-    );
-    expect(uploads.requests).toHaveLength(0);
+    /** The project's effective limits as the server answers them from now on. */
+    function limitsAt(api: Api, overrides: Parameters<typeof attachmentLimits>[0]) {
+      api.on('GET', '/projects/:projectId/attachment-limits', json(attachmentLimits(overrides)));
+    }
 
-    await user.upload(fileInput(), sized('exact.zip', 20 * MB));
-    await waitFor(() => expect(uploads.requests).toHaveLength(1));
+    function limitReads(api: Api) {
+      return api.callsTo('GET', '/projects/:projectId/attachment-limits').length;
+    }
+
+    it('refuses a file over the effective per-file limit before sending anything, and sends one of exactly that size', async () => {
+      const { api, uploads, user } = await openTask({ limits: { maxFileSizeBytes: 5 * MB } });
+
+      await user.upload(fileInput(), sized('huge.zip', 5 * MB + 1));
+      const alert = await within(section()).findByRole('alert');
+      expect(alert).toHaveTextContent("'huge.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 5 MB까지 올릴 수 있습니다.");
+      expect(uploads.requests).toHaveLength(0);
+      expect(api.callsTo('POST', '/tasks/:taskId/attachments')).toHaveLength(0);
+
+      await user.upload(fileInput(), sized('exact.zip', 5 * MB));
+      await waitFor(() => expect(api.callsTo('POST', '/tasks/:taskId/attachments')).toHaveLength(1));
+      expect(uploads.requests.map((request) => request.file?.name)).toEqual(['exact.zip']);
+    });
+
+    it('reads the limits fresh for every pick, so a changed limit applies at once', async () => {
+      const { api, uploads, user } = await openTask({ limits: { maxFileSizeBytes: 5 * MB } });
+      await user.upload(fileInput(), sized('first.zip', 4 * MB));
+      await waitFor(() => expect(uploads.requests).toHaveLength(1));
+      const reads = limitReads(api);
+
+      limitsAt(api, { maxFileSizeBytes: 3 * MB });
+      await user.upload(fileInput(), sized('second.zip', 4 * MB));
+
+      expect(await within(section()).findByRole('alert')).toHaveTextContent(
+        "'second.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 3 MB까지 올릴 수 있습니다.",
+      );
+      expect(limitReads(api)).toBeGreaterThan(reads);
+      expect(uploads.requests).toHaveLength(1);
+    });
+
+    it('shows the effective per-file limit and the storage left as a hint in the task section', async () => {
+      const { api } = await openTask({ limits: { maxFileSizeBytes: 5 * MB, quotaBytes: 100 * MB, usedBytes: 40 * MB } });
+
+      expect(
+        await within(section()).findByText(
+          '파일 하나는 최대 5 MB까지 올릴 수 있고, 이 워크스페이스에 남은 첨부 저장 용량은 60 MB입니다.',
+        ),
+      ).toBeInTheDocument();
+      expect(within(section()).getByText(/^업무 하나에는 댓글 첨부를 포함해 최대 100개까지/)).toBeInTheDocument();
+      // The limits are the task's project's (the default handler answers any id, so the id is checked here).
+      const reads = api.callsTo('GET', '/projects/:projectId/attachment-limits');
+      expect(reads.length).toBeGreaterThan(0);
+      expect(new Set(reads.map((call) => call.path))).toEqual(
+        new Set([`/projects/${task().projectId}/attachment-limits`]),
+      );
+    });
+
+    it('reads the storage left again once an upload is done, so the hint shows what is left now', async () => {
+      const { api, uploads, user } = await openTask({ limits: { quotaBytes: 100 * MB, usedBytes: 40 * MB } });
+      await within(section()).findByText(/남은 첨부 저장 용량은 60 MB입니다/);
+      uploads.hold();
+
+      await user.upload(fileInput(), sized('three.zip', 3 * MB));
+      await waitFor(() => expect(uploads.requests).toHaveLength(1));
+      // The server stores it: 3 MB more used. The pick's own read came before, so the hint still says 60 MB.
+      limitsAt(api, { quotaBytes: 100 * MB, usedBytes: 43 * MB });
+      expect(within(section()).getByText(/남은 첨부 저장 용량은 60 MB입니다/)).toBeInTheDocument();
+      await uploads.release();
+
+      expect(await within(section()).findByText(/남은 첨부 저장 용량은 57 MB입니다/)).toBeInTheDocument();
+    });
+
+    it('reads the storage left again once a file is deleted', async () => {
+      const zip = attachment({ fileName: '자료.zip', uploadedBy: ME });
+      const { api, user } = await openTask({ attachments: [zip], limits: { quotaBytes: 100 * MB, usedBytes: 40 * MB } });
+      await within(section()).findByText(/남은 첨부 저장 용량은 60 MB입니다/);
+
+      await user.click(await within(section()).findByRole('button', { name: '첨부 삭제: 자료.zip' }));
+      const dialog = await screen.findByRole('dialog', { name: '첨부 파일 삭제' });
+      limitsAt(api, { quotaBytes: 100 * MB, usedBytes: 38 * MB });
+      await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+
+      expect(await within(section()).findByText(/남은 첨부 저장 용량은 62 MB입니다/)).toBeInTheDocument();
+    });
+
+    it('refuses files the workspace quota has no room left for, counted over the pick (OQ2)', async () => {
+      const { api, uploads, user } = await openTask({ limits: { quotaBytes: 10 * MB, usedBytes: 7 * MB } });
+
+      await user.upload(fileInput(), sized('four.zip', 4 * MB));
+      expect(await within(section()).findByRole('alert')).toHaveTextContent(
+        "'four.zip' 파일을 올리지 못했습니다. 워크스페이스의 첨부 저장 용량이 모자랍니다. 남은 용량은 3 MB입니다.",
+      );
+      expect(api.callsTo('POST', '/tasks/:taskId/attachments')).toHaveLength(0);
+
+      // Two files of 2 MB in one pick: the first fits the 3 MB left, the second no longer does.
+      await user.click(within(section()).getByRole('button', { name: '안내 닫기: four.zip' }));
+      await user.upload(fileInput(), [sized('a.zip', 2 * MB), sized('b.zip', 2 * MB)]);
+      expect(await within(section()).findByRole('alert')).toHaveTextContent(
+        "'b.zip' 파일을 올리지 못했습니다. 워크스페이스의 첨부 저장 용량이 모자랍니다. 남은 용량은 1 MB입니다.",
+      );
+      await waitFor(() => expect(uploads.requests.map((request) => request.file?.name)).toEqual(['a.zip']));
+    });
+
+    it('sends the file when the limits cannot be read: the server decides', async () => {
+      const { api, uploads, user } = await openTask({ limits: 'unreadable' });
+
+      await user.upload(fileInput(), sized('huge.zip', 50 * MB));
+
+      await waitFor(() => expect(api.callsTo('POST', '/tasks/:taskId/attachments')).toHaveLength(1));
+      expect(uploads.requests.map((request) => request.file?.name)).toEqual(['huge.zip']);
+    });
+
+    it('explains a server 413 without a number when no limit could be read, and shows no hint', async () => {
+      const { api, user } = await openTask({ limits: 'unreadable' });
+      api.on('POST', '/tasks/:taskId/attachments', () => problem(413, 'PAYLOAD_TOO_LARGE'));
+
+      await user.upload(fileInput(), sized('big.zip', 30 * MB));
+
+      expect(await within(section()).findByRole('alert')).toHaveTextContent(
+        "'big.zip' 파일을 올리지 못했습니다. 파일이 올릴 수 있는 크기보다 큽니다.",
+      );
+      // Every read failed (the section's, the pick's and the one after the 413): no limit is named anywhere.
+      expect(api.callsTo('GET', '/projects/:projectId/attachment-limits').length).toBeGreaterThanOrEqual(3);
+      expect(within(section()).queryByText(/올릴 수 있고/)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['413', () => problem(413, 'PAYLOAD_TOO_LARGE'), "'ten.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 5 MB까지 올릴 수 있습니다."],
+      ['422 LIMIT_EXCEEDED', () => problem(422, 'LIMIT_EXCEEDED'), '워크스페이스 하나의 첨부 저장 용량에도 한도가 있습니다.'],
+    ])('reads the limits again after a server %s, so the hint and the next check use the new values', async (_case, answer, text) => {
+      const { api, user } = await openTask();
+      await within(section()).findByText(/파일 하나는 최대 20 MB까지 올릴 수 있고/);
+      // Lowered on the server after this screen read the limits (an owner or a system administrator).
+      api.on('POST', '/tasks/:taskId/attachments', () => {
+        limitsAt(api, { maxFileSizeBytes: 5 * MB });
+        return answer();
+      });
+
+      await user.upload(fileInput(), sized('ten.zip', 10 * MB));
+
+      // The refusal names the limit read again after the answer — the one that applies now.
+      expect(await within(section()).findByRole('alert')).toHaveTextContent(text);
+      expect(await within(section()).findByText(/파일 하나는 최대 5 MB까지 올릴 수 있고/)).toBeInTheDocument();
+    });
+
+    it('refuses a too-large file on a comment before sending it to the comment, and shows no hint there', async () => {
+      const mine = comment({ author: ME, body: '내 의견' });
+      const { api, uploads, user } = await openTask({ comments: [mine], limits: { maxFileSizeBytes: 5 * MB } });
+
+      const own = await screen.findByRole('article', { name: /^홍길동 님의 댓글/ });
+      await user.upload(fileInput(own), sized('huge.zip', 5 * MB + 1));
+
+      expect(await within(own).findByRole('alert')).toHaveTextContent(
+        "'huge.zip' 파일을 올리지 못했습니다. 파일 하나는 최대 5 MB까지 올릴 수 있습니다.",
+      );
+      expect(api.callsTo('POST', '/comments/:commentId/attachments')).toHaveLength(0);
+      expect(uploads.requests).toHaveLength(0);
+      // OQ2: the hint is the task section's only, not each comment's.
+      expect(within(own).queryByText(/올릴 수 있고/)).not.toBeInTheDocument();
+    });
   });
 
   it('sends a lost session (401) to the sign-in screen, like every other request', async () => {

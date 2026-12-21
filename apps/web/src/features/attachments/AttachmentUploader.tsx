@@ -1,14 +1,15 @@
 import { Alert, Button, FileButton, Group, Paper, Progress, Stack, Text } from '@mantine/core';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isUploadCancelled } from '@/api/upload';
 import { PaperclipIcon } from '@/components/icons';
 import { useFormatters } from '@/features/account/use-formatters';
-import { ATTACHMENT_FILE_MAX_BYTES } from '@/lib/limits';
 import { notifyInfo, notifySuccess } from '@/lib/notify';
 
 import { type UploadTarget, useUploadAttachment } from './api';
+import { type AttachmentLimits, preCheckUploads, projectAttachmentLimitsQuery, type UploadPreCheck } from './limits';
 import { type UploadFailure, useUploadFailureText } from './upload-errors';
 
 interface UploadItem {
@@ -35,23 +36,30 @@ interface AttachmentUploaderProps {
 /**
  * "Attach files" (SCR-15): one or more files, each uploaded at once as its own request, with its progress and a
  * cancel button while it goes. A refusal stays on screen with the file's name until dismissed (413 size, 415 type,
- * 400 empty file or name, 422 count limit, …). A file over the size limit is refused before anything is sent — the
- * server would answer 413 only after receiving it. The file types are left to the server (it judges the bytes).
- * Leaving the screen cancels the uploads still running.
+ * 400 empty file or name, 422 count limit or quota, …). When files are picked, the project's effective limits are read
+ * fresh (D-149 — an owner or a system administrator may have changed them): a file above the per-file limit, or one
+ * the workspace quota has no room left for, is refused before anything is sent — the server would answer 413/422 only
+ * after receiving it. If the limits cannot be read, the files are sent and the server decides. After a 413 or a 422
+ * the limits are read again, so the next check uses the new values. The file types are left to the server (it judges
+ * the bytes). Leaving the screen cancels the uploads still running.
  */
 export function AttachmentUploader({ target, projectId, label, id }: AttachmentUploaderProps) {
   const { t } = useTranslation('attachment');
   const { fileSize, percent } = useFormatters();
+  const queryClient = useQueryClient();
   const upload = useUploadAttachment(target, projectId);
   const failureText = useUploadFailureText(target.kind);
   const [items, setItems] = useState<UploadItem[]>([]);
   const button = useRef<HTMLButtonElement>(null);
   const resetInput = useRef<() => void>(null);
   const running = useRef(new Set<AbortController>());
+  const live = useRef(true);
 
   useEffect(() => {
     const controllers = running.current;
+    live.current = true;
     return () => {
+      live.current = false;
       for (const controller of controllers) {
         controller.abort();
       }
@@ -69,14 +77,15 @@ export function AttachmentUploader({ target, projectId, label, id }: AttachmentU
       }),
     );
 
-  const start = (file: File) => {
+  /** The last effective per-file limit read for this project — what a server 413 is explained with. */
+  const knownMaxBytes = () =>
+    queryClient.getQueryData(projectAttachmentLimitsQuery(projectId).queryKey)?.maxFileSizeBytes ?? null;
+
+  const start = (file: File, verdict: UploadPreCheck) => {
     nextItemId += 1;
     const itemId = nextItemId;
-    if (file.size > ATTACHMENT_FILE_MAX_BYTES) {
-      setItems((current) => [
-        ...current,
-        { id: itemId, file, progress: null, failure: { kind: 'tooLarge' }, controller: null },
-      ]);
+    if (verdict !== null) {
+      setItems((current) => [...current, { id: itemId, file, progress: null, failure: verdict, controller: null }]);
       return;
     }
     const controller = new AbortController();
@@ -100,16 +109,37 @@ export function AttachmentUploader({ target, projectId, label, id }: AttachmentU
             notifyInfo(t('upload.cancelled', { name: file.name }));
             return;
           }
-          change(itemId, (item) => ({ ...item, controller: null, failure: { kind: 'error', error } }));
+          // The upload read the limits again before it settled (useUploadAttachment): after a 413 or a 422 the
+          // refusal names the value that applies now, and the next check uses it.
+          const maxBytes = knownMaxBytes();
+          change(itemId, (item) => ({ ...item, controller: null, failure: { kind: 'error', error, maxBytes } }));
         },
       )
       .finally(() => running.current.delete(controller));
   };
 
+  /** The limits that apply now, read fresh; `null` when they cannot be read (the server then decides). */
+  const readLimits = async (): Promise<AttachmentLimits | null> => {
+    try {
+      return await queryClient.fetchQuery(projectAttachmentLimitsQuery(projectId));
+    } catch {
+      return null;
+    }
+  };
+
   const pick = (files: File[]) => {
     // The same file can be picked again right away (the input only reports a change).
     resetInput.current?.();
-    files.forEach(start);
+    if (files.length === 0) {
+      return;
+    }
+    void readLimits().then((limits) => {
+      if (!live.current) {
+        return; // the screen was left meanwhile: nothing is sent
+      }
+      const verdicts = preCheckUploads(files.map((file) => file.size), limits);
+      files.forEach((file, index) => start(file, verdicts[index] ?? null));
+    });
   };
 
   const cancel = (item: UploadItem) => {

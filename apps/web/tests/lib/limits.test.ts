@@ -336,10 +336,6 @@ const SOURCES: Record<keyof typeof LIMITS, () => (number | string | undefined)[]
     stated(operation('listCommentReplies').description, /`CommentThread\.replyCount`, 최대 ([\d,]+)/),
     addedProperty('CommentThread', 'replyCount').maximum,
   ],
-  attachmentFileMaxMb: () => [
-    stated(operation('uploadTaskAttachment').description, /파일 최대 (\d+)MB/),
-    stated(operation('uploadCommentAttachment').description, /(\d+)MB\(413\)/),
-  ],
   taskAttachmentsMax: () => [
     stated(operation('uploadTaskAttachment').description, /댓글 첨부 포함\)는 최대 ([\d,]+)개/),
     stated(operation('listTaskAttachments').description, /댓글 첨부를 포함해 최대 ([\d,]+)개/),

@@ -49,5 +49,11 @@
   "customFieldNumberOutOfRange": "Up to {{customFieldNumberDigitsMax}} significant digits and {{customFieldNumberFractionMax}} digits after the point.",
   "customFieldDateTimeInvalid": "Enter a valid date and time.",
   "customFieldMultiSelectTooMany": "Choose at most {{customFieldMultiSelectMax}}.",
-  "dateOutOfRange": "Enter a date between {{dateMin}} and {{dateMax}}."
+  "dateOutOfRange": "Enter a date between {{dateMin}} and {{dateMax}}.",
+  "attachmentLimitWholeNumber": "Enter a whole number of at least 1.",
+  "attachmentLimitAboveServer": "Can't be more than the server limit of {{max}}.",
+  "attachmentFileLimitRefused": "This file limit can't be saved. A system administrator may have set a larger file limit on a project of this workspace, or the server limit may have been lowered below this value meanwhile.",
+  "attachmentQuotaRefused": "This storage limit can't be saved. The server limit may have been lowered below this value meanwhile.",
+  "adminProjectLimitAboveWorkspace": "Can't be more than the workspace file limit of {{max}}.",
+  "adminProjectLimitRefused": "Can't be saved: it is more than the workspace file limit of {{max}}. The workspace or server value may have been lowered meanwhile."
 }

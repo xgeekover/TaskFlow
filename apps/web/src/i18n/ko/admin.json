@@ -1,18 +1,35 @@
 {
   "title": "시스템 관리",
-  "description": "서버 설정으로 지정된 시스템 관리자만 보는 화면입니다. 모든 워크스페이스의 프로젝트를 읽기 전용으로 보여 줍니다.",
+  "description": "서버 설정으로 지정된 시스템 관리자만 보는 화면입니다. 모든 워크스페이스의 프로젝트를 보여 주고, 프로젝트마다 Task·댓글 첨부의 파일 상한을 따로 둘 수 있습니다.",
   "projects": {
     "heading": "모든 프로젝트",
-    "tableCaption": "모든 워크스페이스의 프로젝트(읽기 전용)",
+    "tableCaption": "모든 워크스페이스의 프로젝트",
     "columnProject": "프로젝트",
     "columnWorkspace": "워크스페이스",
     "columnWorkspaceType": "워크스페이스 유형",
     "columnOwner": "소유자",
     "columnState": "상태",
+    "columnFileLimit": "파일 상한(프로젝트)",
+    "columnEffective": "지금 적용되는 값",
+    "columnActions": "작업",
     "active": "사용 중",
     "archived": "보관됨",
+    "followsWorkspace": "워크스페이스 값을 따름",
+    "changeLimit": "변경",
+    "changeLimitFor": "{{name}} 파일 상한 변경",
     "empty": "프로젝트가 없습니다.",
+    "pageEmpty": "이 페이지에는 프로젝트가 없습니다.",
+    "firstPage": "첫 페이지로",
     "pagination": "프로젝트 목록 페이지",
     "total_other": "총 {{count}}개"
+  },
+  "limit": {
+    "title": "프로젝트 파일 상한 — {{name}}",
+    "intro": "이 프로젝트의 Task·댓글 첨부 파일 하나의 상한입니다. 위키 파일에는 적용되지 않습니다. 보관된 프로젝트도 바꿀 수 있습니다.",
+    "current": "지금 설정: {{value}} · 지금 적용되는 값: {{effective}}",
+    "fileLabel": "파일 상한(MB)",
+    "fileHint": "워크스페이스 파일 상한 {{bound}} 이하의 정수로 입력하세요. 비우면 워크스페이스 값을 따릅니다.",
+    "conflict": "다른 곳에서 먼저 바뀌어 저장하지 않았습니다. 최신 값을 다시 불러왔으니 확인하고 다시 저장하세요.",
+    "saved": "프로젝트 파일 상한을 저장했습니다."
   }
 }
