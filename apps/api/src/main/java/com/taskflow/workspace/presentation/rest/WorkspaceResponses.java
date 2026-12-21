@@ -16,13 +16,16 @@ final class WorkspaceResponses {
     }
 
     /** 계약 {@code Workspace}. */
-    @JsonPropertyOrder({"id", "type", "name", "description", "myRole", "memberCount", "version", "createdAt", "updatedAt"})
+    @JsonPropertyOrder({"id", "type", "name", "description", "myRole", "memberCount", "attachmentMaxFileSizeBytes",
+            "attachmentQuotaBytes", "version", "createdAt", "updatedAt"})
     record WorkspaceResponse(UUID id, WorkspaceType type, String name, String description, WorkspaceRole myRole,
-            int memberCount, long version, Instant createdAt, Instant updatedAt) {
+            int memberCount, Long attachmentMaxFileSizeBytes, Long attachmentQuotaBytes, long version, Instant createdAt,
+            Instant updatedAt) {
 
         static WorkspaceResponse from(WorkspaceView view) {
             return new WorkspaceResponse(view.id(), view.type(), view.name(), view.description(), view.myRole(),
-                    view.memberCount(), view.version(), view.createdAt(), view.updatedAt());
+                    view.memberCount(), view.attachmentMaxFileSizeBytes(), view.attachmentQuotaBytes(), view.version(),
+                    view.createdAt(), view.updatedAt());
         }
     }
 

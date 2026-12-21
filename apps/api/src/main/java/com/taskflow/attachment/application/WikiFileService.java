@@ -14,6 +14,9 @@ import com.taskflow.attachment.application.port.WikiFileRepository;
 import com.taskflow.attachment.domain.AttachmentPolicies;
 import com.taskflow.attachment.domain.StorageKeys;
 import com.taskflow.attachment.domain.WikiFile;
+import com.taskflow.project.application.ProjectAttachmentSettings;
+import com.taskflow.project.application.ProjectAttachmentSettings.AttachmentLimitSettings;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.IdGenerator;
 import com.taskflow.task.application.TaskAttachments;
@@ -36,15 +39,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 위키 파일 — 저장·페이지별 목록·열기(내려받기·미리보기)·소프트 삭제·페이지 묶음 영구 삭제 (ADR-013 §3.8, D-125 — 카드 W7). wiki 가 부르는
  * 공개 API 다: 권한(구성원·역할·살아 있는 페이지)은 wiki 가 먼저 판정하고(업로드는 {@link WikiPageFileTarget} 콜백), 파일 규칙은 모두 여기 —
- * Task·댓글 첨부와 <b>같은 코드</b>({@link AttachmentFiles} — 바이트 판별·형식 이중 검사·파일명 정규화·20 MB·실패 정리·커밋 뒤 삭제). attachment
- * 는 위키 페이지가 무엇인지 모른다.
+ * Task·댓글 첨부와 <b>같은 코드</b>({@link AttachmentFiles} — 바이트 판별·형식 이중 검사·파일명 정규화·서버 파일 상한·실패 정리·커밋 뒤 삭제).
+ * attachment 는 위키 페이지가 무엇인지 모른다.
  *
  * <h2>업로드 판정 순서 (계약 {@code uploadWikiPageFile} — README §2.2·ADR-008 §3.3)</h2>
- * (presentation: 파일 파트 400) → 올리기 한도가 이미 찼으면 429(세지 않는 이른 판정) → 크기 413 → 빈 파일 400 → 정규화 후 빈 파일명 400 →
- * 형식 이중 검사 415 → 페이지 404(잠그지 않음 — {@link WikiPageFileTarget#resolveWorkspaceId}) → (트랜잭션) 워크스페이스 행 {@code FOR UPDATE} →
- * 구성원 재판정 404 → 페이지 행 {@code FOR UPDATE} + 살아 있음 재판정 404 ({@link WikiPageFileTarget#lockForUpload}) → 422 페이지당 100 → 422
- * 워크스페이스 첨부 용량(D-092 — Task·댓글 첨부와 <b>한 용량</b>, Queen 결정 W7) → 429 올리기 한도 {@code attachment-upload:user}(Task·댓글 첨부와 한
- * 한도 — 마지막, D-093) → INSERT. 트랜잭션이 실패하면 옮긴 파일을 지운다.
+ * (presentation: 파일 파트 400) → 올리기 한도가 이미 찼으면 429(세지 않는 이른 판정) → 크기 413(서버 값) → 빈 파일 400 → 정규화 후 빈 파일명
+ * 400 → 형식 이중 검사 415 → 페이지 404(잠그지 않음 — {@link WikiPageFileTarget#resolveWorkspaceId}) → (트랜잭션) 워크스페이스 행
+ * {@code FOR UPDATE} → 구성원 재판정 404 → 페이지 행 {@code FOR UPDATE} + 살아 있음 재판정 404 ({@link WikiPageFileTarget#lockForUpload}) → 413
+ * 유효 파일 상한(아래) → 422 페이지당 100 → 422 유효 워크스페이스 첨부 용량(D-092 — Task·댓글 첨부와 <b>한 용량</b>, Queen 결정 W7) → 429 올리기
+ * 한도 {@code attachment-upload:user}(Task·댓글 첨부와 한 한도 — 마지막, D-093) → INSERT. 트랜잭션이 실패하면 옮긴 파일을 지운다.
+ *
+ * <h2>유효 한도 (D-148)</h2>
+ * 위키 파일의 파일 상한은 {@code min(S, W_f ?? S)} — 서버 값을 워크스페이스 설정값으로만 낮춘다. 시스템 관리자가 프로젝트에 둔 파일 상한은 Task·댓글
+ * 첨부의 값이라 위키 파일에는 쓰지 않는다. 용량은 Task·댓글 첨부와 같은 {@code min(Q, W_q ?? Q)}. 설정값은 워크스페이스 행을 잠근 뒤 project 의
+ * 공개 API({@link ProjectAttachmentSettings#forWorkspace})로 읽는다(캐시하지 않는다 — {@link AttachmentService} 의 "유효 한도"와 같은 이유로
+ * 잠근 시점의 값이 커밋 시점에도 맞다). 유효 파일 상한의 413 은 페이지 404 뒤·올리기 한도 앞이다.
  *
  * <h2>직렬화</h2>
  * 워크스페이스 행 배타 잠금이 같은 워크스페이스의 모든 업로드(Task·댓글·위키 — 용량 합)와 그 페이지의 휴지통 보내기·영구 삭제(L3a — 워크스페이스 행
@@ -62,10 +71,12 @@ public class WikiFileService {
     private final TransactionTemplate transactions;
     private final IdGenerator idGenerator;
     private final Clock clock;
-    private final long workspaceQuotaBytes;
+    private final ProjectAttachmentSettings limitSettings;
+    private final AttachmentCeilings ceilings;
 
     WikiFileService(WikiFileRepository files, AttachmentRepository attachments, FileStorage storage, TaskAttachments tasks,
-            TransactionTemplate transactions, IdGenerator idGenerator, Clock clock, AttachmentSettings settings) {
+            TransactionTemplate transactions, IdGenerator idGenerator, Clock clock, AttachmentSettings settings,
+            ProjectAttachmentSettings limitSettings, AttachmentCeilings ceilings) {
         this.files = files;
         this.attachments = attachments;
         this.storage = storage;
@@ -74,7 +85,8 @@ public class WikiFileService {
         this.transactions = transactions;
         this.idGenerator = idGenerator;
         this.clock = clock;
-        this.workspaceQuotaBytes = settings.workspaceQuotaBytes();
+        this.limitSettings = Objects.requireNonNull(limitSettings, "limitSettings");
+        this.ceilings = Objects.requireNonNull(ceilings, "ceilings");
     }
 
     /** 파일 경로({@code /wiki/files/{fileId}…})의 404 — 없음·삭제됨·읽을 수 없음이 같은 본문. wiki 의 권한 판정도 이 본문을 쓴다. */
@@ -115,13 +127,19 @@ public class WikiFileService {
 
     private WikiFileView insert(UUID actorId, UUID workspaceId, UUID pageId, UUID fileId, String storageKey,
             Prepared prepared) {
+        // 유효 한도(D-148) — 워크스페이스 행을 잠근 뒤에 읽는다. 위키 파일은 프로젝트 파일 상한을 쓰지 않는다
+        AttachmentLimitSettings limits = limitSettings.forWorkspace(workspaceId);
+        StagedFile staged = prepared.staged();
+        if (staged.size() > ceilings.workspaceFileLimit(limits.workspaceMaxFileSizeBytes())) {
+            throw AttachmentErrors.tooLarge(); // 개수·용량 422 와 올리기 한도보다 먼저 — 정확히 상한은 허용
+        }
         if (files.countActiveByPage(workspaceId, pageId) >= AttachmentPolicies.MAX_PER_WIKI_PAGE) {
             throw AttachmentErrors.wikiPageLimitExceeded();
         }
-        // 워크스페이스 첨부 용량(D-092) — Task·댓글·위키 파일의 한 합(JdbcAttachmentRepository#sumActiveSizeByWorkspace). 뺄셈으로 비교한다.
+        // 워크스페이스 첨부 용량(D-092, 유효 용량 — D-148) — Task·댓글·위키 파일의 한 합(JdbcAttachmentRepository#sumActiveSizeByWorkspace).
+        // 뺄셈으로 비교한다.
         long used = attachments.sumActiveSizeByWorkspace(workspaceId);
-        StagedFile staged = prepared.staged();
-        if (staged.size() > workspaceQuotaBytes - used) {
+        if (staged.size() > ceilings.effectiveQuota(limits.workspaceQuotaBytes()) - used) {
             throw AttachmentErrors.workspaceQuotaExceeded();
         }
         tasks.acquireUploadPermit(actorId); // 판정 순서의 마지막(D-093) — 커밋되지 않으면 되돌린다

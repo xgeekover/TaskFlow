@@ -65,6 +65,22 @@ public interface ProjectRepository {
      */
     PageResult<AdminProjectRow> adminPage(int page, int size);
 
+    /** {@link #adminPage} 의 한 행을 프로젝트 하나로(D-148 — 관리자의 파일 상한 변경 응답). 프로젝트가 없으면 비어 있다. */
+    Optional<AdminProjectRow> adminRow(UUID projectId);
+
+    /**
+     * 첨부 한도 재료(D-148) — 프로젝트의 {@code version}·설정한 파일 상한과 소속 워크스페이스의 설정값(하위 모듈 테이블 읽기 — ADR-001
+     * §3.4). 잠금은 하지 않는다 — 판정에 쓰는 호출자가 먼저 잠근다. 프로젝트가 없으면 비어 있다.
+     */
+    Optional<AttachmentLimitRow> findAttachmentLimitRow(UUID projectId);
+
+    /** 그 워크스페이스의 프로젝트(보관 포함)에 설정한 파일 상한 중 가장 큰 값 — 하나도 없으면 비어 있다(D-148, Q1-A). */
+    OptionalLong maxAttachmentMaxFileSizeInWorkspace(UUID workspaceId);
+
+    /** 파일 상한(null = 지움)을 {@code version} 조건으로 바꾸고 version 을 1 올린다. 0행이면 false(D-148). */
+    boolean updateAttachmentMaxFileSize(UUID id, Long attachmentMaxFileSizeBytes, long expectedVersion,
+            Instant updatedAt);
+
     /** 접근 판정 재료. */
     record AccessRow(UUID projectId, UUID workspaceId, WorkspaceType workspaceType, String name, UUID ownerId,
             Instant archivedAt, WorkspaceRole workspaceRole, ProjectRole explicitRole) {
@@ -76,7 +92,13 @@ public interface ProjectRepository {
 
     /** {@link #adminPage} 한 행 — 계약 {@code AdminProjectSummary} 재료(소유자는 표시 이름만, 이메일 없음). */
     record AdminProjectRow(UUID projectId, String name, Instant archivedAt, UUID workspaceId, String workspaceName,
-            WorkspaceType workspaceType, UUID ownerId, String ownerDisplayName) {
+            WorkspaceType workspaceType, UUID ownerId, String ownerDisplayName, long version,
+            Long projectAttachmentMaxFileSizeBytes, Long workspaceAttachmentMaxFileSizeBytes) {
+    }
+
+    /** {@link #findAttachmentLimitRow} 한 행 — 설정값은 null 이면 상위 값을 따른다. */
+    record AttachmentLimitRow(UUID projectId, UUID workspaceId, long version, Long projectMaxFileSizeBytes,
+            Long workspaceMaxFileSizeBytes, Long workspaceQuotaBytes) {
     }
 
     /** 계약 {@code Project} 표현 재료 — 요청자의 워크스페이스 역할·명시적 역할로 {@code myRole} 을 정한다. */

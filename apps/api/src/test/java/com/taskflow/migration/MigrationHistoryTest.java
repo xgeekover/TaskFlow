@@ -32,7 +32,8 @@ class MigrationHistoryTest extends IntegrationTest {
             "8|create comment and attachment tables",
             "9|create notification tables",
             "10|create wiki tables",
-            "11|task hierarchy multi level");
+            "11|task hierarchy multi level",
+            "12|attachment limit settings");
 
     private static final String FRESH_DATABASE = "taskflow_migration_check";
 
@@ -40,8 +41,8 @@ class MigrationHistoryTest extends IntegrationTest {
     JdbcClient jdbc;
 
     @Test
-    @DisplayName("애플리케이션 DB: Flyway(Spring Boot 기동)가 V1~V11 을 순서대로 모두 성공 적용했다 — V11 은 V10 뒤")
-    void applicationDatabaseHasV1ToV11() {
+    @DisplayName("애플리케이션 DB: Flyway(Spring Boot 기동)가 V1~V12 를 순서대로 모두 성공 적용했다 — V11 은 V10 뒤, V12 는 V11 뒤")
+    void applicationDatabaseHasV1ToV12() {
         List<String> applied = jdbc.sql("SELECT CONCAT(version, '|', description) FROM flyway_schema_history "
                         + "WHERE type = 'SQL' AND success = 1 AND checksum IS NOT NULL ORDER BY installed_rank")
                 .query(String.class).list();
@@ -50,7 +51,7 @@ class MigrationHistoryTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("빈 DB 에 앱 사용자 권한으로 V1~V11 을 처음부터 적용하면 11개 모두 성공하고(버전 11, flyway_schema_history 11행) 검증(validate)도 통과한다")
+    @DisplayName("빈 DB 에 앱 사용자 권한으로 V1~V12 를 처음부터 적용하면 12개 모두 성공하고(버전 12, flyway_schema_history 12행) 검증(validate)도 통과한다")
     void emptyDatabaseMigratesFromScratch() throws SQLException {
         MariaDBContainer container = MariaDbTestContainer.started();
         String server = MariaDbTestContainer.serverUrlWithoutOptions();
@@ -69,8 +70,8 @@ class MigrationHistoryTest extends IntegrationTest {
 
                 MigrateResult result = flyway.migrate();
                 assertThat(result.success).isTrue();
-                assertThat(result.migrationsExecuted).isEqualTo(11);
-                assertThat(result.targetSchemaVersion).isEqualTo("11");
+                assertThat(result.migrationsExecuted).isEqualTo(12);
+                assertThat(result.targetSchemaVersion).isEqualTo("12");
                 assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
 
                 try (ResultSet rs = admin.executeQuery("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '"
@@ -81,11 +82,11 @@ class MigrationHistoryTest extends IntegrationTest {
                 try (ResultSet rs = admin.executeQuery("SELECT COUNT(*), SUM(success), MAX(installed_rank) FROM " + FRESH_DATABASE
                         + ".flyway_schema_history")) {
                     rs.next();
-                    assertThat(rs.getInt(1)).as("flyway_schema_history 행 수").isEqualTo(11);
-                    assertThat(rs.getInt(2)).as("모두 성공").isEqualTo(11);
-                    assertThat(rs.getInt(3)).isEqualTo(11);
+                    assertThat(rs.getInt(1)).as("flyway_schema_history 행 수").isEqualTo(12);
+                    assertThat(rs.getInt(2)).as("모두 성공").isEqualTo(12);
+                    assertThat(rs.getInt(3)).isEqualTo(12);
                 }
-                assertThat(flyway.info().current().getVersion().getVersion()).as("현재 버전").isEqualTo("11");
+                assertThat(flyway.info().current().getVersion().getVersion()).as("현재 버전").isEqualTo("12");
                 assertThat(flyway.migrate().migrationsExecuted).as("두 번째 실행은 할 일이 없다").isZero();
             } finally {
                 admin.execute("DROP DATABASE IF EXISTS " + FRESH_DATABASE);

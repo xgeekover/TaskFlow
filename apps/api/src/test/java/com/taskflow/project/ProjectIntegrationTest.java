@@ -316,6 +316,9 @@ class ProjectIntegrationTest extends IntegrationTest {
         assertField(manager.browser().patch(path, Map.of("version", -1, "name", "x")), "version", "OUT_OF_RANGE");
         assertField(manager.browser().patch(path, Map.of("version", 2, "workspaceId", world.w2())), "workspaceId",
                 "UNKNOWN_FIELD");
+        // D-148 AC9: 프로젝트 파일 상한은 시스템 관리자 전용 엔드포인트로만 — 구성원의 수정은 이 필드를 모른다
+        assertField(manager.browser().patch(path, Map.of("version", 2, "attachmentMaxFileSizeBytes", 1_048_576)),
+                "attachmentMaxFileSizeBytes", "UNKNOWN_FIELD");
         manager.browser().patch("/api/v1/projects/not-a-uuid", Map.of("version", 2, "name", "x"))
                 .expectProblem(404, "RESOURCE_NOT_FOUND");
     }

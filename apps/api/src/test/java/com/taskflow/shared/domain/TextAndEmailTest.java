@@ -66,7 +66,7 @@ class TextAndEmailTest {
         assertThat(EmailAddresses.isValid("a".repeat(65) + "@example.com")).isFalse();
     }
 
-    /** 앱의 감사 이벤트 enum = 스키마 명세 §2.5 의 {@code event_type} 표(정본, D-051 — 위키 W5 의 셋과 W7 의 하나를 더해 24개). */
+    /** 앱의 감사 이벤트 enum = 스키마 명세 §2.5 의 {@code event_type} 표(정본, D-051 — 위키 W5 의 셋과 W7 의 하나, 첨부 한도 D-148 의 하나를 더해 25개). */
     @Test
     void auditEventTypesMatchTheSchemaSpecificationTable() throws IOException {
         Path spec = Path.of(System.getProperty("taskflow.contract.path", "../../contracts/openapi.yaml"))
@@ -82,7 +82,7 @@ class TextAndEmailTest {
                 documented.add(code.group(1));
             }
         }
-        assertThat(documented).hasSize(24);
+        assertThat(documented).hasSize(25);
         assertThat(java.util.Arrays.stream(AuditEventType.values()).map(Enum::name).toList())
                 .containsExactlyInAnyOrderElementsOf(documented);
     }

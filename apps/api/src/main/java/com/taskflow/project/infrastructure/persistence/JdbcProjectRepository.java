@@ -275,22 +275,92 @@ public class JdbcProjectRepository implements ProjectRepository {
     @Override
     public PageResult<AdminProjectRow> adminPage(int page, int size) {
         long total = jdbc.sql("SELECT COUNT(*) FROM projects").query(Long.class).single();
-        List<AdminProjectRow> items = jdbc.sql("""
-                SELECT p.id, p.name, p.archived_at, w.id AS workspace_id, w.name AS workspace_name, w.type AS workspace_type,
-                       o.id AS owner_id, o.display_name AS owner_name
-                  FROM projects p
-                  JOIN workspaces w ON w.id = p.workspace_id
-                  JOIN users o ON o.id = p.owner_id
+        List<AdminProjectRow> items = jdbc.sql(ADMIN_SELECT + """
                  ORDER BY w.name ASC, w.id ASC, p.name ASC, p.id ASC
                  LIMIT :limit OFFSET :offset""")
                 .param("limit", size)
                 .param("offset", PageResult.offset(page, size))
-                .query((rs, rowNum) -> new AdminProjectRow(JdbcValues.getUuid(rs, "id"), rs.getString("name"),
-                        JdbcValues.getInstant(rs, "archived_at"), JdbcValues.getUuid(rs, "workspace_id"),
-                        rs.getString("workspace_name"), WorkspaceType.valueOf(rs.getString("workspace_type")),
-                        JdbcValues.getUuid(rs, "owner_id"), rs.getString("owner_name")))
+                .query(JdbcProjectRepository::mapAdminRow)
                 .list();
         return new PageResult<>(items, page, size, total);
+    }
+
+    @Override
+    public Optional<AdminProjectRow> adminRow(UUID projectId) {
+        return jdbc.sql(ADMIN_SELECT + " WHERE p.id = :id")
+                .param("id", projectId)
+                .query(JdbcProjectRepository::mapAdminRow)
+                .optional();
+    }
+
+    @Override
+    public Optional<AttachmentLimitRow> findAttachmentLimitRow(UUID projectId) {
+        return jdbc.sql("""
+                SELECT p.id, p.workspace_id, p.version, p.attachment_max_file_size_bytes AS project_max_file_size,
+                       w.attachment_max_file_size_bytes AS workspace_max_file_size, w.attachment_quota_bytes AS workspace_quota
+                  FROM projects p
+                  JOIN workspaces w ON w.id = p.workspace_id
+                 WHERE p.id = :id""")
+                .param("id", projectId)
+                .query((rs, rowNum) -> new AttachmentLimitRow(JdbcValues.getUuid(rs, "id"),
+                        JdbcValues.getUuid(rs, "workspace_id"), rs.getLong("version"),
+                        nullableLong(rs, "project_max_file_size"), nullableLong(rs, "workspace_max_file_size"),
+                        nullableLong(rs, "workspace_quota")))
+                .optional();
+    }
+
+    @Override
+    public OptionalLong maxAttachmentMaxFileSizeInWorkspace(UUID workspaceId) {
+        // 집계 한 행 — 설정한 프로젝트가 없으면 MAX 는 NULL(행 매퍼가 null 을 돌려주므로 single() 대신 list())
+        List<Long> max = jdbc.sql("""
+                SELECT MAX(attachment_max_file_size_bytes) FROM projects WHERE workspace_id = :workspaceId""")
+                .param("workspaceId", workspaceId)
+                .query((rs, rowNum) -> nullableLong(rs, 1))
+                .list();
+        return max.isEmpty() || max.get(0) == null ? OptionalLong.empty() : OptionalLong.of(max.get(0));
+    }
+
+    @Override
+    public boolean updateAttachmentMaxFileSize(UUID id, Long attachmentMaxFileSizeBytes, long expectedVersion,
+            Instant updatedAt) {
+        return jdbc.sql("""
+                UPDATE projects
+                   SET attachment_max_file_size_bytes = :maxFileSize, version = version + 1, updated_at = :updatedAt
+                 WHERE id = :id AND version = :version""")
+                .param("maxFileSize", attachmentMaxFileSizeBytes)
+                .param("updatedAt", JdbcValues.utc(updatedAt))
+                .param("id", id)
+                .param("version", expectedVersion)
+                .update() == 1;
+    }
+
+    /** 시스템 관리 목록 한 행 — 워크스페이스 설정값은 하위 모듈 테이블 읽기(ADR-001 §3.4, D-148 — 행마다 추가 조회 없음). */
+    private static final String ADMIN_SELECT = """
+            SELECT p.id, p.name, p.archived_at, p.version, p.attachment_max_file_size_bytes AS project_max_file_size,
+                   w.id AS workspace_id, w.name AS workspace_name, w.type AS workspace_type,
+                   w.attachment_max_file_size_bytes AS workspace_max_file_size,
+                   o.id AS owner_id, o.display_name AS owner_name
+              FROM projects p
+              JOIN workspaces w ON w.id = p.workspace_id
+              JOIN users o ON o.id = p.owner_id
+            """;
+
+    private static AdminProjectRow mapAdminRow(ResultSet rs, int rowNum) throws SQLException {
+        return new AdminProjectRow(JdbcValues.getUuid(rs, "id"), rs.getString("name"),
+                JdbcValues.getInstant(rs, "archived_at"), JdbcValues.getUuid(rs, "workspace_id"),
+                rs.getString("workspace_name"), WorkspaceType.valueOf(rs.getString("workspace_type")),
+                JdbcValues.getUuid(rs, "owner_id"), rs.getString("owner_name"), rs.getLong("version"),
+                nullableLong(rs, "project_max_file_size"), nullableLong(rs, "workspace_max_file_size"));
+    }
+
+    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
+    }
+
+    private static Long nullableLong(ResultSet rs, int column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
     }
 
     private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec statement, UUID viewerId,

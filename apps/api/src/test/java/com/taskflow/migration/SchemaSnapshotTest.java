@@ -35,7 +35,7 @@ class SchemaSnapshotTest extends IntegrationTest {
             Map.entry("project_members", List.of(7, 4, 2, 1)),
             Map.entry("project_settings", List.of(5, 1, 1, 1)),
             Map.entry("project_views", List.of(9, 3, 2, 4)),
-            Map.entry("projects", List.of(13, 4, 3, 4)),
+            Map.entry("projects", List.of(14, 4, 3, 5)),
             Map.entry("task_activities", List.of(11, 3, 2, 8)),
             Map.entry("task_comments", List.of(11, 5, 4, 3)),
             Map.entry("task_dependencies", List.of(7, 5, 3, 2)),
@@ -57,7 +57,7 @@ class SchemaSnapshotTest extends IntegrationTest {
             Map.entry("workflow_statuses", List.of(13, 4, 1, 7)),
             Map.entry("workflow_transitions", List.of(4, 2, 2, 1)),
             Map.entry("workspace_members", List.of(8, 4, 2, 3)),
-            Map.entry("workspaces", List.of(10, 4, 1, 3))));
+            Map.entry("workspaces", List.of(12, 4, 1, 5))));
 
     /** 정확 일치 컬럼 — utf8mb4_nopad_bin (D-035/D-041 P-08). */
     private static final Set<String> NOPAD_COLUMNS = Set.of(
@@ -85,7 +85,7 @@ class SchemaSnapshotTest extends IntegrationTest {
     JdbcClient jdbc;
 
     @Test
-    @DisplayName("테이블 36개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 296·137·79·105 — V11: tasks 컬럼 −2+1·인덱스 −2+2·FK 다시 만듦·CHECK −2+1)")
+    @DisplayName("테이블 36개와 테이블별 컬럼·인덱스·FK·CHECK 개수가 명세와 같다 (합계 299·137·79·108 — V11: tasks 컬럼 −2+1·인덱스 −2+2·FK 다시 만듦·CHECK −2+1, V12: workspaces 컬럼·CHECK +2, projects 컬럼·CHECK +1)")
     void objectCountsMatchTheSpecification() {
         Map<String, List<Integer>> actual = new TreeMap<>();
         for (String table : tableNames()) {
@@ -96,10 +96,10 @@ class SchemaSnapshotTest extends IntegrationTest {
                     count("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ?", table)));
         }
         assertThat(actual).isEqualTo(TABLES);
-        assertThat(sum(actual, 0)).isEqualTo(296);
+        assertThat(sum(actual, 0)).isEqualTo(299);
         assertThat(sum(actual, 1)).isEqualTo(137);
         assertThat(sum(actual, 2)).isEqualTo(79);
-        assertThat(sum(actual, 3)).isEqualTo(105);
+        assertThat(sum(actual, 3)).isEqualTo(108);
     }
 
     @Test

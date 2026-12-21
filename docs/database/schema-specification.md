@@ -358,6 +358,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `PROJECT_MEMBER_ROLE_CHANGED` | `updateProjectMember` | 바꾼 MANAGER | `USER` | D-027 |
 | `PROJECT_MEMBER_REMOVED` | `removeProjectMember`(본인 탈퇴 포함) | 제거한 사람(탈퇴면 본인) | `USER` | D-027, FR-027 |
 | `PROJECT_ARCHIVED` / `PROJECT_RESTORED` | `archiveProject` / `restoreProject` | MANAGER | `PROJECT` | D-027, FR-029 |
+| `PROJECT_ATTACHMENT_LIMIT_CHANGED` | `updateAdminProjectAttachmentLimit`(값이 바뀐 때만 — 같은 값의 200·거부는 기록 안 함) — `details.previousMaxFileSizeBytes`·`details.newMaxFileSizeBytes`(숫자, 값이 null 이면 그 키를 뺀다). `workspace_id`·`project_id` 를 채운다 | 시스템 관리자 | `PROJECT` | D-148 |
 | `TASK_ARCHIVED` / `TASK_RESTORED` | `archiveTask` / `restoreTask`(요청한 Task 1건 — 함께 보관·복원된 하위 Task 는 활동 이력 `PARENT_*` 로 남는다) | MANAGER·MEMBER | `TASK` | D-027a, FR-048·049 |
 | `CUSTOM_FIELD_ARCHIVED` | `archiveCustomField` | MANAGER | `CUSTOM_FIELD` | D-027, FR-166 |
 | `ATTACHMENT_DELETED` | `deleteAttachment` | 업로더 또는 MANAGER | `ATTACHMENT` | D-027, FR-228 |
@@ -367,12 +368,12 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `WIKI_PAGE_PURGED` | `purgeWikiPage` — `details.pageCount`·`details.detachedBundles`(부모가 지워져 루트로 뗀 다른 휴지통 묶음 수 — 영구 삭제 ②, W5 리뷰 R5), **제목·본문 없음**(행이 사라진 뒤에도 남는 유일한 기록) | ADMIN·OWNER | `WIKI_PAGE`(지운 묶음의 뿌리 ID) | D-123, FR-365 |
 | `WIKI_FILE_DELETED` | `deleteWikiFile` — `details.pageId`(그 파일의 페이지), **파일명 없음**. 영구 삭제의 파일 정리(영구 삭제 ①)는 따로 남기지 않는다 — 호출자의 `WIKI_PAGE_PURGED` 가 기록한다 | 올린 사람 또는 ADMIN·OWNER | `WIKI_FILE`(지운 위키 파일 ID) | D-125, FR-365 |
 
-`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 24개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED`, 위키 카드 W5(D-123·FR-365)의 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`, 위키 카드 W7(D-125)의 `WIKI_FILE_DELETED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
+`target_type` 이 — 이면 `target_type`·`target_id` 모두 NULL(CHECK `ck_audit_logs__target_pair`). 25개 코드 — P1-T02 초안 15개에 D-027a 의 `PASSWORD_CHANGED`·`TASK_ARCHIVED`·`TASK_RESTORED`, D-051 의 `COMMENT_DELETED`, D-053 의 `WORKSPACE_MEMBER_ADD_REJECTED`, 위키 카드 W5(D-123·FR-365)의 `WIKI_PAGE_TRASHED`·`WIKI_PAGE_RESTORED`·`WIKI_PAGE_PURGED`, 위키 카드 W7(D-125)의 `WIKI_FILE_DELETED`, 첨부 한도 카드(D-148)의 `PROJECT_ATTACHMENT_LIMIT_CHANGED` 를 더했다(형식 CHECK 만 있으므로 마이그레이션 변경 없음). 백엔드 `AuditEventType` 은 이 표와 같아야 한다(`TextAndEmailTest` 가 개수·이름을 검사).
 
 ### 2.6 `workspaces`
 
 - **목적**: 개인(`PERSONAL`)·팀(`TEAM`) 워크스페이스. 사용자는 여러 워크스페이스에 속할 수 있다(§6.1).
-- **소유 모듈**: `workspace` · **마이그레이션**: V2 · **version**: 있음 (D-009)
+- **소유 모듈**: `workspace` · **마이그레이션**: V2(+ V12 첨부 한도 — D-148) · **version**: 있음 (D-009)
 
 | 컬럼 | 타입 | NULL | 기본값 | 설명 |
 |---|---|---|---|---|
@@ -380,6 +381,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `type` | `VARCHAR(10)` `COLLATE utf8mb4_nopad_bin` | NOT NULL | — | `PERSONAL`/`TEAM` — 생성 후 불변 |
 | `name` | `VARCHAR(100)` | NOT NULL | — | 이름(≤100자) |
 | `description` | `VARCHAR(1000)` | NULL | NULL | 설명(≤1,000자) |
+| `attachment_max_file_size_bytes` | `BIGINT` | NULL | NULL | 첨부 파일 하나의 상한 설정(바이트, V12 — D-148). NULL = 서버 값. Task·댓글 첨부와 위키 파일에 적용, 유효 값 `min(서버 값, 이 값)` |
+| `attachment_quota_bytes` | `BIGINT` | NULL | NULL | 워크스페이스 첨부 용량 설정(바이트, V12 — D-148). NULL = 서버 값. 유효 값 `min(서버 값, 이 값)` |
 | `created_by` | `UUID` | NOT NULL | — | 생성자. PERSONAL 이면 곧 소유자 |
 | `personal_owner_id` | `UUID`<br>생성 `if(type = 'PERSONAL',created_by,NULL)` STORED | NULL | (생성) | **생성 컬럼(STORED)**: PERSONAL 이면 `created_by`, 아니면 NULL — '사용자당 PERSONAL 최대 1개' 부분 유니크용. API 비노출 |
 | `archived_at` | `DATETIME(6)` | NULL | NULL | **미사용(P2 예약 — D-018a)**. PERSONAL 은 보관 불가(CHECK) |
@@ -405,6 +408,8 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 
 | 이름 | 식 (서버가 정규화한 형태) | 의미 |
 |---|---|---|
+| `ck_workspaces__attachment_max_file_size_bytes` | `attachment_max_file_size_bytes is null or attachment_max_file_size_bytes >= 1048576 and attachment_max_file_size_bytes MOD 1048576 = 0` | NULL 또는 1 MiB 이상·1 MiB 의 배수(계약 `AttachmentLimitBytes`, D-148 — 서버 값·1 TiB 상한은 앱). 테스트 INV-49 |
+| `ck_workspaces__attachment_quota_bytes` | `attachment_quota_bytes is null or attachment_quota_bytes >= 1048576 and attachment_quota_bytes MOD 1048576 = 0` | 〃(D-148). 테스트 INV-49 |
 | `ck_workspaces__name_not_blank` | `char_length(trim(name)) > 0` | 공백만 있는 값 금지(앱은 유니코드 공백까지 검증) |
 | `ck_workspaces__personal_not_archived` | `type = 'TEAM' or archived_at is null` | PERSONAL 은 보관 불가(D-013 '삭제 불가'의 연장). 실측 4025 |
 | `ck_workspaces__type` | `type in ('PERSONAL','TEAM')` | 허용 코드 목록 — 컬럼이 `utf8mb4_nopad_bin` 이라 소문자·끝 공백 위장도 거부(테스트 INV-32·nopad) · 목록 = 계약 `WorkspaceType`(`ContractEnumAlignmentTest`) |
@@ -419,6 +424,9 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
   - '사용자당 PERSONAL 정확히 1개' 중 **최대 1개**는 DB(부분 유니크), **최소 1개**는 가입 트랜잭션(앱)이 보장한다. PERSONAL 은 삭제·보관 불가(D-013, CHECK).
   - `type` 은 생성 후 바꾸지 않는다. 구성원이 있으면 `fk_workspace_members__workspaces` 가 변경을 막는다(ON UPDATE RESTRICT, 실측 1451).
   - 워크스페이스 보관은 **P2(D-018a)** — `archived_at` 은 **미사용(예약) 컬럼**이고, 지금 유효한 것은 'PERSONAL 은 보관 불가' CHECK 뿐이다.
+  - 첨부 한도 두 컬럼(V12, D-148)은 OWNER·ADMIN 이 `updateWorkspace` 로 바꾼다(`version` + 1). 서버 값보다 큰 값·그 워크스페이스의 가장 큰 프로젝트
+    파일 상한(`projects.attachment_max_file_size_bytes`, 보관 포함)보다 낮은 파일 상한은 앱이 422 로 거부한다 — 판정은 이 행 `FOR UPDATE` 아래에서
+    하고, 프로젝트 값 쓰기는 이 행 `LOCK IN SHARE MODE` 를 먼저 잡는다. 업로드는 저장값을 서버 값으로 다시 깎는다(서버 값이 나중에 낮아질 수 있다).
 
 ### 2.7 `workspace_members`
 
@@ -551,7 +559,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 ### 2.10 `projects`
 
 - **목적**: 프로젝트: 소속 워크스페이스, 선택적 팀, 이름, 설명, 상태, 시작일, 마감일, 소유자(§6.1).
-- **소유 모듈**: `project` · **마이그레이션**: V3 · **version**: 있음 (D-009)
+- **소유 모듈**: `project` · **마이그레이션**: V3(+ V12 첨부 파일 상한 — D-148) · **version**: 있음 (D-009)
 
 | 컬럼 | 타입 | NULL | 기본값 | 설명 |
 |---|---|---|---|---|
@@ -565,6 +573,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | `due_date` | `DATE` | NULL | NULL | 마감일 |
 | `owner_id` | `UUID` | NOT NULL | — | 소유자 — 같은 워크스페이스 구성원(복합 FK). MANAGER 여부는 앱 |
 | `archived_at` | `DATETIME(6)` | NULL | NULL | 보관 시각(D-018) — 읽기 전용·기본 목록·대시보드 제외 |
+| `attachment_max_file_size_bytes` | `BIGINT` | NULL | NULL | Task·댓글 첨부의 파일 하나 상한 설정(바이트, V12 — D-148). NULL = 워크스페이스 값. 시스템 관리자만 `updateAdminProjectAttachmentLimit` 로 바꾼다(감사 `PROJECT_ATTACHMENT_LIMIT_CHANGED`). 위키 파일에는 적용하지 않는다. API 의 `Project` 에는 없다 |
 | `version` | `BIGINT` | NOT NULL | `0` | 낙관적 잠금(D-009): `UPDATE … SET version = version + 1 WHERE id = ? AND version = ?` |
 | `created_at` | `DATETIME(6)` | NOT NULL | — | 생성 시각(UTC, 앱 `Clock`) — DB 기본값 없음(§1.6) |
 | `updated_at` | `DATETIME(6)` | NOT NULL | — | 마지막 수정 시각(UTC, 앱 `Clock`) |
@@ -588,6 +597,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 
 | 이름 | 식 (서버가 정규화한 형태) | 의미 |
 |---|---|---|
+| `ck_projects__attachment_max_file_size_bytes` | `attachment_max_file_size_bytes is null or attachment_max_file_size_bytes >= 1048576 and attachment_max_file_size_bytes MOD 1048576 = 0` | NULL 또는 1 MiB 이상·1 MiB 의 배수(D-148 — 워크스페이스 파일 상한 이하는 앱). 테스트 INV-49 |
 | `ck_projects__description_length` | `description is null or char_length(description) <= 5000` | 길이 상한(문자 수, 이모지 포함 1글자 = 1) |
 | `ck_projects__name_not_blank` | `char_length(trim(name)) > 0` | 공백만 있는 값 금지(앱은 유니코드 공백까지 검증) |
 | `ck_projects__schedule` | `start_date is null or due_date is null or start_date <= due_date` | 시작일 ≤ 마감일(D-022) |
@@ -1909,6 +1919,7 @@ UNIQUE 인덱스에서 NULL 끼리는 같지 않다(실측 E04). 그래서 '조�
 | V9 | `V9__create_notification_tables.sql` | notification | `notifications` | users, projects, tasks, task_comments | 6 |
 | V10 | `V10__create_wiki_tables.sql` | wiki, attachment | `wiki_pages` → `wiki_files` | workspaces, users | 9(위키 — 카드 W3, ADR-013 §3.2. WBS 는 V11 — 모든 DB 에 V10 이 먼저) |
 | V11 | `V11__task_hierarchy_multi_level.sql` | task | (새 테이블 없음) `tasks` 변경(① `wbs_position`·범위 CHECK·채움 ② 부모 날짜 채움 ③ 깊이 장치 삭제 ④ 새 인덱스 둘·새 부모 FK) + ⑤ `task_activities` CHECK — §2.16.1 | tasks, task_activities | 9(WBS — 카드 WBS-02, D-128. WBS-14 전 공유·배포 DB 적용 금지, 배포 전 서버 DB 덤프) |
+| V12 | `V12__attachment_limit_settings.sql` | workspace, project | (새 테이블 없음) `workspaces` 에 첨부 한도 두 컬럼·CHECK 둘, `projects` 에 파일 상한 컬럼·CHECK 하나 — 모두 NULL 허용, 채우기 없음 | workspaces, projects | 9(첨부 한도 — 카드 b4ad, D-148. 적용하면 되돌릴 수 없다 — 개발 DB `bootRun` 금지 규칙은 V11 과 같다) |
 
 - 모든 Phase 가 첫날부터 전체 스키마 위에서 동작한다(모듈·Phase 로 나눈 것은 리뷰 단위와 소유를 드러내기 위함). 순서는 FK 의존 순서와 같다.
 - 각 파일 머리에 정본 문서·규칙·"커밋 후 수정 금지"를 주석으로 적었다. 파일에는 `CREATE TABLE` 만 있다(데이터 시드 없음 — 기본 상태 4종·기본 프로젝트는 앱이 만든다, D-012).

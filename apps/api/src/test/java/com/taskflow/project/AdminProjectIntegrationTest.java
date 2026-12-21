@@ -56,7 +56,13 @@ class AdminProjectIntegrationTest extends IntegrationTest {
 
         assertThat(item).containsEntry("id", projectId).containsEntry("name", "관리 대상 프로젝트")
                 .containsEntry("archived", false).containsEntry("archivedAt", null)
-                .containsOnlyKeys("id", "name", "workspace", "owner", "archived", "archivedAt");
+                .containsOnlyKeys("id", "name", "workspace", "owner", "archived", "archivedAt", "version",
+                        "attachmentMaxFileSizeBytes", "workspaceAttachmentMaxFileSizeBytes",
+                        "effectiveAttachmentMaxFileSizeBytes");
+        // D-148: 설정이 없으면 설정값 null, 워크스페이스·유효 값은 서버 값(20MB)
+        assertThat(item).containsEntry("attachmentMaxFileSizeBytes", null)
+                .containsEntry("workspaceAttachmentMaxFileSizeBytes", 20 * 1_048_576)
+                .containsEntry("effectiveAttachmentMaxFileSizeBytes", 20 * 1_048_576);
         assertThat(item.get("workspace")).isEqualTo(Map.of("id", workspaceId, "name", workspaceName, "type", "TEAM"));
         assertThat(item.get("owner")).as("소유자는 표시 이름만 — 이메일 없음")
                 .isEqualTo(Map.of("id", owner.id().toString(), "displayName", owner.displayName()));

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -33,6 +34,9 @@ class WorkspaceIntegrationTest extends IntegrationTest {
 
     @Autowired
     WorkspaceService workspaceService;
+
+    @Autowired
+    JdbcClient jdbc;
 
     private TestApi api;
 
@@ -246,6 +250,163 @@ class WorkspaceIntegrationTest extends IntegrationTest {
                 Map.of("name", "나의 공간", "version", 0)).expectStatus(200);
         assertThat((String) owner.browser().get("/api/v1/auth/me").json("$.personalWorkspaceId"))
                 .isEqualTo(owner.personalWorkspaceId().toString());
+    }
+
+    // ── 첨부 한도 (D-148, AC7) ──────────────────────────────────────────────────────────
+
+    private static final long MIB = 1_048_576L;
+    private static final long SERVER_FILE = 20 * MIB;
+    private static final long SERVER_QUOTA = 2048 * MIB;
+
+    private static Map<String, Object> limits(long version, Object maxFileSize, Object quota) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("version", version);
+        body.put("attachmentMaxFileSizeBytes", maxFileSize);
+        body.put("attachmentQuotaBytes", quota);
+        return body;
+    }
+
+    /** OWNER·ADMIN 은 두 값을 두고 지운다 — 응답·조회·목록에 설정값, null 은 서버 값을 따른다는 뜻. */
+    @Test
+    @Tag("AC7")
+    void ownersAndAdminsSetAndClearTheAttachmentLimits() {
+        RegisteredUser owner = api.register("wslimitowner");
+        String team = createTeam(owner, "첨부 한도");
+        RegisteredUser admin = api.register("wslimitadmin");
+        owner.browser().post("/api/v1/workspaces/" + team + "/members", Map.of("email", admin.email(), "role", "ADMIN"))
+                .expectStatus(201);
+        ApiResponse created = owner.browser().get("/api/v1/workspaces/" + team).expectStatus(200);
+        assertThat(created.jsonMap()).containsEntry("attachmentMaxFileSizeBytes", null)
+                .containsEntry("attachmentQuotaBytes", null);
+
+        ApiResponse set = owner.browser().patch("/api/v1/workspaces/" + team, limits(0, 10 * MIB, 512 * MIB))
+                .expectStatus(200);
+        assertThat(set.jsonMap()).containsEntry("attachmentMaxFileSizeBytes", (int) (10 * MIB))
+                .containsEntry("attachmentQuotaBytes", (int) (512 * MIB)).containsEntry("version", 1);
+        assertThat(owner.browser().get("/api/v1/workspaces/" + team).jsonMap()).isEqualTo(set.jsonMap());
+        List<Object> listed = owner.browser().get("/api/v1/workspaces").json(
+                "$.items[?(@.id == '" + team + "')].attachmentQuotaBytes");
+        assertThat(listed).containsExactly((int) (512 * MIB));
+
+        ApiResponse cleared = admin.browser().patch("/api/v1/workspaces/" + team, limits(1, null, null)).expectStatus(200);
+        assertThat(cleared.jsonMap()).containsEntry("attachmentMaxFileSizeBytes", null)
+                .containsEntry("attachmentQuotaBytes", null).containsEntry("version", 2);
+        // 한쪽만 보내면 다른 쪽은 그대로
+        admin.browser().patch("/api/v1/workspaces/" + team, Map.of("version", 2, "attachmentQuotaBytes", SERVER_QUOTA))
+                .expectStatus(200);
+        assertThat(owner.browser().patch("/api/v1/workspaces/" + team, Map.of("version", 3, "name", "이름만")).jsonMap())
+                .containsEntry("attachmentQuotaBytes", SERVER_QUOTA).containsEntry("attachmentMaxFileSizeBytes", null)
+                .containsEntry("version", 4);
+    }
+
+    /** MEMBER 403·비구성원 404(존재를 숨김 — 서버 값 판정보다 먼저), 둘 다 변화 없음. */
+    @Test
+    @Tag("AC7")
+    void membersAndOutsidersCannotChangeTheAttachmentLimits() {
+        RegisteredUser owner = api.register("wslimitrole");
+        String team = createTeam(owner, "권한 한도");
+        RegisteredUser member = api.register("wslimitmember");
+        owner.browser().post("/api/v1/workspaces/" + team + "/members", Map.of("email", member.email(), "role", "MEMBER"))
+                .expectStatus(201);
+        RegisteredUser outsider = api.register("wslimitoutsider");
+
+        member.browser().patch("/api/v1/workspaces/" + team, limits(0, 10 * MIB, null)).expectProblem(403, "ACCESS_DENIED");
+        outsider.browser().patch("/api/v1/workspaces/" + team, limits(0, 10 * MIB, null))
+                .expectProblem(404, "RESOURCE_NOT_FOUND");
+        outsider.browser().patch("/api/v1/workspaces/" + team, limits(0, SERVER_FILE + MIB, null))
+                .expectProblem(404, "RESOURCE_NOT_FOUND");
+        assertThat(owner.browser().get("/api/v1/workspaces/" + team).jsonMap()).containsEntry("version", 0)
+                .containsEntry("attachmentMaxFileSizeBytes", null);
+    }
+
+    /** 정적 범위(1 MiB 배수·1 MiB 이상)는 400, 서버 값과 같으면 200, 넘으면 422 LIMIT_EXCEEDED + fieldErrors. */
+    @Test
+    @Tag("AC7")
+    void staticBoundsAre400AndValuesAboveTheServerAre422() {
+        RegisteredUser owner = api.register("wslimitbounds");
+        String team = createTeam(owner, "범위");
+        String path = "/api/v1/workspaces/" + team;
+
+        for (long invalid : new long[] {0, MIB - 1, MIB + 1}) {
+            assertField(owner.browser().patch(path, Map.of("version", 0, "attachmentMaxFileSizeBytes", invalid)),
+                    "attachmentMaxFileSizeBytes", "OUT_OF_RANGE");
+            assertField(owner.browser().patch(path, Map.of("version", 0, "attachmentQuotaBytes", invalid)),
+                    "attachmentQuotaBytes", "OUT_OF_RANGE");
+        }
+        assertLimitExceeded(owner.browser().patch(path, Map.of("version", 0, "attachmentMaxFileSizeBytes",
+                SERVER_FILE + MIB)), "attachmentMaxFileSizeBytes");
+        assertLimitExceeded(owner.browser().patch(path, Map.of("version", 0, "attachmentQuotaBytes",
+                SERVER_QUOTA + MIB)), "attachmentQuotaBytes");
+        assertThat(owner.browser().get(path).jsonMap()).containsEntry("version", 0);
+
+        // 409 가 422 보다 먼저 — 낡은 version + 서버 값을 넘는 값
+        owner.browser().patch(path, Map.of("version", 0, "name", "먼저 바꿈")).expectStatus(200);
+        owner.browser().patch(path, Map.of("version", 0, "attachmentMaxFileSizeBytes", SERVER_FILE + MIB))
+                .expectProblem(409, "VERSION_CONFLICT");
+
+        ApiResponse atServer = owner.browser().patch(path, limits(1, SERVER_FILE, SERVER_QUOTA)).expectStatus(200);
+        assertThat(atServer.jsonMap()).containsEntry("attachmentMaxFileSizeBytes", (int) SERVER_FILE)
+                .containsEntry("attachmentQuotaBytes", SERVER_QUOTA);
+        // 같은 값을 다시 보내면 변경 없이 200(version 유지)
+        assertThat(owner.browser().patch(path, limits(2, SERVER_FILE, SERVER_QUOTA)).expectStatus(200).jsonMap())
+                .containsEntry("version", 2);
+    }
+
+    /**
+     * 바꾸지 않은 값은 서버 값과 다시 비교하지 않는다(D-148 — 패스 1 결정 1, Queen 수용): 운영자가 서버 값을 낮춘 뒤 남은 더 큰 저장값(SQL 로 재현)이
+     * 있어도, 두 값을 늘 함께 보내는 설정 폼의 이름만 바꾸기는 200 이고 값은 그대로다. 값을 <b>바꾸면</b> 다시 판정한다(422). 업로드는 안전망으로 깎는다
+     * (AC10).
+     */
+    @Test
+    @Tag("AC7")
+    void unchangedStoredValuesAboveALoweredServerValueDoNotBlockOtherEdits() {
+        RegisteredUser owner = api.register("wslimitstale");
+        String team = createTeam(owner, "낮아진 서버 값");
+        String path = "/api/v1/workspaces/" + team;
+        assertThat(jdbc.sql("UPDATE workspaces SET attachment_max_file_size_bytes = :file, attachment_quota_bytes = :quota"
+                + " WHERE id = :id").param("file", 2 * SERVER_FILE).param("quota", 2 * SERVER_QUOTA)
+                .param("id", UUID.fromString(team)).update()).isEqualTo(1);
+
+        Map<String, Object> form = limits(0, 2 * SERVER_FILE, 2 * SERVER_QUOTA);
+        form.put("name", "이름만 바꿈");
+        ApiResponse renamed = owner.browser().patch(path, form).expectStatus(200);
+        assertThat(renamed.jsonMap()).containsEntry("name", "이름만 바꿈").containsEntry("version", 1)
+                .containsEntry("attachmentMaxFileSizeBytes", (int) (2 * SERVER_FILE))
+                .containsEntry("attachmentQuotaBytes", 2 * SERVER_QUOTA);
+        owner.browser().patch(path, Map.of("version", 1, "name", "이름만 또")).expectStatus(200);
+
+        assertLimitExceeded(owner.browser().patch(path, limits(2, 2 * SERVER_FILE - MIB, 2 * SERVER_QUOTA)),
+                "attachmentMaxFileSizeBytes");
+        assertThat(owner.browser().get(path).jsonMap()).containsEntry("version", 2)
+                .containsEntry("attachmentMaxFileSizeBytes", (int) (2 * SERVER_FILE));
+    }
+
+    /** PERSONAL 의 OWNER 도 바꾼다. 용량을 지금 쓰는 양보다 낮추는 것도 허용(새 업로드만 막힌다 — AC10). */
+    @Test
+    @Tag("AC7")
+    void personalOwnersSetLimitsAndAQuotaBelowUsageIsAccepted() {
+        RegisteredUser owner = api.register("wslimitpersonal");
+        String path = "/api/v1/workspaces/" + owner.personalWorkspaceId();
+        long version = ((Number) owner.browser().get(path).json("$.version")).longValue();
+        String projectId = com.taskflow.support.api.ProjectWorld.createProject(owner,
+                owner.personalWorkspaceId().toString(), "용량 시험");
+        String taskId = com.taskflow.support.api.TaskApi.createTask(owner, projectId, "첨부");
+        byte[] twoMib = new byte[(int) (2 * MIB)];
+        java.util.Arrays.fill(twoMib, (byte) 'a');
+        com.taskflow.support.api.AttachmentApi.uploadToTask(owner, taskId, "big.txt", twoMib);
+
+        ApiResponse lowered = owner.browser().patch(path, limits(version, 5 * MIB, MIB)).expectStatus(200);
+        assertThat(lowered.jsonMap()).containsEntry("type", "PERSONAL").containsEntry("attachmentQuotaBytes", (int) MIB)
+                .containsEntry("attachmentMaxFileSizeBytes", (int) (5 * MIB));
+    }
+
+    private static void assertLimitExceeded(ApiResponse response, String field) {
+        response.expectProblem(422, "LIMIT_EXCEEDED");
+        List<Map<String, Object>> errors = response.json("$.fieldErrors");
+        assertThat(errors).as(response.body()).singleElement().satisfies(error -> {
+            assertThat(error.get("field")).isEqualTo(field);
+            assertThat(error.get("code")).isEqualTo("OUT_OF_RANGE");
+        });
     }
 
     private static void assertField(ApiResponse response, String field, String code) {

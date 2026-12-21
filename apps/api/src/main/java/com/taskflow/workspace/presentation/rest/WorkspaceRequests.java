@@ -2,6 +2,7 @@ package com.taskflow.workspace.presentation.rest;
 
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
+import com.taskflow.shared.presentation.rest.validation.AttachmentLimitBytes;
 import com.taskflow.shared.presentation.rest.validation.EmailAddress;
 import com.taskflow.shared.presentation.rest.validation.NotBlankText;
 import com.taskflow.workspace.domain.WorkspaceRole;
@@ -54,7 +55,8 @@ final class WorkspaceRequests {
 
     /**
      * 계약 {@code UpdateWorkspaceRequest} — {@code version} + 바꿀 항목 1개 이상. {@code description: null} 은 설명을 지우고,
-     * 생략은 그대로 둔다 — 둘을 구분하려고 setter 를 쓴다. {@code name} 은 nullable 이 아니라 명시적 null 은 400.
+     * 생략은 그대로 둔다 — 둘을 구분하려고 setter 를 쓴다. {@code name} 은 nullable 이 아니라 명시적 null 은 400. 첨부 한도 둘(D-148)도
+     * {@code description} 과 같다(null = 지움 = 서버 값) — 정적 범위는 {@link AttachmentLimitBytes}.
      */
     static final class UpdateWorkspaceRequest {
 
@@ -71,6 +73,14 @@ final class WorkspaceRequests {
         private String description;
         private boolean descriptionSent;
 
+        @AttachmentLimitBytes
+        private Long attachmentMaxFileSizeBytes;
+        private boolean attachmentMaxFileSizeBytesSent;
+
+        @AttachmentLimitBytes
+        private Long attachmentQuotaBytes;
+        private boolean attachmentQuotaBytesSent;
+
         public void setVersion(Long version) {
             this.version = version;
         }
@@ -84,6 +94,16 @@ final class WorkspaceRequests {
         public void setDescription(String description) {
             this.description = description;
             this.descriptionSent = true;
+        }
+
+        public void setAttachmentMaxFileSizeBytes(Long attachmentMaxFileSizeBytes) {
+            this.attachmentMaxFileSizeBytes = attachmentMaxFileSizeBytes;
+            this.attachmentMaxFileSizeBytesSent = true;
+        }
+
+        public void setAttachmentQuotaBytes(Long attachmentQuotaBytes) {
+            this.attachmentQuotaBytes = attachmentQuotaBytes;
+            this.attachmentQuotaBytesSent = true;
         }
 
         long version() {
@@ -102,8 +122,24 @@ final class WorkspaceRequests {
             return descriptionSent;
         }
 
+        Long attachmentMaxFileSizeBytes() {
+            return attachmentMaxFileSizeBytes;
+        }
+
+        boolean attachmentMaxFileSizeChanged() {
+            return attachmentMaxFileSizeBytesSent;
+        }
+
+        Long attachmentQuotaBytes() {
+            return attachmentQuotaBytes;
+        }
+
+        boolean attachmentQuotaChanged() {
+            return attachmentQuotaBytesSent;
+        }
+
         boolean hasChanges() {
-            return nameSent || descriptionSent;
+            return nameSent || descriptionSent || attachmentMaxFileSizeBytesSent || attachmentQuotaBytesSent;
         }
     }
 }

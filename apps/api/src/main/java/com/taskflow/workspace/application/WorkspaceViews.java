@@ -14,9 +14,17 @@ public final class WorkspaceViews {
     private WorkspaceViews() {
     }
 
-    /** 계약 {@code Workspace} — 요청한 사용자 기준의 {@code myRole} 과 구성원 수를 담는다. */
+    /** 계약 {@code Workspace} — 요청한 사용자 기준의 {@code myRole} 과 구성원 수, 설정한 첨부 한도(null = 서버 값 — D-148)를 담는다. */
     public record WorkspaceView(UUID id, WorkspaceType type, String name, String description, WorkspaceRole myRole,
-            int memberCount, long version, Instant createdAt, Instant updatedAt) {
+            int memberCount, Long attachmentMaxFileSizeBytes, Long attachmentQuotaBytes, long version, Instant createdAt,
+            Instant updatedAt) {
+    }
+
+    /**
+     * 워크스페이스에 설정한 첨부 한도(바이트, D-148) — null 이면 서버 값을 따른다. 유효 값은 {@code AttachmentCeilings} 가 정한다.
+     * 다른 모듈(project)이 {@link WorkspaceAccessService#attachmentLimitSettings} 로 읽는다.
+     */
+    public record WorkspaceAttachmentSettings(Long maxFileSizeBytes, Long quotaBytes) {
     }
 
     /** 계약 {@code WorkspaceMember} — 이메일은 같은 워크스페이스 구성원에게만 보인다. */

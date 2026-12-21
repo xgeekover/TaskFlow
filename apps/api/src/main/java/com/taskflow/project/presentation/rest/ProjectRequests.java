@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.project.domain.ProjectStatus;
+import com.taskflow.shared.presentation.rest.validation.AttachmentLimitBytes;
 import com.taskflow.shared.presentation.rest.validation.NotBlankText;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -236,6 +237,42 @@ final class ProjectRequests {
     }
 
     /** 계약 {@code VersionRequest} — 보관·복원(D-009). */
+    /**
+     * 계약 {@code UpdateAdminProjectAttachmentLimitRequest}(D-148) — {@code version} 과 {@code maxFileSizeBytes} 모두 필수, 파일 상한은
+     * {@code null} 가능(지움). 생략과 null 을 구분하려고 setter 를 쓴다(생략이면 컨트롤러가 400 {@code REQUIRED}).
+     */
+    static final class UpdateAdminProjectAttachmentLimitRequest {
+
+        @NotNull
+        @Min(0)
+        private Long version;
+
+        @AttachmentLimitBytes
+        private Long maxFileSizeBytes;
+        private boolean maxFileSizeBytesSent;
+
+        public void setVersion(Long version) {
+            this.version = version;
+        }
+
+        public void setMaxFileSizeBytes(Long maxFileSizeBytes) {
+            this.maxFileSizeBytes = maxFileSizeBytes;
+            this.maxFileSizeBytesSent = true;
+        }
+
+        long version() {
+            return version;
+        }
+
+        Long maxFileSizeBytes() {
+            return maxFileSizeBytes;
+        }
+
+        boolean maxFileSizeBytesSent() {
+            return maxFileSizeBytesSent;
+        }
+    }
+
     record VersionRequest(@NotNull @Min(0) Long version) {
     }
 

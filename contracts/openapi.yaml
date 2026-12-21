@@ -513,7 +513,22 @@ paths:
       tags: [workspace]
       operationId: updateWorkspace
       summary: 워크스페이스 수정
-      description: 이름·설명을 바꾼다. 권한 `OWNER`·`ADMIN`. `version` 필수(D-009).
+      description: |
+        이름·설명과 첨부 한도를 바꾼다. 권한 `OWNER`·`ADMIN`(TEAM·PERSONAL 모두). `version` 필수(D-009).
+
+        **첨부 한도(D-148)** — `attachmentMaxFileSizeBytes`(파일 하나의 상한)와 `attachmentQuotaBytes`(워크스페이스 첨부 용량). 생략하면 그대로,
+        `null` 이면 지워서 서버 값(`TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` 기본 20MB · `TASKFLOW_ATTACHMENT_WORKSPACE_QUOTA` 기본 2 GiB)을 따른다.
+        값은 1 MiB(1,048,576바이트)의 배수이고 1 MiB 이상 1 TiB 이하여야 한다 — 어기면 400 `VALIDATION_FAILED`.
+        판정 순서는 404(비구성원) → 403(`MEMBER`) → 409 `VERSION_CONFLICT` → 422 `LIMIT_EXCEEDED` 다. 422 는 `fieldErrors[]` 에
+        `{field: <그 필드>, code: OUT_OF_RANGE}` 를 담는다:
+        - 파일 상한이 서버 값보다 크거나, 용량이 서버 값보다 크다(서버 값과 정확히 같으면 허용).
+        - 파일 상한을 그 워크스페이스의 프로젝트(보관된 프로젝트 포함)에 시스템 관리자가 둔 가장 큰 프로젝트 파일 상한
+          (`updateAdminProjectAttachmentLimit`)보다 낮춘다 — 아무것도 쓰지 않는다. 그 값과 같게 낮추거나 `null` 로 지우는 것은 허용한다.
+
+        용량을 지금 쓰는 양보다 낮추는 것은 허용한다 — 그 뒤 새 업로드가 422 이고 삭제는 된다. 업로드는 저장한 값을 서버 값으로 다시 깎아 쓴다
+        (운영자가 서버 값을 나중에 낮출 수 있으므로 — 유효 값은 `getWorkspaceAttachmentLimits`).
+        422 판정은 저장된 값과 **다른** 값에만 한다 — 지금과 같은 값을 다시 보내면(두 값을 늘 함께 보내는 폼의 이름만 바꾸기) 그 값이 낮아진 서버 값보다
+        커도 422 가 아니다(D-148).
       x-taskflow-status: implemented
       x-taskflow-phase: 2
       security:
@@ -545,6 +560,37 @@ paths:
           description: '`VERSION_CONFLICT`'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`LIMIT_EXCEEDED`(`fieldErrors` 의 `OUT_OF_RANGE`) — 첨부 파일 상한·용량이 서버 값보다 큼, 또는 파일 상한이 그 워크스페이스의 가장 큰 프로젝트 파일 상한보다 낮음(D-148)'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /workspaces/{workspaceId}/attachment-limits:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+    get:
+      tags: [attachment]
+      operationId: getWorkspaceAttachmentLimits
+      summary: 워크스페이스의 유효 첨부 한도
+      description: |
+        워크스페이스 구성원 누구나 읽는다(비구성원 404). 위키 파일에 적용되는 파일 상한(`min(서버 값, 워크스페이스 값 ?? 서버 값)`), 유효 용량
+        (`min(서버 값, 워크스페이스 용량 ?? 서버 값)`), 지금 쓰는 양(Task·댓글 첨부와 위키 파일의 삭제되지 않은 바이트 합)과 서버 값을 돌려준다
+        (D-148). 캐시하지 않는다 — 수정 직후의 값이 보인다.
+      x-taskflow-status: implemented
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 유효 첨부 한도
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentLimits'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /workspaces/{workspaceId}/members:
@@ -1415,6 +1461,62 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
           description: '`RESOURCE_NOT_FOUND` — 시스템 관리자가 아닌 로그인 사용자는 404 다(non-admins get 404 — 관리 영역 `/admin/**` 전체, 존재를 숨긴다 — D-147). 이 404 는 쿼리 형식 오류의 400 보다 먼저다'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /admin/projects/{projectId}/attachment-limits:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+    put:
+      tags: [project]
+      operationId: updateAdminProjectAttachmentLimit
+      summary: 시스템 관리 — 프로젝트 파일 상한 설정
+      description: |
+        **시스템 관리자**만 쓴다(D-148, 관리 영역 규칙은 `listAdminProjects`). 어느 워크스페이스의 어느 프로젝트든(보관된 프로젝트 포함,
+        관리자가 구성원이 아니어도) Task·댓글 첨부의 파일 하나 상한을 따로 둔다. 위키 파일에는 적용하지 않는다. `maxFileSizeBytes: null` 은 지워서
+        워크스페이스 값을 따르게 한다. 프로젝트의 `version` 필수 — 바꾸면 1 올라가고 `updatedAt` 도 바뀐다(README §5).
+        - 값은 1 MiB(1,048,576바이트)의 배수이고 1 MiB 이상 1 TiB 이하 — 어기면 400 `VALIDATION_FAILED`.
+        - 판정 순서: 관리자가 아니면 404(본문 판정보다 먼저 — 관리 영역 규칙) → 없는 프로젝트 404 → 409 `VERSION_CONFLICT` → 값이 지금과
+          같으면 변경 없이 200(`version` 유지, 감사 없음) → 워크스페이스의 파일 상한(`min(서버 값, 워크스페이스 값 ?? 서버 값)`)보다 크면 422
+          `LIMIT_EXCEEDED`(`fieldErrors` `{field: maxFileSizeBytes, code: OUT_OF_RANGE}`, 같으면 허용). 지금과 같은 값은 이 판정 앞에서
+          200 으로 끝나므로, 저장된 값이 (서버 값이 낮아져) 워크스페이스의 파일 상한보다 커도 같은 값을 다시 보내면 422 가 아니다(D-148).
+        - 바꾸면 감사 `PROJECT_ATTACHMENT_LIMIT_CHANGED`(이전·새 값). 프로젝트 구성원은 이 값을 `getProjectAttachmentLimits` 의 유효 값으로만 본다.
+        - `updateProject` 는 이 값을 받지 않는다(알 수 없는 필드 400).
+      x-taskflow-status: implemented
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAdminProjectAttachmentLimitRequest'
+      responses:
+        '200':
+          description: 바뀐(또는 그대로인) 프로젝트 한 줄
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProjectSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: '`CSRF_INVALID`'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 시스템 관리자가 아닌 로그인 사용자(non-admins get 404 — 본문 형식 400·415 보다 먼저, D-147), 또는 없는 프로젝트'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`VERSION_CONFLICT`'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+          description: '`LIMIT_EXCEEDED`(`fieldErrors` 의 `OUT_OF_RANGE`) — 워크스페이스의 파일 상한보다 큼(D-148)'
         default:
           $ref: '#/components/responses/UnexpectedError'
   # ───────────────────────────── workflow ─────────────────────────────
@@ -3318,6 +3420,34 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
   # ───────────────────────────── attachment ─────────────────────────────
+  /projects/{projectId}/attachment-limits:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+    get:
+      tags: [attachment]
+      operationId: getProjectAttachmentLimits
+      summary: 프로젝트의 유효 첨부 한도
+      description: |
+        프로젝트를 읽을 수 있는 사람 누구나(VIEWER 포함, 아니면 404). `maxFileSizeBytes` 는 그 프로젝트의 Task·댓글 첨부에 적용되는 파일 상한
+        `min(서버 값, 워크스페이스 값 ?? 서버 값, 프로젝트 값 ?? 서버 값)` 이다(프로젝트 값은 시스템 관리자가 둔다 — D-148). 용량·쓰는 양은 그
+        프로젝트의 워크스페이스 기준이다(`getWorkspaceAttachmentLimits` 와 같은 값). 캐시하지 않는다.
+      x-taskflow-status: implemented
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 유효 첨부 한도
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentLimits'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /tasks/{taskId}/attachments:
     parameters:
       - $ref: '#/components/parameters/TaskIdPath'
@@ -3354,7 +3484,10 @@ paths:
         권한 `MEMBER` 이상(D-044). `multipart/form-data` 의 `file` 파트 1개(D-025).
         - **CSRF 토큰은 `X-XSRF-TOKEN` 헤더로만** 보낸다. multipart 본문의 `_csrf` 필드·쿼리 파라미터는 읽지 않으므로 헤더가 없으면
           403 `CSRF_INVALID` 다(D-012a — 사전 요청 없이 보낼 수 있는 폼 POST 로 쿠키 심기 우회를 막는다). 업로드는 스크립트(fetch)로 헤더를 붙여 보낸다.
-        - 크기: 파일 최대 20MB(`TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`, 정확히 20MB 는 허용) → 초과 시 413 `PAYLOAD_TOO_LARGE`.
+        - 크기: 파일 최대 20MB(`TASKFLOW_ATTACHMENT_MAX_FILE_SIZE`, 정확히 20MB 는 허용) → 초과 시 413 `PAYLOAD_TOO_LARGE`. 이 값은 서버 상한
+          (기본값)이고, 실제 상한은 유효 값 `min(서버 값, 워크스페이스 값 ?? 서버 값, 프로젝트 값 ?? 서버 값)` 이다(D-148 —
+          `getProjectAttachmentLimits`, 정확히 유효 값은 허용). 서버 상한 이하이지만 유효 값을 넘는 파일의 413 은 트랜잭션 안에서 404·403·409 다음,
+          개수·용량 422 와 올리기 한도 429 보다 먼저 판정한다(이 413 은 한도를 쓰지 않는다).
           **빈 파일(0바이트) → 400 `VALIDATION_FAILED`**(`fieldErrors[].field = file`, `REQUIRED`) — 저장되는 첨부는 항상
           `sizeBytes ≥ 1` 이다(D-048 A-20).
         - **파일명 정규화**(D-048 A-20·D-050) — `file` 파트의 파일명을 표시·다운로드 이름(`fileName`)으로 저장하기 전에, 그리고 아래
@@ -3376,6 +3509,7 @@ paths:
         - 요청 자체가 multipart 가 아니면 415 `UNSUPPORTED_MEDIA_TYPE`. 판별한 형식(`contentType`)은 최대 127자(D-041 C-07).
         - **저장 키는 파일명과 무관**하게 서버가 만든 UUID 경로다 — 사용자 파일명은 저장 경로·저장 키에 쓰지 않는다(D-025).
         - 개수 상한(D-048 A-23): Task 하나의 삭제되지 않은 첨부(댓글 첨부 포함)는 최대 100개 → 넘으면 422 `LIMIT_EXCEEDED`.
+        - 워크스페이스 첨부 용량(D-092·D-148): 유효 용량 `min(서버 값 기본 2 GiB, 워크스페이스 용량 ?? 서버 값)` 을 넘으면 422 `LIMIT_EXCEEDED`.
         - 보관된 Task → 409 `TASK_ARCHIVED`. 활동 이력 `ATTACHMENT_ADDED`.
       x-taskflow-status: implemented
       x-taskflow-phase: 6
@@ -3414,7 +3548,7 @@ paths:
           description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함 — 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
+          description: '`LIMIT_EXCEEDED`(Task 하나의 첨부 100개 — 댓글 첨부 포함 — 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 유효 용량(서버 값 기본 2 GiB(2,147,483,648바이트)와 워크스페이스 용량 중 작은 값)을 넘음 — D-092·D-148)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadCommentAttachment`·`uploadWikiPageFile`(위키 — 카드 W7) 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
@@ -3468,11 +3602,11 @@ paths:
         검증 규칙과 **CSRF 헤더 전용 규칙(`X-XSRF-TOKEN` 헤더만, `_csrf` 필드 무시 — D-012a)** 은 `uploadTaskAttachment` 와 같다 —
         빈 파일(0바이트) 400 `VALIDATION_FAILED`, 파일명 정규화(NFC·경로 구분자와 제어 문자(Cc)·서식 문자(Cf — 양방향 재정의·영폭 문자)
         제거·앞뒤 공백 제거, 비면 400, 255자를 넘으면 확장자를 보존해 자름 — D-048 A-20·D-050), 저장 키는 파일명과 무관한 서버 생성 UUID
-        경로(D-025), 20MB(413), 형식 이중 검사(바이트 판별 형식이 허용 목록에 있고 + 확장자가 거부 목록에 없고 + 확장자가 판별 형식과 맞음 —
+        경로(D-025), 20MB(413) — 서버 상한이고 실제 상한은 프로젝트의 유효 값(D-148, `uploadTaskAttachment` 와 같은 판정 순서), 형식 이중 검사(바이트 판별 형식이 허용 목록에 있고 + 확장자가 거부 목록에 없고 + 확장자가 판별 형식과 맞음 —
         하나라도 어기면 415 `FILE_TYPE_NOT_ALLOWED`, D-050).
         댓글 첨부는 `(comment_id, task_id)` 복합 FK 로 같은 Task 에 묶인다(D-025).
         - 개수 상한(D-048 A-23): 댓글 하나의 삭제되지 않은 첨부 최대 10개, 그리고 그 Task 의 첨부(댓글 첨부 포함) 최대 100개 —
-          어느 쪽이든 넘으면 422 `LIMIT_EXCEEDED`.
+          어느 쪽이든 넘으면 422 `LIMIT_EXCEEDED`. 워크스페이스의 유효 첨부 용량(D-092·D-148)을 넘어도 422 `LIMIT_EXCEEDED`.
         - 삭제된 댓글 → 409 `COMMENT_DELETED`, 보관된 Task → 409 `TASK_ARCHIVED`.
       x-taskflow-status: implemented
       x-taskflow-phase: 6
@@ -3511,7 +3645,7 @@ paths:
           description: '`UNSUPPORTED_MEDIA_TYPE`(요청이 multipart 가 아님) · `FILE_TYPE_NOT_ALLOWED`(바이트로 판별한 형식이 허용 목록 밖, 확장자가 거부 목록에 있음, 또는 확장자가 판별 형식과 맞지 않음 — D-050)'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
-          description: '`LIMIT_EXCEEDED`(댓글 하나의 첨부 10개, Task 하나의 첨부 100개 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 기본 2 GiB(2,147,483,648바이트, 설정값)를 넘음 — D-092)'
+          description: '`LIMIT_EXCEEDED`(댓글 하나의 첨부 10개, Task 하나의 첨부 100개 또는 워크스페이스 첨부 용량 — 그 워크스페이스(보관된 프로젝트 포함)의 삭제되지 않은 첨부 바이트 합 + 삭제되지 않은 위키 파일 바이트 합(카드 W7) + 이 파일이 유효 용량(서버 값 기본 2 GiB(2,147,483,648바이트)와 워크스페이스 용량 중 작은 값)을 넘음 — D-092·D-148)'
         '429':
           $ref: '#/components/responses/TooManyRequests'
           description: '`RATE_LIMITED` — 사용자마다 `attachment-upload:user` 기본 10회/1분(설정값 — README §1.3, D-093). `uploadTaskAttachment`·`uploadWikiPageFile`(위키 — 카드 W7) 와 한 한도를 함께 쓴다. 다른 모든 판정 뒤에 센다(판정 순서의 마지막 — 다른 이유로 거절된 요청은 한도를 쓰지 않는다). 한도가 이미 찬 요청은 요청 형식 판정(CSRF 403·인증 401·multipart 본문 413·400·경로 ID 형식 404·`file` 파트 400) 바로 뒤, 첨부 본문 판정(크기 413·빈 파일·파일명 400·형식 415)·리소스 접근 404·역할 403·상태 409·도메인 422 보다 먼저 거절하고(세지 않는 이른 429 — 애플리케이션이 파일을 임시 저장·해시·판별하기 전, 서블릿 컨테이너는 multipart 본문을 이미 읽었다 — D-052, README §2 검사 순서의 예외), 한도는 커밋된 쓰기만 센다. 센 뒤 쓰기가 실패하면(롤백) 되돌리고, 429 이면 아무것도 쓰지 않는다(개수 상한·워크스페이스 첨부 용량의 422 도 먼저다)'
@@ -4347,12 +4481,13 @@ paths:
       summary: 위키 페이지에 파일 올리기
       description: |
         권한: 구성원(MEMBER 이상 — FR-364). `multipart/form-data` 의 `file` 파트 1개. **파일 규칙은 `uploadTaskAttachment` 와 같고 attachment 가
-        맡는다**(D-125, FR-363): CSRF 는 `X-XSRF-TOKEN` 헤더로만(`_csrf` 필드 무시 — D-012a), 파일 최대 20MB(정확히 20MB 허용, 초과 413),
+        맡는다**(D-125, FR-363): CSRF 는 `X-XSRF-TOKEN` 헤더로만(`_csrf` 필드 무시 — D-012a), 파일 최대 20MB(정확히 20MB 허용, 초과 413 — 서버 상한이고
+        실제 상한은 `min(서버 값, 워크스페이스 값 ?? 서버 값)`, 프로젝트 값은 위키에 적용하지 않는다 — D-148, `getWorkspaceAttachmentLimits`),
         빈 파일 400 `VALIDATION_FAILED`(`file`, `REQUIRED`), 파일명 정규화(NFC·경로 구분자·Cc·Cf 제거·앞뒤 공백 제거, 비면 400, 255자를 넘으면
         확장자를 보존해 자름 — D-048 A-20·D-050), 형식 이중 검사(바이트 판별 허용 목록 + 확장자 거부 목록 + 확장자·형식 일치 — 어기면 415
         `FILE_TYPE_NOT_ALLOWED`, D-050), 저장 키는 파일명과 무관한 서버 생성 UUID 경로(D-025). 요청이 multipart 가 아니면 415 `UNSUPPORTED_MEDIA_TYPE`.
-        - 개수 상한(FR-355): 페이지의 살아 있는 파일 100개 → 넘으면 422 `LIMIT_EXCEEDED`. 워크스페이스 첨부 용량(D-092 — 기본 2 GiB):
-          위키 파일은 Task·댓글 첨부와 **한 용량**이다(카드 W7 Queen 결정) — 그 워크스페이스의 삭제되지 않은 첨부·위키 파일 바이트 합 + 이 파일이
+        - 개수 상한(FR-355): 페이지의 살아 있는 파일 100개 → 넘으면 422 `LIMIT_EXCEEDED`. 워크스페이스 첨부 용량(D-092 — 기본 2 GiB,
+          유효 용량은 서버 값과 워크스페이스 용량 중 작은 값 — D-148): 위키 파일은 Task·댓글 첨부와 **한 용량**이다(카드 W7 Queen 결정) — 그 워크스페이스의 삭제되지 않은 첨부·위키 파일 바이트 합 + 이 파일이
           넘으면 422 `LIMIT_EXCEEDED`. 올리기 한도 `attachment-upload:user`(Task·댓글 첨부와 한 한도 — D-093)는 판정 순서의 마지막 429
           (이미 찼으면 파일 판정 전에 429 — README §2.2).
         - 휴지통의 페이지·비구성원·없는 페이지는 404. 트랜잭션 안에서 워크스페이스 행을 먼저 잠그고(L3a) 구성원·페이지 행을 다시 확인한다
@@ -5103,7 +5238,7 @@ components:
                 traceId: 0af7651916cd43dd8448eb211c80319c
                 currentVersion: 4
     PayloadTooLarge:
-      description: 413 — `PAYLOAD_TOO_LARGE`(파일 최대 20MB 또는 multipart 요청 상한 초과 — D-025, 위키 본문 저장 요청 1 MiB — D-124).
+      description: 413 — `PAYLOAD_TOO_LARGE`(파일 최대 20MB(서버 상한) 또는 유효 파일 상한(워크스페이스·프로젝트 값 — D-148) 또는 multipart 요청 상한 초과 — D-025, 위키 본문 저장 요청 1 MiB — D-124).
       content:
         application/problem+json:
           schema:
@@ -5282,7 +5417,7 @@ components:
         | `STATUS_ARCHIVED` | 409 | 보관된 상태 자체를 수정하려 함(보관된 상태를 **지정**하는 것은 `INVALID_STATUS`) | `updateWorkflowStatus` |
         | `MILESTONE_ARCHIVED` | 409 | 보관된 마일스톤을 수정하거나 Task 를 연결하려 함 | `updateMilestone`, `linkMilestoneTasks` |
         | `COMMENT_DELETED` | 409 | 삭제된 댓글을 수정하거나, 거기에 답글·첨부를 달려 함(D-024) | `updateComment`, `createComment`, `uploadCommentAttachment` |
-        | `PAYLOAD_TOO_LARGE` | 413 | 파일(기본 20MB) 또는 multipart 요청 상한 초과(D-025), 위키 본문 저장 요청 1 MiB·정규형 문서 1,048,576 바이트 초과(D-124) | 첨부 업로드(Task·댓글·위키 파일), 위키 본문 저장 |
+        | `PAYLOAD_TOO_LARGE` | 413 | 파일(기본 20MB — 서버 상한, 또는 워크스페이스·프로젝트의 유효 파일 상한 D-148) 또는 multipart 요청 상한 초과(D-025), 위키 본문 저장 요청 1 MiB·정규형 문서 1,048,576 바이트 초과(D-124) | 첨부 업로드(Task·댓글·위키 파일), 위키 본문 저장 |
         | `UNSUPPORTED_MEDIA_TYPE` | 415 | 요청 Content-Type 이 이 오퍼레이션이 받는 형식이 아님 | 본문을 받는 모든 오퍼레이션 |
         | `FILE_TYPE_NOT_ALLOWED` | 415 | 첨부 형식 불가 — 바이트로 판별한 형식이 허용 목록에 없음, 또는 (정규화한 파일명의) 확장자가 거부 목록에 있거나 판별 형식과 맞지 않음(D-025·D-050) | 첨부 업로드(Task·댓글·위키 파일) |
         | `USER_NOT_REGISTERED` | 422 | 구성원으로 추가하려는 이메일의 가입 사용자가 없음 | `addWorkspaceMember` |
@@ -5291,7 +5426,7 @@ components:
         | `PROJECT_OWNER_NOT_MANAGER` | 422 | 프로젝트 소유자는 항상 명시적 MANAGER 다(D-019b) — MANAGER 가 아닌 사람에게 소유권을 넘기거나, 현재 소유자를 강등·제거하려 함(먼저 소유권 이전). 이 불변식이 "명시적 MANAGER 최소 1명"(D-019a)을 보장한다 | `updateProject`, `updateProjectMember`, `removeProjectMember`, `removeWorkspaceMember` |
         | `PERSONAL_WORKSPACE_RESTRICTED` | 422 | PERSONAL 워크스페이스(와 그 프로젝트)에서 허용되지 않는 동작 — 구성원 추가·역할 변경·제거, 팀 생성(D-013) | 워크스페이스·프로젝트 구성원, `createTeam`, `addProjectMembersFromTeam` |
         | `TEAM_NOT_IN_WORKSPACE` | 422 | 팀이 없거나 프로젝트의 워크스페이스에 속하지 않음 | `createProject`, `updateProject`, `addProjectMembersFromTeam` |
-        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), Task 트리 뿌리당 보관되지 않은 자손 1,999개(D-128), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355), 그리고 워크스페이스 첨부 저장 용량 할당량(D-092 — Task·댓글 첨부와 위키 파일 바이트의 합). 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile` |
+        | `LIMIT_EXCEEDED` | 422 | 개수 상한 초과(D-048 A-23·D-049) — 사용자당 소속 워크스페이스 100개(PERSONAL 포함), 워크스페이스 구성원 1,000명, 워크스페이스당 팀 200개, 프로젝트 구성원 1,000명, 프로젝트당 활성 마일스톤 500개, Task 첨부 100개(댓글 첨부 포함), 댓글 첨부 10개, 부모 Task 당 하위 Task 200개(보관 포함), Task 트리 뿌리당 보관되지 않은 자손 1,999개(D-128), 최상위 댓글당 대댓글 500개(삭제 포함), Task 당 의존성 100개(선행+후행), 프로젝트당 활성 상태 30개, 활성 사용자 정의 필드 50개(D-021a), 필드당 활성 옵션 100개, 위키 — 워크스페이스당 페이지 2,000개(휴지통 포함)·페이지 깊이 10·페이지당 위키 파일 100개(FR-355), 그리고 워크스페이스 첨부 저장 용량 할당량(D-092 — Task·댓글 첨부와 위키 파일 바이트의 합, 유효 용량 — D-148). 또 첨부 한도 설정이 상위 값을 어김(D-148 — `fieldErrors` 에 `OUT_OF_RANGE`): 워크스페이스 파일 상한·용량이 서버 값보다 큼, 워크스페이스 파일 상한을 그 워크스페이스의 가장 큰 프로젝트 파일 상한보다 낮춤, 프로젝트 파일 상한이 워크스페이스의 파일 상한보다 큼. 요청 목록 길이(참여자 50명 등)는 `VALIDATION_FAILED`. 보드·타임라인 2,000건은 응답 상한이라 이 코드를 쓰지 않는다(D-048 A-04) | `createWorkspace`, `addWorkspaceMember`, `createTeam`, `addProjectMember`, `addProjectMembersFromTeam`, `createMilestone`, `restoreMilestone`, `uploadTaskAttachment`, `uploadCommentAttachment`, `createTask`, `updateTask`, `createComment`, `addTaskDependency`, `createWorkflowStatus`, `createCustomField`, `restoreCustomField`, `createCustomFieldOption`, `createWikiPage`, `moveWikiPage`, `uploadWikiPageFile`, `updateWorkspace`, `updateAdminProjectAttachmentLimit` |
         | `INVALID_STATUS` | 422 | 지정한 상태가 이 프로젝트의 **활성** 상태가 아님(없음·다른 프로젝트·보관됨 — D-015·D-019) | Task 생성·수정·상태 변경, `archiveWorkflowStatus`(대체 상태), `replaceWorkflowTransitions` |
         | `INVALID_DEFAULT_STATUS` | 422 | 기본 상태 규칙 위반 — 저장된 DONE/CANCELLED 상태를 기본으로 지정, 기본 상태 보관(D-015). 생성 요청 안의 `isDefault=true` + DONE/CANCELLED 조합은 `VALIDATION_FAILED`(D-048 A-16 ①) | `updateWorkflowStatus`, `archiveWorkflowStatus` |
         | `STATUS_REPLACEMENT_REQUIRED` | 422 | 보관되지 않은 Task 가 남은 상태를 대체 상태 없이 보관하려 함(D-015) | `archiveWorkflowStatus` |
@@ -5614,7 +5749,8 @@ components:
           $ref: '#/components/schemas/WorkspaceType'
     Workspace:
       type: object
-      required: [id, type, name, description, myRole, memberCount, version, createdAt, updatedAt]
+      required: [id, type, name, description, myRole, memberCount, attachmentMaxFileSizeBytes, attachmentQuotaBytes, version, createdAt,
+        updatedAt]
       properties:
         id:
           type: string
@@ -5635,6 +5771,14 @@ components:
           type: integer
           format: int32
           minimum: 1
+        attachmentMaxFileSizeBytes:
+          type: [integer, 'null']
+          format: int64
+          description: 설정한 첨부 파일 하나의 상한(바이트, D-148) — `null` 이면 서버 값. 업로드는 서버 값으로 다시 깎는다(유효 값은 `getWorkspaceAttachmentLimits`).
+        attachmentQuotaBytes:
+          type: [integer, 'null']
+          format: int64
+          description: 설정한 워크스페이스 첨부 용량(바이트, D-148) — `null` 이면 서버 값.
         version:
           $ref: '#/components/schemas/Version'
         createdAt:
@@ -5669,7 +5813,7 @@ components:
       additionalProperties: false
       required: [version]
       minProperties: 2
-      description: '`version` + 바꿀 필드 1개 이상. `description: null` 은 설명을 지운다.'
+      description: '`version` + 바꿀 필드 1개 이상. `description: null` 은 설명을, 첨부 한도의 `null` 은 설정을 지운다(서버 값 — D-148).'
       properties:
         version:
           $ref: '#/components/schemas/Version'
@@ -5681,6 +5825,45 @@ components:
         description:
           type: [string, 'null']
           maxLength: 1000
+        attachmentMaxFileSizeBytes:
+          $ref: '#/components/schemas/AttachmentLimitBytes'
+        attachmentQuotaBytes:
+          $ref: '#/components/schemas/AttachmentLimitBytes'
+    AttachmentLimitBytes:
+      type: [integer, 'null']
+      format: int64
+      minimum: 1048576
+      maximum: 1099511627776
+      multipleOf: 1048576
+      description: 첨부 한도 설정값(바이트, D-148) — 1 MiB 의 배수, 1 MiB 이상 1 TiB 이하. `null` 은 설정을 지운다(상위 값을 따른다).
+    AttachmentLimits:
+      type: object
+      description: 유효 첨부 한도(D-148) — 업로드가 실제로 쓰는 값. 캐시하지 않은 지금 값이다.
+      required: [maxFileSizeBytes, quotaBytes, usedBytes, serverMaxFileSizeBytes, serverQuotaBytes]
+      properties:
+        maxFileSizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 유효 파일 하나의 상한 — 프로젝트 엔드포인트는 Task·댓글 첨부 값, 워크스페이스 엔드포인트는 위키 파일 값.
+        quotaBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 유효 워크스페이스 첨부 용량.
+        usedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 그 워크스페이스의 삭제되지 않은 Task·댓글 첨부와 위키 파일 바이트 합(보관된 프로젝트 포함).
+        serverMaxFileSizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+        serverQuotaBytes:
+          type: integer
+          format: int64
+          minimum: 1
     WorkspaceMember:
       type: object
       required: [userId, email, displayName, role, joinedAt, version]
@@ -6001,7 +6184,8 @@ components:
       description: |
         시스템 관리 목록(`listAdminProjects`)의 프로젝트 한 줄(D-147) — 요청자의 역할과 무관한 값만 담는다(`myRole`·Task 집계 없음). 소유자는
         표시 이름만 싣고 이메일은 넣지 않는다.
-      required: [id, name, workspace, owner, archived, archivedAt]
+      required: [id, name, workspace, owner, archived, archivedAt, version, attachmentMaxFileSizeBytes,
+        workspaceAttachmentMaxFileSizeBytes, effectiveAttachmentMaxFileSizeBytes]
       properties:
         id:
           type: string
@@ -6020,6 +6204,22 @@ components:
         archivedAt:
           type: [string, 'null']
           format: date-time
+        version:
+          $ref: '#/components/schemas/Version'
+        attachmentMaxFileSizeBytes:
+          type: [integer, 'null']
+          format: int64
+          description: 시스템 관리자가 둔 프로젝트 파일 상한(Task·댓글 첨부, D-148) — `null` 이면 워크스페이스 값을 따른다.
+        workspaceAttachmentMaxFileSizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 워크스페이스의 파일 상한 `min(서버 값, 워크스페이스 값 ?? 서버 값)` — 프로젝트 파일 상한이 넘을 수 없는 값.
+        effectiveAttachmentMaxFileSizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 이 프로젝트의 Task·댓글 첨부에 실제로 적용되는 파일 상한 `min(서버 값, 워크스페이스 값 ?? 서버 값, 프로젝트 값 ?? 서버 값)`.
     AdminProjectPage:
       allOf:
         - $ref: '#/components/schemas/PageMeta'
@@ -6030,6 +6230,16 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/AdminProjectSummary'
+    UpdateAdminProjectAttachmentLimitRequest:
+      type: object
+      additionalProperties: false
+      required: [version, maxFileSizeBytes]
+      description: 프로젝트의 `version` 과 Task·댓글 첨부 파일 상한(D-148). `maxFileSizeBytes` 는 필수이고 `null` 이면 설정을 지운다.
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        maxFileSizeBytes:
+          $ref: '#/components/schemas/AttachmentLimitBytes'
     CreateProjectRequest:
       type: object
       additionalProperties: false
@@ -7915,7 +8125,7 @@ components:
           type: string
           format: binary
           description: |
-            파일 1개(1바이트 이상·최대 20MB — 빈 파일은 400, D-048 A-20). 파트의 Content-Type 은 참고하지 않는다 — 형식은 바이트로 판별하고
+            파일 1개(1바이트 이상·최대 20MB(서버 상한 — 실제 상한은 유효 값, D-148) — 빈 파일은 400, D-048 A-20). 파트의 Content-Type 은 참고하지 않는다 — 형식은 바이트로 판별하고
             정규화한 파일명의 확장자도 검사한다(이중 검사 — D-050). 파트의 파일명은 정규화해 `Attachment.fileName` 이 된다(규칙은 `uploadTaskAttachment`).
     # ───────────────────────────── notification ─────────────────────────────
     NotificationType:

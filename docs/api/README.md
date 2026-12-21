@@ -15,17 +15,17 @@
 | 항목 | 값 |
 |---|---|
 | 기본 경로 | `servers: [{url: /api/v1}]` — 프런트는 같은 오리진의 **상대 경로**만(D-012) |
-| 오퍼레이션 | **105개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) + v1.0 뒤 위키 **15개**(Phase 9 — §17.5, D-127) + WBS **1개**(Phase 9 — `moveTask`, 카드 WBS-05, D-131 · WBS-08 의 `getTaskTree` 로 106 — §16.4) + 시스템 관리 **1개**(Phase 9 — `listAdminProjects`, tag `project`, D-147 — §3.1) = **107** |
+| 오퍼레이션 | **105개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) + v1.0 뒤 위키 **15개**(Phase 9 — §17.5, D-127) + WBS **1개**(Phase 9 — `moveTask`, 카드 WBS-05, D-131 · WBS-08 의 `getTaskTree` 로 106 — §16.4) + 시스템 관리 **1개**(Phase 9 — `listAdminProjects`, tag `project`, D-147 — §3.1) = **107** + 첨부 한도 **3개**(Phase 9 — `getProjectAttachmentLimits`·`getWorkspaceAttachmentLimits`(tag `attachment`)·`updateAdminProjectAttachmentLimit`(tag `project`), D-148 — §3.1·§15) = **110** |
 | 태그 | 모듈 13개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` `wiki`(Phase 9 — D-123) |
 | 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | **106개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS 2개 — `moveTask`(Phase 9 — 카드 WBS-05 `b5a7171`)·`getTaskTree`(Phase 9 — 카드 WBS-08 `ff0959b`), 둘 다 구현하면서 바로 `implemented` 로 넣었다(구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조 · WBS-14 재확인 2026-12-08 — 계약 `operationId` 106·`implemented` 106·`planned` 0) · 시스템 관리 `listAdminProjects`(Phase 9 — D-147)도 구현하면서 바로 `implemented` 로 넣었다 → 107·107·0 |
+| 구현 상태 | **106개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS 2개 — `moveTask`(Phase 9 — 카드 WBS-05 `b5a7171`)·`getTaskTree`(Phase 9 — 카드 WBS-08 `ff0959b`), 둘 다 구현하면서 바로 `implemented` 로 넣었다(구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조 · WBS-14 재확인 2026-12-08 — 계약 `operationId` 106·`implemented` 106·`planned` 0) · 시스템 관리 `listAdminProjects`(Phase 9 — D-147)도 구현하면서 바로 `implemented` 로 넣었다 → 107·107·0 · 첨부 한도 셋(Phase 9 — D-148)도 같다 → **110·110·0**(카드 b4ad, 2026-12-21 — 계약의 `operationId` 수) |
 
-| Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키·WBS) | 합계 |
+| Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키·WBS·시스템 관리·첨부 한도) | 합계 |
 |---|---|---|---|---|---|---|---|---|
-| 오퍼레이션 수 | 16 | 26 | 13 | 14 | 16 | 4 | 16(위키 15 + WBS 1) | 105 |
-| 그중 `implemented` | 16 | 26 | 13 | 14 | 16 | 4 | 16(W4·W5·W6·W7 — W14 확인 · `moveTask` WBS-05) | 105 |
+| 오퍼레이션 수 | 16 | 26 | 13 | 14 | 16 | 4 | 21(위키 15 + WBS 2 + 시스템 관리 1 + 첨부 한도 3) | 110 |
+| 그중 `implemented` | 16 | 26 | 13 | 14 | 16 | 4 | 21(W4·W5·W6·W7 — W14 확인 · `moveTask` WBS-05 · `getTaskTree` WBS-08 · `listAdminProjects` D-147 · 첨부 한도 셋 D-148) | 110 |
 
 ## 1. 인증·세션·CSRF
 
@@ -163,6 +163,11 @@
     URL 과 같은 본문·헤더, 쿠키 없음, 세션을 읽지 않음 — P8-T07, D-095). 예외: 경로의 퍼센트 이스케이프 문법 오류(`%`·`%ZZ`)·요청 줄 문법 오류(리터럴 `\`·`{`·비
     ASCII 바이트)·8 KB 를 넘는 요청 줄은 컨테이너의 400 이다(problem 형식이 아니다).
   - **예외 — 시스템 관리 영역 `/api/v1/admin/**`(D-147)**: 로그인했지만 시스템 관리자가 아닌 사용자의 이 영역 요청은 모두(없는 경로·없는 메서드 포함) 404 `RESOURCE_NOT_FOUND` 다. 이 판정은 보안 체인 안, 인증 바로 뒤에 있으므로 순서는 해석할 수 없는 쿼리의 400(D-086 — 체인 앞) → CSRF 403 → 인증 401 → **관리자 아님 404** → 업로드 경로 밖 multipart 415(P8-FIX-B12 — 체인 뒤) → 경로·쿼리·본문 형식(404·400·413·415) → 그 뒤 일반 순서다. 그래서 관리자가 아니면 `GET /admin/projects?page=abc` 도 400 이 아니라 404 이고, 관리자에게만 400 `VALIDATION_FAILED` 가 보인다 (`SystemAdminAreaSecurityTest` 가 고정). 관리 영역의 application 서비스도 첫 문장에서 같은 판정을 다시 한다(이중 방어).
+  - **첨부 한도(D-148)**: 설정 저장(`updateWorkspace` 의 `attachmentMaxFileSizeBytes`·`attachmentQuotaBytes`, `updateAdminProjectAttachmentLimit`)은
+    값의 형식(1 MiB 배수·1 MiB~1 TiB)을 400 으로 보고, 상위 값과의 비교(서버 값·워크스페이스 값·그 워크스페이스의 가장 큰 프로젝트 파일 상한)는
+    리소스 접근 404 → 역할 403 → 409 `VERSION_CONFLICT` **다음**의 422 `LIMIT_EXCEEDED`(`fieldErrors` 의 `OUT_OF_RANGE`)로 본다 — 비구성원·관리자가
+    아닌 사용자는 서버 설정값을 알 수 없다. 업로드에서 서버 상한(기본 20MB) 이하이지만 유효 파일 상한을 넘는 파일의 413 은 트랜잭션 안에서 404·403·409
+    다음, 개수·용량 422 와 한도를 세는 429 보다 먼저다(이 413 은 한도를 쓰지 않는다). 서버 상한을 넘는 파일의 413 은 위 첨부 본문 판정 그대로다.
   - **409 와 422 사이**: 위 일반 순서는 상태 충돌(409)과 도메인 규칙(422) 사이 순서를 정하지 않는다. 위키 `replaceWikiPageContent` 는 낡은 `version` 의
     409 `VERSION_CONFLICT` 가 무효 파일 참조의 422 `WIKI_FILE_REFERENCE_INVALID` 보다 **먼저**다(ADR-013 §3.6 — 카드 W6 이 `WikiContentIntegrationTest` 로 고정).
     이 오퍼레이션은 전역 JSON 변환기 대신 상한 있는 스트리밍 판독(1 MiB)을 쓰지만 판정은 요청 형식(415 → 413 → 400) → 리소스 접근(404) → 409 → 422 다.
@@ -179,6 +184,9 @@
 - **시스템 관리자** = 서버 설정 `TASKFLOW_SYSTEM_ADMIN_EMAILS`(쉼표 구분 이메일 목록 — 앞뒤 공백·대소문자 무관, 빈 항목 무시, 형식이 틀린 항목이 있으면 서버가 기동하지 않는다)에 이메일이 있는 **가입된 계정**. API·화면으로 주거나 바꿀 수 없고 설정을 고친 뒤 서버를 다시 시작해야 바뀐다. 판정은 요청마다 한다(세션에 넣지 않는다 — 목록에서 빼고 다시 시작하면 열린 세션도 바로 권한을 잃는다). `CurrentUser.systemAdmin` 이 같은 판정이다.
 - 관리 영역은 관리자에게만 **존재한다**: 로그인했지만 관리자가 아닌 사용자는 이 영역의 모든 요청에 404 `RESOURCE_NOT_FOUND`(없는 리소스와 같은 본문), 비로그인은 401, 상태를 바꾸는 요청의 CSRF 토큰이 없으면 403 이 먼저다. 검사 순서의 예외는 §2.2.
 - 첫 오퍼레이션은 읽기 전용 `GET /admin/projects`(`listAdminProjects`, tag `project`) — 모든 워크스페이스(개인 포함)의 모든 프로젝트(보관 포함), 워크스페이스 이름·유형과 소유자 표시 이름(이메일 없음). 고정 순서 워크스페이스 이름 → 워크스페이스 `id` → 프로젝트 이름 → 프로젝트 `id`, `sort` 없음, 읽기라 레이트 리밋·감사 기록 없음. 원본 §9 와 관계없는 v1.0 뒤 기능이라 §15.1 목록에 넣지 않는다(위키와 같다).
+- 두 번째 오퍼레이션은 `PUT /admin/projects/{projectId}/attachment-limits`(`updateAdminProjectAttachmentLimit`, tag `project`, D-148) — 어느 프로젝트든
+  Task·댓글 첨부의 파일 상한을 둔다(`version` 필수, 같은 값이면 변경 없이 200, 바꾸면 감사 `PROJECT_ATTACHMENT_LIMIT_CHANGED`). `AdminProjectSummary` 에
+  `version`·설정값·워크스페이스 파일 상한·유효 파일 상한이 들어 있다. 프로젝트 구성원의 `updateProject` 는 이 값을 받지 않는다(알 수 없는 필드 400).
 
 ## 4. 페이지네이션·정렬·필터 (D-011)
 - 쿼리 `page`(0부터, 기본 0)·`size`(기본 20, 최대 100 — 넘으면 400)·`sort`(`field` 또는 `field,asc|desc`, 반복 가능, 앞이 우선, 엔드포인트별 허용 목록 —
@@ -287,6 +295,11 @@
   마일스톤)은 보관이 쌓인 만큼 커질 수 있다. 실사용 규모에서는 문제가 되지 않는다고 보고 받아들였으며, 필요해지면 P2 에서 페이지네이션을 둔다.
   (하위 Task·대댓글·의존성은 응답 배열을 묶으려고 보관·삭제된 것까지 센다 — 위 표.)
 - 상한은 오퍼레이션 설명에도 적혀 있다 — 계약과 이 표가 다르면 계약이 정본이다.
+- **첨부 바이트 한도는 설정할 수 있다(D-148)** — 개수 상한과 달리 파일 하나의 상한과 워크스페이스 첨부 용량은 서버 값(기본 20MB·2 GiB)을 상한으로
+  워크스페이스(`updateWorkspace` — OWNER·ADMIN)와 프로젝트(`updateAdminProjectAttachmentLimit` — 시스템 관리자, Task·댓글 첨부만)가 낮출 수 있다.
+  유효 값은 Task·댓글 `min(서버, 워크스페이스 ?? 서버, 프로젝트 ?? 서버)`, 위키 `min(서버, 워크스페이스 ?? 서버)`, 용량 `min(서버, 워크스페이스 ?? 서버)`
+  이고 업로드 때마다 다시 깎는다(`getProjectAttachmentLimits`·`getWorkspaceAttachmentLimits`). 상위 값을 어기는 저장은 422 `LIMIT_EXCEEDED` 에
+  `fieldErrors`(`OUT_OF_RANGE`)를 담는다(어느 필드가 어겼는지). 새 오류 코드는 없다.
 
 ## 5. 낙관적 잠금 — `version` (D-009 + D-041 C-01 + D-042)
 - **`version` 을 가진 리소스**(응답에 항상 포함): workspaces, projects, tasks, workflow_statuses, custom_field_definitions, custom_field_options,
@@ -515,6 +528,9 @@ PATCH/PUT/보관·복원 본문의 `version` 필수, 응답 설명에 적힌 코
 | 39 | `DELETE /attachments/{attachmentId}` | deleteAttachment | 6 | 첨부 삭제(FR-228, D-025 소프트 삭제) |
 | 40 | `GET /notifications/unread-count` | getUnreadNotificationCount | 6 | 화면 16 알림 배지 — 60초 폴링을 가볍게(D-026, FR-287) |
 | 41 | `GET /comments/{commentId}/replies` | listCommentReplies | 6 | 댓글 목록의 대댓글 응답 상한(보안 검토 P6-S-04) — 나머지 대댓글을 페이지로(D-080) |
+
+v1.0 뒤에 더한 첨부 한도 오퍼레이션 셋(D-148 — `getProjectAttachmentLimits`·`getWorkspaceAttachmentLimits`·`updateAdminProjectAttachmentLimit`)은 원본 §9 와
+관계없는 기능이라 위키·시스템 관리 목록(§3.1)처럼 이 표에 넣지 않는다.
 
 ### 15.2 원본 오퍼레이션의 변경·구체화
 

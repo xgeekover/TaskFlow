@@ -44,6 +44,19 @@ public final class AttachmentViews {
     }
 
     /**
+     * 계약 {@code AttachmentLimits} — 유효 첨부 한도(D-148, 바이트).
+     *
+     * @param maxFileSizeBytes       유효 파일 하나의 상한(프로젝트 조회는 Task·댓글 첨부 값, 워크스페이스 조회는 위키 파일 값)
+     * @param quotaBytes             유효 워크스페이스 첨부 용량
+     * @param usedBytes              그 워크스페이스의 삭제되지 않은 Task·댓글 첨부와 위키 파일 바이트 합(보관된 프로젝트 포함)
+     * @param serverMaxFileSizeBytes 서버의 파일 상한
+     * @param serverQuotaBytes       서버의 워크스페이스 첨부 용량
+     */
+    public record AttachmentLimitsView(long maxFileSizeBytes, long quotaBytes, long usedBytes, long serverMaxFileSizeBytes,
+            long serverQuotaBytes) {
+    }
+
+    /**
      * 미리보기·다운로드할 바이트 — 권한 판정을 통과한 뒤에만 열린다. 스트림은 받는 쪽(presentation 의 응답 쓰기)이 닫는다.
      *
      * @param contentType 저장한 판별 형식(매개변수 없음)

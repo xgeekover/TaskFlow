@@ -6,6 +6,7 @@ import com.taskflow.project.application.ProjectViews.WorkspaceRef;
 import com.taskflow.project.application.port.ProjectRepository;
 import com.taskflow.project.application.port.ProjectRepository.AdminProjectRow;
 import com.taskflow.shared.application.PageResult;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -22,10 +23,13 @@ public class AdminProjectQueryService {
 
     private final SystemAdminPolicy systemAdmins;
     private final ProjectRepository projects;
+    private final AttachmentCeilings ceilings;
 
-    public AdminProjectQueryService(SystemAdminPolicy systemAdmins, ProjectRepository projects) {
+    public AdminProjectQueryService(SystemAdminPolicy systemAdmins, ProjectRepository projects,
+            AttachmentCeilings ceilings) {
         this.systemAdmins = systemAdmins;
         this.projects = projects;
+        this.ceilings = ceilings;
     }
 
     /**
@@ -36,16 +40,26 @@ public class AdminProjectQueryService {
     @Transactional(readOnly = true)
     public PageResult<AdminProjectView> list(UUID actorId, int page, int size) {
         systemAdmins.requireSystemAdmin(actorId);
-        return projects.adminPage(page, size).map(AdminProjectQueryService::view);
+        return projects.adminPage(page, size).map(row -> view(row, ceilings));
     }
 
-    private static AdminProjectView view(AdminProjectRow row) {
+    /** 한 행 → 표현. 첨부 파일 상한의 워크스페이스 값·유효 값은 서버 값으로 깎아 계산한다(D-148 — 행마다 추가 조회 없음). */
+    static AdminProjectView view(AdminProjectRow row, AttachmentCeilings ceilings) {
         return new AdminProjectView(row.projectId(), row.name(),
                 new WorkspaceRef(row.workspaceId(), row.workspaceName(), row.workspaceType()),
-                new UserRef(row.ownerId(), row.ownerDisplayName()), row.archivedAt());
+                new UserRef(row.ownerId(), row.ownerDisplayName()), row.archivedAt(), row.version(),
+                row.projectAttachmentMaxFileSizeBytes(),
+                ceilings.workspaceFileLimit(row.workspaceAttachmentMaxFileSizeBytes()),
+                ceilings.effectiveTaskCommentFileLimit(row.workspaceAttachmentMaxFileSizeBytes(),
+                        row.projectAttachmentMaxFileSizeBytes()));
     }
 
-    /** 계약 {@code AdminProjectSummary} 의 내용 — 소유자는 표시 이름만(이메일 없음 — 사용자 결정 Q1). */
-    public record AdminProjectView(UUID id, String name, WorkspaceRef workspace, UserRef owner, Instant archivedAt) {
+    /**
+     * 계약 {@code AdminProjectSummary} 의 내용 — 소유자는 표시 이름만(이메일 없음 — 사용자 결정 Q1). 첨부 파일 상한(D-148): 설정값
+     * (null = 워크스페이스 값), 워크스페이스의 파일 상한 {@code min(S, W_f ?? S)}, Task·댓글 첨부의 유효 값.
+     */
+    public record AdminProjectView(UUID id, String name, WorkspaceRef workspace, UserRef owner, Instant archivedAt,
+            long version, Long attachmentMaxFileSizeBytes, long workspaceAttachmentMaxFileSizeBytes,
+            long effectiveAttachmentMaxFileSizeBytes) {
     }
 }

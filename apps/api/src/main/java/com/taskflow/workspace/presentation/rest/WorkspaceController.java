@@ -66,10 +66,11 @@ public class WorkspaceController {
         if (!body.hasChanges()) {
             throw new DomainException(ErrorCode.VALIDATION_FAILED, ErrorCode.VALIDATION_FAILED.defaultDetail(),
                     List.of(new FieldViolation(null, FieldErrorCode.REQUIRED,
-                            "At least one of name, description is required.")));
+                            "At least one of name, description, attachmentMaxFileSizeBytes, attachmentQuotaBytes is required.")));
         }
         WorkspaceChange change = new WorkspaceChange(body.version(), body.name(), body.descriptionChanged(),
-                body.description());
+                body.description(), body.attachmentMaxFileSizeChanged(), body.attachmentMaxFileSizeBytes(),
+                body.attachmentQuotaChanged(), body.attachmentQuotaBytes());
         return WorkspaceResponse.from(workspaceService.update(Actors.require(actor).userId(), workspaceId, change));
     }
 }

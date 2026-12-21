@@ -1,6 +1,7 @@
 package com.taskflow.attachment.presentation.rest;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.taskflow.attachment.application.AttachmentViews.AttachmentLimitsView;
 import com.taskflow.attachment.application.AttachmentViews.AttachmentView;
 import java.time.Instant;
 import java.util.List;
@@ -27,6 +28,17 @@ final class AttachmentResponses {
             return new AttachmentResponse(view.id(), view.taskId(), view.commentId(), view.fileName(),
                     view.contentType(), view.sizeBytes(), view.previewable(),
                     new UserSummaryResponse(view.uploadedBy().id(), view.uploadedBy().displayName()), view.createdAt());
+        }
+    }
+
+    /** 계약 {@code AttachmentLimits} — 유효 첨부 한도(D-148). */
+    @JsonPropertyOrder({"maxFileSizeBytes", "quotaBytes", "usedBytes", "serverMaxFileSizeBytes", "serverQuotaBytes"})
+    record AttachmentLimitsResponse(long maxFileSizeBytes, long quotaBytes, long usedBytes, long serverMaxFileSizeBytes,
+            long serverQuotaBytes) {
+
+        static AttachmentLimitsResponse from(AttachmentLimitsView view) {
+            return new AttachmentLimitsResponse(view.maxFileSizeBytes(), view.quotaBytes(), view.usedBytes(),
+                    view.serverMaxFileSizeBytes(), view.serverQuotaBytes());
         }
     }
 

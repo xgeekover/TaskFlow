@@ -3,7 +3,7 @@
 > 작성 database-engineer · P0-T04(설계) → P1-T02(마이그레이션 구현) → **P0-T08-DB(Phase 0 데이터·계약 검토 P0-T07-A 반영)** · 상태 **확정**(D-041·D-042·D-044·D-046·D-048·D-049 반영, 2026-10-25)
 >
 > - 교차 결정의 정본은 `docs/development/decision-log.md` 다. 테이블·컬럼·제약·인덱스의 정확한 정의는 `schema-specification.md`(이하 **명세**)가 정본이고, 이 문서는 **관계·DB 가 강제하는 불변식·앱이 강제하는 상한·삭제/보관 정책**을 한눈에 보이게 한다.
-> - 관계와 불변식은 실제 마이그레이션 `apps/api/src/main/resources/db/migration/V1~V11` 이 만든다(V1~V9 는 첫 커밋 전에 P0-T08-DB 가 V5·V8 을 직접 고쳤다 — D-048. V10 = 위키, 카드 W3 — ADR-013 §3.2. V11 = WBS 다단계 트리, 카드 WBS-02 `a25cf8d` — §2.3.1). 설계 단계에 DDL 초안을 **MariaDB 12.3.3**·폴백 11.8.9 에서 사례 169건으로 확인했고(명세 부록 A — 표의 `N..`/`R..`/`A..`), 구현 단계에서는 **불변식 INV-01~INV-48 각각을 자동 테스트**(`apps/api/src/test/java/com/taskflow/migration/**`, 테스트 `@DisplayName` 에 같은 INV 번호 — `InvariantCoverageTest` 가 빠짐없음을 강제)로 고정했다(명세 §6).
+> - 관계와 불변식은 실제 마이그레이션 `apps/api/src/main/resources/db/migration/V1~V12` 이 만든다(V1~V9 는 첫 커밋 전에 P0-T08-DB 가 V5·V8 을 직접 고쳤다 — D-048. V10 = 위키, 카드 W3 — ADR-013 §3.2. V11 = WBS 다단계 트리, 카드 WBS-02 `a25cf8d` — §2.3.1. V12 = 첨부 한도 설정 컬럼, 카드 b4ad — D-148). 설계 단계에 DDL 초안을 **MariaDB 12.3.3**·폴백 11.8.9 에서 사례 169건으로 확인했고(명세 부록 A — 표의 `N..`/`R..`/`A..`), 구현 단계에서는 **불변식 INV-01~INV-49 각각을 자동 테스트**(`apps/api/src/test/java/com/taskflow/migration/**`, 테스트 `@DisplayName` 에 같은 INV 번호 — `InvariantCoverageTest` 가 빠짐없음을 강제)로 고정했다(명세 §6).
 > - `contracts/openapi.yaml`(계약 정본)과 컬럼 이름을 대조해 스키마를 계약에 맞췄다(명세 §8.1: 멤버십 `joined_at`, 첨부 `file_name`·`uploaded_by`, 활동 `type`·`field`·`custom_field_id`, 의존성 `type`, Task 설명 20,000자, 색 형식). P0-T08-DB 에서 현재 계약(스키마 138개)으로 다시 대조했고, 남았던 계약 쪽 후속(C-01·C-03·C-04·C-08)은 모두 반영됐다(명세 §8.2). 코드 CHECK 목록과 계약 enum 의 일치는 `ContractEnumAlignmentTest` 가 강제한다.
 > - P0-T04 의 제안 P-01~P-10 은 D-041 로 모두 수락됐다(명세 §7.2). MVP 에서 쓰지 않는 테이블·컬럼(`project_views`, `teams.archived_at`, `workspaces.archived_at`, 서버만 채우는 `tasks.position`)은 명세 §1.12.
 
@@ -110,6 +110,8 @@ erDiagram
         uuid created_by FK
         uuid personal_owner_id UK "생성 STORED, PERSONAL 이면 created_by"
         datetime archived_at "미사용, P2 예약"
+        bigint attachment_max_file_size_bytes "NULL = 서버 값, V12"
+        bigint attachment_quota_bytes "NULL = 서버 값, V12"
     }
     workspace_members {
         uuid workspace_id PK, FK
@@ -140,6 +142,7 @@ erDiagram
         date due_date
         uuid owner_id FK
         datetime archived_at
+        bigint attachment_max_file_size_bytes "Task와 댓글 첨부, NULL = 워크스페이스 값, V12"
     }
     project_members {
         uuid project_id PK, FK
@@ -599,6 +602,7 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 | INV-46 | 위키 본문은 유효한 JSON 이고 **1,048,576 바이트 이하**(문자 수가 아니다), DB 기본값 없음 · 노드 깊이 32(JSON 66단계) 문서는 상한 크기에서도 받는다(JSON 검사가 문서 한도보다 먼저 막지 않는다 — MariaDB 12.3.3 실측) · 제목 공백만 금지 · `position ≥ 0` · `content_schema ≥ 1` | `ck_wiki_pages__content_json`·`__content_size`·`__title_not_blank`·`__position_not_negative`·`__content_schema_positive` + `content` NOT NULL 기본값 없음 | D-124 · FR-355 | 카드 W3 테스트 (4025, 1048, 1364, 1406) |
 | INV-47 | 위키 파일의 페이지는 같은 워크스페이스, 저장 키 유일·형식, MIME 형식, 크기 1 이상, 삭제 짝(V8 첨부와 같은 규칙) | `fk_wiki_files__wiki_pages` + UNIQUE + CHECK 5 | D-125 · ADR-013 §3.8 | 카드 W3 테스트 (1452, 1451, 1062, 4025) |
 | INV-48 | 자식·묶음 구성원·파일이 가리키는 위키 페이지는 지울 수 없다 — 영구 삭제는 파일 → 부모가 지워지는 다른 묶음은 루트로 → 잎부터 → 뿌리의 휴지통 표시를 비운 뒤 뿌리 삭제(뿌리의 `trash_root_id = id` 자기 참조도 RESTRICT 에 걸린다 — 실측) | RESTRICT 자기 FK 2 + `fk_wiki_files__wiki_pages` | ADR-013 §3.3 | 카드 W3 테스트 (1451) |
+| INV-49 | 첨부 한도 설정값(`workspaces.attachment_max_file_size_bytes`·`workspaces.attachment_quota_bytes`·`projects.attachment_max_file_size_bytes`)은 NULL 이거나 1 MiB(1,048,576) 이상이고 1 MiB 의 배수다 — 서버 값·워크스페이스 값·1 TiB 상한과 "프로젝트 값 ≤ 워크스페이스 값"은 앱(§5) | CHECK 3 (V12) | D-148 | 카드 b4ad 테스트 (4025) |
 
 ## 5. 애플리케이션이 강제하는 불변식 (DB 미강제) — 그리고 이유
 
@@ -606,6 +610,7 @@ FK 79개를 관계 단위로 정리했다(71~79 는 V10 위키). **ON DELETE / O
 |---|---|---|
 | PERSONAL 워크스페이스·기본 상태 '**정확히** 1개'의 최소 쪽, 활성 상태 최소 1개, TEAM OWNER 최소 1명, 명시적 MANAGER 최소 1명 | 개수 하한은 제약으로 표현 불가 | 앱 — 부모 행 `FOR UPDATE` 후 검사 |
 | 의존성 순환 금지 | 그래프 성질 | 앱 — 프로젝트 행 잠금 후 탐색(D-022) |
+| 첨부 한도 설정은 상위 값을 넘지 않는다 — 워크스페이스 값 ≤ 서버 값, 프로젝트 값(`projects.attachment_max_file_size_bytes`) ≤ `min(서버 값, 워크스페이스 값)`, 워크스페이스 파일 상한을 그 워크스페이스의 가장 큰 프로젝트 값(보관 포함)보다 낮추지 않는다 | 서버 값은 설정이라 바뀌고, 다른 테이블 값과의 비교는 CHECK 로 못 한다 | 앱 — D-148: 워크스페이스 행 `FOR UPDATE`(워크스페이스 수정) / `LOCK IN SHARE MODE` 뒤 프로젝트 행 `FOR UPDATE`(관리자 쓰기)로 직렬화, 업로드는 유효 값으로 다시 깎는다 |
 | 위키 트리: 자손 아래로 옮기기 금지(순환), 깊이 ≤ 10(루트 = 1, 하위 트리 포함), 워크스페이스당 페이지 ≤ 2,000(휴지통 포함), 형제 `position` 0..n−1 | 그래프·행 사이 성질(자기 참조 CHECK 는 길이 1 순환만 — INV-44) | 앱 — 워크스페이스 행 → 페이지 행 잠금 후 `WikiTreeRules`(D-123, ADR-013 §3.3) |
 | 담당자는 VIEWER 불가, 역할이 VIEWER 로 바뀌면 그 사람의 담당 배정 해제(D-044, 활동 `cause = ROLE_CHANGED`) | FK 는 역할 값을 볼 수 없다(역할 사본을 두면 역할 변경마다 Task 갱신 필요) | 앱 — 422 `ASSIGNEE_NOT_ALLOWED` |
 | 보관되지 않은 Task 는 보관되지 않은 상태를 가리킨다 — 상태 보관 시 비보관 Task 만 대체 상태로, 보관된 Task 는 복원 때 기본 상태로(활동 `cause = STATUS_ARCHIVED`) | FK 는 보관 여부를 모른다(`archived_at` 을 키에 넣으면 보관이 키 변경이 된다) | 앱 — D-046, 보관과 지정의 경쟁은 상태 행 `FOR UPDATE`/`FOR SHARE` 재검사(D-048 A-07) |

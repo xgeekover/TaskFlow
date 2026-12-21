@@ -38,7 +38,8 @@ class MigrationFilesTest {
             "V8__create_comment_and_attachment_tables.sql",
             "V9__create_notification_tables.sql",
             "V10__create_wiki_tables.sql",
-            "V11__task_hierarchy_multi_level.sql");
+            "V11__task_hierarchy_multi_level.sql",
+            "V12__attachment_limit_settings.sql");
 
     /**
      * 테이블을 만들기만 하는 마이그레이션(V1~V10) — 데이터 문장(DROP/INSERT/UPDATE/DELETE)이 없다. V11 은 기존 데이터를 바꾸는 첫
@@ -52,8 +53,8 @@ class MigrationFilesTest {
     private static final String TABLE_OPTIONS = ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;";
 
     @Test
-    @DisplayName("db/migration 에는 V1~V11 열한 파일만 있다")
-    void filesAreExactlyV1ToV11() throws IOException {
+    @DisplayName("db/migration 에는 V1~V12 열두 파일만 있다")
+    void filesAreExactlyV1ToV12() throws IOException {
         assertThat(migrations().keySet()).containsExactlyElementsOf(FILE_NAMES);
     }
 

@@ -2,6 +2,7 @@ package com.taskflow.workspace.application;
 
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
+import com.taskflow.workspace.application.WorkspaceViews.WorkspaceAttachmentSettings;
 import com.taskflow.workspace.application.WorkspaceViews.WorkspaceMembership;
 import com.taskflow.workspace.application.port.WorkspaceMemberRepository;
 import com.taskflow.workspace.application.port.WorkspaceRepository;
@@ -95,6 +96,17 @@ public class WorkspaceAccessService {
         if (!workspaces.lockForShareById(workspaceId)) {
             throw notFound();
         }
+    }
+
+    /**
+     * 워크스페이스에 설정한 첨부 한도(D-148, null = 서버 값) — project 가 프로젝트 파일 상한의 상위 값과 첨부 한도 조회에 쓴다. 접근 판정은
+     * 하지 않는다(호출자가 먼저 판정한다). 호출자가 워크스페이스 행을 잠근 뒤 부르면 잠근 시점의 값이다.
+     *
+     * @throws DomainException 404 — 워크스페이스가 없을 때
+     */
+    @Transactional(readOnly = true)
+    public WorkspaceAttachmentSettings attachmentLimitSettings(UUID workspaceId) {
+        return workspaces.findAttachmentSettings(workspaceId).orElseThrow(WorkspaceAccessService::notFound);
     }
 
     static WorkspaceMembership toMembership(WorkspaceMember member) {

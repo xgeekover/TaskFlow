@@ -72,7 +72,8 @@ final class FieldErrorCodes {
             // 이 프로젝트의 제약(shared.presentation.rest.validation) — 계약 pattern '\S'·format: email·IANA 시간대
             entry("NotBlankText", REQUIRED),
             entry("EmailAddress", INVALID_FORMAT),
-            entry("TimeZoneId", INVALID_FORMAT));
+            entry("TimeZoneId", INVALID_FORMAT),
+            entry("AttachmentLimitBytes", OUT_OF_RANGE));
 
     /** 길이·개수 제약 — 위반 값이 {@code min} 보다 작으면 TOO_SHORT, 아니면(= max 초과) TOO_LONG. */
     static final Map<String, LengthMeasure> LENGTH_CONSTRAINTS = Map.of(

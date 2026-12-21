@@ -24,6 +24,10 @@ function adminProject(overrides: Partial<AdminProjectSummary> = {}): AdminProjec
     owner: { id: '0192f5d0-0000-7000-8000-0000000000e3', displayName: '김철수' },
     archived: false,
     archivedAt: null,
+    version: 0,
+    attachmentMaxFileSizeBytes: null,
+    workspaceAttachmentMaxFileSizeBytes: 20 * 1024 * 1024,
+    effectiveAttachmentMaxFileSizeBytes: 20 * 1024 * 1024,
     ...overrides,
   };
 }

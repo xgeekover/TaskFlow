@@ -46,7 +46,9 @@ class FieldErrorCodesTest {
             entry("UUID", INVALID_FORMAT), entry("typeMismatch", INVALID_FORMAT),
             entry("UniqueElements", DUPLICATE),
             // 이 프로젝트의 제약 (P2-T01)
-            entry("NotBlankText", REQUIRED), entry("EmailAddress", INVALID_FORMAT), entry("TimeZoneId", INVALID_FORMAT));
+            entry("NotBlankText", REQUIRED), entry("EmailAddress", INVALID_FORMAT), entry("TimeZoneId", INVALID_FORMAT),
+            // 첨부 한도 설정값의 정적 범위 — 1 MiB 의 배수, 1 MiB~1 TiB (D-148, 계약 AttachmentLimitBytes)
+            entry("AttachmentLimitBytes", OUT_OF_RANGE));
 
     /** Spring 이 만드는 오류 코드(제약 애너테이션이 아님). */
     private static final Set<String> SPRING_CODES = Set.of("required", "typeMismatch");

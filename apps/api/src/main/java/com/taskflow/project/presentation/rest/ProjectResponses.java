@@ -70,15 +70,18 @@ final class ProjectResponses {
     }
 
     /** 계약 {@code AdminProjectSummary} — 시스템 관리 목록의 한 줄(D-147). 소유자는 표시 이름만. */
-    @JsonPropertyOrder({"id", "name", "workspace", "owner", "archived", "archivedAt"})
+    @JsonPropertyOrder({"id", "name", "workspace", "owner", "archived", "archivedAt", "version", "attachmentMaxFileSizeBytes",
+            "workspaceAttachmentMaxFileSizeBytes", "effectiveAttachmentMaxFileSizeBytes"})
     record AdminProjectResponse(UUID id, String name, WorkspaceRefResponse workspace, UserSummaryResponse owner,
-            boolean archived, Instant archivedAt) {
+            boolean archived, Instant archivedAt, long version, Long attachmentMaxFileSizeBytes,
+            long workspaceAttachmentMaxFileSizeBytes, long effectiveAttachmentMaxFileSizeBytes) {
 
         static AdminProjectResponse from(AdminProjectView view) {
             return new AdminProjectResponse(view.id(), view.name(),
                     new WorkspaceRefResponse(view.workspace().id(), view.workspace().name(), view.workspace().type()),
                     new UserSummaryResponse(view.owner().id(), view.owner().displayName()), view.archivedAt() != null,
-                    view.archivedAt());
+                    view.archivedAt(), view.version(), view.attachmentMaxFileSizeBytes(),
+                    view.workspaceAttachmentMaxFileSizeBytes(), view.effectiveAttachmentMaxFileSizeBytes());
         }
     }
 

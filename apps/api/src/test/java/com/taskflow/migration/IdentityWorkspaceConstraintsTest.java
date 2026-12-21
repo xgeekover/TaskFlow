@@ -61,6 +61,31 @@ class IdentityWorkspaceConstraintsTest extends ConstraintTestSupport {
     }
 
     @Test
+    @DisplayName("INV-49: 첨부 한도 설정값(V12, D-148)은 NULL 이거나 1 MiB 이상·1 MiB 의 배수 — 워크스페이스 둘·프로젝트 하나")
+    void attachmentLimitSettingsAreNullOrWholeMebibytes() throws Exception {
+        UUID owner = fx.user();
+        UUID workspace = fx.teamWorkspace(owner);
+        UUID project = fx.project(workspace, owner);
+        String[][] columns = {
+                {"workspaces", "attachment_max_file_size_bytes", "ck_workspaces__attachment_max_file_size_bytes"},
+                {"workspaces", "attachment_quota_bytes", "ck_workspaces__attachment_quota_bytes"},
+                {"projects", "attachment_max_file_size_bytes", "ck_projects__attachment_max_file_size_bytes"}};
+        for (String[] column : columns) {
+            UUID id = "workspaces".equals(column[0]) ? workspace : project;
+            String update = "UPDATE " + column[0] + " SET " + column[1] + " = ? WHERE id = ?";
+            assertThat(count("SELECT COUNT(*) FROM " + column[0] + " WHERE id = ? AND " + column[1] + " IS NULL", id))
+                    .as("기본값 NULL — 기존 행은 서버 값을 따른다").isEqualTo(1);
+            rejects(CHECK_CONSTRAINT_FAILED, column[2], update, 1_048_575L, id);
+            rejects(CHECK_CONSTRAINT_FAILED, column[2], update, 1_048_577L, id);
+            rejects(CHECK_CONSTRAINT_FAILED, column[2], update, 0L, id);
+            rejects(CHECK_CONSTRAINT_FAILED, column[2], update, -1_048_576L, id);
+            ok(update, 1_048_576L, id);
+            ok(update, 20L * 1_048_576L, id);
+            ok("UPDATE " + column[0] + " SET " + column[1] + " = NULL WHERE id = ?", id);
+        }
+    }
+
+    @Test
     @DisplayName("INV-04: 팀 구성원은 같은 워크스페이스의 구성원이어야 한다")
     void teamMembersBelongToTheTeamsWorkspace() throws Exception {
         UUID owner = fx.user();

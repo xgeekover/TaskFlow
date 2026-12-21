@@ -64,7 +64,7 @@ class ResponseSchemaValidatorSelfTest {
         assertThat(check("POST", "/api/v1/auth/login", 401, PROBLEM, problem(401, "INVALID_CREDENTIALS"))).isEmpty();
         // 3.1 nullable: Workspace.description 은 [string, null]
         String workspace = """
-                {"id":"%s","type":"TEAM","name":"디자인팀","description":null,"myRole":"OWNER","memberCount":1,
+                {"id":"%s","type":"TEAM","name":"디자인팀","description":null,"myRole":"OWNER","memberCount":1,"attachmentMaxFileSizeBytes":null,"attachmentQuotaBytes":null,
                  "version":0,"createdAt":"2026-10-25T03:00:00Z","updatedAt":"2026-10-25T03:00:00Z"}""".formatted(WORKSPACE_ID);
         assertThat(check("GET", "/api/v1/workspaces/" + WORKSPACE_ID, 200, JSON, workspace)).isEmpty();
     }

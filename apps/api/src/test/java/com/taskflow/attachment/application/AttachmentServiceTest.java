@@ -23,9 +23,12 @@ import com.taskflow.attachment.domain.ByteSource;
 import com.taskflow.attachment.domain.StorageKeys;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
+import com.taskflow.project.application.ProjectAttachmentSettings;
+import com.taskflow.project.application.ProjectAttachmentSettings.AttachmentLimitSettings;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.shared.application.AuditLogService;
 import com.taskflow.shared.application.RequestOrigin;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.shared.domain.RateLimitExceededException;
@@ -87,13 +90,16 @@ class AttachmentServiceTest {
     private final TaskAttachments tasks = mock(TaskAttachments.class);
     private final ProjectAccessService projectAccess = mock(ProjectAccessService.class);
     private final AuditLogService audit = mock(AuditLogService.class);
+    private final ProjectAttachmentSettings limitSettings = mock(ProjectAttachmentSettings.class);
     private AttachmentService service;
 
     @BeforeEach
     void setUp() {
         service = new AttachmentService(repository, storage, reader, tasks, projectAccess, audit,
                 new TransactionTemplate(transactionManager), () -> ATTACHMENT,
-                Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults());
+                Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults(),
+                limitSettings, serverCeilings());
+        when(limitSettings.forProject(PROJECT)).thenReturn(new AttachmentLimitSettings(WORKSPACE, null, null, null));
         when(reader.locateTask(ACTOR, TASK)).thenReturn(access(ProjectRole.MEMBER));
         doAnswer(invocation -> {
             transactionManager.events.add("checkUploadLimit(tx=" + transactionManager.active + ")");
@@ -182,11 +188,12 @@ class AttachmentServiceTest {
 
         assertThat(service.uploadToTask(ACTOR, TASK, upload("사진.png", png)).id()).isEqualTo(ATTACHMENT);
 
-        InOrder order = inOrder(repository, projectAccess, tasks);
+        InOrder order = inOrder(repository, projectAccess, tasks, limitSettings);
         order.verify(tasks).checkUploadLimit(ACTOR);
         order.verify(projectAccess).lockWorkspaceForUpdate(PROJECT);
         order.verify(projectAccess).requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER);
         order.verify(tasks).lockForAttachmentWrite(PROJECT, TASK);
+        order.verify(limitSettings).forProject(PROJECT);
         order.verify(repository).countActiveByTask(TASK);
         order.verify(repository).sumActiveSizeByWorkspace(WORKSPACE);
         order.verify(tasks).acquireUploadPermit(ACTOR);
@@ -257,14 +264,82 @@ class AttachmentServiceTest {
         assertThat(storage.committedKey).isNull();
         verify(target, never()).resolveTaskId();
         verify(tasks, never()).acquireUploadPermit(any());
-        verifyNoInteractions(reader, repository, projectAccess);
+        verifyNoInteractions(reader, repository, projectAccess, limitSettings);
     }
 
+    /** 서버 값은 기본(20MB·2 GiB) — 워크스페이스 설정값 W_q 로 낮춘 유효 용량(D-148). */
     private AttachmentService serviceWithWorkspaceQuota(long quotaBytes) {
-        return new AttachmentService(repository, storage, reader, tasks, projectAccess, audit,
+        when(limitSettings.forProject(PROJECT)).thenReturn(new AttachmentLimitSettings(WORKSPACE, null, quotaBytes, null));
+        return service;
+    }
+
+    private static AttachmentCeilings serverCeilings() {
+        AttachmentSettings defaults = AttachmentSettings.defaults();
+        return new AttachmentCeilings(defaults.maxFileSizeBytes(), defaults.workspaceQuotaBytes());
+    }
+
+    /**
+     * 유효 파일 상한(D-148) — 잠금·재판정 <b>뒤</b>, 개수 상한·용량·올리기 한도 <b>앞</b>. 정확히 상한(프로젝트 값 = 파일 크기)은 통과한다.
+     */
+    @Test
+    void theEffectiveFileLimitIsJudgedAfterTheLocksAndBeforeTheCountsTheQuotaAndThePermit() {
+        byte[] png = Samples.png();
+        when(limitSettings.forProject(PROJECT))
+                .thenReturn(new AttachmentLimitSettings(WORKSPACE, null, null, (long) png.length));
+
+        assertThat(service.uploadToTask(ACTOR, TASK, upload("사진.png", png)).id()).isEqualTo(ATTACHMENT);
+
+        InOrder order = inOrder(repository, projectAccess, tasks, limitSettings);
+        order.verify(projectAccess).lockWorkspaceForUpdate(PROJECT);
+        order.verify(projectAccess).requireWritable(ACTOR, PROJECT, ProjectRole.MEMBER);
+        order.verify(tasks).lockForAttachmentWrite(PROJECT, TASK);
+        order.verify(limitSettings).forProject(PROJECT);
+        order.verify(repository).countActiveByTask(TASK);
+        order.verify(repository).sumActiveSizeByWorkspace(WORKSPACE);
+        order.verify(tasks).acquireUploadPermit(ACTOR);
+        order.verify(repository).insert(any(Attachment.class));
+    }
+
+    /**
+     * 한 바이트라도 유효 파일 상한을 넘으면 413 {@code PAYLOAD_TOO_LARGE} — 개수·용량을 세지 않고 올리기 한도를 쓰지 않으며(AC10) INSERT 없이
+     * 옮긴 파일을 지운다. 워크스페이스 값이 프로젝트 값보다 작으면 워크스페이스 값이, 둘 다 서버 값보다 크면 서버 값이 걸린다(안전망).
+     */
+    @Test
+    void oneByteOverTheEffectiveFileLimitIs413WithoutCountingOrUsingTheUploadPermit() {
+        byte[] png = Samples.png();
+        long size = png.length;
+        for (AttachmentLimitSettings limits : List.of(
+                new AttachmentLimitSettings(WORKSPACE, null, null, size - 1),
+                new AttachmentLimitSettings(WORKSPACE, size - 1, null, size + 100))) {
+            when(limitSettings.forProject(PROJECT)).thenReturn(limits);
+
+            assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, upload("사진.png", png)))
+                    .isInstanceOfSatisfying(DomainException.class,
+                            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.PAYLOAD_TOO_LARGE));
+        }
+
+        verify(repository, never()).countActiveByTask(any());
+        verify(repository, never()).sumActiveSizeByWorkspace(any());
+        verify(tasks, never()).acquireUploadPermit(any());
+        verify(repository, never()).insert(any());
+        assertThat(storage.deleted).as("두 번 모두 옮긴 파일을 지운다").hasSize(2);
+    }
+
+    /** 저장된 값이 서버 값보다 커도(운영자가 서버 값을 나중에 낮춤) 서버 값으로 깎는다 — 용량도 마찬가지(F5 안전망). */
+    @Test
+    void storedValuesAboveTheServerValuesAreClampedToTheServerValues() {
+        AttachmentCeilings tiny = new AttachmentCeilings(Samples.png().length - 1, 2L * 1024 * 1024 * 1024);
+        service = new AttachmentService(repository, storage, reader, tasks, projectAccess, audit,
                 new TransactionTemplate(transactionManager), () -> ATTACHMENT,
-                Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC),
-                new AttachmentSettings(AttachmentSettings.DEFAULT_MAX_FILE_SIZE_BYTES, List.of(), quotaBytes));
+                Clock.fixed(Instant.parse("2026-10-25T03:00:00Z"), ZoneOffset.UTC), AttachmentSettings.defaults(),
+                limitSettings, tiny);
+        when(limitSettings.forProject(PROJECT))
+                .thenReturn(new AttachmentLimitSettings(WORKSPACE, 1_048_576L * 40, null, 1_048_576L * 30));
+
+        assertThatThrownBy(() -> service.uploadToTask(ACTOR, TASK, upload("사진.png", Samples.png())))
+                .isInstanceOfSatisfying(DomainException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.PAYLOAD_TOO_LARGE));
+        verify(tasks, never()).acquireUploadPermit(any());
     }
 
     @Test

@@ -12,10 +12,13 @@ import com.taskflow.attachment.domain.AttachmentPolicies;
 import com.taskflow.attachment.domain.StorageKeys;
 import com.taskflow.project.application.ProjectAccess;
 import com.taskflow.project.application.ProjectAccessService;
+import com.taskflow.project.application.ProjectAttachmentSettings;
+import com.taskflow.project.application.ProjectAttachmentSettings.AttachmentLimitSettings;
 import com.taskflow.project.domain.ProjectRole;
 import com.taskflow.shared.application.AuditEntry;
 import com.taskflow.shared.application.AuditLogService;
 import com.taskflow.shared.application.RequestOrigin;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import com.taskflow.shared.domain.AuditEventType;
 import com.taskflow.shared.domain.AuditTargetType;
 import com.taskflow.shared.domain.DomainException;
@@ -41,12 +44,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <h2>업로드 판정 순서 (계약 README §2.2·ADR-008 §3.3)</h2>
  * (presentation: 파일 파트 400) → (올리기 한도가 이미 찼으면 이 서비스의 맨 먼저 429 {@code RATE_LIMITED} — 세지 않는 이른 판정
  * {@code TaskAttachments#checkUploadLimit}, 애플리케이션이 파일을 임시 저장·해시·판별하기 전이다 — 서블릿 컨테이너는 multipart 본문을 이미
- * 읽었다, D-052) → 크기 413 → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
+ * 읽었다, D-052) → 크기 413(서버 값) → 빈 파일 400 {@code REQUIRED} → 정규화 후 빈 파일명 400 {@code INVALID_VALUE} → 형식 이중
  * 검사 415 {@code FILE_TYPE_NOT_ALLOWED} → 리소스 404 → 역할 403(Task 첨부 MEMBER 이상 / 댓글 첨부는 그 작성자 — D-044) → 409
- * {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → (댓글) 409 {@code COMMENT_DELETED} → 422 {@code LIMIT_EXCEEDED}(댓글 10 →
- * Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함 → 워크스페이스 첨부 용량 — 아래) → 429 {@code RATE_LIMITED}(올리기 한도 {@code attachment-upload:user} —
- * 마지막, 두 업로드가 함께, D-093). 본문 판정(400·413·415)이 리소스 판정보다 먼저다 — 요청만으로 정해지므로
- * 무엇도 드러내지 않는다.
+ * {@code PROJECT_ARCHIVED} → 409 {@code TASK_ARCHIVED} → (댓글) 409 {@code COMMENT_DELETED} → 413 {@code PAYLOAD_TOO_LARGE}(유효 파일
+ * 상한 — 아래 "유효 한도", D-148) → 422 {@code LIMIT_EXCEEDED}(댓글 10 → Task 100, 둘 다 삭제되지 않은 것만, Task 100 은 댓글 첨부 포함 →
+ * 워크스페이스 첨부 용량 — 아래) → 429 {@code RATE_LIMITED}(올리기 한도 {@code attachment-upload:user} — 마지막, 두 업로드가 함께,
+ * D-093). 본문 판정(400·413(서버 값)·415)이 리소스 판정보다 먼저다 — 요청만으로 정해지므로 무엇도 드러내지 않는다. 유효 파일 상한의 413 은
+ * 404·403·409 <b>뒤</b>다 — 설정값은 그 프로젝트를 쓸 수 있는 사람에게만 드러난다.
  *
  * <h2>처리 단계 (D-073 — ADR-008 §3.3 의 Proposed 확정)</h2>
  * <ol>
@@ -56,8 +60,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>(트랜잭션 밖, 잠그지 않음) 404 → 403 — 권한 없는 요청은 행 잠금을 잡지 않는다(D-066). 실패하면 임시 파일만 지운다</li>
  *   <li>(트랜잭션 밖) 서버가 만든 키({@code <aa>/<bb>/<id>})로 원자적 이동(같은 파일 시스템의 rename)</li>
  *   <li>(트랜잭션) 워크스페이스 행 {@code FOR UPDATE}(용량의 직렬화 — 아래) → 프로젝트 행 공유 잠금({@code requireWritable} — 404·403
- *       재판정·409) → Task 행 {@code FOR UPDATE}(409) → (댓글 행 {@code FOR UPDATE} — 409) → 개수 상한 422 → 워크스페이스 첨부 용량
- *       422 → 올리기 한도 429({@code TaskAttachments#acquireUploadPermit}) → 메타데이터 INSERT
+ *       재판정·409) → Task 행 {@code FOR UPDATE}(409) → (댓글 행 {@code FOR UPDATE} — 409) → 유효 파일 상한 413 → 개수 상한 422 →
+ *       유효 워크스페이스 첨부 용량 422 → 올리기 한도 429({@code TaskAttachments#acquireUploadPermit}) → 메타데이터 INSERT
  *       + 활동 이력 {@code ATTACHMENT_ADDED}</li>
  *   <li>5 가 실패하면(4xx·DB 오류·커밋 실패) 옮긴 파일을 지운다. 임시 파일은 어느 경우든 지운다(try-with-resources).</li>
  * </ol>
@@ -65,11 +69,19 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 파일이 남는다(데이터는 깨지지 않고 디스크만 쓴다 — 정리는 P2, D-025). 반대(메타데이터만 있고 파일 없음)는 이 순서에서 생기지 않는다.
  * 파일 내용·파일명은 로그에 남기지 않는다(ID·키만 — ADR-008 §6).
  *
+ * <h2>유효 한도 (D-148)</h2>
+ * 파일 하나의 상한과 워크스페이스 첨부 용량은 서버 값(S·Q — {@link AttachmentCeilings})을 워크스페이스 설정값(W_f·W_q — 구성원 OWNER/ADMIN)과
+ * 프로젝트 파일 상한(P_f — 시스템 관리자, Task·댓글 첨부만)으로 낮춘 값이다: 파일 {@code min(S, W_f ?? S, P_f ?? S)}, 용량
+ * {@code min(Q, W_q ?? Q)}. 설정값은 워크스페이스 행을 잠근 <b>뒤</b> project 의 공개 API({@link ProjectAttachmentSettings#forProject})로 읽는다 —
+ * 워크스페이스 값을 바꾸는 수정은 같은 행을 {@code FOR UPDATE} 로, 프로젝트 값을 바꾸는 관리자 수정은 같은 행을 공유 잠금으로 먼저 잡으므로
+ * 잠근 시점의 값이 커밋 시점에도 맞다. 캐시하지 않는다. 저장한 값이 나중에 낮아진 서버 값보다 커도 이 식으로 깎는다(안전망). 서버 값을 넘는
+ * 파일은 여전히 본문 판정({@link AttachmentFiles#prepare})의 413 이다. 유효 파일 상한의 413 은 올리기 한도 <b>앞</b>이라 한도를 쓰지 않는다.
+ *
  * <h2>워크스페이스 첨부 용량 (D-092, P8-T02 F3)</h2>
- * 그 워크스페이스의 모든 프로젝트(보관 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일 ≤ {@link AttachmentSettings#workspaceQuotaBytes}
- * (기본 2 GiB, 정확히 상한은 허용) — 넘으면 422 {@code LIMIT_EXCEEDED}, 옮긴 파일은 다른 거절과 같이 지운다. 판정은 개수 상한 다음, 올리기
+ * 그 워크스페이스의 모든 프로젝트(보관 포함)의 삭제되지 않은 첨부 바이트 합 + 이 파일 ≤ 유효 용량(위 — 서버 값 기본 2 GiB, 정확히 상한은
+ * 허용) — 넘으면 422 {@code LIMIT_EXCEEDED}, 옮긴 파일은 다른 거절과 같이 지운다. 판정은 개수 상한 다음, 올리기
  * 한도 <b>앞</b>이라 용량으로 거절된 업로드는 한도를 쓰지 않는다. 합은 매번 세는 쿼리다(사용량 표 없음 — 계획·시간 실측은
- * {@code JdbcAttachmentRepository#sumActiveSizeByWorkspace}).
+ * {@code JdbcAttachmentRepository#sumActiveSizeByWorkspace}). 용량을 쓰는 양보다 낮춰도 삭제는 막지 않는다(새 업로드만 422).
  * <ul>
  *   <li><b>직렬화</b>: Task 행 잠금은 Task 사이를 직렬화하지 않으므로(두 Task 에 동시에 올리면 둘 다 "아직 괜찮다"를 본다) 업로드
  *       트랜잭션은 <b>맨 먼저</b> 그 워크스페이스 행을 {@code FOR UPDATE} 로 잠근다({@link ProjectAccessService#lockWorkspaceForUpdate} —
@@ -108,11 +120,13 @@ public class AttachmentService {
     private final TransactionTemplate transactions;
     private final IdGenerator idGenerator;
     private final Clock clock;
-    private final long workspaceQuotaBytes;
+    private final ProjectAttachmentSettings limitSettings;
+    private final AttachmentCeilings ceilings;
 
     AttachmentService(AttachmentRepository attachments, FileStorage storage, AttachmentReader reader,
             TaskAttachments tasks, ProjectAccessService projectAccess, AuditLogService audit,
-            TransactionTemplate transactions, IdGenerator idGenerator, Clock clock, AttachmentSettings settings) {
+            TransactionTemplate transactions, IdGenerator idGenerator, Clock clock, AttachmentSettings settings,
+            ProjectAttachmentSettings limitSettings, AttachmentCeilings ceilings) {
         this.attachments = attachments;
         this.files = new AttachmentFiles(storage, settings);
         this.reader = reader;
@@ -122,7 +136,8 @@ public class AttachmentService {
         this.transactions = transactions;
         this.idGenerator = idGenerator;
         this.clock = clock;
-        this.workspaceQuotaBytes = settings.workspaceQuotaBytes();
+        this.limitSettings = Objects.requireNonNull(limitSettings, "limitSettings");
+        this.ceilings = Objects.requireNonNull(ceilings, "ceilings");
     }
 
     // ── Task 첨부 ─────────────────────────────────────────────────────────────────
@@ -259,7 +274,9 @@ public class AttachmentService {
                 if (target.comment() != null) {
                     target.comment().lockForUpload(); // 댓글 행 — Task 행 다음(ADR-011 §3.4)
                 }
-                return insert(actorId, workspaceId, task, attachmentId, storageKey, target.commentId(), prepared);
+                // 유효 한도(D-148) — 잠금·재판정 뒤에 읽는다(클래스 설명 "유효 한도")
+                AttachmentLimitSettings limits = limitSettings(target.projectId(), target.notFound());
+                return insert(actorId, workspaceId, task, attachmentId, storageKey, target.commentId(), prepared, limits);
             });
             return Objects.requireNonNull(view, "업로드 결과");
         } catch (RuntimeException | Error failure) {
@@ -269,7 +286,12 @@ public class AttachmentService {
     }
 
     private AttachmentView insert(UUID actorId, UUID workspaceId, LockedTask task, UUID attachmentId, String storageKey,
-            UUID commentId, Prepared prepared) {
+            UUID commentId, Prepared prepared, AttachmentLimitSettings limits) {
+        // 유효 파일 상한(D-148) — 개수·용량 422 와 올리기 한도보다 먼저: 413 으로 거절된 업로드는 한도를 쓰지 않는다. 정확히 상한은 허용
+        if (prepared.staged().size() > ceilings.effectiveTaskCommentFileLimit(limits.workspaceMaxFileSizeBytes(),
+                limits.projectMaxFileSizeBytes())) {
+            throw AttachmentErrors.tooLarge();
+        }
         if (commentId != null
                 && attachments.countActiveByComment(task.taskId(), commentId) >= AttachmentPolicies.MAX_PER_COMMENT) {
             throw AttachmentErrors.commentLimitExceeded();
@@ -277,10 +299,10 @@ public class AttachmentService {
         if (attachments.countActiveByTask(task.taskId()) >= AttachmentPolicies.MAX_PER_TASK) {
             throw AttachmentErrors.taskLimitExceeded();
         }
-        // 워크스페이스 첨부 용량(D-092) — 워크스페이스 행을 잠근 뒤의 합이라 경쟁에 안전하다. 올리기 한도보다 먼저: 용량으로 거절된 업로드는
-        // 한도를 쓰지 않는다. 뺄셈으로 비교한다(합 + 크기의 넘침 없음 — 설정이 줄어 합이 이미 용량을 넘었으면 음수라 거절).
+        // 워크스페이스 첨부 용량(D-092, 유효 용량 — D-148) — 워크스페이스 행을 잠근 뒤의 합이라 경쟁에 안전하다. 올리기 한도보다 먼저: 용량으로
+        // 거절된 업로드는 한도를 쓰지 않는다. 뺄셈으로 비교한다(합 + 크기의 넘침 없음 — 용량이 줄어 합이 이미 용량을 넘었으면 음수라 거절).
         long used = attachments.sumActiveSizeByWorkspace(workspaceId);
-        if (prepared.staged().size() > workspaceQuotaBytes - used) {
+        if (prepared.staged().size() > ceilings.effectiveQuota(limits.workspaceQuotaBytes()) - used) {
             throw AttachmentErrors.workspaceQuotaExceeded();
         }
         // 올리기 한도 — 판정 순서의 마지막(D-093): 위의 404·403·409·422 로 거절된 업로드는 세지 않는다. 429 면 이 트랜잭션이 롤백되고
@@ -310,6 +332,15 @@ public class AttachmentService {
     private UUID lockWorkspace(UUID projectId, Supplier<DomainException> notFound) {
         try {
             return projectAccess.lockWorkspaceForUpdate(projectId);
+        } catch (DomainException e) {
+            throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
+        }
+    }
+
+    /** 그 프로젝트의 첨부 한도 설정값(project 의 공개 API, D-148) — 프로젝트가 없으면 그 경로 리소스의 404 본문으로 바꾼다. */
+    private AttachmentLimitSettings limitSettings(UUID projectId, Supplier<DomainException> notFound) {
+        try {
+            return limitSettings.forProject(projectId);
         } catch (DomainException e) {
             throw e.errorCode() == ErrorCode.RESOURCE_NOT_FOUND ? notFound.get() : e;
         }

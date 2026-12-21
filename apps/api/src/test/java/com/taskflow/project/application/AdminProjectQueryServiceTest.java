@@ -13,6 +13,7 @@ import com.taskflow.identity.application.SystemAdminPolicy;
 import com.taskflow.project.application.port.ProjectRepository;
 import com.taskflow.project.application.port.ProjectRepository.AdminProjectRow;
 import com.taskflow.shared.application.PageResult;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import com.taskflow.shared.domain.DomainException;
 import com.taskflow.shared.domain.ErrorCode;
 import com.taskflow.workspace.domain.WorkspaceType;
@@ -28,7 +29,8 @@ class AdminProjectQueryServiceTest {
 
     private final SystemAdminPolicy policy = mock(SystemAdminPolicy.class);
     private final ProjectRepository projects = mock(ProjectRepository.class);
-    private final AdminProjectQueryService service = new AdminProjectQueryService(policy, projects);
+    private final AdminProjectQueryService service = new AdminProjectQueryService(policy, projects,
+            new AttachmentCeilings(20L * 1024 * 1024, 2L * 1024 * 1024 * 1024));
 
     @Test
     void aNonAdministratorGets404BeforeAnyProjectIsRead() {
@@ -50,7 +52,7 @@ class AdminProjectQueryServiceTest {
         UUID owner = UUID.fromString("0192f1a0-0000-7000-8000-000000000005");
         Instant archivedAt = Instant.parse("2026-12-21T00:00:00Z");
         when(projects.adminPage(1, 10)).thenReturn(new PageResult<>(List.of(new AdminProjectRow(project, "P", archivedAt,
-                workspace, "W", WorkspaceType.TEAM, owner, "주인")), 1, 10, 11));
+                workspace, "W", WorkspaceType.TEAM, owner, "주인", 7, 5L * 1024 * 1024, 10L * 1024 * 1024)), 1, 10, 11));
 
         PageResult<AdminProjectQueryService.AdminProjectView> page = service.list(actor, 1, 10);
 
@@ -61,6 +63,11 @@ class AdminProjectQueryServiceTest {
             assertThat(view.workspace().type()).isEqualTo(WorkspaceType.TEAM);
             assertThat(view.owner().displayName()).isEqualTo("주인");
             assertThat(view.archivedAt()).isEqualTo(archivedAt);
+            // D-148: 설정값 그대로, 워크스페이스 값 min(S, W_f), 유효 값 min(S, W_f, P_f)
+            assertThat(view.version()).isEqualTo(7);
+            assertThat(view.attachmentMaxFileSizeBytes()).isEqualTo(5L * 1024 * 1024);
+            assertThat(view.workspaceAttachmentMaxFileSizeBytes()).isEqualTo(10L * 1024 * 1024);
+            assertThat(view.effectiveAttachmentMaxFileSizeBytes()).isEqualTo(5L * 1024 * 1024);
         });
     }
 }

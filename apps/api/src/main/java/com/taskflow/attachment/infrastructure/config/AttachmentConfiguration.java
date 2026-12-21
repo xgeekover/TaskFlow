@@ -2,6 +2,7 @@ package com.taskflow.attachment.infrastructure.config;
 
 import com.taskflow.attachment.application.AttachmentSettings;
 import com.taskflow.attachment.infrastructure.storage.LocalFileStorage;
+import com.taskflow.shared.domain.AttachmentCeilings;
 import jakarta.servlet.MultipartConfigElement;
 import java.nio.file.Path;
 import org.springframework.beans.factory.ObjectProvider;
@@ -40,6 +41,15 @@ public class AttachmentConfiguration {
         long workspaceQuota = properties.workspaceQuota() == null ? AttachmentSettings.DEFAULT_WORKSPACE_QUOTA_BYTES
                 : properties.workspaceQuota().toBytes();
         return new AttachmentSettings(maxFileSize, properties.deniedExtensions(), workspaceQuota);
+    }
+
+    /**
+     * 첨부 바이트 한도의 서버 값(D-148) — 같은 설정 한 곳({@link AttachmentSettings})에서 만든다(두 번 바인딩하지 않는다). workspace·project 는
+     * 설정 저장 판정에, attachment 는 업로드 판정에 쓴다.
+     */
+    @Bean
+    AttachmentCeilings attachmentCeilings(AttachmentSettings settings) {
+        return new AttachmentCeilings(settings.maxFileSizeBytes(), settings.workspaceQuotaBytes());
     }
 
     @Bean

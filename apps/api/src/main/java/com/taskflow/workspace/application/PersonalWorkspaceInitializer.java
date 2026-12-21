@@ -55,7 +55,7 @@ public class PersonalWorkspaceInitializer {
                 () -> new IllegalStateException("가입 트랜잭션 안에서 사용자를 찾지 못했다: " + event.userId()));
         Instant now = clock.instant();
         Workspace workspace = new Workspace(idGenerator.newId(), WorkspaceType.PERSONAL,
-                WorkspacePolicies.personalWorkspaceName(owner.language()), null, owner.id(), 0, now, now);
+                WorkspacePolicies.personalWorkspaceName(owner.language()), null, null, null, owner.id(), 0, now, now);
         workspaces.insert(workspace);
         members.insert(new WorkspaceMember(workspace.id(), owner.id(), WorkspaceType.PERSONAL, WorkspaceRole.OWNER, 0,
                 now, now));

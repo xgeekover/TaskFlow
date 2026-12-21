@@ -95,8 +95,9 @@ class TaskHierarchyMigrationTest extends ConstraintTestSupport {
                     long activities = count(c, "SELECT COUNT(*) FROM task_activities");
                     long notifications = count(c, "SELECT COUNT(*) FROM notifications");
 
+                    // V11 만 적용한다(V12 — D-148 — 는 이 시험의 대상이 아니다)
                     Flyway latest = Flyway.configure().dataSource(url, container.getUsername(), container.getPassword())
-                            .locations("classpath:db/migration").load();
+                            .locations("classpath:db/migration").target("11").load();
                     assertThat(latest.migrate().targetSchemaVersion).isEqualTo("11");
 
                     assertSiblingOrder(c, visibleOrder, seeded);

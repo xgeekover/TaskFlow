@@ -1,5 +1,6 @@
 package com.taskflow.workspace.application.port;
 
+import com.taskflow.workspace.application.WorkspaceViews.WorkspaceAttachmentSettings;
 import com.taskflow.workspace.application.WorkspaceViews.WorkspaceView;
 import com.taskflow.workspace.domain.Workspace;
 import java.time.Instant;
@@ -24,10 +25,14 @@ public interface WorkspaceRepository {
      */
     boolean lockForShareById(UUID id);
 
-    /** 이름·설명을 {@code version} 조건으로 바꾸고 version 을 1 올린다. 0행이면 false. */
-    boolean update(UUID id, String name, String description, long expectedVersion, Instant updatedAt);
+    /** 이름·설명·첨부 한도(D-148)를 {@code version} 조건으로 바꾸고 version 을 1 올린다. 0행이면 false. */
+    boolean update(UUID id, String name, String description, Long attachmentMaxFileSizeBytes, Long attachmentQuotaBytes,
+            long expectedVersion, Instant updatedAt);
 
     OptionalLong findVersion(UUID id);
+
+    /** 설정한 첨부 한도(D-148) — 워크스페이스가 없으면 비어 있다. */
+    Optional<WorkspaceAttachmentSettings> findAttachmentSettings(UUID id);
 
     /** 그 사용자가 구성원인 워크스페이스 전부 — PERSONAL 먼저 → 이름 → {@code id}(계약 {@code listWorkspaces}). */
     List<WorkspaceView> findAllForMember(UUID userId);
