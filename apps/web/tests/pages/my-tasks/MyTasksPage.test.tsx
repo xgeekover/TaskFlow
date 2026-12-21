@@ -200,7 +200,7 @@ describe('my tasks (SCR-05, FR-242, FR-262)', () => {
     const { api, router } = await openMyTasks('/my-tasks', { myTasks: many });
     expect(rowsOf(await table())).toHaveLength(20);
 
-    await user.click(within(screen.getByRole('navigation', { name: '내 업무 목록 페이지' })).getByRole('button', { name: '2페이지' }));
+    await user.click(within(screen.getByRole('navigation', { name: '내 업무 목록 페이지' })).getByRole('button', { name: '2 페이지' }));
 
     await waitFor(() => expect(router.state.location.search).toBe('?page=2'));
     await waitFor(async () => expect(titlesOf(await table())).toEqual(['업무 21', '업무 22', '업무 23']));

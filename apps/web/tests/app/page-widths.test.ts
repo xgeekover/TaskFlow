@@ -30,8 +30,12 @@ const SOURCES = Object.fromEntries(
   ).map(([path, source]) => [path.replace(/^\//, ''), withoutComments(source)]),
 );
 
-/** The page roots that lost their cap in D-146: the wiki, dashboard, my tasks, notifications, projects, task, workspace. */
+/**
+ * The page roots that lost their cap in D-146: the wiki, dashboard, my tasks, notifications, projects, task, workspace;
+ * and the content screens added since, which never had one: system administration (D-147).
+ */
 const FULL_WIDTH_PAGES = [
+  'src/pages/admin/AdminPage.tsx',
   'src/pages/dashboard/DashboardPage.tsx',
   'src/pages/my-tasks/MyTasksPage.tsx',
   'src/pages/notifications/NotificationsPage.tsx',

@@ -165,6 +165,12 @@ taskflow:
     csrf-cookie-name: XSRF-TOKEN
   password-reset:
     token-validity: 30m
+  # 시스템 관리자(D-147) — 쉼표로 구분한 이메일 목록. 목록에 이메일이 있는 가입된 계정이 시스템 관리자다(앞뒤 공백·대소문자 무관, 빈 항목 무시).
+  # 기본은 비어 있음 = 관리자 없음. 형식이 틀린 항목이 있으면 기동하지 않는다(메시지에는 항목 위치만). 바꾸려면 값을 고치고 다시 시작한다.
+  # 모든 프로필에서 선택 사항이다(application-prod.yml 은 이 변수를 요구하지 않는다). 기동 때 설정된 수·계정이 없는 수만 로그에 남는다(주소는 남기지 않는다).
+  # 자리 표시자를 명시한다 — 완화 바인딩만으로는 TASKFLOW_SYSTEM_ADMIN_EMAILS 가 taskflow.system.admin.emails 를 가리켜 이 속성에 닿지 않는다.
+  system-admin:
+    emails: ${TASKFLOW_SYSTEM_ADMIN_EMAILS:}
   # 레이트 리밋 — 고정 창, 단일 인스턴스 인메모리 (D-031). 기본값 = D-047 표(운영 기본값 그대로 둔다).
   # E2E 처럼 한도를 올려야 하는 실행은 환경 변수로 바꾼다(Spring Boot 완화 바인딩 — 점은 _, 대시는 제거, 대문자):
   #   TASKFLOW_RATELIMIT_LOGINACCOUNT_LIMIT=1000   TASKFLOW_RATELIMIT_REGISTERIP_LIMIT=1000   …

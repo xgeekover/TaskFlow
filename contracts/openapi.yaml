@@ -52,7 +52,7 @@ info:
       "`implemented` ⊆ 실제 매핑", "실제 매핑 ⊆ 계약"을 강제한다(D-028). 지금은 Phase 2~7 의 89개와 위키 9개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4)가 `implemented`, 위키 6개가 `planned` 이다
       (`docs/api/README.md` §12).
     - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 개발 단계(1~8, `docs/development/implementation-plan.md`).
-      **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키(tag `wiki`, D-127)뿐이고 구현 카드(구현 계획 §5H)가 오퍼레이션마다 `implemented` 로 바꾼다.
+      **9 는 v1.0(D-120) 뒤 기능**이다 — 위키(tag `wiki`, D-127), WBS(`moveTask`·`getTaskTree` — D-131), 시스템 관리(`listAdminProjects` — tag `project`, D-147)이고 구현 카드(구현 계획 §5H)가 오퍼레이션마다 `implemented` 로 바꾼다.
       일부 파라미터·필드가 더 늦은 단계에 완성되면 오퍼레이션 설명에 적는다.
 servers:
   - url: /api/v1
@@ -1372,6 +1372,49 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableContent'
           description: '`PROJECT_OWNER_NOT_MANAGER`'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  # ─────────────── 시스템 관리 영역 /admin/** (모듈 project — D-147) ───────────────
+  /admin/projects:
+    get:
+      tags: [project]
+      operationId: listAdminProjects
+      summary: 시스템 관리 — 모든 프로젝트 목록(읽기 전용)
+      description: |
+        **시스템 관리자**만 쓰는 읽기 전용 목록이다(D-147). 시스템 관리자는 서버 설정 `TASKFLOW_SYSTEM_ADMIN_EMAILS`(쉼표로 구분한 이메일 목록)에
+        정규화한(앞뒤 공백 제거·소문자) 이메일이 있는 **가입된 계정**이다 — API·화면으로 주거나 바꿀 수 없고, 바꾸려면 설정을 고치고 서버를 다시
+        시작한다. 판정은 요청마다 한다(`CurrentUser.systemAdmin` 과 같은 규칙).
+
+        모든 워크스페이스(개인 `PERSONAL` 포함)의 모든 프로젝트(보관 포함)를 요청자의 구성원 여부와 관계없이 돌려준다. 항목에는 워크스페이스
+        이름·유형과 소유자의 표시 이름이 들어 있고 이메일은 넣지 않는다. 순서는 고정이다 — 워크스페이스 이름 → 워크스페이스 `id`(이름이 같은
+        워크스페이스의 프로젝트를 섞지 않게) → 프로젝트 이름 → 프로젝트 `id`(마지막 키 — README §4). `sort` 는 받지 않는다. 읽기라 레이트 리밋도
+        감사 기록도 없다.
+
+        **관리 영역(`/admin/**`) 규칙**: 시스템 관리자가 아닌 로그인 사용자는 이 영역의 **모든** 요청(없는 경로·이 경로의 다른 메서드 포함)에
+        404 `RESOURCE_NOT_FOUND` 를 받는다 — 없는 리소스와 같은 본문으로 영역의 존재를 숨긴다. 이 404 는 보안 체인에서 인증 바로 뒤에 판정하므로
+        CSRF 403·인증 401 다음이고, 경로·쿼리·본문 형식의 404·400·415 보다 **먼저**다(README §2.2 검사 순서의 예외). 그래서 관리자가 아닌
+        사용자는 `page=abc` 에도 400 이 아니라 404 를 받는다.
+      x-taskflow-status: implemented
+      x-taskflow-phase: 9
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: 모든 프로젝트의 페이지
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProjectPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`RESOURCE_NOT_FOUND` — 시스템 관리자가 아닌 로그인 사용자는 404 다(non-admins get 404 — 관리 영역 `/admin/**` 전체, 존재를 숨긴다 — D-147). 이 404 는 쿼리 형식 오류의 400 보다 먼저다'
         default:
           $ref: '#/components/responses/UnexpectedError'
   # ───────────────────────────── workflow ─────────────────────────────
@@ -5403,7 +5446,7 @@ components:
             원문을 돌려줘도 BREACH 대상이 아니다. **헤더로만 보낸다** — `_csrf` 폼 필드·쿼리 파라미터는 서버가 읽지 않는다(D-012a).
     CurrentUser:
       type: object
-      required: [id, email, displayName, locale, timeZone, personalWorkspaceId, version, createdAt, updatedAt]
+      required: [id, email, displayName, locale, timeZone, personalWorkspaceId, systemAdmin, version, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -5413,6 +5456,12 @@ components:
           format: email
           maxLength: 254
           description: 정규화된(앞뒤 공백 제거·소문자) 이메일.
+        systemAdmin:
+          type: boolean
+          description: |
+            시스템 관리자인가(D-147) — 서버 설정 `TASKFLOW_SYSTEM_ADMIN_EMAILS` 의 목록에 이 계정의 이메일이 있으면 `true`(정규화해 비교 —
+            앞뒤 공백·대소문자 무관). 응답에만 있는 값이다: 어떤 요청 본문도 받지 않고(`PATCH /auth/me` 에 보내면 400 `UNKNOWN_FIELD`) API·화면으로
+            바꿀 수 없다. 관리 영역(`/admin/**`)의 판정과 같은 규칙이며 요청마다 다시 판정한다(세션에 저장하지 않는다).
         displayName:
           type: string
           minLength: 1
@@ -5947,6 +5996,40 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Project'
+    AdminProjectSummary:
+      type: object
+      description: |
+        시스템 관리 목록(`listAdminProjects`)의 프로젝트 한 줄(D-147) — 요청자의 역할과 무관한 값만 담는다(`myRole`·Task 집계 없음). 소유자는
+        표시 이름만 싣고 이메일은 넣지 않는다.
+      required: [id, name, workspace, owner, archived, archivedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        workspace:
+          $ref: '#/components/schemas/WorkspaceRef'
+        owner:
+          $ref: '#/components/schemas/UserSummary'
+        archived:
+          type: boolean
+          description: '`archivedAt != null` 과 같다(편의 필드 — `Project.archived` 와 같은 뜻).'
+        archivedAt:
+          type: [string, 'null']
+          format: date-time
+    AdminProjectPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdminProjectSummary'
     CreateProjectRequest:
       type: object
       additionalProperties: false

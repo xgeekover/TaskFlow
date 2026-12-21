@@ -388,7 +388,7 @@ describe('comment threads (SCR-15, TS-11)', () => {
     expect(await within(commentsPanel()).findByText('의견 1')).toBeInTheDocument();
     expect(within(commentsPanel()).queryByText('의견 21')).not.toBeInTheDocument();
     const pages = within(commentsPanel()).getByRole('navigation', { name: '댓글 페이지' });
-    await user.click(within(pages).getByRole('button', { name: '2페이지' }));
+    await user.click(within(pages).getByRole('button', { name: '2 페이지' }));
 
     expect(await within(commentsPanel()).findByText('의견 21')).toBeInTheDocument();
     expect(router.state.location.search).toBe('?commentPage=2');

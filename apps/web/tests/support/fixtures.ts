@@ -13,6 +13,7 @@ export const USER: CurrentUser = {
   locale: 'ko',
   timeZone: 'Asia/Seoul',
   personalWorkspaceId: '0192f5d0-0000-7000-8000-0000000000b1',
+  systemAdmin: false,
   version: 3,
   createdAt: '2026-10-25T03:00:00Z',
   updatedAt: '2026-10-25T03:00:00Z',

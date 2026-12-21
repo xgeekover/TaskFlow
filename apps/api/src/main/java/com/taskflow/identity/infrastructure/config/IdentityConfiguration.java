@@ -3,6 +3,7 @@ package com.taskflow.identity.infrastructure.config;
 import com.taskflow.identity.application.PasswordResetService;
 import com.taskflow.identity.application.RateLimitKey;
 import com.taskflow.identity.application.RateLimitRules;
+import com.taskflow.identity.domain.SystemAdminEmails;
 import java.util.EnumMap;
 import java.util.Map;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -61,6 +62,19 @@ public class IdentityConfiguration {
     @Bean
     PasswordResetService.Settings passwordResetSettings(IdentityProperties properties) {
         return new PasswordResetService.Settings(properties.resetTokenValidity());
+    }
+
+    /**
+     * 시스템 관리자 이메일 목록(D-147) — {@code taskflow.system-admin.emails} 를 해석한다. 형식이 틀린 항목이 있으면 빈 생성이 실패해 서버가
+     * 기동하지 않는다(메시지에는 항목 위치만 있고 값은 없다 — {@link SystemAdminEmails#parse}). 목록은 프로세스가 사는 동안 바뀌지 않는다.
+     */
+    @Bean
+    SystemAdminEmails systemAdminEmails(IdentityProperties properties) {
+        try {
+            return SystemAdminEmails.parse(properties.systemAdminEmails());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("taskflow.system-admin.emails (TASKFLOW_SYSTEM_ADMIN_EMAILS): " + e.getMessage(), e);
+        }
     }
 
     private static RateLimitRules.Rule merge(IdentityProperties.Rule configured, RateLimitRules.Rule fallback) {

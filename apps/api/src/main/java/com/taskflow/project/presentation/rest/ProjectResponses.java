@@ -1,6 +1,7 @@
 package com.taskflow.project.presentation.rest;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.taskflow.project.application.AdminProjectQueryService.AdminProjectView;
 import com.taskflow.project.application.ProjectViews.FromTeamResult;
 import com.taskflow.project.application.ProjectViews.ProjectMemberView;
 import com.taskflow.project.application.ProjectViews.ProjectView;
@@ -65,6 +66,19 @@ final class ProjectResponses {
                     new UserSummaryResponse(view.owner().id(), view.owner().displayName()), view.myRole(),
                     view.memberCount(), TaskCountsResponse.from(view.taskCounts()), view.archivedAt() != null,
                     view.archivedAt(), view.version(), view.createdAt(), view.updatedAt());
+        }
+    }
+
+    /** 계약 {@code AdminProjectSummary} — 시스템 관리 목록의 한 줄(D-147). 소유자는 표시 이름만. */
+    @JsonPropertyOrder({"id", "name", "workspace", "owner", "archived", "archivedAt"})
+    record AdminProjectResponse(UUID id, String name, WorkspaceRefResponse workspace, UserSummaryResponse owner,
+            boolean archived, Instant archivedAt) {
+
+        static AdminProjectResponse from(AdminProjectView view) {
+            return new AdminProjectResponse(view.id(), view.name(),
+                    new WorkspaceRefResponse(view.workspace().id(), view.workspace().name(), view.workspace().type()),
+                    new UserSummaryResponse(view.owner().id(), view.owner().displayName()), view.archivedAt() != null,
+                    view.archivedAt());
         }
     }
 

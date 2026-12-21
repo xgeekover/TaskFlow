@@ -21,10 +21,13 @@ public class UserQueryService {
 
     private final UserRepository users;
     private final PersonalWorkspaceLookup personalWorkspaces;
+    private final SystemAdminPolicy systemAdmins;
 
-    public UserQueryService(UserRepository users, PersonalWorkspaceLookup personalWorkspaces) {
+    public UserQueryService(UserRepository users, PersonalWorkspaceLookup personalWorkspaces,
+            SystemAdminPolicy systemAdmins) {
         this.users = users;
         this.personalWorkspaces = personalWorkspaces;
+        this.systemAdmins = systemAdmins;
     }
 
     @Transactional(readOnly = true)
@@ -63,10 +66,12 @@ public class UserQueryService {
         return view(user);
     }
 
+    /** 계약 {@code CurrentUser} — 유일한 생성 자리. {@code systemAdmin} 은 이미 읽은 이메일로 판정한다(추가 조회 없음 — D-147). */
     CurrentUserView view(User user) {
         UUID personalWorkspaceId = personalWorkspaces.personalWorkspaceIdOf(user.id()).orElse(null);
         return new CurrentUserView(user.id(), user.email(), user.displayName(), user.language(), user.timeZone(),
-                personalWorkspaceId, user.version(), user.createdAt(), user.updatedAt());
+                personalWorkspaceId, systemAdmins.isListed(user.email()), user.version(), user.createdAt(),
+                user.updatedAt());
     }
 
     private static UserSummary summary(User user) {

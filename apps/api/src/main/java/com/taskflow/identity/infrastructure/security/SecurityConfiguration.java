@@ -2,6 +2,7 @@ package com.taskflow.identity.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
 import java.util.List;
+import com.taskflow.identity.application.SystemAdminPolicy;
 import com.taskflow.shared.infrastructure.config.ProductionSettingsInitializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -10,6 +11,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.logout.CompositeLogoutHandler;
 import org.springframework.security.web.authentication.logout.LogoutHandler;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
@@ -89,8 +91,8 @@ public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemSecurityHandler problemSecurityHandler,
-            CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository)
-            throws Exception {
+            CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository,
+            SystemAdminPolicy systemAdminPolicy) throws Exception {
         http
             // SPA CSRF — 쿠키 XSRF-TOKEN(HttpOnly=false, JS 가 읽음) 값을 헤더 X-XSRF-TOKEN 으로 되돌려 보낸다(이중 제출).
             // 토큰은 헤더에서만 읽는다(D-012a). csrf().spa() 는 _csrf 파라미터도 읽어(cookie tossing 우회) 쓰지 않는다.
@@ -118,7 +120,10 @@ public class SecurityConfiguration {
                 .requestMatchers(PUBLIC_ACTUATOR_PATTERNS).permitAll()
                 .requestMatchers(PUBLIC_API_PATTERNS).permitAll()
                 .requestMatchers("/api/v1/**").authenticated()
-                .anyRequest().denyAll());
+                .anyRequest().denyAll())
+            // 시스템 관리 영역 /api/v1/admin/** (D-147): 인가(401) 바로 뒤, 핸들러가 경로·쿼리·본문을 해석하기 전에 관리자가 아니면 404.
+            // 빈이 아니라 여기서 만든다 — 빈이면 서블릿 필터로도 등록돼 체인 밖에서 한 번 더 돈다.
+            .addFilterAfter(new SystemAdminAreaFilter(systemAdminPolicy, problemSecurityHandler), AuthorizationFilter.class);
         return http.build();
     }
 

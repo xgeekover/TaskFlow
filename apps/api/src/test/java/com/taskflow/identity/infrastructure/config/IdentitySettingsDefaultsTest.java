@@ -25,7 +25,7 @@ class IdentitySettingsDefaultsTest {
 
     private static IdentityProperties bind(StandardEnvironment environment) {
         return Binder.get(environment).bind("taskflow", IdentityProperties.class)
-                .orElseGet(() -> new IdentityProperties(null, null, null));
+                .orElseGet(() -> new IdentityProperties(null, null, null, null));
     }
 
     /** 실제 OS 환경 변수·시스템 속성을 뺀 빈 환경(CI 의 TASKFLOW_* 가 기본값 검사를 흔들지 않게). */

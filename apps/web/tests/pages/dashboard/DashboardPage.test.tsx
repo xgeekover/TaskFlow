@@ -287,7 +287,7 @@ describe('integrated dashboard (SCR-04, FR-241~244, FR-261~264)', () => {
     const table = await within(section).findByRole('table', { name: '지연 업무 목록' });
     expect(rowsOf(table)).toHaveLength(10);
 
-    await user.click(within(within(section).getByRole('navigation', { name: '지연 업무 목록 페이지' })).getByRole('button', { name: '2페이지' }));
+    await user.click(within(within(section).getByRole('navigation', { name: '지연 업무 목록 페이지' })).getByRole('button', { name: '2 페이지' }));
 
     await waitFor(() => expect(router.state.location.search).toBe('?overduePage=2'));
     await waitFor(() => expect(titlesOf(within(section).getByRole('table', { name: '지연 업무 목록' }))).toEqual(['지연 11', '지연 12']));

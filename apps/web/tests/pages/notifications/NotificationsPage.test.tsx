@@ -189,7 +189,7 @@ describe('notifications (SCR-16, FR-285~287)', () => {
     await screen.findByRole('list', { name: '알림 목록(최신순)' });
     expect(items()).toHaveLength(20);
 
-    await user.click(within(screen.getByRole('navigation', { name: '알림 페이지' })).getByRole('button', { name: '2페이지' }));
+    await user.click(within(screen.getByRole('navigation', { name: '알림 페이지' })).getByRole('button', { name: '2 페이지' }));
 
     await waitFor(() => expect(items()).toHaveLength(1));
     expect(router.state.location.search).toBe('?page=2');

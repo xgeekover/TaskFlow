@@ -39,7 +39,7 @@ class ResponseSchemaValidatorSelfTest {
     private static String currentUser(String override) {
         String base = """
                 {"id":"%s","email":"user@example.com","displayName":"홍길동","locale":"ko","timeZone":"Asia/Seoul",
-                 "personalWorkspaceId":"%s","version":0,"createdAt":"2026-10-25T03:00:00.123456Z",
+                 "personalWorkspaceId":"%s","systemAdmin":false,"version":0,"createdAt":"2026-10-25T03:00:00.123456Z",
                  "updatedAt":"2026-10-25T03:00:00Z"}""".formatted(USER_ID, WORKSPACE_ID);
         return override == null ? base : override;
     }

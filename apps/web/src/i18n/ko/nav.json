@@ -9,6 +9,7 @@
     "projects": "프로젝트",
     "wiki": "위키",
     "notifications": "알림",
-    "settings": "설정"
+    "settings": "설정",
+    "admin": "시스템 관리"
   }
 }

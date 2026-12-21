@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * 보안 필터 체인의 401/403(CSRF 포함)을 MVC 예외 처리기({@code @RestControllerAdvice})로 넘겨 다른 오류와 같은
+ * 보안 필터 체인의 401/403(CSRF 포함)과 관리 영역의 404(D-147)를 MVC 예외 처리기({@code @RestControllerAdvice})로 넘겨 다른 오류와 같은
  * problem+json 으로 응답한다. 응답 형식은 한 곳(shared 의 전역 예외 처리기)에서만 만든다.
  */
 @Component
@@ -37,7 +37,11 @@ public class ProblemSecurityHandler implements AuthenticationEntryPoint, AccessD
         resolve(request, response, accessDeniedException, HttpServletResponse.SC_FORBIDDEN);
     }
 
-    private void resolve(HttpServletRequest request, HttpServletResponse response, Exception exception,
+    /**
+     * 예외를 MVC 예외 처리기로 problem 응답으로 바꾼다. 처리기가 답하지 않으면 {@code fallbackStatus}. 관리 영역 필터의 404 도 이것을 쓴다
+     * ({@link SystemAdminAreaFilter} — D-147).
+     */
+    void resolve(HttpServletRequest request, HttpServletResponse response, Exception exception,
             int fallbackStatus) throws IOException {
         if (response.isCommitted()) {
             return;

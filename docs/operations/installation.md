@@ -112,6 +112,9 @@ docker compose exec -T fullstack-db sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB
 
 - 그 밖의 선택 변수(`TASKFLOW_SESSION_TIMEOUT` 기본 60m, `TASKFLOW_ATTACHMENT_MAX_FILE_SIZE` 기본 20MB, 레이트 리밋 `TASKFLOW_RATELIMIT_<키>_LIMIT`,
   `TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED`, 고아 첨부 파일 정리 `TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED`(기본 꺼짐)·`…_DRYRUN`(기본 true) — operations §7.1)는 operations.md 의 해당 절.
+- **시스템 관리자** `TASKFLOW_SYSTEM_ADMIN_EMAILS`(선택 — D-147): 쉼표로 구분한 이메일 목록. 목록에 이메일이 있는 **가입된 계정**이 시스템 관리자다(앞뒤 공백·대소문자 무관, 빈 항목 무시).
+  비었거나 없으면 관리자가 없다(기본값). 형식이 틀린 항목이 있으면 api 가 그 항목의 **위치**만 알려 주고 기동을 거부한다. 풀스택 프로필은 `.env` 의 값을 api 에 넘긴다(`docker-compose.yml` 의
+  `${TASKFLOW_SYSTEM_ADMIN_EMAILS:-}` — 기본 빈 값). 이메일 인증이 없으므로 **먼저 그 주소로 가입하고, 그다음 목록에 넣고, 다시 시작한다** — 절차와 기동 로그의 확인 줄은 operations §9.1.
 - prod 는 쿠키가 항상 `Secure` 다(`TASKFLOW_COOKIE_SECURE` 무시 — D-012·D-038). 그래서 운영은 HTTPS 앞단이 필요하다 — **이 저장소에 HTTPS 앞단 정의가 없고 검증하지 않았다(미검증, P8-T20/T21 후보)**.
   로컬 풀스택이 `http://localhost:8088` 로 성립하는 것은 브라우저·Playwright 가 `localhost` 를 안전한 오리진으로 보기 때문이다(testing-strategy §3.4.1).
 - `TASKFLOW_DB_SSL_MODE` 는 `verify-full`·`verify-ca`(와 드라이버 별칭)만 받는다 — 약한 값(`trust`·`REQUIRED`·`allow`·`disable` 등)이면 기동 거부(**D-097 = A**, P8-FIX-B2 ⑤ — D-112). 운영은 `verify-full`. `SPRING_DATASOURCE_URL` 로 URL 을 통째로 바꾸지 않는다(검사 밖 — D-112). `TASKFLOW_DB_HOST` 는 호스트 이름·IPv4(ASCII 글자·숫자·`-`·`.`, `_` 안 됨)나 `[IPv6]`, `TASKFLOW_DB_PORT` 는 숫자, DB 이름·CA 경로에는 `& ? # ;` 를 쓰지 않는다 — 아니면 기동 거부(P8-FIX-B11 — D-113).

@@ -4,7 +4,7 @@ import { AppLayout } from '@/app/layouts/AppLayout';
 import { AuthLayout } from '@/app/layouts/AuthLayout';
 import { RootLayout } from '@/app/layouts/RootLayout';
 import { FullPageLoader } from '@/components/FullPageLoader';
-import { GuestOnlyRoute } from '@/features/auth/guards';
+import { GuestOnlyRoute, RequireSystemAdmin } from '@/features/auth/guards';
 import { NotFoundPage } from '@/pages/errors/NotFoundPage';
 import { RouteErrorPage } from '@/pages/errors/RouteErrorPage';
 
@@ -175,6 +175,17 @@ export const routes: RouteObject[] = [
               {
                 path: 'settings',
                 lazy: async () => ({ Component: (await import('@/pages/settings/SettingsPage')).SettingsPage }),
+              },
+              {
+                // The system administration area (D-147): system administrators only; anyone else sees the in-shell
+                // "not found or no access" panel, as the API answers 404 for `/api/v1/admin/**`.
+                Component: RequireSystemAdmin,
+                children: [
+                  {
+                    path: 'admin',
+                    lazy: async () => ({ Component: (await import('@/pages/admin/AdminPage')).AdminPage }),
+                  },
+                ],
               },
             ],
           },

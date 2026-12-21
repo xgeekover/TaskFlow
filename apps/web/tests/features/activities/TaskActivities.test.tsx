@@ -199,7 +199,7 @@ describe('activity history tab (FR-282, SCR-14)', () => {
     await screen.findByText("제목 변경: '제목 0' → '제목 1'");
     expect(screen.queryByText("제목 변경: '제목 20' → '제목 21'")).not.toBeInTheDocument();
     await user.click(
-      within(screen.getByRole('navigation', { name: '활동 이력 페이지' })).getByRole('button', { name: '2페이지' }),
+      within(screen.getByRole('navigation', { name: '활동 이력 페이지' })).getByRole('button', { name: '2 페이지' }),
     );
 
     expect(await screen.findByText("제목 변경: '제목 20' → '제목 21'")).toBeInTheDocument();

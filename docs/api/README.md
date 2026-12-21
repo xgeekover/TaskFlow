@@ -15,12 +15,12 @@
 | 항목 | 값 |
 |---|---|
 | 기본 경로 | `servers: [{url: /api/v1}]` — 프런트는 같은 오리진의 **상대 경로**만(D-012) |
-| 오퍼레이션 | **105개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) + v1.0 뒤 위키 **15개**(Phase 9 — §17.5, D-127) + WBS **1개**(Phase 9 — `moveTask`, 카드 WBS-05, D-131 · WBS-08 의 `getTaskTree` 로 106 — §16.4) |
+| 오퍼레이션 | **105개** = 원본 §9 **48개** + 화면 17종 구현에 필요한 **추가 41개**(§15 — 41번째 `listCommentReplies` 는 Phase 6 보안 검토의 응답 상한, D-080) + v1.0 뒤 위키 **15개**(Phase 9 — §17.5, D-127) + WBS **1개**(Phase 9 — `moveTask`, 카드 WBS-05, D-131 · WBS-08 의 `getTaskTree` 로 106 — §16.4) + 시스템 관리 **1개**(Phase 9 — `listAdminProjects`, tag `project`, D-147 — §3.1) = **107** |
 | 태그 | 모듈 13개: `identity` `workspace` `team` `project` `workflow` `customfield` `task` `milestone` `collaboration` `attachment` `notification` `dashboard` `wiki`(Phase 9 — D-123) |
 | 오류 코드 | `components.schemas.ErrorCode` enum **56개**(정본 — 위키 둘 `WIKI_MOVE_INVALID`·`WIKI_FILE_REFERENCE_INVALID` 포함, D-127·§16.3) + `FieldErrorCode` 8개 — 400·422·409 경계 원칙은 §17.1(D-048 A-16), 승인된 예외는 §17.3(D-049) |
 | 개수 상한 | 페이지 없는 목록·응답 배열과 생성·추가 상한 표 §4.1(D-048 A-23·D-049) — 보드·타임라인 2,000건·댓글 스레드의 대댓글 앞쪽 5건은 응답 상한(D-048 A-04·D-080), 댓글 목록 한 응답의 대댓글 본문 합 1 MiB 는 바이트 응답 상한(D-106) |
 | 응답 압축 | `Accept-Encoding: gzip` 요청에 JSON 응답(`application/json`·`application/problem+json`)을 gzip 으로 — 앱에서 한다. 길이가 선언된 2 KB 미만의 작은 응답·첨부 본문·`getCsrfToken` 은 압축하지 않는다(§17.4 의 21, D-106) |
-| 구현 상태 | **106개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS 2개 — `moveTask`(Phase 9 — 카드 WBS-05 `b5a7171`)·`getTaskTree`(Phase 9 — 카드 WBS-08 `ff0959b`), 둘 다 구현하면서 바로 `implemented` 로 넣었다(구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조 · WBS-14 재확인 2026-12-08 — 계약 `operationId` 106·`implemented` 106·`planned` 0) |
+| 구현 상태 | **106개 모두 `x-taskflow-status: implemented`** — Phase 2~7 의 89개와 위키 15개(Phase 9 — 카드 W4 트리 5·W5 휴지통 4·W6 본문 1·W7 파일 5, 구현 계획 §5H, D-127), WBS 2개 — `moveTask`(Phase 9 — 카드 WBS-05 `b5a7171`)·`getTaskTree`(Phase 9 — 카드 WBS-08 `ff0959b`), 둘 다 구현하면서 바로 `implemented` 로 넣었다(구현 계획 §5I.3). `planned` 0(W14 확인 — `WikiContractPhaseTest`, WBS 는 `HierarchyAccessMatrixSecurityTest` 가 단계 9 `task` 오퍼레이션을 대조 · WBS-14 재확인 2026-12-08 — 계약 `operationId` 106·`implemented` 106·`planned` 0) · 시스템 관리 `listAdminProjects`(Phase 9 — D-147)도 구현하면서 바로 `implemented` 로 넣었다 → 107·107·0 |
 
 | Phase(`x-taskflow-phase`) | 2 | 3 | 4 | 5 | 6 | 7 | 9(v1.0 뒤 — 위키·WBS) | 합계 |
 |---|---|---|---|---|---|---|---|---|
@@ -162,6 +162,7 @@
     슬래시(`%2F`)·역슬래시(`%5C`)·NUL(`%00`)·잘못된 UTF-8·루트 위 `..` 는 앱 전에 컨테이너가 거부하고 400 `MALFORMED_REQUEST` problem 으로 답한다(방화벽이 거부한
     URL 과 같은 본문·헤더, 쿠키 없음, 세션을 읽지 않음 — P8-T07, D-095). 예외: 경로의 퍼센트 이스케이프 문법 오류(`%`·`%ZZ`)·요청 줄 문법 오류(리터럴 `\`·`{`·비
     ASCII 바이트)·8 KB 를 넘는 요청 줄은 컨테이너의 400 이다(problem 형식이 아니다).
+  - **예외 — 시스템 관리 영역 `/api/v1/admin/**`(D-147)**: 로그인했지만 시스템 관리자가 아닌 사용자의 이 영역 요청은 모두(없는 경로·없는 메서드 포함) 404 `RESOURCE_NOT_FOUND` 다. 이 판정은 보안 체인 안, 인증 바로 뒤에 있으므로 순서는 해석할 수 없는 쿼리의 400(D-086 — 체인 앞) → CSRF 403 → 인증 401 → **관리자 아님 404** → 업로드 경로 밖 multipart 415(P8-FIX-B12 — 체인 뒤) → 경로·쿼리·본문 형식(404·400·413·415) → 그 뒤 일반 순서다. 그래서 관리자가 아니면 `GET /admin/projects?page=abc` 도 400 이 아니라 404 이고, 관리자에게만 400 `VALIDATION_FAILED` 가 보인다 (`SystemAdminAreaSecurityTest` 가 고정). 관리 영역의 application 서비스도 첫 문장에서 같은 판정을 다시 한다(이중 방어).
   - **409 와 422 사이**: 위 일반 순서는 상태 충돌(409)과 도메인 규칙(422) 사이 순서를 정하지 않는다. 위키 `replaceWikiPageContent` 는 낡은 `version` 의
     409 `VERSION_CONFLICT` 가 무효 파일 참조의 422 `WIKI_FILE_REFERENCE_INVALID` 보다 **먼저**다(ADR-013 §3.6 — 카드 W6 이 `WikiContentIntegrationTest` 로 고정).
     이 오퍼레이션은 전역 JSON 변환기 대신 상한 있는 스트리밍 판독(1 MiB)을 쓰지만 판정은 요청 형식(415 → 413 → 400) → 리소스 접근(404) → 409 → 422 다.
@@ -173,6 +174,11 @@
 - 쿼리의 **범위 파라미터**(`workspaceId`, `projectId`)가 접근할 수 없는 대상이면 404. 그 밖의 필터 ID(`teamId`, `statusId`, `assigneeId`, `milestoneId`)는
   일치하는 것이 없을 뿐이므로 빈 결과.
 - 목록·집계는 접근 가능한 프로젝트로 SQL 에서 먼저 제한한다(대시보드 포함).
+
+### 3.1 시스템 관리 영역 `/admin/**` (D-147)
+- **시스템 관리자** = 서버 설정 `TASKFLOW_SYSTEM_ADMIN_EMAILS`(쉼표 구분 이메일 목록 — 앞뒤 공백·대소문자 무관, 빈 항목 무시, 형식이 틀린 항목이 있으면 서버가 기동하지 않는다)에 이메일이 있는 **가입된 계정**. API·화면으로 주거나 바꿀 수 없고 설정을 고친 뒤 서버를 다시 시작해야 바뀐다. 판정은 요청마다 한다(세션에 넣지 않는다 — 목록에서 빼고 다시 시작하면 열린 세션도 바로 권한을 잃는다). `CurrentUser.systemAdmin` 이 같은 판정이다.
+- 관리 영역은 관리자에게만 **존재한다**: 로그인했지만 관리자가 아닌 사용자는 이 영역의 모든 요청에 404 `RESOURCE_NOT_FOUND`(없는 리소스와 같은 본문), 비로그인은 401, 상태를 바꾸는 요청의 CSRF 토큰이 없으면 403 이 먼저다. 검사 순서의 예외는 §2.2.
+- 첫 오퍼레이션은 읽기 전용 `GET /admin/projects`(`listAdminProjects`, tag `project`) — 모든 워크스페이스(개인 포함)의 모든 프로젝트(보관 포함), 워크스페이스 이름·유형과 소유자 표시 이름(이메일 없음). 고정 순서 워크스페이스 이름 → 워크스페이스 `id` → 프로젝트 이름 → 프로젝트 `id`, `sort` 없음, 읽기라 레이트 리밋·감사 기록 없음. 원본 §9 와 관계없는 v1.0 뒤 기능이라 §15.1 목록에 넣지 않는다(위키와 같다).
 
 ## 4. 페이지네이션·정렬·필터 (D-011)
 - 쿼리 `page`(0부터, 기본 0)·`size`(기본 20, 최대 100 — 넘으면 400)·`sort`(`field` 또는 `field,asc|desc`, 반복 가능, 앞이 우선, 엔드포인트별 허용 목록 —
@@ -422,11 +428,11 @@
   "변경됨"만 남긴다(D-044).
 
 ## 12. 확장 필드
-- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 0개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개와 위키 15개, W14 확인). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
+- `x-taskflow-status`: `planned`(아직 구현 안 됨 — 지금은 0개) | `implemented`(백엔드에 실제 매핑됨 — Phase 2~7 의 89개와 위키 15개(W14 확인), WBS 2개, 시스템 관리 `listAdminProjects` 1개 — D-147). 백엔드 계약 테스트가 ① 구현 엔드포인트 ⊆ 계약,
   ② `implemented` ⊆ 실제 매핑, ④ 백엔드 오류 enum = 계약 `ErrorCode` 를 강제한다(D-028). 오퍼레이션을 구현해 통합 테스트까지 통과한 작업만
   같은 변경에서 `implemented` 로 바꾼다.
 - `x-taskflow-phase`: 그 오퍼레이션을 처음 구현하는 단계(1~8, `implementation-plan.md`). **9 는 v1.0(D-120) 뒤 기능**이다 — 지금은 위키 15개(tag `wiki`,
-  D-127 — 구현 계획 §5H 의 카드 W4~W7 이 구현했다)와 WBS `moveTask`·`getTaskTree`(tag `task`, D-131 — 카드 WBS-05 `b5a7171` 이 `moveTask` 를, WBS-08 `ff0959b` 이 `getTaskTree` 를 더했다). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
+  D-127 — 구현 계획 §5H 의 카드 W4~W7 이 구현했다)와 WBS `moveTask`·`getTaskTree`(tag `task`, D-131 — 카드 WBS-05 `b5a7171` 이 `moveTask` 를, WBS-08 `ff0959b` 이 `getTaskTree` 를 더했다), 시스템 관리 `listAdminProjects`(tag `project`, D-147 — §3.1). 일부 파라미터·필드가 더 늦게 완성되면 오퍼레이션 설명에 적었다
   (예: `listTasks` 의 필터·정렬은 Phase 5, Task 의 `customFieldValues` 는 Phase 4).
 
 ## 13. 계약 검증 방법

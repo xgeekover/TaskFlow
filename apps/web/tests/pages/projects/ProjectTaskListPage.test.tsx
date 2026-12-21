@@ -244,14 +244,14 @@ describe('task list, flat mode (SCR-09, FR-081~085)', () => {
     expect(filters).toHaveTextContent('없음');
     expect(screen.getByRole('combobox', { name: '정렬 기준 1' })).toHaveValue('만든 시각');
     expect(screen.getByRole('combobox', { name: '정렬 방향 1' })).toHaveValue('오름차순');
-    expect(screen.getByRole('button', { name: '2페이지' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: '2 페이지' })).toHaveAttribute('data-active', 'true');
   });
 
   it('pages through the list in the URL; a changed filter starts from page 1 (FR-081, D-053)', async () => {
     const { api, router, user } = await openList({ tasks: manyTasks() });
     expect(await rowTitles()).toHaveLength(20);
 
-    await user.click(screen.getByRole('button', { name: '2페이지' }));
+    await user.click(screen.getByRole('button', { name: '2 페이지' }));
 
     await waitFor(() => expect(router.state.location.search).toBe('?mode=flat&page=2'));
     expect(lastListQuery(api).get('page')).toBe('1');

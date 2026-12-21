@@ -171,6 +171,25 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 - 같은 이름 쿠키가 두 개 이상 오면 그 이름의 값을 모두 버린다(P8-T06 `DuplicateCookieFilter` — D-099). 중복이 생기지 않는 쿠키 심기(형제 서브도메인·같은 호스트 다른 포트)는
   남은 위험이었다 — 운영은 이제 `__Host-TASKFLOW_SESSION`·`__Host-XSRF-TOKEN` 을 쓴다(**D-100 = A**, P8-T26 — D-111): 브라우저가 `Secure`·`Path=/`·Domain 없음일 때만 이 이름을 받으므로 형제·상위 도메인이 심을 수 없다. 같은 호스트의 다른 포트는 여전히 막지 못한다(같은 호스트에 다른 서비스를 두지 않는다 — §10). 운영 이름·`Secure` 를 덮어쓰면 기동이 거부된다. 이 이름으로 처음 배포하면 모든 사용자가 한 번 로그아웃된다.
 
+### 9.1 시스템 관리자 (D-147)
+
+- **누가**: 설정 `TASKFLOW_SYSTEM_ADMIN_EMAILS`(쉼표로 구분한 이메일 목록 — 선택, 기본 빈 값 = 관리자 없음)에 이메일이 있는 **가입된 계정**. 비교는 정규화해서 한다(앞뒤 공백·대소문자 무관,
+  빈 항목 무시). 형식이 틀린 항목이 있으면 api 가 기동하지 않고 그 항목의 위치(1부터)만 알린다. 화면·API 로는 주거나 바꿀 수 없다. 관리자는 주 메뉴의 "시스템 관리"(`/admin`)에서
+  모든 워크스페이스(개인 포함)의 프로젝트를 읽기 전용으로 본다(소유자는 표시 이름만). 관리자가 아닌 사용자에게 이 화면과 `/api/v1/admin/**` 은 "찾을 수 없음"(404)이다.
+- **절차 — 먼저 가입, 그다음 목록, 그다음 재시작**:
+  1. 관리자가 될 사람이 그 이메일로 **먼저 가입한다**(가입 화면 — 평소와 같다).
+  2. 그 이메일을 저장소 루트 `.env` 의 `TASKFLOW_SYSTEM_ADMIN_EMAILS` 에 넣는다(여럿이면 쉼표로). 풀스택 프로필은 이 값을 api 에 넘긴다(`docker-compose.yml` — `${TASKFLOW_SYSTEM_ADMIN_EMAILS:-}`).
+  3. api 를 다시 만든다 — `docker compose --profile fullstack up -d --wait api`(환경 값이 바뀌면 compose 가 컨테이너를 다시 만든다). 설정은 기동할 때 한 번 읽는다.
+     이 compose 경로는 D-147 카드에서 실행하지 않았다(**미검증**) — 변수가 jar 에 닿는 것은 E2E 런처 경로(E2E-17, 원격 샌드박스)로 확인했다: 확인 줄 `2 configured entries, 2 without an account`.
+  4. 기동 로그의 확인 줄을 본다(주소는 남기지 않는다 — 수만):
+     `docker compose logs --no-log-prefix api | grep 'System administrators'` →
+     `System administrators (TASKFLOW_SYSTEM_ADMIN_EMAILS): 1 configured entries, 0 without an account.`(INFO).
+     **`without an account` 가 0 보다 크면 WARN** 이고 줄 끝에 `- an account registered later with a listed address becomes a system administrator (register first, then list, then restart).` 이 붙는다.
+- **왜 이 순서인가**: 이메일 인증이 없으므로, 목록에 있지만 아직 아무도 가입하지 않은 주소는 **누구든 그 주소로 가입하는 순간 관리자**가 된다(사용자 결정 Q2 — 가입 즉시 관리자). 확인 줄의
+  `without an account` 가 0 이 아니면 그 주소로 바로 가입하거나 목록에서 빼고 다시 시작한다.
+- **빼기**: 목록에서 지우고 다시 시작하면 끝이다. 판정은 요청마다 하므로(세션에 저장하지 않는다) 이미 로그인한 관리자도 재시작 뒤 첫 요청부터 권한이 없다.
+- 관리 화면의 읽기는 감사 기록을 남기지 않는다(D-147 — 상태 변화 없음).
+
 ## 10. 업그레이드 절차
 
 1. **백업 먼저** — backup-recovery §2(DB 덤프 → 첨부 tar). 2. 새 소스(태그)로 이미지 빌드 — `docker compose --profile fullstack up -d --wait --build`(또는 미리 만든 태그를
@@ -204,3 +223,4 @@ docker run --rm --network none --tmpfs /var/lib/mysql -v taskflow-fullstack-db-c
 | 운영 SMTP | 실제 SMTP(인증·TLS·SPF/DKIM)로 보낸 적이 없다 | 미검증 |
 | 백업 보관 | 오프호스트·암호화·주기·보존이 정해지지 않았다 | backup-recovery §7 — 결정 대기 |
 | 로그 보존 기간 | 회전(10m × 3)만 있다 | §2 — **결정 대기** |
+| 시스템 관리자 목록과 가입 | 이메일 인증이 없어 목록에 있지만 가입하지 않은 주소는 그 주소로 가입한 누구나 관리자가 된다 — "먼저 가입, 그다음 목록, 그다음 재시작" 과 기동 확인 줄(`without an account`)로 막는다 | §9.1 · D-147 |

@@ -339,7 +339,7 @@ describe('member search and pages live in the URL', () => {
     const { router } = renderRoute(`/workspaces/${TEAM_WORKSPACE_ID}`);
 
     const pages = await screen.findByRole('navigation', { name: '구성원 목록 페이지' });
-    await user.click(within(pages).getByRole('button', { name: '2페이지' }));
+    await user.click(within(pages).getByRole('button', { name: '2 페이지' }));
 
     await waitFor(() => expect(router.state.location.search).toBe('?page=2'));
     await waitFor(() =>

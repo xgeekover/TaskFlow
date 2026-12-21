@@ -24,15 +24,16 @@ final class IdentityResponses {
         }
     }
 
-    /** 계약 {@code CurrentUser}. */
-    @JsonPropertyOrder({"id", "email", "displayName", "locale", "timeZone", "personalWorkspaceId", "version", "createdAt",
-        "updatedAt"})
+    /** 계약 {@code CurrentUser} — {@code systemAdmin} 은 응답에만 있다(요청 본문은 받지 않는다 — D-147). */
+    @JsonPropertyOrder({"id", "email", "displayName", "locale", "timeZone", "personalWorkspaceId", "systemAdmin", "version",
+        "createdAt", "updatedAt"})
     record CurrentUserResponse(UUID id, String email, String displayName, String locale, String timeZone,
-            UUID personalWorkspaceId, long version, Instant createdAt, Instant updatedAt) {
+            UUID personalWorkspaceId, boolean systemAdmin, long version, Instant createdAt, Instant updatedAt) {
 
         static CurrentUserResponse from(CurrentUserView view) {
             return new CurrentUserResponse(view.id(), view.email(), view.displayName(), view.language().code(),
-                    view.timeZone(), view.personalWorkspaceId(), view.version(), view.createdAt(), view.updatedAt());
+                    view.timeZone(), view.personalWorkspaceId(), view.systemAdmin(), view.version(), view.createdAt(),
+                    view.updatedAt());
         }
     }
 }

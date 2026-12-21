@@ -59,6 +59,12 @@ public interface ProjectRepository {
     /** 그 워크스페이스에서 그 사람이 소유한 프로젝트(보관 포함) — {@code id} 오름차순. */
     List<UUID> idsOwnedBy(UUID workspaceId, UUID userId);
 
+    /**
+     * 시스템 관리 목록(D-147) — 모든 워크스페이스(개인 포함)의 모든 프로젝트(보관 포함), 요청자와 무관. 접근 제한이 없으므로 호출자가 먼저
+     * 시스템 관리자인지 확인한다({@code AdminProjectQueryService}). 순서 고정: 워크스페이스 이름 → 워크스페이스 ID → 프로젝트 이름 → 프로젝트 ID.
+     */
+    PageResult<AdminProjectRow> adminPage(int page, int size);
+
     /** 접근 판정 재료. */
     record AccessRow(UUID projectId, UUID workspaceId, WorkspaceType workspaceType, String name, UUID ownerId,
             Instant archivedAt, WorkspaceRole workspaceRole, ProjectRole explicitRole) {
@@ -66,6 +72,11 @@ public interface ProjectRepository {
 
     /** {@link #accessibleScope} 한 행 — {@code archivedAt} 은 보관되지 않았으면 null. */
     record ScopeRow(UUID projectId, UUID workspaceId, Instant archivedAt) {
+    }
+
+    /** {@link #adminPage} 한 행 — 계약 {@code AdminProjectSummary} 재료(소유자는 표시 이름만, 이메일 없음). */
+    record AdminProjectRow(UUID projectId, String name, Instant archivedAt, UUID workspaceId, String workspaceName,
+            WorkspaceType workspaceType, UUID ownerId, String ownerDisplayName) {
     }
 
     /** 계약 {@code Project} 표현 재료 — 요청자의 워크스페이스 역할·명시적 역할로 {@code myRole} 을 정한다. */

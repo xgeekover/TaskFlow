@@ -2,11 +2,20 @@ import { Box, Divider, NavLink, Stack } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, useLocation } from 'react-router';
 
+import { useSignedInUser } from '@/features/auth/session';
 import { wikiPath } from '@/features/wiki/paths';
 import { useCurrentWorkspace, workspaceProjectsPath } from '@/features/workspaces/current-workspace';
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher';
 
-type NavLabelKey = 'dashboard' | 'myTasks' | 'projects' | 'wiki' | 'workspaces' | 'notifications' | 'settings';
+type NavLabelKey =
+  | 'dashboard'
+  | 'myTasks'
+  | 'projects'
+  | 'wiki'
+  | 'workspaces'
+  | 'notifications'
+  | 'settings'
+  | 'admin';
 
 interface NavItem {
   to: string;
@@ -15,8 +24,8 @@ interface NavItem {
   sections: readonly string[];
 }
 
-function navItems(currentWorkspaceId: string): NavItem[] {
-  return [
+function navItems(currentWorkspaceId: string, systemAdmin: boolean): NavItem[] {
+  const items: NavItem[] = [
     { to: '/', labelKey: 'dashboard', sections: ['/'] },
     { to: '/my-tasks', labelKey: 'myTasks', sections: ['/my-tasks/*'] },
     {
@@ -35,6 +44,8 @@ function navItems(currentWorkspaceId: string): NavItem[] {
     { to: '/notifications', labelKey: 'notifications', sections: ['/notifications/*'] },
     { to: '/settings', labelKey: 'settings', sections: ['/settings/*'] },
   ];
+  // System administration (D-147) only for system administrators; for anyone else `/admin` is "not found".
+  return systemAdmin ? [...items, { to: '/admin', labelKey: 'admin', sections: ['/admin/*'] }] : items;
 }
 
 interface MainNavigationProps {
@@ -46,13 +57,14 @@ export function MainNavigation({ onNavigate }: MainNavigationProps) {
   const { t } = useTranslation('nav');
   const { pathname } = useLocation();
   const { currentId } = useCurrentWorkspace();
+  const { systemAdmin } = useSignedInUser();
 
   return (
     <Stack gap="sm">
       <WorkspaceSwitcher onNavigate={onNavigate} />
       <Divider />
       <Box component="ul" m={0} p={0} style={{ listStyle: 'none' }}>
-        {navItems(currentId).map((item) => (
+        {navItems(currentId, systemAdmin).map((item) => (
           <li key={item.labelKey}>
             <MainNavLink
               to={item.to}

@@ -267,6 +267,32 @@ public class JdbcProjectRepository implements ProjectRepository {
                 .list();
     }
 
+    /**
+     * 시스템 관리 목록(D-147): 접근 조건 없이 모든 프로젝트 — 워크스페이스·소유자 표시 이름은 읽기 전용 조인(overview §3.4 R1). 순서 고정
+     * (워크스페이스 이름 → 워크스페이스 ID — 이름이 같은 개인 워크스페이스의 프로젝트를 섞지 않게 → 프로젝트 이름 → 프로젝트 ID, 마지막 키 ID —
+     * README §4). 호출자가 먼저 시스템 관리자인지 확인한다.
+     */
+    @Override
+    public PageResult<AdminProjectRow> adminPage(int page, int size) {
+        long total = jdbc.sql("SELECT COUNT(*) FROM projects").query(Long.class).single();
+        List<AdminProjectRow> items = jdbc.sql("""
+                SELECT p.id, p.name, p.archived_at, w.id AS workspace_id, w.name AS workspace_name, w.type AS workspace_type,
+                       o.id AS owner_id, o.display_name AS owner_name
+                  FROM projects p
+                  JOIN workspaces w ON w.id = p.workspace_id
+                  JOIN users o ON o.id = p.owner_id
+                 ORDER BY w.name ASC, w.id ASC, p.name ASC, p.id ASC
+                 LIMIT :limit OFFSET :offset""")
+                .param("limit", size)
+                .param("offset", PageResult.offset(page, size))
+                .query((rs, rowNum) -> new AdminProjectRow(JdbcValues.getUuid(rs, "id"), rs.getString("name"),
+                        JdbcValues.getInstant(rs, "archived_at"), JdbcValues.getUuid(rs, "workspace_id"),
+                        rs.getString("workspace_name"), WorkspaceType.valueOf(rs.getString("workspace_type")),
+                        JdbcValues.getUuid(rs, "owner_id"), rs.getString("owner_name")))
+                .list();
+        return new PageResult<>(items, page, size, total);
+    }
+
     private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec statement, UUID viewerId,
             ProjectPageQuery query, String pattern) {
         statement = statement.param("viewerId", viewerId);

@@ -96,6 +96,16 @@ const E2E_DATABASE_PATTERN = /^taskflow_e2e$/;
 /** The development database (D-036) — read only, to prove that a run left nothing in it. */
 export const DEVELOPMENT_DATABASE = 'taskflow';
 
+/**
+ * The system administrators of the E2E API (D-147 — `TASKFLOW_SYSTEM_ADMIN_EMAILS`): one fixed address per language
+ * project, so the ko and en runs of E2E-17 never share the account. On the reserved `.test` domain like every E2E
+ * account (no mail can be delivered). deploy/docker/fullstack/compose.e2e.yml sets the same list — change both together.
+ */
+export const E2E_SYSTEM_ADMINS = {
+  ko: 'e2e-sysadmin-ko@taskflow.test',
+  en: 'e2e-sysadmin-en@taskflow.test',
+} as const;
+
 const COMPOSE_SERVICE = MARIADB_SERVICE;
 
 let resolvedServices: E2eServices | undefined;
@@ -684,6 +694,8 @@ async function main(): Promise<void> {
     // D-074: no due-date notifications appearing in the middle of a run (the job is proven by integration tests).
     TASKFLOW_NOTIFICATION_DUEREMINDER_ENABLED: 'false',
     TASKFLOW_ATTACHMENT_ORPHANCLEANUP_ENABLED: 'false',
+    // D-147: E2E-17's administrators — fixed, so a development value cannot make other accounts administrators here.
+    TASKFLOW_SYSTEM_ADMIN_EMAILS: Object.values(E2E_SYSTEM_ADMINS).join(','),
   };
   log(`JDK ${JAVA_MAJOR} from ${source}: ${java}`);
   log(`jar: ${jar}`);

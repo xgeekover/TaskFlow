@@ -1,0 +1,19 @@
+{
+  "title": "System administration",
+  "description": "Only system administrators named in the server settings see this screen. It shows the projects of every workspace, read-only.",
+  "projects": {
+    "heading": "All projects",
+    "tableCaption": "Projects of every workspace (read-only)",
+    "columnProject": "Project",
+    "columnWorkspace": "Workspace",
+    "columnWorkspaceType": "Workspace type",
+    "columnOwner": "Owner",
+    "columnState": "State",
+    "active": "Active",
+    "archived": "Archived",
+    "empty": "There are no projects.",
+    "pagination": "Project list pages",
+    "total_one": "{{count}} project in total",
+    "total_other": "{{count}} projects in total"
+  }
+}

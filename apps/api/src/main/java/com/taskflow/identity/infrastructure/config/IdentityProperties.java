@@ -12,10 +12,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *       대문자). 운영 기본값은 D-047 그대로 둔다.</li>
  *   <li>{@code taskflow.security.bcrypt-strength} — 기본 12(D-012). 통합 테스트만 낮춘다(테스트 전략 P-07).</li>
  *   <li>{@code taskflow.password-reset.token-validity} — 기본 30분(D-012).</li>
+ *   <li>{@code taskflow.system-admin.emails} — 시스템 관리자 이메일 목록(쉼표 구분 문자열 하나, D-147). 기본 비어 있음 = 관리자 없음.
+ *       {@code application.yml} 이 환경 변수 {@code TASKFLOW_SYSTEM_ADMIN_EMAILS} 를 명시적 자리 표시자로 잇는다 — 완화 바인딩만으로는 그 변수가
+ *       {@code taskflow.system.admin.emails} 를 가리켜 이 속성에 닿지 않는다. 해석은 {@code identity.domain.SystemAdminEmails}.</li>
  * </ul>
  */
 @ConfigurationProperties("taskflow")
-public record IdentityProperties(RateLimit rateLimit, Security security, PasswordReset passwordReset) {
+public record IdentityProperties(RateLimit rateLimit, Security security, PasswordReset passwordReset,
+        SystemAdmin systemAdmin) {
 
     public static final int DEFAULT_BCRYPT_STRENGTH = 12;
     public static final Duration DEFAULT_RESET_TOKEN_VALIDITY = Duration.ofMinutes(30);
@@ -33,6 +37,20 @@ public record IdentityProperties(RateLimit rateLimit, Security security, Passwor
     }
 
     public record PasswordReset(Duration tokenValidity) {
+    }
+
+    /** {@code taskflow.system-admin.*} — {@code emails} 는 해석 전의 원문(로그·예외 메시지에 싣지 않는다). */
+    public record SystemAdmin(String emails) {
+
+        @Override
+        public String toString() {
+            return "SystemAdmin[emails=****]";
+        }
+    }
+
+    /** 시스템 관리자 이메일 목록의 원문 — 없으면 null(관리자 없음). */
+    public String systemAdminEmails() {
+        return systemAdmin != null ? systemAdmin.emails() : null;
     }
 
     public int bcryptStrength() {

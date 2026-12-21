@@ -209,6 +209,33 @@ export async function register(
 }
 
 /**
+ * Signs this request context in as an account with a **fixed** address: registers it (201), or — when it exists
+ * already (409 `EMAIL_ALREADY_REGISTERED`) — signs in with the same password (200). For the E2E system administrators
+ * (D-147), whose addresses are fixed by the API's setting: an API reused across runs keeps its database (DI-9), so
+ * the account may be there from an earlier run.
+ */
+export async function registerOrSignIn(
+  request: APIRequestContext,
+  account: TestAccount,
+  options: Pick<RegisterRequest, 'locale' | 'timeZone'>,
+): Promise<CurrentUser> {
+  const body: RegisterRequest = {
+    email: account.email,
+    password: account.password,
+    displayName: account.displayName,
+    ...options,
+  };
+  const response = await write(request, 'POST', '/auth/register', body);
+  if (response.status() === 201) {
+    return (await response.json()) as CurrentUser;
+  }
+  if (response.status() === 409 && (await problemCode(response)) === 'EMAIL_ALREADY_REGISTERED') {
+    return apiPost<CurrentUser>(request, '/auth/login', { email: account.email, password: account.password }, 200);
+  }
+  throw await failure(response, 'POST /auth/register', 201);
+}
+
+/**
  * Spends a password-reset token (contract `confirmPasswordReset`) and resolves the status whatever it is: 204, or 400
  * `PASSWORD_RESET_TOKEN_INVALID` when it was spent already. For a test that must not leave a live token behind; the
  * token never goes into a message.

@@ -1,5 +1,6 @@
 package com.taskflow.support;
 
+import com.taskflow.support.api.SystemAdmins;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -92,5 +93,14 @@ public abstract class IntegrationTest {
     @DynamicPropertySource
     static void scheduledJobs(DynamicPropertyRegistry registry) {
         registry.add("taskflow.notification.due-reminder.enabled", () -> false);
+    }
+
+    /**
+     * 시스템 관리자 목록(D-147) — 테스트 전용 주소 하나({@link SystemAdmins}). 이 한 곳에서 넣어 모든 통합 테스트가 같은 값이다(공용 컨텍스트를
+     * 가르지 않는다). 다른 테스트의 사용자는 고유 주소라 관리자가 아니다.
+     */
+    @DynamicPropertySource
+    static void systemAdmins(DynamicPropertyRegistry registry) {
+        registry.add("taskflow.system-admin.emails", () -> SystemAdmins.CONFIGURED);
     }
 }

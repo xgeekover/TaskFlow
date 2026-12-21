@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router';
 
 import { FullPageLoader } from '@/components/FullPageLoader';
+import { InaccessiblePanel } from '@/components/InaccessiblePanel';
 import { StatusScreen } from '@/components/StatusScreen';
 
 import { loginNoticeState } from './login-notice';
 import { LOGIN_PATH, loginPathFor, RETURN_TO_PARAM, sanitizeReturnTo } from './return-to';
-import { SignedInUserContext, useSession } from './session';
+import { SignedInUserContext, useSession, useSignedInUser } from './session';
 import { useApplyAccountLocale } from './use-account-locale';
 
 /**
@@ -51,6 +52,20 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
   return <SignedInUserContext value={user}>{children}</SignedInUserContext>;
+}
+
+/**
+ * The system administration area (`/admin/*`, D-147), inside `RequireAuth`: a system administrator — named by the
+ * server setting, reported as `CurrentUser.systemAdmin` — sees the screens; anyone else sees the in-shell "not found
+ * or no access" panel, as the API answers 404 for the whole area (D-010, FR-347). The flag only shapes the screen;
+ * the server decides every request on its own.
+ */
+export function RequireSystemAdmin() {
+  const user = useSignedInUser();
+  if (!user.systemAdmin) {
+    return <InaccessiblePanel />;
+  }
+  return <Outlet />;
 }
 
 /**
